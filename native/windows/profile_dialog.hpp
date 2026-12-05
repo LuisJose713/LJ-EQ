@@ -80,6 +80,10 @@ inline bool save_profile_protected(const std::filesystem::path& path,std::string
     if(!allow_session_mode_change&&!incoming.domain&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.domain)return false;
     if(read_profile_bytes(path,previous)&&ljeq::AdvancedProfileCodec::decode(previous,rate,previous_profile)){
         if(!allow_session_mode_change&&((previous_profile.domain&&!incoming.domain)||(previous_profile.has_dynamic()&&!incoming.has_dynamic())))return false; // prevent legacy downgrade
+        // Repeated autosaves of an unchanged primary must not rotate away
+        // the previous distinct recovery point. Repair a missing/invalid
+        // backup using the existing path instead of treating it as healthy.
+        if(previous==raw&&load_advanced_profile(backup,rate,previous_profile))return true;
         if(!save_profile(backup,previous))return false;
     }else{
         const auto attributes=GetFileAttributesW(path.c_str());

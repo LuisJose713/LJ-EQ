@@ -45,3 +45,6 @@ is verified. Do not label an unregistered local test as a finished system effect
 
 ### Native activation preflight
 Read-only compatibility review now reports existing legacy/composite effects, current shared mix format and native context availability. This is not a driver installer or proof of audio processing; preserve OEM effects and the proven Equalizer APO route.
+
+### Windows 11 CAPX negotiation
+System class exposes the v2/v3 system effects interfaces and fixed EQ discovery; CI and initialized hardware discovery pending. No change to existing routes.

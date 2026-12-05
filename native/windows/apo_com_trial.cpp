@@ -30,7 +30,7 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;
 }
-class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects,public IAudioProcessingObjectNotifications {
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects3,public IAudioProcessingObjectNotifications {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
     ljeq_settings_v1 settings{},second{};
@@ -54,6 +54,8 @@ public:
         else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
         else if(!system_host&&iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects))*out=static_cast<IAudioSystemEffects*>(this);
+        else if(system_host&&iid==__uuidof(IAudioSystemEffects2))*out=static_cast<IAudioSystemEffects2*>(this);
+        else if(system_host&&iid==__uuidof(IAudioSystemEffects3))*out=static_cast<IAudioSystemEffects3*>(this);
         else if(system_host&&iid==__uuidof(IAudioProcessingObjectNotifications))*out=static_cast<IAudioProcessingObjectNotifications*>(this);
         else return E_NOINTERFACE;
         AddRef();return S_OK;
@@ -153,6 +155,34 @@ public:
     HRESULT STDMETHODCALLTYPE UnlockForProcess() override {
         std::lock_guard guard(control_gate);
         if(!locked)return E_UNEXPECTED;adapter.unlock();locked=false;channels=0;processing_rate=0;return S_OK;
+    }
+    // The effect is a fixed EQ processing stage once initialized. Its
+    // per-profile bypass remains controlled through CAPX, not the OS state
+    // setter. No mutable discovery list or event subscription is advertised.
+    HRESULT STDMETHODCALLTYPE GetEffectsList(LPGUID* out,UINT* count,HANDLE) override {
+        if(!out||!count)return E_POINTER;
+        *out=nullptr;*count=0;
+        std::lock_guard guard(control_gate);
+        if(!system_host||!initialized)return E_UNEXPECTED;
+        auto* effect=static_cast<GUID*>(CoTaskMemAlloc(sizeof(GUID)));
+        if(!effect)return E_OUTOFMEMORY;
+        *effect=LJEQ_EQUALIZER_EFFECT;
+        *out=effect;*count=1;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetControllableSystemEffectsList(AUDIO_SYSTEMEFFECT** out,UINT* count,HANDLE) override {
+        if(!out||!count)return E_POINTER;
+        *out=nullptr;*count=0;
+        std::lock_guard guard(control_gate);
+        if(!system_host||!initialized)return E_UNEXPECTED;
+        auto* effect=static_cast<AUDIO_SYSTEMEFFECT*>(CoTaskMemAlloc(sizeof(AUDIO_SYSTEMEFFECT)));
+        if(!effect)return E_OUTOFMEMORY;
+        *effect={LJEQ_EQUALIZER_EFFECT,FALSE,AUDIO_SYSTEMEFFECT_STATE_ON};
+        *out=effect;*count=1;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetAudioSystemEffectState(GUID effect,AUDIO_SYSTEMEFFECT_STATE) override {
+        // Explicitly non-controllable: do not claim a state change we did not
+        // apply to the DSP. Settings/profile bypass is a separate mechanism.
+        return effect==LJEQ_EQUALIZER_EFFECT?E_NOTIMPL:HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     }
     HRESULT STDMETHODCALLTYPE GetApoNotificationRegistrationInfo(APO_NOTIFICATION_DESCRIPTOR** out,DWORD* count) override {
         if(!out||!count)return E_POINTER;

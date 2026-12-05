@@ -12,7 +12,10 @@ final class Session {
         try { String saved=storage().get(KEY, ""); return saved.isEmpty() ? new Equalizer(8) : decode(saved); } catch (SecurityException e) { return new Equalizer(8); }
     }
     static boolean save(Equalizer eq) {
-        try { Preferences prefs = storage(); prefs.put(KEY, encode(eq)); prefs.flush(); return true; }
+        return saveSnapshot(encode(eq));
+    }
+    static boolean saveSnapshot(String snapshot) {
+        try { Preferences prefs = storage(); prefs.put(KEY, snapshot); prefs.flush(); return true; }
         catch (SecurityException | BackingStoreException e) { return false; }
     }
     static String encode(Equalizer eq) {

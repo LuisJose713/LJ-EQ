@@ -4,8 +4,6 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.image.BufferedImage;
-import java.nio.file.*;
-import java.net.URISyntaxException;
 
 public final class Main {
     private Main() {}
@@ -47,12 +45,26 @@ public final class Main {
         frame.setContentPane(shell);
         frame.pack(); frame.setMinimumSize(new Dimension(Math.min(888, available.width), Math.min(690, available.height)));
         frame.setSize(Math.min(frame.getWidth(), available.width), Math.min(frame.getHeight(), available.height)); frame.setLocationRelativeTo(null);
+        SessionAutosave autosave = new SessionAutosave(Session::saveSnapshot);
+        Runnable sync = eq.changed;
+        eq.changed = () -> { sync.run(); autosave.changed(Session.encode(eq)); };
+        autosave.changed(Session.encode(eq));
+        JLabel saveState = Style.label("Perfil local", Style.regular(11), Style.MUTED);
+        saveState.setBorder(BorderFactory.createEmptyBorder(3,14,3,14));
+        shell.add(saveState, BorderLayout.SOUTH);
+        javax.swing.Timer saveMonitor = new javax.swing.Timer(1000, e -> {
+            saveState.setText(autosave.failed() ? "No se pudo guardar · exporta tu perfil" : "Perfil local · guardado automático");
+            saveState.setForeground(autosave.failed() ? Style.BANDS[0] : Style.MUTED);
+        });
+        saveMonitor.start();
         frame.addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent event) {
                 // Accept the in-progress numeric edit before taking the snapshot.
                 Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
                 if (focus instanceof JTextField field) field.postActionEvent();
-                if (!Session.save(eq)) JOptionPane.showMessageDialog(frame, "No se pudo guardar la curva para la próxima sesión.", "LJ EQ", JOptionPane.WARNING_MESSAGE);
+                autosave.changed(Session.encode(eq));
+                saveMonitor.stop();
+                autosave.close();
                 editor.transport.player.close();
                 frame.dispose();
             }
@@ -60,14 +72,9 @@ public final class Main {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
             Desktop.getDesktop().setQuitHandler((event, response) -> SwingUtilities.invokeLater(() -> {
                 frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING));
-                response.performQuit();
+                response.cancelQuit();
             }));
         }
         frame.setVisible(true); editor.graph.requestFocusInWindow(); Updates.check(frame,false);
-        try {
-            Path location = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            Path demo = location.resolveSibling("audio").resolve("Prueba-de-cuerdas.wav");
-            if (Files.isRegularFile(location) && Files.isRegularFile(demo)) editor.transport.player.load(demo.toFile());
-        } catch (URISyntaxException | SecurityException e) { /* The file chooser also works without the bundled sample. */ }
     }
 }

@@ -1572,8 +1572,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(m.id.empty()||m.cable||m.status!=S_OK||m.rate<44100||m.rate>192000||(m.channels!=1&&m.channels!=2)){
                 studio_ui::message(hwnd,L"Motor APO avanzado",L"Necesitamos una salida física compatible y su formato de mezcla confirmado. Reproduce audio en la salida automática y vuelve a abrir este panel. No se ha cambiado el audio.",L"Entendido");return 0;
             }
-            const auto result=studio_ui::prepare_native_advanced(hwnd,a->session_path,m.id,m.rate,a->dynamic);
+            const auto result=studio_ui::prepare_native_advanced(hwnd,a->session_path,m.id,m.rate,a->dynamic,[&](){
+                const auto current=a->monitor.read();
+                return current.status==S_OK&&!current.cable&&current.id==m.id&&current.rate==m.rate&&current.channels==m.channels;
+            });
             if(result==studio_ui::NativeDraftResult::saved)SetWindowTextW(a->status,L"Borrador APO guardado para el dispositivo | Pendiente de activación verificada");
+            else if(result==studio_ui::NativeDraftResult::changed)studio_ui::message(hwnd,L"Motor APO avanzado",L"La salida, el formato o el borrador cambiaron durante la edición. Abre el panel nuevamente. No se guardaron cambios ni se modificó el audio.",L"Entendido");
             else if(result==studio_ui::NativeDraftResult::failed)studio_ui::message(hwnd,L"Motor APO avanzado",L"No se pudo validar o guardar el borrador. Se conserva la configuración anterior. No se han cambiado los efectos de Windows.",L"Entendido");
             return 0;
         }

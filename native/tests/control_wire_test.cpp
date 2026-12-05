@@ -13,6 +13,9 @@ int main(){
     s.count=8;auto len=wire::encode(s,1,bytes);auto data=std::span(bytes).first(len);check(wire::decode(data,m)&&m.settings.bands[6].gain_db==-6);
     // Valid CRC does not make an out-of-range message acceptable.
     auto malformed=bytes;std::size_t p=wire::header+20;wire::put(malformed,p,std::bit_cast<uint64_t>(std::numeric_limits<double>::quiet_NaN()),8);p=len-4;auto sum=wire::crc(std::span(malformed).first(p));wire::put(malformed,p,sum,4);check(!wire::decode(std::span(malformed).first(len),m));check(m.sequence==1);
+    s.bands[0].gain_db=-24;s.bands[1].gain_db=24;
+    auto extreme=wire::encode(s,2,bytes);check(extreme&&wire::decode(std::span(bytes).first(extreme),m)&&m.settings.bands[0].gain_db==-24&&m.settings.bands[1].gain_db==24);
+    s.bands[0].gain_db=-24.01;check(!wire::encode(s,2,bytes));s.bands[0].gain_db=0;s.bands[1].gain_db=0;
     s.preamp_db=1;check(!wire::encode(s,2,bytes));s.preamp_db=0;check(!wire::encode(s,0,bytes));check(!wire::encode(s,2,std::span(bytes).first(10)));
     DirectEffect effect;check(effect.lock(48000,2,480,s)==LJEQ_OK);wire::Session session;auto submit=[&](const auto& v){return effect.submit(v);};
     for(uint64_t seq=1;seq<=7;++seq){len=wire::encode(s,seq,bytes);check(session.accept(std::span(bytes).first(len),submit)==LJEQ_OK);}

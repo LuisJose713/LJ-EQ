@@ -21,7 +21,7 @@ inline uint32_t crc(std::span<const uint8_t> b) noexcept {uint32_t c=0xffffffffu
 inline bool range(double x,double lo,double hi) noexcept{return std::isfinite(x)&&x>=lo&&x<=hi;}
 inline bool valid(const ljeq_settings_v1& s) noexcept {
     if(s.abi_version!=LJEQ_ABI_VERSION||s.struct_size!=sizeof(s)||s.reserved||s.count<5||s.count>LJEQ_MAX_BANDS||s.bypass>1||s.mode>LJEQ_SWAP||s.width>150||s.balance< -100||s.balance>100||!range(s.preamp_db,-24,0))return false;
-    for(uint32_t i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1||!range(b.hz,20,20000)||!range(b.gain_db,-12,12)||!range(b.q,.25,10)||!range(b.slope,.1,1))return false;}
+    for(uint32_t i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1||!range(b.hz,20,20000)||!range(b.gain_db,-LJEQ_MAX_BAND_GAIN_DB,LJEQ_MAX_BAND_GAIN_DB)||!range(b.q,.25,10)||!range(b.slope,.1,1))return false;}
     return true;
 }
 inline std::size_t encode(const ljeq_settings_v1& s,uint64_t seq,std::span<uint8_t> out) noexcept {

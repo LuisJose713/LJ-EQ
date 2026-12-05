@@ -15,6 +15,8 @@ extern "C" {
 #endif
 #define LJEQ_ABI_VERSION 2u
 #define LJEQ_MAX_BANDS 16u
+/* Per-band gain range; positive gain requires sufficient headroom. */
+#define LJEQ_MAX_BAND_GAIN_DB 24.0
 /* ABI 2 expands settings storage; rebuild all DLL clients together.
    The historical settings type name is retained for source compatibility. */
 #define LJEQ_MAX_BLOCK_FRAMES 8192u

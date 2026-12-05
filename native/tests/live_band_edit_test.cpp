@@ -64,7 +64,7 @@ void all_bands_pcm(){
         for(unsigned band=0;band<flat.count;++band){
             const auto& centre=flat.bands[band];
             const double hz=band==0?20.:band==15?20000.:5.*std::round(centre.hz/5.);
-            for(double gain:{-9.,6.}){
+            for(double gain:{-24.,-9.,6.,24.}){
                 auto edit=flat;edit.bands[band].gain_db=gain;
                 check(model.edit(edit)&&model.flush(engine.get())==LJEQ_OK,"submit isolated band while streaming");
                 ljeq::Prepared expected{};
@@ -78,7 +78,7 @@ void all_bands_pcm(){
                 for(unsigned start=0;start<end;){
                     const auto n=std::min(256u,end-start);
                     for(unsigned i=0;i<n;++i){
-                        pcm[2*i]=float(.03*std::sin(2*std::numbers::pi*hz*(start+i)/fs));
+                        pcm[2*i]=float(.01*std::sin(2*std::numbers::pi*hz*(start+i)/fs));
                         pcm[2*i+1]=-.5f*pcm[2*i];
                     }
                     check(ljeq_process(engine.get(),pcm.data(),n)==LJEQ_OK,"stream manual band edit");
@@ -88,7 +88,7 @@ void all_bands_pcm(){
                     }
                     start+=n;
                 }
-                const auto measured=20*std::log10(2*std::abs(amplitude)/(measure_frames*.03));
+                const auto measured=20*std::log10(2*std::abs(amplitude)/(measure_frames*.01));
                 check(std::abs(measured-target)<.04&&std::abs(measured)>1.,"manual gain changes actual PCM");
             }
         }

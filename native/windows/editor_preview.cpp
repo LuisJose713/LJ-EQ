@@ -419,7 +419,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         RECT graph{left,top,right,bottom};fill_rect(dc,graph,RGB(16,21,28));
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
         const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
-        for(int db=-24;db<=24;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}
+        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}
         for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
             const int x=px(hz);line(dc,x,top,x,bottom,grid);wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);
         }
@@ -489,7 +489,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.box(left,top,right-left,bottom-top,RGB(16,21,28));
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
-    for(int db=-24;db<=24;db+=6){
+    for(int db=-36;db<=36;db+=6){
         const float yy=py(db);c.line(left,yy,right,yy,db?grid:muted,db?.8f:1.f);
         wchar_t label[24]{};swprintf_s(label,L"%+d",db);c.label(label,left-42,yy-10,37,20,muted,F::caption,true);
     }
@@ -591,7 +591,7 @@ void edit_field(HWND hwnd,App& a,HWND field){
     double* target=nullptr;
     const wchar_t* range=nullptr;
     if(field==a.hz){target=&band.hz;range=L"20 a 20 000 Hz";}
-    else if(field==a.gain){target=&band.gain_db;range=L"−12 a +12 dB";}
+    else if(field==a.gain){target=&band.gain_db;range=L"−24 a +24 dB";}
     else if(field==a.q){target=&band.q;range=L"Q de 0,25 a 10";}
     else if(field==a.slope){target=&band.slope;range=L"De 0,1 a 1";}
     else if(field==a.preamp){target=&settings.preamp_db;range=L"−24 a 0 dB";}
@@ -632,7 +632,7 @@ void reset_node(HWND hwnd,App& a,double x,double y){
 bool graph_key(HWND hwnd,App& a,WPARAM key){
     if(a.dragging)return false;
     auto s=a.model.draft();auto& b=s.bands[a.selected];const bool fine=(GetKeyState(VK_SHIFT)&0x8000)!=0;
-    if(key==VK_UP||key==VK_DOWN)b.gain_db=std::clamp(b.gain_db+(key==VK_UP?1.:-1.)*(fine?.1:1.),-12.,12.);
+    if(key==VK_UP||key==VK_DOWN)b.gain_db=std::clamp(b.gain_db+(key==VK_UP?1.:-1.)*(fine?.1:1.),-LJEQ_MAX_BAND_GAIN_DB,LJEQ_MAX_BAND_GAIN_DB);
     else if(key==VK_LEFT||key==VK_RIGHT)b.hz=std::clamp(b.hz*std::pow(2.,(key==VK_RIGHT?1.:-1.)/(fine?120.:12.)),20.,20000.);
     else return false;
     const auto& old=a.model.draft().bands[a.selected];

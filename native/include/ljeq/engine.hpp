@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <ljeq/api.h>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -40,7 +41,7 @@ inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
     Prepared p{}; p.rate=rate;p.count=s.count;p.stereo=s.stereo;p.gain=s.bypass?1:std::pow(10.,s.preamp/20.);
     for(std::size_t i=0;i<s.count;++i){
         const auto& b=s.bands[i];
-        if((b.kind!=Kind::low&&b.kind!=Kind::bell&&b.kind!=Kind::high)||!std::isfinite(b.hz)||b.hz<20||b.hz>20000||b.hz>=rate/2||!std::isfinite(b.gain)||std::abs(b.gain)>12||!std::isfinite(b.q)||b.q<.25||b.q>10||!std::isfinite(b.slope)||b.slope<.1||b.slope>1)return false;
+        if((b.kind!=Kind::low&&b.kind!=Kind::bell&&b.kind!=Kind::high)||!std::isfinite(b.hz)||b.hz<20||b.hz>20000||b.hz>=rate/2||!std::isfinite(b.gain)||std::abs(b.gain)>LJEQ_MAX_BAND_GAIN_DB||!std::isfinite(b.q)||b.q<.25||b.q>10||!std::isfinite(b.slope)||b.slope<.1||b.slope>1)return false;
         if(s.bypass||!b.enabled||b.gain==0)continue;
         double w=2*std::numbers::pi*b.hz/rate,c=std::cos(w),t=std::sin(w),a=std::pow(10.,b.gain/40.),b0,b1,b2,a0,a1,a2;
         if(b.kind==Kind::bell){double alpha=t/(2*b.q);b0=1+alpha*a;b1=-2*c;b2=1-alpha*a;a0=1+alpha/a;a1=-2*c;a2=1-alpha/a;}

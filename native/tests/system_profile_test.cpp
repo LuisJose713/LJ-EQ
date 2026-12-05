@@ -55,9 +55,9 @@ int main(){
             check(std::abs(response(reference.stages[i],rate,hz)-response(actual.stages[i],rate,hz))<1e-6,"response parity");
     }
     for(unsigned i=0;i<s.count;++i){
-        auto changed=s;changed.bands[i].gain_db=-12;
+        auto changed=s;changed.bands[i].gain_db=i%2?24:-24;
         const auto f=parse(ljeq::system_profile(changed,48000,2,device),16);
-        check(f[i].gain==-12&&f[i].gain!=filters[i].gain,"manual edit reaches exported filter");
+        check(f[i].gain==changed.bands[i].gain_db&&f[i].gain!=filters[i].gain,"manual edit reaches exported filter");
         for(unsigned j=0;j<s.count;++j)if(j!=i)check(f[j].gain==filters[j].gain&&f[j].hz==filters[j].hz&&f[j].q==filters[j].q,"other bands unchanged");
     }
     s.bands[14].enabled=0;check(!parse(ljeq::system_profile(s,48000,2,device),15)[14].enabled,"disabled band omitted");

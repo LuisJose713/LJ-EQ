@@ -36,6 +36,10 @@ int main(void){
         if(k>=25)for(unsigned i=0;i<960;++i){out+=block[2*i]*block[2*i];CHECK(block[2*i+1]==0);}
     }
     CHECK(fabs(10*log10(out/in)+6)<.01);
+    s.bands[15].gain_db=24.01;CHECK(ljeq_submit(e,&s)==LJEQ_INVALID);
+    s.bands[15].gain_db=-24.01;CHECK(ljeq_submit(e,&s)==LJEQ_INVALID);
+    s.bands[15].gain_db=24;CHECK(ljeq_submit(e,&s)==LJEQ_OK);
+    s.bands[15].gain_db=-24;CHECK(ljeq_submit(e,&s)==LJEQ_OK);
     s.count=LJEQ_MAX_BANDS+1;CHECK(ljeq_submit(e,&s)==LJEQ_INVALID);
     ljeq_destroy(e);ljeq_destroy(0);
     puts("OK: C ABI v2, defaults, validation, bounded block, queue full, real mono transition, invalid PCM");return 0;

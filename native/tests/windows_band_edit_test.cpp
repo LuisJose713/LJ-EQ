@@ -52,6 +52,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,401,0);
         check(value(gain)==L"-6.5","redo the complete field edit");
 
+        SetFocus(gain);SetWindowTextW(gain,L"24");
+        check(value(card).find(L"+24.0 dB")!=std::wstring::npos,"positive extended gain");
+        SetWindowTextW(gain,L"-24");
+        check(value(card).find(L"-24.0 dB")!=std::wstring::npos,"negative extended gain");
+        SetWindowTextW(gain,L"25");SetFocus(hz);
+        check(value(gain)==L"-24","out of range gain rejected");
+        SetFocus(gain);SetWindowTextW(gain,L"-6.5");SetFocus(hz);
         select(window,102,LJEQ_HIGH);
         check(!IsWindowEnabled(GetDlgItem(window,105))&&IsWindowEnabled(GetDlgItem(window,106)),"shelf uses slope");
         select(window,102,LJEQ_BELL);

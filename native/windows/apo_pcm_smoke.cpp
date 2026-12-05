@@ -614,6 +614,20 @@ bool test(GetFactory get){
     x.fill(0.f);x[0]=.1f;x[1]=-.1f;
     rt->APOProcess(1,inputs,1,outputs);
     ok=out.u32BufferFlags==BUFFER_VALID&&x==y&&ok;
+    // Dynamic EQ is independent of the static profile and opt-in.
+    ComPtr<ILjeqTrialDynamic> dynamic;
+    if(FAILED(apo.As(&dynamic)))return false;
+    ljeq_dynamic_band_v1 band{sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-40.,-9.,5.,100.};
+    ok=dynamic->SetDynamicBand(16,&band)==E_INVALIDARG&&dynamic->SetDynamicBand(0,nullptr)==E_INVALIDARG&&ok;
+    for(unsigned i=0;i<480;++i){x[2*i]=float(.25*std::sin(2*std::numbers::pi*i/48.));x[2*i+1]=-.5f*x[2*i];}
+    ok=std::abs(measure())<.03&&ok;
+    ok=dynamic->SetDynamicBand(0,&band)==S_OK&&std::abs(measure()+9)<.10&&ok;
+    ok=apo->Reset()==S_OK&&std::abs(measure()+9)<.10&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    if(cfg->LockForProcess(1,in_desc,1,out_desc)!=S_OK)return false;
+    ok=std::abs(measure()+9)<.10&&ok;
+    band.enabled=0;
+    ok=dynamic->SetDynamicBand(0,&band)==S_OK&&std::abs(measure())<.03&&ok;
     return SUCCEEDED(cfg->UnlockForProcess())&&ok;
 }
 }

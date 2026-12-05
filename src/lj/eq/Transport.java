@@ -67,13 +67,22 @@ final class Transport extends JPanel {
         if (JOptionPane.showConfirmDialog(this,panel,"Control estéreo",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION) eq.setStereoControls(balance.getValue(),width.getValue());
     }
     private static Mixer.Info[] devices(boolean input){return java.util.Arrays.stream(AudioSystem.getMixerInfo()).filter(i->{try{Mixer m=AudioSystem.getMixer(i);return java.util.Arrays.stream(input?m.getTargetLineInfo():m.getSourceLineInfo()).anyMatch(l->(input?TargetDataLine.class:SourceDataLine.class).isAssignableFrom(l.getLineClass()));}catch(Exception e){return false;}}).toArray(Mixer.Info[]::new);}
-    void liveDialog(){
-        Mixer.Info[] ins=devices(true),outs=devices(false);if(ins.length==0||outs.length==0){JOptionPane.showMessageDialog(this,"No hay dispositivos de entrada/salida PCM disponibles.");return;}
-        JComboBox<Mixer.Info> in=new JComboBox<>(ins),out=new JComboBox<>(outs);JComboBox<Integer> rate=new JComboBox<>(new Integer[]{44100,48000,88200,96000,176400,192000}),bits=new JComboBox<>(new Integer[]{24,16});rate.setSelectedItem(48000);
+    void systemAudioDialog(){
+        String guide=SystemAudioRoute.guide(Main.isMac(),System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win"));
+        JTextArea instructions=new JTextArea(guide+"\n\nBaja el volumen antes de empezar. No uses el mismo cable como salida ni actives Escuchar este dispositivo. Para restaurar el sonido normal, detén LJ-EQ y vuelve a seleccionar tus altavoces en el sistema.",7,48);instructions.setEditable(false);instructions.setLineWrap(true);instructions.setWrapStyleWord(true);
+        if(JOptionPane.showConfirmDialog(this,instructions,"Audio del sistema · cable virtual",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)liveDialog(true);
+    }
+    void liveDialog(){liveDialog(false);}
+    private void liveDialog(boolean system){
+        Mixer.Info[] ins=devices(true),outs=devices(false);if(system){ins=java.util.Arrays.stream(ins).filter(SystemAudioRoute::knownVirtual).toArray(Mixer.Info[]::new);outs=java.util.Arrays.stream(outs).filter(i->!SystemAudioRoute.knownVirtual(i)).toArray(Mixer.Info[]::new);}if(ins.length==0||outs.length==0){JOptionPane.showMessageDialog(this,system?"No se detectó un cable virtual compatible y una salida distinta. Comprueba el controlador y reinicia LJ-EQ.":"No hay dispositivos de entrada/salida PCM disponibles.");return;}
+        JComboBox<Mixer.Info> in=new JComboBox<>(ins),out=new JComboBox<>(outs);JComboBox<Integer> rate=new JComboBox<>(new Integer[]{44100,48000,88200,96000,176400,192000}),bits=new JComboBox<>(new Integer[]{24,16});rate.setSelectedItem(48000);if(system)bits.setSelectedItem(16);
         JPanel p=new JPanel(new GridLayout(0,1,4,4));p.add(new JLabel("Entrada (interfaz o cable virtual)"));p.add(in);p.add(new JLabel("Salida física / DAC (no el cable virtual)"));p.add(out);p.add(new JLabel("Frecuencia Hz (sin conversión en LJ-EQ)"));p.add(rate);p.add(new JLabel("Profundidad PCM"));p.add(bits);p.add(new JLabel("Baja el volumen y evita rutas de realimentación."));
         if(JOptionPane.showConfirmDialog(this,p,"Ruta de audio en vivo · experimental",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
         Mixer.Info i=(Mixer.Info)in.getSelectedItem(),o=(Mixer.Info)out.getSelectedItem();if(i.equals(o)){JOptionPane.showMessageDialog(this,"Entrada y salida deben ser distintas.");return;}
-        player.stop();eq.setSampleRate((Integer)rate.getSelectedItem());player.startInput(i,o,(Integer)rate.getSelectedItem(),(Integer)bits.getSelectedItem());
+        int hz=(Integer)rate.getSelectedItem(),depth=(Integer)bits.getSelectedItem();
+        if(!SystemAudioRoute.supported(i,true,hz,depth)||!SystemAudioRoute.supported(o,false,hz,depth)){JOptionPane.showMessageDialog(this,"Los dispositivos no anuncian ese formato PCM. Prueba 48 kHz / 16 bits o verifica su configuración.","Formato no disponible",JOptionPane.WARNING_MESSAGE);return;}
+        if(system&&JOptionPane.showConfirmDialog(this,"Confirma que la salida elegida es física y el volumen está bajo. ¿Iniciar ruta?","Activar audio del sistema",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        player.stop();eq.setSampleRate(hz);player.startInput(i,o,hz,depth);
     }
     void outputDialog(){
         JComboBox<Object> out=new JComboBox<>();out.addItem("Salida predeterminada");for(Mixer.Info i:devices(false))out.addItem(i);if(player.outputMixer!=null)out.setSelectedItem(player.outputMixer);

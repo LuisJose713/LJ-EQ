@@ -1,4 +1,4 @@
-# LJ-EQ Studio 0.4.9 · Production Foundation
+# LJ-EQ Studio 0.4.10 · Production Foundation
 
 Ecualizador paramétrico de escritorio, con DSP de doble precisión, para Windows, macOS y Linux. **Versión de desarrollo; no certificada aún para eventos ni audio nativo del sistema.**
 
@@ -10,3 +10,7 @@ Ecualizador paramétrico de escritorio, con DSP de doble precisión, para Window
 - No se promete bit-perfect con DSP activo ni se certifica protección de altavoces.
 
 Consulta [roadmap](docs/ROADMAP.md) y [criterios de producción](docs/PRODUCTION.md). Las pruebas automatizadas no sustituyen las pruebas de latencia, reconexión, estabilidad y seguridad con hardware real. WASAPI, Core Audio, ASIO, VirtualDJ, True Peak, LUFS, firma y notarización continúan pendientes.
+
+## 0.4.10 · Equipment and system routing
+- Audio → Perfiles de equipo: six adjustable starting curves, not measured calibration. Equipment profile replaces the curve and enables EQ. Export as .ljeq to retain it.
+- Audio → Audio del sistema · cable virtual: explicit routing via an independently installed compatible virtual device (VB-CABLE on Windows, BlackHole on Mac), with physical output selection and advertised PCM format checks. No native system-wide capture, automatic driver installation, or OS configuration changes. Test at low volume; restore physical default output when stopping. Exclusive-mode apps and calls using separate output devices may bypass the route. Do not route the microphone through the cable.

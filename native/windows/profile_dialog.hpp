@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <ljeq/profile_codec.hpp>
 namespace studio_ui {
 inline std::filesystem::path profiles_directory(){
@@ -32,11 +33,57 @@ inline bool save_profile(const std::filesystem::path& path,std::string_view raw)
     if(ok)ok=MoveFileExW(temp,path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
     if(!ok)DeleteFileW(temp);return ok;
 }
-inline bool load_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
+inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw){
     std::error_code ec;if(!std::filesystem::is_regular_file(path,ec)||ec)return false;
     std::ifstream in(path,std::ios::binary);if(!in)return false;
     std::array<char,ljeq::ProfileCodec::max_bytes+1> bytes{};in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
     if(in.bad()||in.gcount()<=0||in.gcount()>static_cast<std::streamsize>(ljeq::ProfileCodec::max_bytes))return false;
-    return ljeq::ProfileCodec::decode(std::string_view(bytes.data(),static_cast<std::size_t>(in.gcount())),rate,settings,selected);
+    raw.assign(bytes.data(),static_cast<std::size_t>(in.gcount()));return true;
+}
+inline bool load_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
+    std::string raw;return read_profile_bytes(path,raw)&&ljeq::ProfileCodec::decode(raw,rate,settings,selected);
+}
+inline std::filesystem::path profile_backup(std::filesystem::path p){p+=L".bak";return p;}
+enum class Recovery { primary, backup, missing, unavailable };
+inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
+    if(load_profile(path,rate,settings,selected))return Recovery::primary;
+    const auto backup=profile_backup(path);
+    if(load_profile(backup,rate,settings,selected))return Recovery::backup;
+    auto missing=[](const std::filesystem::path& p){
+        if(GetFileAttributesW(p.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+        const auto e=GetLastError();return e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND;
+    };
+    return missing(path)&&missing(backup)?Recovery::missing:Recovery::unavailable;
+}
+// All Studio writes go through this validated, single-writer save. The previous
+// good version is atomically copied before replacing the primary. Never promote
+// corrupt data into the recovery copy or silently destroy an unknown format.
+inline bool save_profile_protected(const std::filesystem::path& path,std::string_view raw,unsigned rate){
+    ljeq_settings_v1 settings{};unsigned selected=0;
+    if(path.empty()||!ljeq::ProfileCodec::decode(raw,rate,settings,selected))return false;
+    const auto backup=profile_backup(path);
+    std::string previous;
+    if(read_profile_bytes(path,previous)&&ljeq::ProfileCodec::decode(previous,rate,settings,selected)){
+        if(!save_profile(backup,previous))return false;
+    }else{
+        const auto attributes=GetFileAttributesW(path.c_str());
+        if(attributes!=INVALID_FILE_ATTRIBUTES){
+            // Preserve unreadable/unsupported bytes verbatim in a distinct file.
+            // Refuse the overwrite if preservation fails.
+            if(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return false;
+            auto damaged=path;damaged+=L".damaged-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+            if(!CopyFileW(path.c_str(),damaged.c_str(),TRUE))return false;
+        }else{
+            const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
+        }
+        // Keep an existing valid backup untouched during recovery.
+        if(!load_profile(backup,rate,settings,selected)){
+            const auto attr=GetFileAttributesW(backup.c_str());
+            if(attr!=INVALID_FILE_ATTRIBUTES)return false; // preserve unknown backup
+            const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
+            if(!save_profile(backup,raw))return false;
+        }
+    }
+    return save_profile(path,raw);
 }
 }

@@ -96,7 +96,8 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
 int main(){
     wchar_t dir[MAX_PATH]{},file[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
-    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);}} cleanup{file};
+    DeleteFileW(file);
+    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());}} cleanup{file};
     if(!SetTimer(nullptr,0,100,exercise))return 1;
     if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file,false)!=0||!exercised)return 1;
     ljeq_settings_v1 result{},defaults{};

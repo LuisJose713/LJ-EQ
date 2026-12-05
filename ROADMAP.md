@@ -29,3 +29,9 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [ ] Signed installer, safe upgrades, update channel, uninstall and recovery
 - [ ] Windows physical audio acceptance matrix and release checksums
 - [ ] No dependence on external APO or virtual cable for supported shared-mode devices
+
+## Long-term maintenance (cross-cutting)
+- [x] Versioned profile format, atomic writes and validated previous-version backups
+- [x] Recover valid backups; preserve unreadable files, including unknown versions
+- [ ] Signed releases, dependency audit, migration tests and supported Windows matrix
+- [ ] Long-running device-change, memory and audio continuity tests

@@ -50,6 +50,7 @@ struct App {
     ljeq::EditHistory<EditSnapshot> history;
     std::optional<EditSnapshot> compare_slot;
     bool drag_recorded=false,session_dirty=false,session_ready=false;
+    studio_ui::Recovery session_recovery=studio_ui::Recovery::missing;
     std::filesystem::path session_path;
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
@@ -208,7 +209,7 @@ bool save_session(App& a){
     if(!a.session_dirty)return true;
     if(a.session_path.empty())return false;
     try{
-        if(!studio_ui::save_profile(a.session_path,ljeq::ProfileCodec::encode(a.model.draft(),a.selected,a.live_rate)))return false;
+        if(!studio_ui::save_profile_protected(a.session_path,ljeq::ProfileCodec::encode(a.model.draft(),a.selected,a.live_rate),a.live_rate))return false;
         a.session_dirty=false;return true;
     }catch(...){return false;}
 }
@@ -268,7 +269,9 @@ bool create(HWND hwnd,App& a){
     try{
         if(!a.session_path.empty()){
             ljeq_settings_v1 restored{};unsigned selected=0;
-            if(studio_ui::load_profile(a.session_path,48000,restored,selected)&&a.model.bind(48000,restored))a.selected=selected;
+            a.session_recovery=studio_ui::recover_profile(a.session_path,48000,restored,selected);
+            if((a.session_recovery==studio_ui::Recovery::primary||a.session_recovery==studio_ui::Recovery::backup)&&a.model.bind(48000,restored))a.selected=selected;
+            if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear(); // preserve originals
         }
     }catch(...){a.session_path.clear();}
     a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,count_id);
@@ -311,7 +314,10 @@ bool create(HWND hwnd,App& a){
     for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
     for(auto h:{a.count,a.kind,a.preset})if(!SetWindowSubclass(h,combo_face,1,0))return false;
-    sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;return true;
+    sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;
+    if(a.session_recovery==studio_ui::Recovery::backup){SetWindowTextW(a.status,L"Sesión recuperada desde copia de seguridad");queue_session(hwnd,a);}
+    if(a.session_recovery==studio_ui::Recovery::unavailable)SetWindowTextW(a.status,L"Sesión no recuperable | Archivos conservados; guarda un perfil manual");
+    return true;
 }
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
 void layout(HWND hwnd,App& a){
@@ -747,17 +753,20 @@ bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
 void profile_file(HWND hwnd,App& a,bool save){
     try{
         const auto path=studio_ui::choose_profile(hwnd,save);if(path.empty())return;
+        bool recovered=false;
         if(save){
             const auto raw=ljeq::ProfileCodec::encode(a.model.draft(),a.selected,a.live_rate);
-            if(!studio_ui::save_profile(path,raw)){SetWindowTextW(a.status,L"No se pudo guardar el perfil");return;}
+            if(!studio_ui::save_profile_protected(path,raw,a.live_rate)){SetWindowTextW(a.status,L"No se pudo guardar el perfil");return;}
         }else{
             ljeq_settings_v1 s{};unsigned selected=0;
-            if(!studio_ui::load_profile(path,a.live_rate,s,selected)){SetWindowTextW(a.status,L"Perfil inválido o inaccesible | Ajustes conservados");return;}
-            if(MessageBoxW(hwnd,L"¿Cargar este perfil y reemplazar el EQ actual?",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
+            const auto recovery=studio_ui::recover_profile(path,a.live_rate,s,selected);
+            recovered=recovery==studio_ui::Recovery::backup;
+            if(recovery!=studio_ui::Recovery::primary&&!recovered){SetWindowTextW(a.status,L"Perfil inválido o inaccesible | Ajustes conservados");return;}
+            if(MessageBoxW(hwnd,recovered?L"El perfil original no se puede leer. ¿Cargar la última copia válida?":L"¿Cargar este perfil y reemplazar el EQ actual?",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
             if(!edit_recorded(a,s))return;a.selected=selected;
         }
         a.active_preset=0;a.saved_name=path.stem().wstring();
-        refresh(hwnd,a);const auto message=(save?std::wstring(L"Guardado: "):std::wstring(L"Cargado: "))+a.saved_name;
+        refresh(hwnd,a);const auto message=(save?std::wstring(L"Guardado: "):recovered?std::wstring(L"Recuperado: "):std::wstring(L"Cargado: "))+a.saved_name;
         SetWindowTextW(a.status,message.c_str());
     }catch(const std::exception&){SetWindowTextW(a.status,L"Error al gestionar el perfil");}
 }

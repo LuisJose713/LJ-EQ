@@ -220,6 +220,22 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
     }
     out<<L"No MEDIA-class ancestor resolved; OEM topology review required.\n";return false;
 }
+// Revalidate the exact default endpoint after the potentially slow PnP,
+// registry and CAPX reads. Never present a stale inventory as a current one.
+bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view expected){
+    if(!enumerator||expected.empty())return false;
+    ComPtr<IMMDevice> current;
+    if(FAILED(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,current.GetAddressOf()))||!current)return false;
+    DWORD state=0;
+    if(FAILED(current->GetState(&state))||state!=DEVICE_STATE_ACTIVE)return false;
+    ComPtr<IMMEndpoint> render;
+    EDataFlow flow=eAll;
+    if(FAILED(current.As(&render))||!render||FAILED(render->GetDataFlow(&flow))||flow!=eRender)return false;
+    LPWSTR id=nullptr;
+    const auto hr=current->GetId(&id);
+    struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{id};
+    return SUCCEEDED(hr)&&id&&expected==std::wstring_view(id);
+}
 int inspect(std::wostream& out,std::wstring& endpoint_id){
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(out,L"COM",hr);return 2;}
     struct Apartment{~Apartment(){CoUninitialize();}} apartment;
@@ -233,6 +249,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id){
     if(FAILED(hr)||!raw){report(out,L"Endpoint ID",hr);return 2;}
     std::wstring_view id(raw);endpoint_id.assign(id);
     out<<L"Endpoint: "<<id<<L"\n";
+    if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed or is inactive. Retry preflight.\n";return 5;}
     ComPtr<IPropertyStore> properties;
     if(SUCCEEDED(endpoint->OpenPropertyStore(STGM_READ,properties.GetAddressOf()))){
         ljeq::windows::PropertyValue value;
@@ -266,6 +283,8 @@ int inspect(std::wostream& out,std::wstring& endpoint_id){
     if(hr==S_OK)out<<L"Profile revision: "<<profile.sequence<<L"\n";
     else if(hr==S_FALSE)out<<L"Profile not configured.\n";
     else{out<<L"Profile unreadable or invalid. No changes made.\n";return 4;}
+    if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed during review. Discard this report and retry.\n";return 5;}
+    out<<L"Default active render endpoint revalidated after inspection.\n";
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;
 }
 }

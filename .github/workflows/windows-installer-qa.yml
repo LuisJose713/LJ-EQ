@@ -39,7 +39,10 @@ jobs:
           $packages = @(Get-ChildItem -LiteralPath installer-qa -File -Filter '*-UNSIGNED-QA.exe')
           if ($packages.Count -ne 1) { throw 'Expected exactly one QA installer.' }
           $id = [Guid]::NewGuid().ToString('N')
-          $root = Join-Path $env:RUNNER_TEMP "LJEQ-QA-$id"
+          $root = Join-Path $env:ProgramFiles 'LJ-EQ Studio'
+          $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LJ-EQ Studio'
+          if (Test-Path -LiteralPath $root) { throw 'Expected a clean disposable runner.' }
+          if (Test-Path -LiteralPath $uninstallKey) { throw 'Unexpected prior installation.' }
           $profiles = Join-Path $env:LOCALAPPDATA 'LJ-EQ\Profiles'
           New-Item -ItemType Directory -Path $profiles -Force | Out-Null
           $sentinel = Join-Path $profiles "QA-$id.txt"
@@ -52,9 +55,9 @@ jobs:
             }
           }
           try {
-            # Dedicated disposable runner and random destination. No effect
-            # registration, audio device changes, or application launch.
-            $p = Start-Process -FilePath $packages[0].FullName -ArgumentList "/S /D=$root" -Wait -PassThru
+            # Exercise the actual default Program Files destination on a disposable
+            # runner, not a custom /D override. Never launch or register audio.
+            $p = Start-Process -FilePath $packages[0].FullName -ArgumentList '/S' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
             foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe')) {
               if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Leaf)) {
@@ -64,13 +67,23 @@ jobs:
             $unexpected = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object Name -notin @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe'))
             if ($unexpected.Count) { throw 'Unexpected installed payload, including possible lab components.' }
             AssertProfile
+            $entries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LJ-EQ Studio*' })
+            if ($entries.Count -ne 1 -or -not $entries[0].UninstallString) { throw 'Missing or duplicate Apps & features registration.' }
+            $links = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter '*.lnk' -File | Where-Object Name -eq 'LJ-EQ Studio.lnk')
+            if (-not $links.Count) { throw 'Missing Start menu shortcut.' }
+            $shell = New-Object -ComObject WScript.Shell
+            $target = $shell.CreateShortcut($links[0].FullName).TargetPath
+            if ($target -ine (Join-Path $root 'ljeq_editor_preview.exe')) { throw "Incorrect Start menu target: $target" }
             $p = Start-Process -FilePath (Join-Path $root 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
             foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt')) {
               if (Test-Path -LiteralPath (Join-Path $root $name)) { throw "Uninstall left payload: $name" }
             }
             AssertProfile
-            Write-Output 'Isolated install/uninstall and personal-profile preservation passed.'
+            $remaining = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LJ-EQ Studio*' })
+            if ($remaining.Count) { throw 'Apps & features entry remained after uninstall.' }
+            if (Test-Path -LiteralPath $links[0].FullName) { throw 'Start menu shortcut remained after uninstall.' }
+            Write-Output 'Default Program Files installation, Start menu, Apps & features, uninstall and profile preservation passed.'
             Set-Content -LiteralPath 'installer-qa/SOURCE-SHA.txt' -Value $env:GITHUB_SHA -Encoding ascii
             Get-FileHash -LiteralPath $packages[0].FullName -Algorithm SHA256 |
               ForEach-Object { "$($_.Hash)  $($packages[0].Name)" } |

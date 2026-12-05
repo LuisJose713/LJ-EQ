@@ -118,6 +118,15 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
 // Original strings remain in the menu for accessibility and inspection.
 struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;};
 using MenuPaintItems=std::vector<std::unique_ptr<MenuPaintItem>>;
+const MenuPaintItem* owned_menu_item(ULONG_PTR data,const MenuPaintItems& owned,const MenuPaintItems* pending=nullptr){
+    if(!data)return nullptr;
+    const auto find=[&](const MenuPaintItems& items)->const MenuPaintItem*{
+        const auto match=std::find_if(items.begin(),items.end(),[&](const auto& p){return reinterpret_cast<ULONG_PTR>(p.get())==data;});
+        return match==items.end()?nullptr:match->get();
+    };
+    if(const auto* item=find(owned))return item;
+    return pending?find(*pending):nullptr;
+}
 bool theme_menu(HMENU menu,HBRUSH background,MenuPaintItems& items,bool bar){
     MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;info.hbrBack=background;
     if(!SetMenuInfo(menu,&info))return false;
@@ -137,9 +146,10 @@ bool theme_menu(HMENU menu,HBRUSH background,MenuPaintItems& items,bool bar){
 }
 int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
 HFONT menu_font(HWND hwnd){return font(menu_px(hwnd,14));}
-bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m){
-    if(m.CtlType!=ODT_MENU||!m.itemData)return false;
-    const auto& item=*reinterpret_cast<const MenuPaintItem*>(m.itemData);
+bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,const MenuPaintItems* pending){
+    if(m.CtlType!=ODT_MENU)return false;
+    const auto* data=owned_menu_item(m.itemData,owned,pending);if(!data)return false;
+    const auto& item=*data;
     auto dc=GetDC(hwnd);if(!dc)return false;
     auto f=menu_font(hwnd);auto prev=f?SelectObject(dc,f):nullptr;
     RECT r{};DrawTextW(dc,item.label.c_str(),-1,&r,DT_CALCRECT|DT_SINGLELINE|DT_EXPANDTABS);
@@ -148,9 +158,10 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m){
     m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?27:29));
     return true;
 }
-bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH background){
-    if(d.CtlType!=ODT_MENU||!d.itemData)return false;
-    const auto& item=*reinterpret_cast<const MenuPaintItem*>(d.itemData);
+bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH background,const MenuPaintItems& owned,const MenuPaintItems* pending){
+    if(d.CtlType!=ODT_MENU)return false;
+    const auto* data=owned_menu_item(d.itemData,owned,pending);if(!data)return false;
+    const auto& item=*data;
     const bool selected=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
     const auto dc=d.hDC;const int saved=SaveDC(dc);if(!saved)return false;
     auto selection=selected?CreateSolidBrush(RGB(36,57,65)):nullptr;
@@ -206,6 +217,7 @@ struct App {
     Shortcuts shortcuts=default_shortcuts();
     Preferences preferences;
     MenuPaintItems menu_paint_items;
+    const MenuPaintItems* pending_menu_paint_items=nullptr;
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
@@ -317,7 +329,13 @@ bool install_main_menu(HWND hwnd,App& a){
     const bool high_contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
     if(ok&&!high_contrast)ok=theme_menu(root,a.field_background,painted,true);
     const auto previous=GetMenu(hwnd);
-    if(!ok||!SetMenu(hwnd,root)){DestroyMenu(root);return false;}
+    if(!ok){DestroyMenu(root);return false;}
+    // SetMenu may synchronously request measurements of the staged menu.
+    // Both ownership lists remain alive until Windows has switched menus.
+    a.pending_menu_paint_items=&painted;
+    const bool installed=SetMenu(hwnd,root)!=FALSE;
+    a.pending_menu_paint_items=nullptr;
+    if(!installed){DestroyMenu(root);return false;}
     if(previous)DestroyMenu(previous);
     a.menu_paint_items=std::move(painted);
     DrawMenuBar(hwnd);return true;
@@ -1471,11 +1489,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
-    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m&&measure_menu(hwnd,*m))return TRUE;if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
+    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m&&measure_menu(hwnd,*m,a->menu_paint_items,a->pending_menu_paint_items))return TRUE;if(m&&m->CtlType==ODT_COMBOBOX&&(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id)){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
     case WM_MENUCHAR:
         if(const auto result=menu_mnemonic(reinterpret_cast<HMENU>(lp),static_cast<wchar_t>(LOWORD(wp)),a->menu_paint_items))return *result;
         break;
-    case WM_DRAWITEM:if(lp&&draw_menu(hwnd,*reinterpret_cast<DRAWITEMSTRUCT*>(lp),a->field_background))return TRUE;if(lp&&draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
+    case WM_DRAWITEM:if(lp&&draw_menu(hwnd,*reinterpret_cast<DRAWITEMSTRUCT*>(lp),a->field_background,a->menu_paint_items,a->pending_menu_paint_items))return TRUE;if(lp&&reinterpret_cast<DRAWITEMSTRUCT*>(lp)->CtlType!=ODT_MENU&&draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
     case WM_SETCURSOR:
         if(LOWORD(lp)==HTCLIENT&&reinterpret_cast<HWND>(wp)==hwnd){
             POINT pt{};if(GetCursorPos(&pt)&&ScreenToClient(hwnd,&pt)){

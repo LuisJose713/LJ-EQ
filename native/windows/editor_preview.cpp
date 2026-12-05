@@ -462,6 +462,24 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
     }
     draw(first,samples-1,color_at(band));
 }
+// Use the same spectrum projection for Direct2D and the GDI fallback.
+constexpr unsigned spectrum_points=301;
+template<class Point>
+bool spectrum_projection(const App& a,Point point){
+    const auto& r=a.reading;const auto& spec=r.analysis.spectrum;
+    if(a.show_phase||!r.running||r.analysis.spectrum_status!=LJEQ_OK||!spec.fft_size||
+       spec.bins<2||spec.bins>LJEQ_SPECTRUM_MAX_BINS||!spec.rate)return false;
+    for(unsigned k=0;k<spectrum_points;++k){
+        const double hz=20.*std::pow(1000.,double(k)/(spectrum_points-1));
+        const double index=std::clamp(hz*spec.fft_size/spec.rate,0.,double(spec.bins-1));
+        const unsigned j=static_cast<unsigned>(index),next=std::min(j+1,spec.bins-1);
+        const double a0=std::max(spec.left[j],spec.right[j]),a1=std::max(spec.left[next],spec.right[next]);
+        const double mag=a0+(a1-a0)*(index-j);
+        const double level=std::clamp(std::isfinite(mag)&&mag>0?20*std::log10(mag):-100.,-100.,0.);
+        point(k,hz,(level+100)/100);
+    }
+    return true;
+}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
@@ -502,6 +520,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 area[601]={right,py(0)};area[602]={left,py(0)};
                 auto shade=CreateSolidBrush(tint(muted,RGB(16,21,28),10));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
+                std::array<POINT,spectrum_points> spectrum{};
+                if(spectrum_projection(a,[&](unsigned k,double hz,double level){
+                    spectrum[k]={px(hz),bottom-static_cast<LONG>(std::lround(level*(bottom-top)))};
+                })){
+                    auto pen=CreatePen(PS_SOLID,1,RGB(108,158,220));
+                    if(pen){auto previous=SelectObject(dc,pen);Polyline(dc,spectrum.data(),static_cast<int>(spectrum.size()));SelectObject(dc,previous);DeleteObject(pen);}
+                }
                 response_color_runs(g,a.model.draft(),static_cast<unsigned>(points.size()),[&](unsigned first,unsigned last,COLORREF color){
                     auto pen=CreatePen(PS_SOLID,2,color);
                     if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data()+first,static_cast<int>(last-first+1));SelectObject(dc,old);DeleteObject(pen);}
@@ -582,19 +607,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         for(unsigned i=0;i<curve.size();++i)points[i]=D2D1::Point2F(left+(right-left)*i/600.f,py(curve[i]));
         points[601]=D2D1::Point2F(right,py(0));points[602]=D2D1::Point2F(left,py(0));
         c.push_clip(left,top,right-left,bottom-top);
-        const auto& spec=r.analysis.spectrum;
-        if(!a.show_phase&&r.running&&r.analysis.spectrum_status==LJEQ_OK&&spec.fft_size&&spec.bins>=2&&spec.bins<=LJEQ_SPECTRUM_MAX_BINS&&spec.rate){
-            std::array<D2D1_POINT_2F,301> spectrum{};
-            for(unsigned k=0;k<spectrum.size();++k){
-                const double hz=20.*std::pow(1000.,k/300.);
-                const double index=std::clamp(hz*spec.fft_size/spec.rate,0.,double(spec.bins-1));
-                const unsigned j=static_cast<unsigned>(index),next=std::min(j+1,spec.bins-1);
-                const double a0=std::max(spec.left[j],spec.right[j]),a1=std::max(spec.left[next],spec.right[next]);
-                const double mag=a0+(a1-a0)*(index-j),level=std::clamp(mag>0?20*std::log10(mag):-100.,-100.,0.);
-                spectrum[k]=D2D1::Point2F(px(hz),bottom-static_cast<float>((level+100)/100)*(bottom-top));
-            }
-            c.path(spectrum,RGB(108,158,220),false,1.35f,.8f);
-        }
+        std::array<D2D1_POINT_2F,spectrum_points> spectrum{};
+        if(spectrum_projection(a,[&](unsigned k,double hz,double level){
+            spectrum[k]=D2D1::Point2F(px(hz),bottom-static_cast<float>(level)*(bottom-top));
+        }))c.path(spectrum,RGB(108,158,220),false,1.35f,.8f);
         c.path(points,muted,true,1.f,.10f);
         const auto& s=a.model.draft();
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){

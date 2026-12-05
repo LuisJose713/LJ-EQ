@@ -49,6 +49,12 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));
             check(HIWORD(mnemonic)==MNC_EXECUTE&&LOWORD(mnemonic)==3,"configuration mnemonic selects correct menu");
         }
+        // Foreign owner-draw data is opaque to Studio. A synthetic system
+        // menu message must not dereference it, even after rebuilding menus.
+        MEASUREITEMSTRUCT foreign_measure{};foreign_measure.CtlType=ODT_MENU;foreign_measure.itemData=1;
+        DRAWITEMSTRUCT foreign_draw{};foreign_draw.CtlType=ODT_MENU;foreign_draw.itemData=1;
+        SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
+        SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
         wchar_t shortcut_label[128]{};
         auto tools=GetSubMenu(menu,2);
         GetMenuStringW(tools,400,shortcut_label,128,MF_BYCOMMAND);
@@ -67,7 +73,10 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         auto config=GetSubMenu(GetMenu(window),3);
         check((GetMenuState(config,6313,MF_BYCOMMAND)&MF_CHECKED)==0,"automatic updates can be disabled");
         auto speed=GetSubMenu(config,3);
-        check(speed&&(GetMenuState(speed,6311,MF_BYCOMMAND)&MF_CHECKED)!=0,"selected spectrum speed is checked");
+        const auto speed_state=speed?GetMenuState(speed,6311,MF_BYCOMMAND):UINT(-1);
+        check(speed&&speed_state!=UINT(-1)&&(speed_state&MF_CHECKED)!=0,"selected spectrum speed is checked");
+        SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
+        SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
         select(window,113,2); // Rock
         SendMessageW(GetDlgItem(window,203),BM_CLICK,0,0);
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103),card=GetDlgItem(window,203);

@@ -1,0 +1,71 @@
+package lj.eq;
+
+import javax.swing.*;
+import javax.sound.sampled.*;
+import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import java.awt.*;
+import static lj.eq.Style.*;
+
+final class Transport extends JPanel {
+    final WavPlayer player;
+    private final Equalizer eq;
+    private final Style.Button open = new Style.Button("Abrir WAV", ButtonIcon.FILE), play = new Style.Button("Reproducir", ButtonIcon.PLAY);
+    private final JLabel status = label("", regular(13), SOFT), format = label("", mono(11), MUTED), peak = label("Clip de salida", medium(12), BANDS[0]);
+    private JFileChooser chooser;
+    private WavPlayer.View current = new WavPlayer.View(null, WavPlayer.State.EMPTY, "", false, "");
+    Transport(Equalizer model) {
+        super(new BorderLayout(14, 0)); eq = model; setBackground(HEADER);
+        setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, LINE), new EmptyBorder(6, 26, 7, 26)));
+        JPanel left = clear(new FlowLayout(FlowLayout.LEFT, 0, 0)); open.setPreferredSize(new Dimension(112, 31)); play.setPreferredSize(new Dimension(112, 31));
+        left.add(open); left.add(Box.createHorizontalStrut(7)); left.add(play); left.add(Box.createHorizontalStrut(7)); Style.Button studio=new Style.Button("Audio / Pro", ButtonIcon.DOWN); studio.setPreferredSize(new Dimension(112,31)); left.add(studio); studio.addActionListener(e->tools(studio)); add(left, BorderLayout.WEST); add(status, BorderLayout.CENTER);
+        JPanel right = clear(new GridBagLayout()); right.add(peak); right.add(Box.createHorizontalStrut(8)); right.add(format); add(right, BorderLayout.EAST);
+        player = new WavPlayer(eq, this::showView, null);
+        open.addActionListener(e -> chooseFile());
+        play.addActionListener(e -> { if (current.state() == WavPlayer.State.PLAYING) player.stop(); else player.play(); });
+        peak.setToolTipText("Al menos una muestra alcanzó el límite de salida. Reduce la ganancia de las bandas."); showView(current);
+    }
+    private void tools(JButton anchor){
+        JPopupMenu m=new JPopupMenu();
+        JMenuItem a=new JMenuItem("Entrada en vivo / consola / cable virtual");a.addActionListener(e->liveDialog());m.add(a);
+        JMenuItem b=new JMenuItem("Salida WAV / DAC y profundidad");b.addActionListener(e->outputDialog());m.add(b);
+        JMenuItem c=new JMenuItem("Analizador FFT y medidores L/R");c.addActionListener(e->{JDialog d=new JDialog(SwingUtilities.getWindowAncestor(this),"LJ-EQ · Signal Lab",Dialog.ModalityType.MODELESS);d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);d.add(new MeterPanel(player.meter));d.pack();d.setLocationRelativeTo(this);d.setVisible(true);});m.add(c);
+        JMenuItem p=new JMenuItem("Preamp / headroom ("+Equalizer.signed(eq.preampDb)+" dB)");p.addActionListener(e->{JSlider s=new JSlider(-24,0,(int)eq.preampDb);s.setMajorTickSpacing(6);s.setPaintTicks(true);s.setPaintLabels(true);if(JOptionPane.showConfirmDialog(this,s,"Preamp · atenuación antes de cuantizar (dB)",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)eq.setPreamp(s.getValue());});m.add(p);
+        JMenuItem h=new JMenuItem("Calcular margen de seguridad (headroom)");h.addActionListener(e->{double db=eq.recommendedPreamp();if(db < -24){JOptionPane.showMessageDialog(this,"La curva requiere aproximadamente "+Equalizer.signed(db)+" dB de margen conservador. Reduce las ganancias positivas antes de continuar. No es un limitador ni garantiza ausencia de picos transitorios.");return;}if(JOptionPane.showConfirmDialog(this,"Aplicar preamp de "+Equalizer.signed(db)+" dB según la suma de ganancias positivas? No garantiza ausencia de picos transitorios.","Headroom",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)eq.setPreamp(db);});m.add(h);
+        JMenuItem u=new JMenuItem("Actualizaciones de GitHub");u.addActionListener(e->Updates.configure(this));m.add(u);m.show(anchor,0,-m.getPreferredSize().height);
+    }
+    private static Mixer.Info[] devices(boolean input){return java.util.Arrays.stream(AudioSystem.getMixerInfo()).filter(i->{try{Mixer m=AudioSystem.getMixer(i);return java.util.Arrays.stream(input?m.getTargetLineInfo():m.getSourceLineInfo()).anyMatch(l->(input?TargetDataLine.class:SourceDataLine.class).isAssignableFrom(l.getLineClass()));}catch(Exception e){return false;}}).toArray(Mixer.Info[]::new);}
+    private void liveDialog(){
+        Mixer.Info[] ins=devices(true),outs=devices(false);if(ins.length==0||outs.length==0){JOptionPane.showMessageDialog(this,"No hay dispositivos de entrada/salida PCM disponibles.");return;}
+        JComboBox<Mixer.Info> in=new JComboBox<>(ins),out=new JComboBox<>(outs);JComboBox<Integer> rate=new JComboBox<>(new Integer[]{44100,48000,88200,96000,176400,192000}),bits=new JComboBox<>(new Integer[]{24,16});rate.setSelectedItem(48000);
+        JPanel p=new JPanel(new GridLayout(0,1,4,4));p.add(new JLabel("Entrada (interfaz o cable virtual)"));p.add(in);p.add(new JLabel("Salida física / DAC (no el cable virtual)"));p.add(out);p.add(new JLabel("Frecuencia Hz (sin conversión en LJ-EQ)"));p.add(rate);p.add(new JLabel("Profundidad PCM"));p.add(bits);p.add(new JLabel("Baja el volumen y evita rutas de realimentación."));
+        if(JOptionPane.showConfirmDialog(this,p,"Ruta de audio en vivo · experimental",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        Mixer.Info i=(Mixer.Info)in.getSelectedItem(),o=(Mixer.Info)out.getSelectedItem();if(i.equals(o)){JOptionPane.showMessageDialog(this,"Entrada y salida deben ser distintas.");return;}
+        player.stop();eq.setSampleRate((Integer)rate.getSelectedItem());player.startInput(i,o,(Integer)rate.getSelectedItem(),(Integer)bits.getSelectedItem());
+    }
+    private void outputDialog(){
+        JComboBox<Object> out=new JComboBox<>();out.addItem("Salida predeterminada");for(Mixer.Info i:devices(false))out.addItem(i);if(player.outputMixer!=null)out.setSelectedItem(player.outputMixer);
+        JCheckBox strict=new JCheckBox("Mantener profundidad PCM (sin reducción a 16 bits)",player.strictDepth);JPanel p=new JPanel(new GridLayout(0,1));p.add(out);p.add(strict);
+        if(JOptionPane.showConfirmDialog(this,p,"Salida de archivos WAV",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION){player.stop();player.outputMixer=out.getSelectedItem() instanceof Mixer.Info m?m:null;player.strictDepth=strict.isSelected();}
+    }
+    private void chooseFile() {
+        if (chooser == null) {
+            chooser = new JFileChooser(); chooser.setDialogTitle("Abrir un WAV local"); chooser.setAcceptAllFileFilterUsed(false);
+            chooser.setFileFilter(new FileNameExtensionFilter("Audio WAV (*.wav)", "wav", "wave"));
+            if (current.track() != null) chooser.setCurrentDirectory(current.track().file().getParentFile());
+        }
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) player.load(chooser.getSelectedFile());
+    }
+    private void showView(WavPlayer.View v) {
+        current = v; WavPlayer.Track t = v.track(); boolean playing = v.state() == WavPlayer.State.PLAYING;
+        if (t != null && eq.sampleRate != t.rate()) eq.setSampleRate(t.rate());
+        play.on = playing; play.setText(playing ? "Detener" : "Reproducir"); play.setEnabled(playing || v.state() == WavPlayer.State.READY);
+        String label = player!=null && player.liveInput ? "Entrada en vivo · estéreo" : t == null ? "Elige una pista para escuchar la curva" : t.file().getName();
+        if (v.state() == WavPlayer.State.LOADING) label = "Abriendo archivo…";
+        else if (!v.issue().isEmpty()) label = v.issue();
+        else if (t != null && t.frames() > 0) { long s = t.frames() / t.rate(); label += String.format("   ·   %d:%02d", s / 60, s % 60); }
+        status.setForeground(v.issue().isEmpty() ? SOFT : BANDS[0]); status.setText(label); status.setToolTipText(label);
+        String detail = t == null ? "Modelo a 48 kHz" : Equalizer.frequency(t.rate()) + " · " + t.bits() + " bits";
+        format.setText(v.route().isEmpty() ? detail : v.route()); peak.setVisible(v.clip()); revalidate(); repaint();
+    }
+}

@@ -1,0 +1,7 @@
+build/
+Portable-*/
+portable/
+*.class
+build-app/
+input/
+audio/*.wav

@@ -1,7 +1,9 @@
 package lj.eq;
+
 import java.util.Arrays;
 import java.util.Locale;
 
+/** The editable curve. It deliberately has no dependency on a GUI or an audio device. */
 final class Equalizer {
     static final int SAMPLE_RATE = 48_000;
     static final int MAX_BANDS = 12;
@@ -24,6 +26,7 @@ final class Equalizer {
         final double[] gains;
         Preset(String label, double[] gains) { this.label = label; this.gains = gains; }
     }
+
     static final class Band {
         Kind kind;
         boolean enabled = true;
@@ -41,6 +44,7 @@ final class Equalizer {
         }
         double centreFactor() { return bell() ? 1.0 : 0.5; }
     }
+
     Band[] bands;
     Biquad[] filters;
     int selected = 2;
@@ -114,7 +118,8 @@ final class Equalizer {
             bands[i] = new Band(kind, centre(i), presetGain(p, centre(i)));
             rebuild(i);
         }
-        preset = p; changed.run();
+        preset = p;
+        changed.run();
     }
     void setSampleRate(int rate) {
         if (rate == sampleRate) return;
@@ -123,6 +128,7 @@ final class Equalizer {
         for (int i = 0; i < bandCount(); i++) rebuild(i);
         changed.run();
     }
+    /** Conservative bound: every permitted filter has maximum positive gain <= its gain setting. */
     double recommendedPreamp() {
         double total = 0;
         for (Band b : bands) if (b.enabled) total += Math.max(0, b.gain);
@@ -138,7 +144,8 @@ final class Equalizer {
     }
     void set(Param p, double v) {
         if (!Double.isFinite(v)) return;
-        Band b = current(); v = normalized(b, p, v);
+        Band b = current();
+        v = normalized(b, p, v);
         if (b.value(p) == v) return;
         switch (p) {
             case FREQUENCY -> b.hz = v;
@@ -149,14 +156,17 @@ final class Equalizer {
     }
     void move(double hz, double gain) {
         if (!Double.isFinite(hz) || !Double.isFinite(gain)) return;
-        Band b = current(); hz = normalized(b, Param.FREQUENCY, hz); gain = normalized(b, Param.GAIN, gain);
+        Band b = current();
+        hz = normalized(b, Param.FREQUENCY, hz); gain = normalized(b, Param.GAIN, gain);
         if (hz == b.hz && gain == b.gain) return;
         b.hz = hz; b.gain = gain; edited();
     }
     double sumExcept(double hz, int skip) {
         double omega = 2 * Math.PI * hz / sampleRate;
         double c = Math.cos(omega), s = Math.sin(omega), sum = 0;
-        for (int i = 0; i < bandCount(); i++) if (i != skip && bands[i].enabled) sum += filters[i].db(c, s);
+        for (int i = 0; i < bandCount(); i++) {
+            if (i != skip && bands[i].enabled) sum += filters[i].db(c, s);
+        }
         return sum;
     }
     double handleDb(int i) { Band b = bands[i]; return sumExcept(b.hz, i) + b.centreFactor() * b.gain; }

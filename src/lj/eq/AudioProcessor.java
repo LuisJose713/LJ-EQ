@@ -1,6 +1,8 @@
 package lj.eq;
+
 import java.util.Arrays;
-/** Streaming, per-channel, double-precision cascade. Audio thread owns filter delays. */
+
+/** A streaming, per-channel, double-precision cascade. The audio thread owns all filter delays. */
 final class AudioProcessor {
     static final class Curve {
         private final Biquad[] stages;
@@ -58,6 +60,7 @@ final class AudioProcessor {
         for (int i = width - 2; i >= 0; i--) n = (n << 8) | (bytes[at + i] & 255);
         return n;
     }
+    /** PCM is signed little-endian. Mono may be duplicated when a device requires stereo. */
     boolean process(byte[] in, int frames, int inputBytes, byte[] out, int outputBytes, int outputChannels, Curve curve) {
         transition(curve); int inPos = 0, outPos = 0, maxOut = 1 << (8 * outputBytes - 1);
         double scaleIn = 1.0 / (1 << (8 * inputBytes - 1)); boolean clipped = false;

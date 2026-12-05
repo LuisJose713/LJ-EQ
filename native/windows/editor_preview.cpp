@@ -44,6 +44,44 @@ namespace {
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,band_id=200;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43;
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
+// Shortcuts are application-local, never global OS hooks.
+struct ShortcutAction {UINT command;const wchar_t* name;char initial;};
+constexpr std::array<ShortcutAction,8> shortcut_actions{{
+    {undo_cmd,L"Deshacer",'Z'},{redo_cmd,L"Rehacer",'Y'},
+    {save_id,L"Guardar perfil",'S'},{load_id,L"Cargar perfil",'L'},
+    {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
+    {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
+}};
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301;
+using Shortcuts=std::array<char,shortcut_actions.size()>;
+constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
+bool valid_shortcuts(const Shortcuts& keys){
+    for(unsigned i=0;i<keys.size();++i){
+        if(keys[i]!='-'&&(keys[i]<'A'||keys[i]>'Z'))return false;
+        for(unsigned j=0;j<i;++j)if(keys[i]!='-'&&keys[i]==keys[j])return false;
+    }
+    return true;
+}
+std::filesystem::path shortcuts_path(std::filesystem::path session){
+    if(!session.empty())session+=L".shortcuts";
+    return session;
+}
+Shortcuts load_shortcuts(const std::filesystem::path& session){
+    try{
+        std::string raw;const auto path=shortcuts_path(session);
+        if(path.empty()||!studio_ui::read_profile_bytes(path,raw)||!raw.starts_with("LJEQ-KEYS-1\n")||
+           raw.size()!=12+shortcut_actions.size())return default_shortcuts();
+        Shortcuts keys{};std::copy_n(raw.begin()+12,keys.size(),keys.begin());
+        if(valid_shortcuts(keys))return keys;
+    }catch(...){}
+    return default_shortcuts();
+}
+bool save_shortcuts(const std::filesystem::path& session,const Shortcuts& keys){
+    try{
+        const auto path=shortcuts_path(session);
+        return !path.empty()&&valid_shortcuts(keys)&&studio_ui::save_profile(path,std::string("LJEQ-KEYS-1\n")+std::string(keys.begin(),keys.end()));
+    }catch(...){return false;}
+}
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=RGB(12,15,20), panel=RGB(20,25,33), grid=RGB(43,52,65), fg=RGB(233,239,246), muted=RGB(145,160,177), accent=RGB(68,222,194);
@@ -63,6 +101,7 @@ struct App {
     bool drag_recorded=false,session_dirty=false,session_ready=false;
     studio_ui::Recovery session_recovery=studio_ui::Recovery::missing;
     std::filesystem::path session_path;
+    Shortcuts shortcuts=default_shortcuts();
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
@@ -117,6 +156,51 @@ struct App {
     App(const App&)=delete;
     App& operator=(const App&)=delete;
 };
+// Native menu bar keeps existing command handlers and exposes shortcuts visibly.
+bool install_main_menu(HWND hwnd,const Shortcuts& keys){
+    HMENU root=CreateMenu();if(!root)return false;
+    const auto group=[](HMENU parent,const wchar_t* name){
+        HMENU child=CreatePopupMenu();if(!child)return static_cast<HMENU>(nullptr);
+        if(!AppendMenuW(parent,MF_POPUP,reinterpret_cast<UINT_PTR>(child),name)){DestroyMenu(child);return static_cast<HMENU>(nullptr);}
+        return child;
+    };
+    const auto item=[&](HMENU parent,UINT command,const wchar_t* name){
+        if(!parent)return false;
+        std::wstring label=name;
+        for(unsigned i=0;i<keys.size();++i)if(shortcut_actions[i].command==command&&keys[i]!='-'){
+            label+=L"\tCtrl+";label+=static_cast<wchar_t>(keys[i]);break;
+        }
+        return AppendMenuW(parent,MF_STRING,command,label.c_str())!=FALSE;
+    };
+    HMENU file=group(root,L"&Archivo"),audio=group(root,L"A&udio"),tools=group(root,L"&Herramientas"),
+          config=group(root,L"&Configuración"),help=group(root,L"A&yuda");
+    bool ok=file&&audio&&tools&&config&&help;
+    if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
+        item(audio,route_id,L"Ruta de audio")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
+        item(tools,compare_cmd,L"Comparar A/B")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
+        item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
+        item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,update_id,L"Buscar actualizaciones");
+    if(ok){
+        auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
+        for(unsigned i=0;ok&&i<keys.size();++i){
+            std::wstring label=shortcut_actions[i].name;label+=L" · ";
+            if(keys[i]=='-')label+=L"Sin atajo";else{label+=L"Ctrl+";label+=static_cast<wchar_t>(keys[i]);}
+            auto choices=group(bindings,label.c_str());if(!choices){ok=false;break;}
+            for(unsigned k=0;k<27&&ok;++k){
+                const char key=k==26?'-':static_cast<char>('A'+k);
+                std::wstring option=key=='-'?L"Sin atajo":L"Ctrl+";if(key!='-')option+=static_cast<wchar_t>(key);
+                bool occupied=false;for(unsigned j=0;j<keys.size();++j)if(j!=i&&key!='-'&&keys[j]==key)occupied=true;
+                ok=AppendMenuW(choices,MF_STRING|(keys[i]==key?MF_CHECKED:0)|(occupied?MF_GRAYED:0),shortcut_base+i*27+k,option.c_str())!=FALSE;
+            }
+        }
+        if(ok)ok=AppendMenuW(bindings,MF_SEPARATOR,0,nullptr)&&item(bindings,shortcut_reset,L"Restablecer atajos");
+    }
+    const auto previous=GetMenu(hwnd);
+    if(!ok||!SetMenu(hwnd,root)){DestroyMenu(root);return false;}
+    if(previous)DestroyMenu(previous);
+    DrawMenuBar(hwnd);return true;
+}
 HWND control(HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,UINT id=0,DWORD ex=0){
     auto h=CreateWindowExW(ex,cls,title,WS_CHILD|WS_VISIBLE|style,0,0,1,1,parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
     if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
@@ -1193,7 +1277,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!SetTimer(hwnd,system_timer,50,nullptr))return -1;
         }
         return 0;
-    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);const auto d=dpi(hwnd);RECT r{0,0,d.px(900),d.px(610)};AdjustWindowRectExForDpi(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,FALSE,WS_EX_CONTROLPARENT,d.dpi?d.dpi:96);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
+    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);const auto d=dpi(hwnd);RECT r{0,0,d.px(900),d.px(610)};AdjustWindowRectExForDpi(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,GetMenu(hwnd)!=nullptr,WS_EX_CONTROLPARENT,d.dpi?d.dpi:96);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
     case WM_DPICHANGED:{
         a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();
         const auto* r=reinterpret_cast<const RECT*>(lp);sync_fonts(hwnd,*a);
@@ -1237,6 +1321,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
+        if(id==shortcut_reset||(id>=shortcut_base&&id<shortcut_base+shortcut_actions.size()*27)){
+            if(a->dragging)return 0;
+            auto candidate=a->shortcuts;
+            if(id==shortcut_reset)candidate=default_shortcuts();
+            else{const unsigned index=(id-shortcut_base)/27,key=(id-shortcut_base)%27;candidate[index]=key==26?'-':static_cast<char>('A'+key);}
+            if(!valid_shortcuts(candidate)){SetWindowTextW(a->status,L"Atajo ocupado por otro comando");return 0;}
+            if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
+            a->shortcuts=candidate;install_main_menu(hwnd,a->shortcuts);
+            SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id==help_cmd){SendMessageW(hwnd,WM_SYSCOMMAND,0x1f20,0);return 0;}
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
         if(id==solo_id&&event==BN_CLICKED){
             cancel_audio_probe(*a);
@@ -1406,7 +1501,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     const int ww=work.right-work.left,wh=work.bottom-work.top;
     const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
     App app;
-    app.session_path=session_path;app.background_services=background_services;
+    app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
     wc.hIconSm=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
@@ -1415,13 +1510,20 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
+    install_main_menu(hwnd,app.shortcuts);
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         if(msg.message==WM_KEYDOWN&&GetFocus()==hwnd&&!(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&graph_key(hwnd,app,msg.wParam))continue;
-        if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)){
+        if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&!(GetKeyState(VK_SHIFT)&0x8000)){
             wchar_t cls[32]{};GetClassNameW(GetFocus(),cls,32);
-            if(std::wcscmp(cls,L"Edit")!=0&&(msg.wParam=='Z'||msg.wParam=='Y')){
-                SendMessageW(hwnd,WM_COMMAND,msg.wParam=='Z'?undo_cmd:redo_cmd,0);continue;
+            // Preserve native edit shortcuts while typing numeric values.
+            if(std::wcscmp(cls,L"Edit")!=0&&msg.wParam>='A'&&msg.wParam<='Z'){
+                const auto match=std::find(app.shortcuts.begin(),app.shortcuts.end(),static_cast<char>(msg.wParam));
+                if(match!=app.shortcuts.end()){
+                    if(!(msg.lParam&(1LL<<30))&&!app.dragging)
+                        SendMessageW(hwnd,WM_COMMAND,shortcut_actions[match-app.shortcuts.begin()].command,0);
+                    continue;
+                }
             }
         }
         if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}

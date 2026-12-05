@@ -40,6 +40,7 @@ public:
         layout=checked;return true;
     }
     bool reset() noexcept {return manager.reset();}
+    std::array<unsigned,3> delay_frames() const noexcept {return manager.delay_frames();}
     struct Stats {double main_min_gain=1,sub_min_gain=1;};
     bool process(std::span<const float> input,std::span<float> output,unsigned frames,bool silent,Stats& stats) noexcept {
         if(!layout.channels||frames>8192||frames>output.size()/layout.channels||(!silent&&frames>input.size()/2))return false;

@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/windows-installer-qa.yml'
+      - 'native/VERSION'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +29,27 @@ jobs:
           $dir >> $env:GITHUB_PATH
           & (Join-Path $dir 'makensis.exe') /VERSION
           if ($LASTEXITCODE -ne 0) { throw 'NSIS compiler failed its version check.' }
+      - name: Check out approved 0.6.4 QA baseline
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: 880d89178cefe0e90e16b64cd4b96fe02466de5fb9b5cccb48c1757d5b677f89
+          path: qa-baseline
+          persist-credentials: false
+      - name: Build independent older installer for upgrade test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((Get-Content -LiteralPath qa-baseline/native/VERSION -Raw).Trim() -ne '0.6.4') { throw 'Unexpected baseline version.' }
+          $current = (Get-Content -LiteralPath native/VERSION -Raw).Trim()
+          if ([version]$current -le [version]'0.6.4') { throw 'Candidate must be newer than baseline.' }
+          cmake -S qa-baseline/native -B baseline-build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=OFF -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline configuration failed.' }
+          cmake --build baseline-build --config Release --target ljeq_editor_preview
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed.' }
+          cpack --config baseline-build/CPackConfig.cmake -C Release -G NSIS -B baseline-qa
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline packaging failed.' }
       - name: Configure isolated installer candidate
         run: cmake -S native -B installer-build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=OFF -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=OFF
       - run: cmake --build installer-build --config Release --target ljeq_editor_preview
@@ -55,6 +77,14 @@ jobs:
             }
           }
           try {
+            $baseline = @(Get-ChildItem -LiteralPath baseline-qa -File -Filter '*-UNSIGNED-QA.exe')
+            if ($baseline.Count -ne 1) { throw 'Expected one historical installer.' }
+            $p = Start-Process -FilePath $baseline[0].FullName -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Baseline installation failed: $($p.ExitCode)" }
+            $oldExe = Get-FileHash -LiteralPath (Join-Path $root 'ljeq_editor_preview.exe') -Algorithm SHA256
+            $oldEntries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LJ-EQ Studio*' })
+            if ($oldEntries.Count -ne 1 -or $oldEntries[0].DisplayVersion -ne '0.6.4') { throw 'Baseline registration/version incorrect.' }
+            AssertProfile
             # Exercise the actual default Program Files destination on a disposable
             # runner, not a custom /D override. Never launch or register audio.
             $p = Start-Process -FilePath $packages[0].FullName -ArgumentList '/S' -Wait -PassThru
@@ -69,6 +99,13 @@ jobs:
             AssertProfile
             $entries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LJ-EQ Studio*' })
             if ($entries.Count -ne 1 -or -not $entries[0].UninstallString) { throw 'Missing or duplicate Apps & features registration.' }
+            $version = (Get-Content -LiteralPath native/VERSION -Raw).Trim()
+            if ($entries[0].DisplayVersion -ne $version) { throw 'Upgrade did not update the registered version.' }
+            $newExe = Get-FileHash -LiteralPath (Join-Path $root 'ljeq_editor_preview.exe') -Algorithm SHA256
+            $builtExe = Get-FileHash -LiteralPath installer-build/Release/ljeq_editor_preview.exe -Algorithm SHA256
+            if ($newExe.Hash -eq $oldExe.Hash -or $newExe.Hash -ne $builtExe.Hash) { throw 'Upgrade did not replace the old payload with the exact candidate.' }
+            AssertProfile
+            Write-Output "Version upgrade 0.6.4 to $version passed with preserved profile fixture."
             $links = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter '*.lnk' -File | Where-Object Name -eq 'LJ-EQ Studio.lnk')
             if (-not $links.Count) { throw 'Missing Start menu shortcut.' }
             $shell = New-Object -ComObject WScript.Shell

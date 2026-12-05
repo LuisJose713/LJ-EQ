@@ -478,6 +478,27 @@ bool system_test(GetFactory get){
         ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
         ok=cfg->UnlockForProcess()==S_OK&&ok;
     }
+    // Use a fresh endpoint-bound queue, not a second writer, for advanced
+    // settings. Clear the deliberately damaged advanced fixture first.
+    advanced={};
+    ok=store_advanced(primary_wire,false)&&ok;
+    ApoEditQueue unified(primary_id);
+    ok=unified.publish_advanced(device.Get(),48000,2,advanced)==E_UNEXPECTED&&ok;
+    ok=unified.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=unified.publish_advanced(device.Get(),48000,2,advanced)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
+    ok=unified.pump(device.Get(),4000)==S_OK&&unified.stored_revision()==10&&ok;
+    advanced.peak_guard=true;
+    advanced.bands[0]={sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-40.,-9.,5.,100.};
+    ok=unified.publish_advanced(device.Get(),48000,2,advanced)==S_OK&&ok;
+    ok=unified.publish_advanced(device.Get(),48000,2,advanced)==S_FALSE&&ok;
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // A foreign revision change invalidates the queue's ownership evidence.
+    m.sequence=11;
+    ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    ok=unified.publish_advanced(device.Get(),48000,2,advanced)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&ok;
+    unified.release_writer();
     primary->provision(nullptr);
     publisher.release_writer();
     ok=worker_test()&&ok;

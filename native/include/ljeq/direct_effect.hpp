@@ -56,6 +56,10 @@ public:
         const auto rc=ljeq_configure_dynamic_band(engine,slot,&band);
         if(rc==LJEQ_OK)dynamic_bands[slot]=band;return rc;
     }
+    int32_t submit_dynamic_band(uint32_t slot,const ljeq_dynamic_band_v1& band) noexcept {
+        const auto rc=ljeq_submit_dynamic_band(engine,slot,&band);
+        if(rc==LJEQ_OK)dynamic_bands[slot]=band;return rc;
+    }
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {
         const auto rc=ljeq_configure_limiter(engine,enabled,ceiling,release);
         if(rc==LJEQ_OK){limiter_enabled=enabled;limiter_ceiling=ceiling;limiter_release=release;lookahead_ms=0;intersample=false;}return rc;

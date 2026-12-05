@@ -14,7 +14,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 ## 0.8 Precision Audio
 - [x] One-click estimated Auto Preamp (CI validation required on each change)
 - [ ] True peak protection (not merely sample peak): optional conservative 4x finite-kernel guard implemented in DSP/host, pending CI, performance and listening validation; not BS.1770 certified or enabled in the Windows route
-- [ ] Dynamic EQ: optional 16-slot stereo-linked dynamic bell attenuation, fixed-filter blend, quiescent configuration and reset retention in native DSP/host; CI, live parameters, persistence, editor and Windows route pending
+- [ ] Dynamic EQ: optional 16-slot stereo-linked dynamic bell attenuation, fixed-filter blend, quiescent configuration and reset retention in native DSP/host; bounded SPSC live parameter submission with per-slot crossfades implemented; CI, persistence, editor and Windows route pending
 - [ ] Independent L/R and Mid/Side: additive DSP API with live transitions and PCM tests implemented; direct split startup and reset in the host/SDK adapter implemented; versioned split-profile codec with CRC and legacy migration implemented; protected disk read/write and backup recovery for split documents implemented; atomic versioned stereo packets and local COM control implemented; editor mode/channel controls, advanced session restore and provisional Equalizer APO export implemented; CI and audible validation pending; authenticated native system-host transport and Windows output integration still pending
 - [x] Static IIR phase response overlay (wrapped degrees, not hardware measurement; CI pending)
 - [ ] Pre/post spectrum, band solo and level-matched A/B

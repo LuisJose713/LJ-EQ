@@ -95,6 +95,11 @@ typedef struct ljeq_engine ljeq_engine;
    Q .25..10, attack 1..200 ms, release 10..2000 ms.
    Quiescent configuration only. Independent from static EQ bypass. */
 LJEQ_API int32_t ljeq_configure_dynamic_band(ljeq_engine* engine, uint32_t slot, const ljeq_dynamic_band_v1* band);
+/* Live, single producer; queues prepared coefficients, crossfades 20 ms.
+   OK means accepted into queue, BUSY means retry; latest queued per-slot
+   update supersedes obsolete waiting updates. Do not mix with quiescent
+   configure on the same engine after live submission; use live API instead. */
+LJEQ_API int32_t ljeq_submit_dynamic_band(ljeq_engine* engine, uint32_t slot, const ljeq_dynamic_band_v1* band);
 LJEQ_API uint32_t ljeq_abi_version(void);
 /* Initialize caller-owned settings, with a flat 8-band response. */
 LJEQ_API int32_t ljeq_defaults(ljeq_settings_v1* settings, uint32_t bytes);

@@ -6,29 +6,31 @@
 namespace ljeq {
 // Single control producer, single audio consumer. No concurrent reset/destruction.
 // Full queues reject new snapshots; producer retries outside the audio callback.
-class ControlQueue {
+template<class T> class SnapshotQueue {
     static constexpr std::size_t capacity=8;
     static_assert(std::atomic<std::size_t>::is_always_lock_free);
-    std::array<Prepared,capacity> slots{};
+    std::array<T,capacity> slots{};
     alignas(64) std::atomic<std::size_t> write{0};
     alignas(64) std::atomic<std::size_t> read{0};
 public:
-    bool push(const Prepared& p) noexcept {
+    bool push(const T& p) noexcept {
         auto w=write.load(std::memory_order_relaxed),next=(w+1)%capacity;
         if(next==read.load(std::memory_order_acquire))return false;
         slots[w]=p;write.store(next,std::memory_order_release);return true;
     }
-    bool pop(Prepared& p) noexcept {
+    bool pop(T& p) noexcept {
         auto r=read.load(std::memory_order_relaxed);
         if(r==write.load(std::memory_order_acquire))return false;
         p=slots[r];read.store((r+1)%capacity,std::memory_order_release);return true;
     }
 };
+using ControlQueue=SnapshotQueue<Prepared>;
 // Drain only a bounded number of queued updates at each block boundary.
 // Use only prepared snapshots at the current sample rate.
 class RealtimeControl {
     Engine engine;
     ControlQueue queue;
+    SnapshotQueue<DynamicEq::PreparedBand> dynamic_queue;
     Prepared pending{};
     bool has_pending=false;
     std::uint64_t current_revision=0,transition_revision=0;
@@ -38,9 +40,11 @@ public:
     bool reset(const Prepared& p,std::size_t channels) noexcept {
         if(!engine.reset(p,channels))return false;
         Prepared unused{};while(queue.pop(unused)){}has_pending=false;
+        DynamicEq::PreparedBand discarded{};while(dynamic_queue.pop(discarded)){}
         current_revision=p.revision;transition_revision=0;processed_revision.store(0,std::memory_order_relaxed);return true;
     }
     bool configure_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band) noexcept {return engine.configure_dynamic(slot,band);}
+    bool submit_dynamic(const DynamicEq::PreparedBand& p) noexcept {return dynamic_queue.push(p);}
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return engine.configure_limiter(enabled,ceiling_db,release_ms);}
     bool configure_lookahead(double ceiling,double release,double delay) noexcept {return engine.configure_lookahead(ceiling,release,delay);}
     bool configure_intersample(double ceiling,double release) noexcept {return engine.configure_intersample(ceiling,release);}
@@ -50,6 +54,8 @@ public:
     bool submit(const Prepared& p) noexcept {return queue.push(p);}
     std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
     bool process(float* samples,std::size_t frames) noexcept {
+        DynamicEq::PreparedBand dynamic{};
+        for(unsigned i=0;i<7&&dynamic_queue.pop(dynamic);++i)engine.offer_dynamic(dynamic);
         Prepared value{};
         for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
         if(has_pending&&!engine.transitioning()){

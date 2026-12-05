@@ -107,6 +107,8 @@ public:
     }
     // Mode changes only with processing/control quiescent; discard delayed audio.
     bool configure_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band) noexcept {return channels&&dynamic.configure(current.p.rate,slot,band);}
+    void install_dynamic(const DynamicEq::PreparedBand& p) noexcept {dynamic.install(p);}
+    void offer_dynamic(const DynamicEq::PreparedBand& p) noexcept {dynamic.offer(p);}
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {
         if(!channels||!limiter.configure(current.p.rate,enabled,ceiling_db,release_ms))return false;
         use_lookahead=use_guard=false;block_min_gain=1;return true;

@@ -60,6 +60,11 @@ int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* 
 }
 void ljeq_destroy(ljeq_engine* e){delete e;}
 int32_t ljeq_configure_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){return e&&band&&e->control.configure_dynamic(slot,*band)?LJEQ_OK:LJEQ_INVALID;}
+int32_t ljeq_submit_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){
+    ljeq::DynamicEq::PreparedBand p{};
+    if(!e||!band||!ljeq::DynamicEq::prepare(e->rate,slot,*band,p))return LJEQ_INVALID;
+    return e->control.submit_dynamic(p)?LJEQ_OK:LJEQ_BUSY;
+}
 int32_t ljeq_configure_limiter(ljeq_engine* e,uint32_t enabled,double ceiling_db,double release_ms){
     return e&&enabled<=1&&e->control.configure_limiter(enabled!=0,ceiling_db,release_ms)?LJEQ_OK:LJEQ_INVALID;
 }

@@ -9,11 +9,13 @@ namespace ljeq {
 // IIR coefficients per sample. At the center the maximum cut is range_db.
 // Linked stereo detector listens to the unmodified input of this dynamic bank.
 // A soft 6 dB activation range in detector power above threshold controls mix.
-// Configuration is non-RT only; no allocation, locks, logs or I/O in processing.
+// Coefficients are prepared off the audio thread. Live updates crossfade each
+// slot independently; no allocation, locks, logs or I/O in processing.
 class DynamicEq {
     struct Filter {
         double b0=1,b1=0,b2=0,a1=0,a2=0;
         std::array<double,2> z1{},z2{};
+        bool same(const Filter& f)const noexcept{return b0==f.b0&&b1==f.b1&&b2==f.b2&&a1==f.a1&&a2==f.a2;}
         double tick(double x,unsigned ch) noexcept {
             const double y=b0*x+z1[ch];
             z1[ch]=b1*x-a1*y+z2[ch];z2[ch]=b2*x-a2*y;
@@ -40,13 +42,39 @@ class DynamicEq {
             left+=mix*(l-left);right+=mix*(r-right);
         }
     };
-    std::array<Stage,LJEQ_MAX_BANDS> stages{};
+public:
+    struct PreparedBand {Stage stage{};unsigned slot=0,fade_frames=0;};
+private:
+    struct Slot {
+        Stage current{},next{},pending{};
+        unsigned remaining=0,total=0,pending_frames=0;
+        void offer(const PreparedBand& p) noexcept {pending=p.stage;pending_frames=p.fade_frames;}
+        void tick(double dl,double dr,double& l,double& r) noexcept {
+            if(!remaining&&pending_frames){
+                next=pending;total=remaining=pending_frames;pending_frames=0;
+                if(current.enabled&&next.enabled){
+                    if(next.detector.same(current.detector)){
+                        next.detector=current.detector;next.envelope=current.envelope;next.mix=current.mix;
+                    }
+                    if(next.cut.same(current.cut))next.cut=current.cut;
+                }
+            }
+            if(!remaining){current.tick(dl,dr,l,r);return;}
+            double nl=l,nr=r;
+            current.tick(dl,dr,l,r);next.tick(dl,dr,nl,nr);
+            const double w=double(total-remaining+1)/total;
+            l+=w*(nl-l);r+=w*(nr-r);
+            if(!--remaining)current=next;
+        }
+        bool active()const noexcept{return current.enabled||remaining||pending_frames;}
+    };
+    std::array<Slot,LJEQ_MAX_BANDS> stages{};
     unsigned active=0;
 public:
     void reset() noexcept {stages={};active=0;}
-    bool configure(double fs,unsigned slot,const ljeq_dynamic_band_v1& b) noexcept {
+    static bool prepare(double fs,unsigned slot,const ljeq_dynamic_band_v1& b,PreparedBand& out) noexcept {
         const auto valid=[](double x,double lo,double hi){return std::isfinite(x)&&x>=lo&&x<=hi;};
-        if(slot>=stages.size()||b.struct_size!=sizeof(b)||b.enabled>1||
+        if(slot>=LJEQ_MAX_BANDS||b.struct_size!=sizeof(b)||b.enabled>1||
             !valid(fs,44100,192000)||!valid(b.hz,20,20000)||b.hz>=fs*.5||
             !valid(b.q,.25,10)||!valid(b.threshold_db,-80,-6)||!valid(b.range_db,-24,0)||
             !valid(b.attack_ms,1,200)||!valid(b.release_ms,10,2000))return false;
@@ -59,14 +87,23 @@ public:
         next.threshold_power=std::pow(10.,b.threshold_db/10.);
         next.attack=-std::expm1(-1./(fs*b.attack_ms*.001));
         next.release=-std::expm1(-1./(fs*b.release_ms*.001));
-        stages[slot]=next;
-        active=0;for(unsigned i=0;i<stages.size();++i)if(stages[i].enabled)active=i+1;
-        return true;
+        out={next,slot,static_cast<unsigned>(fs*.020)};return true;
+    }
+    void install(const PreparedBand& p) noexcept {
+        stages[p.slot]={};stages[p.slot].current=p.stage;
+        active=0;for(unsigned i=0;i<stages.size();++i)if(stages[i].active())active=i+1;
+    }
+    void offer(const PreparedBand& p) noexcept {
+        stages[p.slot].offer(p);active=std::max(active,p.slot+1);
+    }
+    bool configure(double fs,unsigned slot,const ljeq_dynamic_band_v1& b) noexcept {
+        PreparedBand p{};if(!prepare(fs,slot,b,p))return false;install(p);return true;
     }
     void process(double& left,double& right) noexcept {
         if(!active)return;
         const auto dl=left,dr=right;
         for(unsigned i=0;i<active;++i)stages[i].tick(dl,dr,left,right);
+        while(active&&!stages[active-1].active())--active;
     }
 };
 }

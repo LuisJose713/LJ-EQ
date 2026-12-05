@@ -42,11 +42,43 @@ using GetFactory=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);
 constexpr wchar_t primary_id[]=L"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF00}";
 constexpr wchar_t foreign_id[]=L"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF01}";
 constexpr std::u16string_view primary_wire=u"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF00}";
+// Simulate the official CAPX activation boundary. The host fixture never
+// accesses a real driver, and refuses write/reset/registration calls.
+class UserStore final:public IAudioSystemEffectsPropertyStore {
+    std::atomic<ULONG> refs{1};
+    ComPtr<IPropertyStore> store;
+public:
+    explicit UserStore(IPropertyStore* p):store(p){}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid!=__uuidof(IUnknown)&&iid!=__uuidof(IAudioSystemEffectsPropertyStore))return E_NOINTERFACE;
+        *out=static_cast<IAudioSystemEffectsPropertyStore*>(this);AddRef();return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
+    HRESULT STDMETHODCALLTYPE OpenDefaultPropertyStore(DWORD,IPropertyStore** out) override {
+        if(!out)return E_POINTER;*out=nullptr;return E_ACCESSDENIED;
+    }
+    HRESULT STDMETHODCALLTYPE OpenUserPropertyStore(DWORD access,IPropertyStore** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(access!=STGM_READ)return E_ACCESSDENIED;
+        return store?store.CopyTo(out):HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    }
+    HRESULT STDMETHODCALLTYPE OpenVolatilePropertyStore(DWORD,IPropertyStore** out) override {
+        if(!out)return E_POINTER;*out=nullptr;return E_ACCESSDENIED;
+    }
+    HRESULT STDMETHODCALLTYPE RegisterPropertyChangeNotification(IAudioSystemEffectsPropertyChangeNotificationClient*) override{return E_NOTIMPL;}
+    HRESULT STDMETHODCALLTYPE UnregisterPropertyChangeNotification(IAudioSystemEffectsPropertyChangeNotificationClient*) override{return E_NOTIMPL;}
+    HRESULT STDMETHODCALLTYPE ResetUserPropertyStore() override{return E_ACCESSDENIED;}
+    HRESULT STDMETHODCALLTYPE ResetVolatilePropertyStore() override{return E_ACCESSDENIED;}
+};
 class Endpoint final:public IMMDevice,public IMMEndpoint {
     std::atomic<ULONG> refs{1};
     const wchar_t* id;
     EDataFlow direction;
+    ComPtr<IAudioSystemEffectsPropertyStore> capx_store;
 public:
+    void provision(IAudioSystemEffectsPropertyStore* store){capx_store=store;}
     Endpoint(const wchar_t* id,EDataFlow flow=eRender):id(id),direction(flow){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -57,8 +89,12 @@ public:
     }
     ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
     ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
-    HRESULT STDMETHODCALLTYPE Activate(REFIID,DWORD,PROPVARIANT*,void** out) override {
-        if(!out)return E_POINTER;*out=nullptr;return E_ACCESSDENIED; // missing/unavailable CAPX provisioning
+    HRESULT STDMETHODCALLTYPE Activate(REFIID iid,DWORD cls,PROPVARIANT* param,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid!=__uuidof(IAudioSystemEffectsPropertyStore)||cls!=CLSCTX_INPROC_SERVER||
+           !param||param->vt!=VT_CLSID||!param->puuid||
+           *param->puuid!=ljeq::windows::profile_context)return E_INVALIDARG;
+        return capx_store?capx_store->QueryInterface(iid,out):E_ACCESSDENIED;
     }
     HRESULT STDMETHODCALLTYPE OpenPropertyStore(DWORD,IPropertyStore** out) override {
         if(!out)return E_POINTER;*out=nullptr;return E_ACCESSDENIED;
@@ -93,7 +129,8 @@ public:
 bool system_test(GetFactory get){
     using namespace ljeq::windows;
     ComPtr<IMMDevice> device,foreign,capture;
-    device.Attach(new(std::nothrow) Endpoint(primary_id));
+    auto* primary=new(std::nothrow) Endpoint(primary_id);
+    device.Attach(primary);
     foreign.Attach(new(std::nothrow) Endpoint(foreign_id));
     capture.Attach(new(std::nothrow) Endpoint(primary_id,eCapture));
     if(!device||!foreign||!capture)return false;
@@ -175,6 +212,30 @@ bool system_test(GetFactory get){
     notify->HandleNotification(&n); // unlocked: ignored
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    ComPtr<IAudioSystemEffectsPropertyStore> simulated_store;
+    simulated_store.Attach(new(std::nothrow) UserStore(store.Get()));
+    if(!simulated_store)return false;
+    primary->provision(simulated_store.Get());
+    // The native publisher resumes the persisted revision on the same
+    // endpoint. A real app's write permission is NOT tested here.
+    ProfilePublisher publisher(primary_wire);
+    m.first.preamp_db=-12;
+    ok=publisher.publish(store.Get(),48000,2,0,m.first,m.second)==S_OK&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(-12,-12)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Change the stored profile while unlocked: no notification needed.
+    m.first.preamp_db=-6;m.second.preamp_db=-3;
+    ok=publisher.publish(store.Get(),48000,2,LJEQ_EQ_LR,m.first,m.second)==S_OK&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(-6,-3)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // A corrupt persisted value may not mute the device or be overwritten.
+    PropertyValue corrupt;
+    ok=SUCCEEDED(InitPropVariantFromString(L"invalid snapshot",&corrupt.value))&&ok;
+    ok=SUCCEEDED(store->SetValue(profile_key,corrupt.value))&&SUCCEEDED(store->Commit())&&ok;
+    ok=publisher.publish(store.Get(),48000,2,0,m.first,m.second)==E_INVALIDARG&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    primary->provision(nullptr);
     // Discovery-only initialization may enumerate but must never lock audio.
     ComPtr<IAudioProcessingObject> discovery;
     if(FAILED(f->CreateInstance(nullptr,IID_PPV_ARGS(discovery.GetAddressOf()))))return false;

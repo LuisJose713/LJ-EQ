@@ -107,3 +107,6 @@ First instrumented execution: 7/8 tests passed, concurrent_audio failed an asser
 
 ## System-host CAPX integration fixture
 The Windows SDK PCM smoke test now creates synthetic IMMDevice/IMMEndpoint/IMMDeviceCollection objects and initializes the actual system CLSID through APOInitSystemEffects3. It checks capture rejection, discovery-only lock rejection, effect/notification registration, inaccessible store flat fallback, and real PCM response after in-memory user-store notifications. Foreign endpoint and unrelated key are ignored; split -6/-3 dB becomes linked -9 dB, old revisions are ignored, reset retains accepted settings and relock falls back flat when the store is unavailable. No system registration, physical endpoint, or OS delivery guarantee is implied. Windows CI pending.
+
+## CAPX startup and relock integration
+Extend the system-host fixture with a simulated IAudioSystemEffectsPropertyStore, matching the SDK activation IID, CLSCTX and VT_CLSID context. The actual DLL reads the user store at each lock, applies persisted linked and split profiles, and starts flat for corrupt settings; the writer refuses to overwrite a corrupt snapshot. The fixture rejects destructive store operations. Tests verify gain on synthetic PCM; actual Windows permissions and INF provisioning remain unverified. CI pending.

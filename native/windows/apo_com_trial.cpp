@@ -152,11 +152,11 @@ public:
     }
 };
 }
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void** out){
+STDAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void** out){
     if(!out)return E_POINTER;*out=nullptr;if(clsid!=CLSID_LJEQ_Trial)return CLASS_E_CLASSNOTAVAILABLE;
     auto* factory=new(std::nothrow) Factory;if(!factory)return E_OUTOFMEMORY;
     const auto hr=factory->QueryInterface(iid,out);factory->Release();return hr;
 }
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow(){
+STDAPI DllCanUnloadNow(){
     return objects.load()==0&&server_locks.load()==0?S_OK:S_FALSE;
 }

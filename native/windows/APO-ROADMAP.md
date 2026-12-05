@@ -24,3 +24,11 @@ virtual cable. LJ-EQ Native Audio Engine is currently validated in a local COM h
 - Validate on physical devices, device changes, sleep/resume, exclusive/raw
   modes, clipping, CPU deadlines and Windows audio service recovery.
 - Only then expose the native route in Studio or replace the existing backend.
+
+## Release engineering
+The Windows CI enables the COM engine and checks its explicit SDK export table.
+The production installer must not register the local COM test class. Follow
+Microsoft's componentized APO deployment model for Windows 11 and verify
+endpoint compatibility, signed package requirements, rollback and audio
+continuity before shipping system effects.
+Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects

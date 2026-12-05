@@ -206,7 +206,9 @@ public:
         // Advanced settings are latched at format lock. No change to delay
         // or dynamic topology is attempted from a live property notification.
         ljeq::windows::AdvancedProfile advanced{};
-        if(system_host&&context.capx){
+        // A missing or corrupt static profile means a genuinely flat startup.
+        // Do not activate stale advanced settings from an earlier profile.
+        if(system_host&&context.capx&&startup_sequence){
             ljeq::windows::AdvancedProfile candidate{};
             if(ljeq::windows::startup_advanced(context.endpoint.Get(),context.endpoint_id,a.format.rate,candidate)==S_OK)advanced=candidate;
         }

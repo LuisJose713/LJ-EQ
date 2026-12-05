@@ -14,6 +14,7 @@
 #include "editor_window.hpp"
 #ifdef LJEQ_NATIVE_PREFLIGHT
 #include "native_preflight.hpp"
+#include "native_advanced_dialog.hpp"
 #include <future>
 #include <thread>
 #endif
@@ -54,7 +55,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -301,6 +302,9 @@ bool install_main_menu(HWND hwnd,App& a){
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0),spectrum_hold_cmd,L"Congelar espectro")&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,update_id,L"Buscar actualizaciones");
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    if(ok)ok=item(audio,native_advanced_cmd,L"Motor APO avanzado · Preparar");
+#endif
     if(ok){
         auto speed=group(config,L"Velocidad del espectro");ok=speed!=nullptr;
         const unsigned periods[]={50,100,200};
@@ -1561,6 +1565,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             return 0;
         }
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        if(id==native_advanced_cmd){
+            if(a->dragging)return 0;
+            const auto m=a->monitor.read();
+            if(m.id.empty()||m.cable||m.status!=S_OK||m.rate<44100||m.rate>192000||(m.channels!=1&&m.channels!=2)){
+                studio_ui::message(hwnd,L"Motor APO avanzado",L"Necesitamos una salida física compatible y su formato de mezcla confirmado. Reproduce audio en la salida automática y vuelve a abrir este panel. No se ha cambiado el audio.",L"Entendido");return 0;
+            }
+            const auto result=studio_ui::prepare_native_advanced(hwnd,a->session_path,m.id,m.rate,a->dynamic);
+            if(result==studio_ui::NativeDraftResult::saved)SetWindowTextW(a->status,L"Borrador APO guardado para el dispositivo | Pendiente de activación verificada");
+            else if(result==studio_ui::NativeDraftResult::failed)studio_ui::message(hwnd,L"Motor APO avanzado",L"No se pudo validar o guardar el borrador. Se conserva la configuración anterior. No se han cambiado los efectos de Windows.",L"Entendido");
+            return 0;
+        }
+#endif
         if(id==help_cmd){SendMessageW(hwnd,WM_SYSCOMMAND,0x1f20,0);return 0;}
         // A menu or shortcut must respect the same disabled-state gate as
         // the corresponding button, notably while the audio route is changing.

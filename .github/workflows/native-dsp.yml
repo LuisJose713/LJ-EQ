@@ -20,7 +20,7 @@ jobs:
           GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
-      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release -DLJEQ_WINDOWS_EDITOR_PREVIEW=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_APO_COM_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }}
+      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release -DLJEQ_WINDOWS_EDITOR_PREVIEW=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_APO_COM_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }}
       - run: cmake --build native-build --config Release
       - run: ctest --test-dir native-build -C Release --output-on-failure
       - if: runner.os == 'Windows'

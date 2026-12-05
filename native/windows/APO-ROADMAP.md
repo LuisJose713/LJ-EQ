@@ -40,3 +40,10 @@ receiver acknowledges exact duplicate accepted requests without requeueing them;
 modified or older replays are rejected. The sender test measures the final +6 dB
 PCM response after a full queue and lost/corrupt acknowledgements. This is a
 transport-independent component, not yet an installed cross-process service.
+
+## Windows transport integration
+The Windows suite launches a separate same-logon client process, verifies the
+peer process ID and logon SID, sends two profiles and one exact duplicate over
+a local named pipe, and verifies the final +6 dB PCM response and revision.
+This is not yet a privileged audio service or cross-session transport; no system
+effect is installed or registered by the test.

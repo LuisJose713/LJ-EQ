@@ -1,4 +1,4 @@
-// Same-logon, one-request IPC diagnostic. No audio capture, system service, APO registration or network listener.
+// Same-logon Windows control transport integration test. No system service, APO registration or network listener.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -12,6 +12,9 @@
 #include <cwchar>
 #include <cstdlib>
 #include <cerrno>
+#include <cmath>
+#include <numbers>
+#include <array>
 namespace {
 struct Handle {
     HANDLE h=nullptr;
@@ -83,7 +86,31 @@ std::wstring random_name(){
     std::wstring s=prefix;constexpr wchar_t hex[]=L"0123456789abcdef";
     for(auto b:nonce){s+=hex[b>>4];s+=hex[b&15];}return s;
 }
-int server(){
+struct Child {
+    Handle process,thread;
+    DWORD pid=0;
+    bool start(const std::wstring& pipe){
+        wchar_t exe[32768]{};
+        const DWORD len=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
+        if(!len||len>=std::size(exe))return false;
+        auto cmd=std::wstring(L"\"")+exe+L"\" client \""+pipe+L"\" "+std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION info{};
+        if(!CreateProcessW(exe,cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&info))return false;
+        process.h=info.hProcess;thread.h=info.hThread;pid=info.dwProcessId;return true;
+    }
+    bool success(){
+        DWORD exit_code=1;
+        return process.ok()&&WaitForSingleObject(process.h,10000)==WAIT_OBJECT_0&&
+            GetExitCodeProcess(process.h,&exit_code)&&exit_code==0;
+    }
+    ~Child(){
+        // Only this test's own spawned process, never the audio service.
+        if(process.ok()&&WaitForSingleObject(process.h,1000)==WAIT_TIMEOUT){
+            TerminateProcess(process.h,1);WaitForSingleObject(process.h,1000);
+        }
+    }
+};
+int server(bool automated=false){
     std::vector<BYTE> sid;if(!current_sid(sid))return 1;
     LPWSTR sid_text=nullptr;if(!ConvertSidToStringSidW(sid.data(),&sid_text))return 1;
     Local sid_owner;sid_owner.p=sid_text;
@@ -97,17 +124,31 @@ int server(){
     if(!pipe.ok())return 1;
     ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return 1;
     ljeq::DirectEffect effect;if(effect.lock(48000,2,480,s)!=LJEQ_OK)return 1;
-    std::wcout<<L"Client command (same logon, within 30 seconds):\nljeq_control_pipe_trial.exe client \""<<name<<L"\" "<<GetCurrentProcessId()<<std::endl;
+    Child child;
+    if(automated){if(!child.start(name))return 1;}
+    else std::wcout<<L"Client command (same logon, within 30 seconds):\nljeq_control_pipe_trial.exe client \""<<name<<L"\" "<<GetCurrentProcessId()<<std::endl;
     if(!connect(pipe.h))return 1;
+    if(automated){ULONG peer=0;if(!GetNamedPipeClientProcessId(pipe.h,&peer)||peer!=child.pid)return 1;}
     ljeq::wire::Bytes bytes{};DWORD n=0;
-    if(!transfer(pipe.h,bytes.data(),static_cast<DWORD>(bytes.size()),n,false)||!authorized_client(pipe.h,sid))return 1;
     ljeq::wire::AuthorizedControl control;ljeq::wire::ReplyBytes reply{};
-    if(!control.request(std::span(bytes).first(n),[&](const auto& v){return effect.submit(v);},reply))return 1;
-    if(!transfer(pipe.h,reply.data(),static_cast<DWORD>(reply.size()),n,true)||n!=reply.size())return 1;
+    unsigned submissions=0;
+    std::array<float,960> input{},output{};
+    for(unsigned i=0;i<480;++i)input[2*i]=input[2*i+1]=float(.1*std::sin(2*std::numbers::pi*i/48.));
+    for(unsigned request=0;request<3;++request){
+        if(!transfer(pipe.h,bytes.data(),static_cast<DWORD>(bytes.size()),n,false)||!authorized_client(pipe.h,sid))return 1;
+        auto packet=std::span(bytes).first(n);ljeq::wire::Message decoded{};
+        if(!ljeq::wire::decode(packet,decoded))return 1;
+        if(!control.request(packet,[&](const auto& v){++submissions;return effect.submit(v,decoded.sequence);},reply))return 1;
+        if(!transfer(pipe.h,reply.data(),static_cast<DWORD>(reply.size()),n,true)||n!=reply.size())return 1;
+        for(unsigned i=0;i<60;++i)if(effect.process(input,output,480).status!=LJEQ_OK)return 1;
+    }
     // The client confirms receipt before the server closes the pipe.
     BYTE receipt=0;if(!transfer(pipe.h,&receipt,1,n,false)||n!=1||receipt!=0xa5)return 1;
-    float silent[960]{};if(effect.process(silent,silent,480).status<0)return 1;
-    std::wcout<<L"Local request handled; processed a silent PCM block only.\n";return 0;
+    uint64_t processed=0;
+    double before=0,after=0;for(unsigned i=0;i<input.size();++i){before+=double(input[i])*input[i];after+=double(output[i])*output[i];}
+    if(submissions!=2||effect.processed_revision(processed)!=LJEQ_OK||processed!=2||std::abs(10*std::log10(after/before)-6)>.02)return 1;
+    if(automated&&!child.success())return 1;
+    std::wcout<<L"OK: authenticated local IPC, duplicate acknowledgement, two PCM transitions and +6 dB final response.\n";return 0;
 }
 int client(const std::wstring& name,DWORD expected_pid){
     if(!name_ok(name)||!expected_pid)return 2;
@@ -121,11 +162,15 @@ int client(const std::wstring& name,DWORD expected_pid){
     if(!process.ok()||!OpenProcessToken(process.h,TOKEN_QUERY,&token.h)||!logon_sid(token.h,actual)||!current_sid(expected)||!EqualSid(expected.data(),actual.data()))return 1;
     DWORD mode=PIPE_READMODE_MESSAGE;
     if(!SetNamedPipeHandleState(pipe.h,&mode,nullptr,nullptr))return 1;
-    ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return 1;s.bands[6].gain_db=-6;
-    ljeq::wire::Bytes bytes{};auto size=ljeq::wire::encode(s,1,bytes);DWORD n=0;
-    if(!size||!transfer(pipe.h,bytes.data(),static_cast<DWORD>(size),n,true)||n!=size)return 1;
+    ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return 1;s.count=16;s.bands[3].hz=1000;
+    ljeq::wire::Bytes bytes{};DWORD n=0;
     ljeq::wire::ReplyBytes reply{};ljeq::wire::Reply r{};
-    if(!transfer(pipe.h,reply.data(),static_cast<DWORD>(reply.size()),n,false)||!ljeq::wire::decode_reply(std::span(reply).first(n),1,r))return 1;
+    for(unsigned request=0;request<3;++request){
+        const uint64_t seq=request==2?2:1;s.bands[3].gain_db=seq==1?-9:6;
+        const auto size=ljeq::wire::encode(s,seq,bytes);
+        if(!size||!transfer(pipe.h,bytes.data(),static_cast<DWORD>(size),n,true)||n!=size)return 1;
+        if(!transfer(pipe.h,reply.data(),static_cast<DWORD>(reply.size()),n,false)||!ljeq::wire::decode_reply(std::span(reply).first(n),seq,r)||r.status!=LJEQ_OK)return 1;
+    }
     BYTE receipt=0xa5;if(!transfer(pipe.h,&receipt,1,n,true)||n!=1)return 1;
     std::wcout<<L"Sequence "<<r.sequence<<L", queue status "<<r.status<<L"\n";return r.status==LJEQ_OK?0:1;
 }
@@ -133,11 +178,12 @@ int client(const std::wstring& name,DWORD expected_pid){
 int wmain(int argc,wchar_t** argv){
     try{
         if(argc==2&&std::wstring(argv[1])==L"server")return server();
+        if(argc==2&&std::wstring(argv[1])==L"selftest")return server(true);
         if(argc==4&&std::wstring(argv[1])==L"client"){
             wchar_t* end=nullptr;errno=0;auto pid=std::wcstoul(argv[3],&end,10);
             if(errno||!end||*end||end==argv[3]||argv[3][0]==L'-'||pid==0)return 2;
             return client(argv[2],static_cast<DWORD>(pid));
         }
-        std::wcout<<L"Usage: ljeq_control_pipe_trial server | client <local-pipe-name> <server-pid>\n";return 2;
+        std::wcout<<L"Usage: ljeq_control_pipe_trial selftest | server | client <local-pipe-name> <server-pid>\n";return 2;
     }catch(...){std::wcerr<<L"Control diagnostic aborted.\n";return 1;}
 }

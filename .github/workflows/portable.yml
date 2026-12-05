@@ -26,7 +26,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
       - name: Compile native Studio
-        run: cmake -S native -B native-build -A x64 -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON
+        run: cmake -S native -B native-build -A x64 -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON
       - run: cmake --build native-build --config Release
       - name: Validate all Windows DSP and COM integration tests
         run: ctest --test-dir native-build -C Release --output-on-failure --no-tests=error
@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $suite = ctest --test-dir native-build -C Release -N
-          foreach ($test in @('windows_apo_com_smoke','windows_apo_pcm_smoke','windows_band_edit','native_live_band_edit')) {
+          foreach ($test in @('windows_apo_com_smoke','windows_apo_pcm_smoke','windows_control_ipc','windows_band_edit','native_live_band_edit')) {
             if (-not ($suite -match [regex]::Escape($test))) { throw "Missing mandatory test: $test" }
           }
       - run: cpack --config native-build/CPackConfig.cmake -C Release -G ZIP -B native-packages

@@ -12,6 +12,8 @@ namespace ljeq::windows {
 class ApoControlWorker {
     using Device=Microsoft::WRL::ComPtr<IMMDevice>;
 public:
+    // Resolver must resolve the current endpoint on each call, not reuse out.
+    // A failed resolution invalidates the route; only a new authorized start may resume.
     using Resolver=std::function<HRESULT(Device&)>;
     struct Snapshot {
         uint64_t requested=0,stored=0,revision=0;
@@ -56,6 +58,7 @@ private:
                     if(!queue.due(GetTickCount64()))continue;
                     // Resolve fresh on every actual attempt; never use a stale
                     // default endpoint or carry a COM pointer from the GUI.
+                    device.Reset();
                     const auto resolved=resolver(device);
                     HRESULT result=resolved;
                     {
@@ -69,6 +72,10 @@ private:
                         if(result==S_OK){latest.stored=active_ticket;latest.revision=queue.stored_revision();}
                         if(latest.requested==active_ticket&&result!=S_FALSE)latest.status=result;
                     }
+                    // A terminal error (including exhausted retries or a different
+                    // endpoint) invalidates this generation. Discard queued edits.
+                    // Never resume an old authorization simply because a device returns.
+                    if(FAILED(result)&&!queue.has_pending()){terminal=result;break;}
                 }
                 queue.release_writer();
             }catch(...){terminal=E_FAIL;}

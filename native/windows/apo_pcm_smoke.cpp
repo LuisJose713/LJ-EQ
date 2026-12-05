@@ -136,8 +136,8 @@ public:
 bool worker_test(){
     using namespace ljeq::windows;
     ApoControlWorker worker(primary_id);
-    auto resolver=[](ComPtr<IMMDevice>& device)->HRESULT{
-        if(device)return S_OK;
+    auto resolver=[cached=ComPtr<IMMDevice>{}](ComPtr<IMMDevice>& device) mutable ->HRESULT{
+        if(cached){device=cached;return S_OK;}
         ComPtr<IPropertyStore> store;
         auto hr=PSCreateMemoryPropertyStore(IID_PPV_ARGS(store.GetAddressOf()));
         if(FAILED(hr))return hr;
@@ -147,7 +147,7 @@ bool worker_test(){
         auto* user=new(std::nothrow) UserStore(store.Get());
         if(!user)return E_OUTOFMEMORY;
         user->writable=true;endpoint->provision(user);user->Release();
-        return S_OK;
+        cached=device;return S_OK;
     };
     if(!worker.start(resolver))return false;
     ljeq_settings_v1 first{},second{};
@@ -164,7 +164,22 @@ bool worker_test(){
     worker.request_stop();worker.join();
     const auto final=worker.snapshot();
     if(worker.submit(48000,2,0,first,second))return false;
-    return !final.running&&final.requested==500&&final.stored==500&&final.revision>0&&final.revision<=500&&final.status==S_OK;
+    if(final.running||final.requested!=500||final.stored!=500||!final.revision||final.revision>500||final.status!=S_OK)return false;
+    // A failed resolver or different endpoint permanently ends this generation.
+    // No system device, no actual write. The next submit must be rejected.
+    auto fail_closed=[&](ApoControlWorker::Resolver resolve,HRESULT expected){
+        ApoControlWorker guarded(primary_id);
+        if(!guarded.start(std::move(resolve))||!guarded.submit(48000,2,0,first,second))return false;
+        const auto until=GetTickCount64()+5000;
+        auto st=guarded.snapshot();
+        while(st.running&&GetTickCount64()<until){std::this_thread::sleep_for(std::chrono::milliseconds(10));st=guarded.snapshot();}
+        guarded.request_stop();guarded.join();
+        return !st.running&&st.status==expected&&st.stored==0&&st.revision==0&&!guarded.submit(48000,2,0,first,second);
+    };
+    return fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return E_ACCESSDENIED;},E_ACCESSDENIED)&&
+        fail_closed([](ComPtr<IMMDevice>& out)->HRESULT{
+            out.Attach(new(std::nothrow) Endpoint(foreign_id));return out?S_OK:E_OUTOFMEMORY;
+        },E_INVALIDARG);
 }
 bool system_test(GetFactory get){
     using namespace ljeq::windows;

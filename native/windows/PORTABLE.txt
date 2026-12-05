@@ -34,3 +34,6 @@ Ctrl+Z / Ctrl+Y work outside numeric edit fields. A/B uses original levels,
 not loudness matching. History is session-only. Last applied EQ settings
 are autosaved locally and restored on startup; audio never auto-starts.
 For a build with automated tests before packaging, run Validar-native-windows.cmd.
+
+Undo, Redo, A/B and Store A are also visible above the band strip.
+Only one Studio instance may run in the same Windows session.

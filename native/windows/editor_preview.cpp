@@ -58,6 +58,7 @@ struct App {
     std::wstring saved_name,custom_label=L"Custom";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
+    std::array<HWND,4> history_buttons{};
     std::array<HWND,12> cards{};
     HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),caption_font=font(12);
     HFONT native_body=nullptr,native_caption=nullptr;
@@ -86,6 +87,7 @@ void sync_fonts(HWND hwnd,App& a){
     if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(22));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(22));}
@@ -148,9 +150,16 @@ bool save_session(App& a){
     }catch(...){return false;}
 }
 void queue_session(HWND hwnd,App& a){
-    if(!a.session_ready||a.session_path.empty())return;
+    if(!a.session_ready)return;
     a.session_dirty=true;
     if(!SetTimer(hwnd,autosave_timer,900,nullptr))save_session(a);
+}
+void update_history_buttons(App& a){
+    const bool enabled[]={a.history.can_undo(),a.history.can_redo(),a.compare_slot.has_value(),true};
+    for(unsigned i=0;i<a.history_buttons.size();++i){
+        const auto h=a.history_buttons[i];
+        if(h&&(IsWindowEnabled(h)!=FALSE)!=enabled[i]){EnableWindow(h,enabled[i]);InvalidateRect(h,nullptr,FALSE);}
+    }
 }
 void layout(HWND hwnd,App& a);
 void refresh(HWND hwnd,App& a,bool dragging=false){
@@ -175,7 +184,7 @@ void refresh(HWND hwnd,App& a,bool dragging=false){
         set_text_if_changed(a.cards[i],label);
         InvalidateRect(a.cards[i],nullptr,FALSE);
     }
-    fields(a);InvalidateRect(hwnd,nullptr,FALSE);queue_session(hwnd,a);
+    fields(a);update_history_buttons(a);InvalidateRect(hwnd,nullptr,FALSE);queue_session(hwnd,a);
 }
 bool create(HWND hwnd,App& a){
     if(!a.background||!a.field_background)return false;
@@ -196,6 +205,11 @@ bool create(HWND hwnd,App& a){
     a.test=control(hwnd,L"BUTTON",L"Signal test",BS_OWNERDRAW|WS_TABSTOP,test_id);
     a.route=control(hwnd,L"BUTTON",L"Audio route",BS_OWNERDRAW|WS_TABSTOP,route_id);
     a.stereo=control(hwnd,L"BUTTON",L"Stereo",BS_OWNERDRAW|WS_TABSTOP,stereo_id);
+    constexpr const wchar_t* names_history[]={L"Undo",L"Redo",L"A/B",L"Store A"};
+    for(unsigned i=0;i<a.history_buttons.size();++i){
+        a.history_buttons[i]=control(hwnd,L"BUTTON",names_history[i],BS_OWNERDRAW|WS_TABSTOP,undo_cmd+i);
+        if(!a.history_buttons[i])return false;
+    }
     if(!a.preset||!a.save||!a.load||!a.test||!a.route||!a.stereo)return false;
     SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Custom"));
     for(const auto& preset:ljeq::music_presets)SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(preset.name));
@@ -240,6 +254,7 @@ void layout(HWND hwnd,App& a){
     place(a.apply,x,y+188,col,33);place(a.flat,x+125,y+188,col,33);
     for(unsigned i=0;i<a.model.draft().count;++i){const auto r=s.band(i,a.model.draft().count);place(a.cards[i],r.x,r.y,r.w,r.h);}
     place(a.status,20,s.height-35,s.width-40,20);
+    for(unsigned i=0;i<a.history_buttons.size();++i)place(a.history_buttons[i],s.width-20-4*78+static_cast<int>(i)*78,s.height-210,72,25);
 }
 void text(HDC dc,int x,int y,const wchar_t* s,COLORREF c){
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);TextOutW(dc,x,y,s,static_cast<int>(std::wcslen(s)));
@@ -522,7 +537,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
     }
-    if(d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
+    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
     RECT r=d.rcItem;const auto dc=d.hDC;
@@ -537,7 +552,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Band":L"Bypass",on?L"ON":L"OFF");
     else if(button)GetWindowTextW(d.hwndItem,label,128);
     else if(d.itemID!=static_cast<UINT>(-1)&&SendMessageW(d.hwndItem,CB_GETLBTEXTLEN,d.itemID,0)<128)SendMessageW(d.hwndItem,CB_GETLBTEXT,d.itemID,reinterpret_cast<LPARAM>(label));
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,d.CtlID==apply_id?accent:fg);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,(d.itemState&ODS_DISABLED)?muted:d.CtlID==apply_id?accent:fg);
     if(!button)r.left+=8;
     DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|(button?DT_CENTER:DT_LEFT)|DT_END_ELLIPSIS);
     if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
@@ -546,7 +561,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool card=d.CtlID>=band_id&&d.CtlID<band_id+12,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!card&&!toggle&&d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id)return false;
+    if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id)return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
     if(card&&i>=s.count)return false;
@@ -566,7 +581,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     }else{
         const auto fill=highlighted?RGB(34,81,79):toggle&&on?RGB(23,50,48):panel;
         if(button)c.surface(0,0,w,height,fill,d.CtlID==apply_id?accent:grid,5);else c.box(0,0,w,height,fill);
-        c.label(label,button?0.f:8.f,0,w-(button?0.f:10.f),height,d.CtlID==apply_id?accent:fg,F::body,button);
+        c.label(label,button?0.f:8.f,0,w-(button?0.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:d.CtlID==apply_id?accent:fg,F::body,button);
     }
     if(!c.end())return false;
     if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-dscale.px(3),-dscale.px(3));DrawFocusRect(d.hDC,&focus);}
@@ -766,10 +781,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
-        if(id>=undo_cmd&&id<=store_a_cmd&&lp==0){
+        if(id>=undo_cmd&&id<=store_a_cmd&&(lp==0||event==BN_CLICKED)){
             if(a->dragging)return 0;
             const auto before=snapshot(*a);
-            if(id==store_a_cmd){a->compare_slot=before;SetWindowTextW(a->status,L"Reference A stored | Edit EQ, then use Compare A/B");return 0;}
+            if(id==store_a_cmd){a->compare_slot=before;update_history_buttons(*a);SetWindowTextW(a->status,L"Reference A stored | Edit EQ, then use Compare A/B");return 0;}
             std::optional<EditSnapshot> next;
             if(id==undo_cmd)next=a->history.undo(before);
             else if(id==redo_cmd)next=a->history.redo(before);
@@ -826,6 +841,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }else if(id==apply_id&&event==BN_CLICKED)apply(hwnd,*a);
         return 0;
     }
+    case WM_ENDSESSION:if(wp)save_session(*a);return 0;
     case WM_CLOSE:
         if(!save_session(*a)&&MessageBoxW(hwnd,L"Last session could not be saved. Close anyway? Save a named profile to preserve your settings.",L"LJ-EQ Studio",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
@@ -842,6 +858,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     const ljeq::DpiGeometry initial_dpi{GetDpiForSystem()};RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     const int ww=work.right-work.left,wh=work.bottom-work.top;
     const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
+    // One Studio per interactive Windows session avoids conflicting autosave and audio routes.
+    struct InstanceHandle {HANDLE value;~InstanceHandle(){if(value)CloseHandle(value);}};
+    InstanceHandle instance_guard{CreateMutexW(nullptr,FALSE,L"Local\\LJ-EQ-Studio-Native-Session")};
+    const DWORD instance_error=GetLastError();
+    if(!instance_guard.value||instance_error==ERROR_ALREADY_EXISTS){
+        MessageBoxW(nullptr,L"LJ-EQ Studio is already open, or its session lock could not be created.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);return 5;
+    }
     App app;WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if(!RegisterClassW(&wc))return 1;
     HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | HiDPI Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);

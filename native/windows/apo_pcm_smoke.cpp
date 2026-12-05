@@ -8,7 +8,7 @@
 #include <wrl/client.h>
 #include "apo_trial_id.hpp"
 #include "apo_trial_control.hpp"
-#include <ljeq/control_wire.hpp>
+#include <ljeq/stereo_wire.hpp>
 #include <cmath>
 #include <numbers>
 #include <array>
@@ -108,6 +108,21 @@ bool test(GetFactory get){
     ok=ok&&control->SubmitProfile(next,packet.data())==E_UNEXPECTED;
     ok=ok&&SUCCEEDED(cfg->LockForProcess(1,in_desc,1,out_desc))&&std::abs(measure()-6)<.02&&
         SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==2;
+    auto second=settings;settings.bands[3].gain_db=-9;second.bands[3].gain_db=6;
+    ljeq::wire::StereoBytes stereo{};
+    const auto stereo_size=static_cast<UINT32>(ljeq::wire::encode_stereo(LJEQ_EQ_LR,settings,second,3,stereo));
+    auto split_measure=[&](){
+        for(unsigned i=0;i<60;++i)rt->APOProcess(1,inputs,1,outputs);
+        double il=0,ir=0,ol=0,orr=0;
+        for(unsigned i=0;i<480;++i){il+=double(x[2*i])*x[2*i];ir+=double(x[2*i+1])*x[2*i+1];ol+=double(y[2*i])*y[2*i];orr+=double(y[2*i+1])*y[2*i+1];}
+        return out.u32BufferFlags==BUFFER_VALID&&std::abs(10*std::log10(ol/il)+9)<.02&&std::abs(10*std::log10(orr/ir)-6)<.02;
+    };
+    ok=ok&&stereo_size&&SUCCEEDED(control->SubmitProfile(stereo_size,stereo.data()))&&split_measure()&&
+        SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==3;
+    ok=ok&&control->SubmitProfile(stereo_size,stereo.data())==E_INVALIDARG;
+    ok=ok&&SUCCEEDED(apo->Reset())&&split_measure()&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==3;
+    ok=ok&&SUCCEEDED(cfg->UnlockForProcess())&&SUCCEEDED(cfg->LockForProcess(1,in_desc,1,out_desc))&&split_measure();
+    ok=ok&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==3;
     return SUCCEEDED(cfg->UnlockForProcess())&&ok;
 }
 }

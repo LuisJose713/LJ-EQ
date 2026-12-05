@@ -4,7 +4,7 @@
 #include "apo_trial_id.hpp"
 #include "apo_system_context.hpp"
 #include "apo_trial_control.hpp"
-#include <ljeq/control_wire.hpp>
+#include <ljeq/stereo_wire.hpp>
 #include <atomic>
 #include <new>
 #include <cstring>
@@ -31,8 +31,9 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
 class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
-    ljeq_settings_v1 settings{};
-    ljeq::wire::Session control;
+    ljeq_settings_v1 settings{},second{};
+    uint32_t domain=0;
+    ljeq::wire::StereoSession control;
     bool initialized=false,locked=false;
     const bool system_host;
     ljeq::windows::SystemContext context;
@@ -57,16 +58,14 @@ public:
         if(system_host){const auto hr=ljeq::windows::system_context(size,data,context);if(FAILED(hr))return hr;}
         else if(size||data)return E_INVALIDARG;
         const auto rc=ljeq_defaults(&settings,sizeof(settings));if(rc!=LJEQ_OK)return result(rc);
-        initialized=true;return S_OK;
+        second=settings;initialized=true;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SubmitProfile(UINT32 size,const BYTE* packet) override {
-        if(!initialized||!locked)return E_UNEXPECTED;
-        if(!packet||!size||size>ljeq::wire::max_bytes)return E_INVALIDARG;
-        ljeq::wire::Message message{};
-        if(!ljeq::wire::decode({packet,size},message))return E_INVALIDARG;
-        const auto rc=control.accept({packet,size},[&](const ljeq_settings_v1& next){
-            const auto status=adapter.submit(next,message.sequence);
-            if(status==LJEQ_OK)settings=next; // preserve across reset/relock
+        if(!initialized||!locked||system_host)return E_UNEXPECTED;
+        if(!packet||!size||size>ljeq::wire::stereo_max_bytes)return E_INVALIDARG;
+        const auto rc=control.accept({packet,size},[&](const ljeq::wire::StereoMessage& next){
+            const auto status=next.domain?adapter.submit_split(next.domain,next.first,next.second,next.sequence):adapter.submit(next.first,next.sequence);
+            if(status==LJEQ_OK){settings=next.first;second=next.second;domain=next.domain;}
             return status;
         });
         return rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):result(rc);
@@ -113,11 +112,11 @@ public:
         if(!initialized||locked||(system_host&&context.discovery_only))return E_UNEXPECTED;
         ljeq::HostConnection a{};
         if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
-        const auto hr=adapter.lock(ni,in,no,out,settings);
+        const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
         if(FAILED(hr))return hr;
         const auto sequence=control.accepted_sequence();
         if(sequence){
-            const auto tagged=adapter.submit(settings,sequence);
+            const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);
             if(tagged!=LJEQ_OK){adapter.unlock();return result(tagged);}
         }
         locked=true;channels=a.format.channels;return S_OK;

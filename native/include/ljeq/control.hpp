@@ -37,6 +37,8 @@ public:
         Prepared unused{};while(queue.pop(unused)){}has_pending=false;return true;
     }
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return engine.configure_limiter(enabled,ceiling_db,release_ms);}
+    double min_gain() const noexcept {return engine.min_gain();}
+    double end_gain() const noexcept {return engine.end_gain();}
     bool submit(const Prepared& p) noexcept {return queue.push(p);}
     bool process(float* samples,std::size_t frames) noexcept {
         Prepared value{};

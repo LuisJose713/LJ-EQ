@@ -44,11 +44,16 @@ int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
 int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     if(!e||!samples||frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
     const bool clipped=e->control.process(samples,frames);
-    e->meter.publish(samples,frames,e->channels,clipped);
+    e->meter.publish(samples,frames,e->channels,clipped,static_cast<float>(e->control.min_gain()),static_cast<float>(e->control.end_gain()));
     return clipped?LJEQ_CLIPPED:LJEQ_OK;
 }
 int32_t ljeq_meter_read(ljeq_engine* e,ljeq_meter_v1* out,uint32_t bytes){
     if(!e||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
     ljeq::Meter::Snapshot s{};if(!e->meter.snapshot(s))return LJEQ_BUSY;
     *out={s.peak_l,s.peak_r,s.rms_l,s.rms_r,s.correlation,0,s.frames,s.clip_blocks};return LJEQ_OK;
+}
+int32_t ljeq_meter_read_v2(ljeq_engine* e,ljeq_meter_v2* out,uint32_t bytes){
+    if(!e||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
+    ljeq::Meter::Snapshot s{};if(!e->meter.snapshot(s))return LJEQ_BUSY;
+    *out={{s.peak_l,s.peak_r,s.rms_l,s.rms_r,s.correlation,0,s.frames,s.clip_blocks},s.min_gain,s.end_gain};return LJEQ_OK;
 }

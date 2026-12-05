@@ -16,6 +16,7 @@ public:
         gain=1;enabled=on;return true;
     }
     bool active() const noexcept {return enabled;}
+    double current_gain() const noexcept {return enabled?gain:1.;}
     // Inputs have already been sanitized by the engine. No allocation or I/O.
     void process(double& left,double& right) noexcept {
         if(!enabled)return;

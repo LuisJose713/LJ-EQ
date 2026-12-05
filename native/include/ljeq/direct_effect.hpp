@@ -14,6 +14,7 @@ class DirectEffect {
     ljeq_engine* engine=nullptr;
     std::uint32_t rate=0,channels=0,maximum=0;
     ljeq_settings_v1 last{};
+    uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100;
 public:
     DirectEffect()=default;
     DirectEffect(const DirectEffect&)=delete;
@@ -26,9 +27,14 @@ public:
         if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;}
         return result;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;}
+    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;}
     int32_t submit(const ljeq_settings_v1& settings) noexcept {
         const auto result=ljeq_submit(engine,&settings);if(result==LJEQ_OK)last=settings;return result;
+    }
+    // Configure only with processing and control threads quiescent.
+    int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {
+        const auto rc=ljeq_configure_limiter(engine,enabled,ceiling,release);
+        if(rc==LJEQ_OK){limiter_enabled=enabled;limiter_ceiling=ceiling;limiter_release=release;}return rc;
     }
     // Non-RT only, with both threads quiescent. Preserve latest accepted settings,
     // replace the engine transactionally and clear filter history, meters and queue.
@@ -36,10 +42,13 @@ public:
         if(!engine)return LJEQ_INVALID;
         ljeq_engine* replacement=nullptr;
         const auto result=ljeq_create(rate,channels,&last,&replacement);
-        if(result==LJEQ_OK){ljeq_destroy(engine);engine=replacement;}
-        return result;
+        if(result!=LJEQ_OK)return result;
+        const auto rc=ljeq_configure_limiter(replacement,limiter_enabled,limiter_ceiling,limiter_release);
+        if(rc!=LJEQ_OK){ljeq_destroy(replacement);return rc;}
+        ljeq_destroy(engine);engine=replacement;return LJEQ_OK;
     }
     int32_t meter(ljeq_meter_v1& out) noexcept {return ljeq_meter_read(engine,&out,sizeof(out));}
+    int32_t meter(ljeq_meter_v2& out) noexcept {return ljeq_meter_read_v2(engine,&out,sizeof(out));}
     struct Result {int32_t status;bool silent;};
     // Silent input may have no buffer. Feed zeros through DSP to preserve filter tails.
     // Accept exact alias and overlap via memmove. Invalid input produces silence

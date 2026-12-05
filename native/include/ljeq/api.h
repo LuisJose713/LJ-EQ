@@ -46,6 +46,11 @@ typedef struct ljeq_meter_v1 {
     uint32_t reserved;
     uint64_t frames, clip_blocks;
 } ljeq_meter_v1;
+/* Additive snapshot; v1 layout and ABI remain unchanged. Linear gains in [0,1]. */
+typedef struct ljeq_meter_v2 {
+    ljeq_meter_v1 audio;
+    float limiter_min_gain, limiter_end_gain;
+} ljeq_meter_v2;
 typedef struct ljeq_engine ljeq_engine;
 LJEQ_API uint32_t ljeq_abi_version(void);
 /* Initialize caller-owned settings, with a flat 8-band response. */
@@ -62,6 +67,7 @@ LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settin
 LJEQ_API int32_t ljeq_process(ljeq_engine* engine, float* samples, uint32_t frames);
 /* UI/control thread: coherent post-DSP block meter, or BUSY; no hardware latency claim. */
 LJEQ_API int32_t ljeq_meter_read(ljeq_engine* engine, ljeq_meter_v1* out, uint32_t bytes);
+LJEQ_API int32_t ljeq_meter_read_v2(ljeq_engine* engine, ljeq_meter_v2* out, uint32_t bytes);
 #ifdef __cplusplus
 }
 #endif

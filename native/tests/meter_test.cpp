@@ -11,8 +11,8 @@ int main(){
     float mono[]={.25f,-.25f};m.publish(mono,2,1,false);check(m.snapshot(s)&&s.rms_l==.25f&&s.rms_r==.25f&&s.correlation==1&&s.frames==4);
     float quiet[4]{};m.publish(quiet,2,2,false);check(m.snapshot(s)&&s.correlation==0&&s.peak_l==0&&s.frames==6);
     Meter threaded;std::atomic<bool> done{false};
-    std::thread writer([&]{for(int i=1;i<=50000;++i){float x[]={i%2?.25f:.5f,i%2?.25f:.5f};threaded.publish(x,1,2,false);}done.store(true);});
-    bool coherent=true;while(!done.load()){if(threaded.snapshot(s)&&s.frames){const float v=s.frames%2?.25f:.5f;coherent=coherent&&s.peak_l==v&&s.peak_r==v&&s.rms_l==v&&s.rms_r==v&&s.correlation==1;}}
+    std::thread writer([&]{for(int i=1;i<=50000;++i){float x[]={i%2?.25f:.5f,i%2?.25f:.5f};threaded.publish(x,1,2,false,x[0],x[0]);}done.store(true);});
+    bool coherent=true;while(!done.load()){if(threaded.snapshot(s)&&s.frames){const float v=s.frames%2?.25f:.5f;coherent=coherent&&s.peak_l==v&&s.peak_r==v&&s.rms_l==v&&s.rms_r==v&&s.correlation==1&&s.min_gain==v&&s.end_gain==v;}}
     writer.join();check(coherent&&threaded.snapshot(s)&&s.frames==50000);
     std::cout<<"OK: peak, RMS, correlation, silence, clipping and coherent threaded snapshots\n";
 }

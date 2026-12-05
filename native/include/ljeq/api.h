@@ -68,6 +68,12 @@ LJEQ_API void ljeq_destroy(ljeq_engine* engine);
 /* Optional linked sample-peak limiter. Configure only while audio/control are quiescent.
    enabled=0/1; ceiling -12..0 dBFS, release 10..1000 ms. No lookahead/true-peak. */
 LJEQ_API int32_t ljeq_configure_limiter(ljeq_engine* engine, uint32_t enabled, double ceiling_db, double release_ms);
+/* Select mutually exclusive delayed sample-peak mode (1..10 ms), not True Peak.
+   Quiescent only: mode change discards delayed audio. configure_limiter selects
+   the previous zero-delay mode. Invalid configuration leaves mode unchanged. */
+LJEQ_API int32_t ljeq_configure_lookahead(ljeq_engine* engine, double ceiling_db, double release_ms, double delay_ms);
+/* Algorithmic audio delay only; call while configuration is stable. */
+LJEQ_API int32_t ljeq_latency_frames(ljeq_engine* engine, uint32_t* frames);
 /* One control producer. BUSY means retry later on control thread; no settings were queued. */
 LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settings);
 /* One audio consumer; caller owns an interleaved float buffer of frames * channels samples. */

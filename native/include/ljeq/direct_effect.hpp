@@ -15,7 +15,7 @@ class DirectEffect {
     std::uint32_t rate=0,channels=0,maximum=0;
     ljeq_settings_v1 last{};
     uint32_t peak_enabled=0;
-    uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100;
+    uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100,lookahead_ms=0;
 public:
     DirectEffect()=default;
     DirectEffect(const DirectEffect&)=delete;
@@ -28,15 +28,20 @@ public:
         if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;}
         return result;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;}
+    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;}
     int32_t submit(const ljeq_settings_v1& settings) noexcept {
         const auto result=ljeq_submit(engine,&settings);if(result==LJEQ_OK)last=settings;return result;
     }
     // Configure only with processing and control threads quiescent.
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {
         const auto rc=ljeq_configure_limiter(engine,enabled,ceiling,release);
-        if(rc==LJEQ_OK){limiter_enabled=enabled;limiter_ceiling=ceiling;limiter_release=release;}return rc;
+        if(rc==LJEQ_OK){limiter_enabled=enabled;limiter_ceiling=ceiling;limiter_release=release;lookahead_ms=0;}return rc;
     }
+    int32_t configure_lookahead(double ceiling,double release,double delay) noexcept {
+        const auto rc=ljeq_configure_lookahead(engine,ceiling,release,delay);
+        if(rc==LJEQ_OK){limiter_enabled=1;limiter_ceiling=ceiling;limiter_release=release;lookahead_ms=delay;}return rc;
+    }
+    int32_t latency_frames(uint32_t& frames) const noexcept {return ljeq_latency_frames(engine,&frames);}
     int32_t configure_peak_meter(uint32_t enabled) noexcept {
         const auto rc=ljeq_configure_peak_meter(engine,enabled);if(rc==LJEQ_OK)peak_enabled=enabled;return rc;
     }
@@ -47,7 +52,7 @@ public:
         ljeq_engine* replacement=nullptr;
         const auto result=ljeq_create(rate,channels,&last,&replacement);
         if(result!=LJEQ_OK)return result;
-        const auto rc=ljeq_configure_limiter(replacement,limiter_enabled,limiter_ceiling,limiter_release);
+        const auto rc=lookahead_ms>0?ljeq_configure_lookahead(replacement,limiter_ceiling,limiter_release,lookahead_ms):ljeq_configure_limiter(replacement,limiter_enabled,limiter_ceiling,limiter_release);
         if(rc!=LJEQ_OK){ljeq_destroy(replacement);return rc;}
         const auto peak_rc=ljeq_configure_peak_meter(replacement,peak_enabled);
         if(peak_rc!=LJEQ_OK){ljeq_destroy(replacement);return peak_rc;}

@@ -37,6 +37,13 @@ void ljeq_destroy(ljeq_engine* e){delete e;}
 int32_t ljeq_configure_limiter(ljeq_engine* e,uint32_t enabled,double ceiling_db,double release_ms){
     return e&&enabled<=1&&e->control.configure_limiter(enabled!=0,ceiling_db,release_ms)?LJEQ_OK:LJEQ_INVALID;
 }
+int32_t ljeq_configure_lookahead(ljeq_engine* e,double ceiling_db,double release_ms,double delay_ms){
+    return e&&e->control.configure_lookahead(ceiling_db,release_ms,delay_ms)?LJEQ_OK:LJEQ_INVALID;
+}
+int32_t ljeq_latency_frames(ljeq_engine* e,uint32_t* frames){
+    if(!e||!frames)return LJEQ_INVALID;
+    *frames=static_cast<uint32_t>(e->control.latency_frames());return LJEQ_OK;
+}
 int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
     ljeq::Prepared p{};if(!e||!convert(s,e->rate,p))return LJEQ_INVALID;
     return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;

@@ -29,6 +29,8 @@ public:
     void unlock() noexcept {effect.unlock();channels=input_max=output_max=0;}
     int32_t reset() noexcept {return effect.reset();}
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {return effect.configure_limiter(enabled,ceiling,release);}
+    int32_t configure_lookahead(double ceiling,double release,double delay) noexcept {return effect.configure_lookahead(ceiling,release,delay);}
+    int32_t latency_frames(uint32_t& frames) const noexcept {return effect.latency_frames(frames);}
     int32_t meter(ljeq_meter_v2& out) noexcept {return effect.meter(out);}
     int32_t configure_peak_meter(uint32_t enabled) noexcept {return effect.configure_peak_meter(enabled);}
     int32_t meter(ljeq_meter_v3& out) noexcept {return effect.meter(out);}

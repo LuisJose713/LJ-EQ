@@ -54,7 +54,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -82,6 +82,27 @@ bool save_shortcuts(const std::filesystem::path& session,const Shortcuts& keys){
     try{
         const auto path=shortcuts_path(session);
         return !path.empty()&&valid_shortcuts(keys)&&studio_ui::save_profile(path,std::string("LJEQ-KEYS-1\n")+std::string(keys.begin(),keys.end()));
+    }catch(...){return false;}
+}
+struct Preferences {unsigned spectrum_ms=50;bool auto_updates=true;};
+std::filesystem::path preferences_path(std::filesystem::path session){
+    if(!session.empty())session+=L".preferences";
+    return session;
+}
+Preferences load_preferences(const std::filesystem::path& session){
+    try{
+        std::string raw;const auto path=preferences_path(session);
+        if(path.empty()||!studio_ui::read_profile_bytes(path,raw))return {};
+        for(unsigned ms:{50u,100u,200u})for(bool auto_update:{false,true})
+            if(raw=="LJEQ-PREFS-1\n"+std::to_string(ms)+"\n"+(auto_update?"1\n":"0\n"))return {ms,auto_update};
+    }catch(...){}
+    return {};
+}
+bool save_preferences(const std::filesystem::path& session,const Preferences& p){
+    try{
+        const auto path=preferences_path(session);
+        return !path.empty()&&(p.spectrum_ms==50||p.spectrum_ms==100||p.spectrum_ms==200)&&
+            studio_ui::save_profile(path,"LJEQ-PREFS-1\n"+std::to_string(p.spectrum_ms)+"\n"+(p.auto_updates?"1\n":"0\n"));
     }catch(...){return false;}
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
@@ -183,6 +204,7 @@ struct App {
     studio_ui::Recovery session_recovery=studio_ui::Recovery::missing;
     std::filesystem::path session_path;
     Shortcuts shortcuts=default_shortcuts();
+    Preferences preferences;
     MenuPaintItems menu_paint_items;
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
@@ -214,7 +236,8 @@ struct App {
     bool vector_rendered=false,curve_valid=false;
     std::array<double,601> cached_curve{},cached_phase{};
     bool show_phase=false;
-    std::optional<ljeq::StudioSession::Reading> frozen_spectrum;
+    std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
+    ULONGLONG next_spectrum_sample=0;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
@@ -266,6 +289,13 @@ bool install_main_menu(HWND hwnd,App& a){
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0),spectrum_hold_cmd,L"Congelar espectro")&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,update_id,L"Buscar actualizaciones");
+    if(ok){
+        auto speed=group(config,L"Velocidad del espectro");ok=speed!=nullptr;
+        const unsigned periods[]={50,100,200};
+        const wchar_t* names[]={L"Fluida (20 FPS)",L"Equilibrada (10 FPS)",L"Económica (5 FPS)"};
+        for(unsigned i=0;ok&&i<3;++i)ok=AppendMenuW(speed,MF_STRING|(a.preferences.spectrum_ms==periods[i]?MF_CHECKED:0),spectrum_speed_base+i,names[i])!=FALSE;
+        if(ok)ok=AppendMenuW(config,MF_STRING|(a.preferences.auto_updates?MF_CHECKED:0),auto_updates_cmd,L"Buscar actualizaciones automáticamente")!=FALSE;
+    }
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
         for(unsigned i=0;ok&&i<keys.size();++i){
@@ -641,10 +671,24 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
     draw(first,samples-1,color_at(band));
 }
 // Use the same spectrum projection for Direct2D and the GDI fallback.
+// Keep peak/loudness measurements live; independently decimate only the
+// published FFT view, never the audio callback or analysis worker.
+void publish_reading(App& a,const ljeq::StudioSession::Reading& next){
+    a.reading=next;
+    const auto now=GetTickCount64();
+    if(!next.running||next.analysis.spectrum_status!=LJEQ_OK){
+        a.spectrum_display.reset();a.next_spectrum_sample=0;return;
+    }
+    if(!a.spectrum_display||now>=a.next_spectrum_sample){
+        a.spectrum_display=next;
+        a.next_spectrum_sample=now+a.preferences.spectrum_ms;
+    }
+}
 constexpr unsigned spectrum_points=301;
 template<class Point>
 bool spectrum_projection(const App& a,Point point){
-    const auto& r=a.frozen_spectrum?*a.frozen_spectrum:a.reading;const auto& spec=r.analysis.spectrum;
+    if(!a.frozen_spectrum&&!a.spectrum_display)return false;
+    const auto& r=a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display;const auto& spec=r.analysis.spectrum;
     if(a.show_phase||!r.running||r.analysis.spectrum_status!=LJEQ_OK||!spec.fft_size||
        spec.bins<2||spec.bins>LJEQ_SPECTRUM_MAX_BINS||!spec.rate)return false;
     for(unsigned k=0;k<spectrum_points;++k){
@@ -659,6 +703,7 @@ bool spectrum_projection(const App& a,Point point){
     return true;
 }
 void clear_spectrum_hold(HWND hwnd,App& a){
+    a.spectrum_display.reset();a.next_spectrum_sample=0;
     if(!a.frozen_spectrum)return;
     a.frozen_spectrum.reset();
     if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
@@ -947,12 +992,12 @@ void drag_visual_tick(HWND hwnd,App& a){
     const auto now=GetTickCount64();
     if(now<a.next_drag_visual)return;
     a.next_drag_visual=now+50;
-    if(a.live.active())a.reading=a.live.read();
+    if(a.live.active())publish_reading(a,a.live.read());
     else if(a.monitor.running()&&!a.session.running()){
         const auto current=a.monitor.read();
         // Do not show old-device samples against a different endpoint curve.
-        a.reading=current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate?
-            current.audio:ljeq::StudioSession::Reading{};
+        publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate?
+            current.audio:ljeq::StudioSession::Reading{});
     }
     InvalidateRect(hwnd,nullptr,FALSE);
     UpdateWindow(hwnd);
@@ -1184,7 +1229,7 @@ void monitor_tick(HWND hwnd,App& a){
     using WriteState=studio_ui::ApoLink::WriteState;
     if(a.apo.state()==WriteState::failed&&!a.system_dirty){a.system_dirty=true;a.next_profile_retry=GetTickCount64()+1000;}
     submit_system_profile(a);
-    a.reading=m.audio;
+    publish_reading(a,m.audio);
     std::wstring status=L"Salida de Windows";
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
@@ -1208,7 +1253,7 @@ void monitor_tick(HWND hwnd,App& a){
 void update_tick(App& a){
     using State=studio_ui::UpdateCheck::State;
     const auto now=GetTickCount64();
-    if(now>=a.next_update_check){a.updates.start();a.next_update_check=now+6ULL*60*60*1000;}
+    if(a.preferences.auto_updates&&now>=a.next_update_check){a.updates.start();a.next_update_check=now+6ULL*60*60*1000;}
     std::wstring label;
     switch(a.updates.state()){
         case State::checking:label=L"Buscando versión…";break;
@@ -1328,7 +1373,7 @@ void signal_tick(HWND hwnd,App& a){
         finish_route(hwnd,a,text);return;
     }
     if(a.live.active()){
-        a.reading=a.live.read();
+        publish_reading(a,a.live.read());
         if(a.live.status()==LR::State::playing){
             const auto& meter=a.reading.meter.audio.audio;
             const bool measured=a.reading.meter_status==LJEQ_OK&&meter.frames>0;
@@ -1355,7 +1400,7 @@ void signal_tick(HWND hwnd,App& a){
     }
     const auto result=a.session.process(a.signal_in,a.signal_out,test_frames);
     if(result.status!=LJEQ_OK&&result.status!=LJEQ_CLIPPED){stop_signal(hwnd,a,L"Prueba detenida: error de procesamiento DSP");return;}
-    a.signal_position+=test_frames;a.reading=a.session.read();
+    a.signal_position+=test_frames;publish_reading(a,a.session.read());
     // Timer-driven synthetic PCM only; the processed buffer is discarded.
     const auto& l=a.reading.analysis.loudness;
     if(l.flags&(LJEQ_LOUD_LOSS|LJEQ_LOUD_OVERFLOW))SetWindowTextW(a.status,L"Prueba silenciosa | Pérdida de análisis o límite de historial: reinicia");
@@ -1432,6 +1477,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
+        if(id==auto_updates_cmd||(id>=spectrum_speed_base&&id<spectrum_speed_base+3)){
+            if(a->dragging)return 0;
+            auto candidate=a->preferences;
+            if(id==auto_updates_cmd)candidate.auto_updates=!candidate.auto_updates;
+            else{const unsigned periods[]={50,100,200};candidate.spectrum_ms=periods[id-spectrum_speed_base];}
+            if(!save_preferences(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar las preferencias");return 0;}
+            a->preferences=candidate;a->next_spectrum_sample=0;
+            if(id==auto_updates_cmd&&candidate.auto_updates)a->next_update_check=0;
+            install_main_menu(hwnd,*a);
+            SetWindowTextW(a->status,L"Preferencias guardadas · Audio sin cambios");return 0;
+        }
         if(id==spectrum_hold_cmd){
             if(a->frozen_spectrum){
                 clear_spectrum_hold(hwnd,*a);
@@ -1440,7 +1496,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(!spectrum_projection(*a,[](unsigned,double,double){})){
                     SetWindowTextW(a->status,L"No hay espectro disponible; reproduce audio y desactiva la vista de fase");return 0;
                 }
-                a->frozen_spectrum=a->reading;
+                a->frozen_spectrum=*a->spectrum_display;
                 if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_CHECKED);
                 InvalidateRect(hwnd,nullptr,FALSE);
             }
@@ -1619,7 +1675,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     const int ww=work.right-work.left,wh=work.bottom-work.top;
     const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
     App app;
-    app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);
+    app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
     wc.hIconSm=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));

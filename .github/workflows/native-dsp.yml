@@ -1,0 +1,23 @@
+name: Native DSP verification
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native-dsp.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/native-dsp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dsp:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build native-build --config Release
+      - run: ctest --test-dir native-build -C Release --output-on-failure

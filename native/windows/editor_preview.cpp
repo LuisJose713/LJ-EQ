@@ -22,6 +22,7 @@
 #include <ljeq/studio_session.hpp>
 #include "route_dialog.hpp"
 #include <numbers>
+#include <ljeq/headroom.hpp>
 #include <limits>
 #include "profile_dialog.hpp"
 #include <array>
@@ -32,7 +33,7 @@
 #include <algorithm>
 
 namespace {
-constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,band_id=200;
+constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,band_id=200;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43;
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;};
@@ -70,7 +71,7 @@ struct App {
     unsigned laid_out_count=0;
     bool vector_rendered=false,curve_valid=false;
     std::array<double,601> cached_curve{};
-    HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
+    HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
@@ -129,7 +130,7 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
 void sync_fonts(HWND hwnd,App& a){
     const auto d=dpi(hwnd);auto body=font(d.px(14)),caption=font(d.px(12));
     if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
@@ -295,15 +296,16 @@ bool create(HWND hwnd,App& a){
     a.enabled=control(hwnd,L"BUTTON",L"Banda activa",BS_OWNERDRAW|WS_TABSTOP,enable_id);
     a.bypass=control(hwnd,L"BUTTON",L"Omitir EQ",BS_OWNERDRAW|WS_TABSTOP,bypass_id);
     a.edit_hint=control(hwnd,L"STATIC",L"",SS_LEFT|SS_CENTERIMAGE);
+    a.headroom=control(hwnd,L"BUTTON",L"Auto Preamp",BS_OWNERDRAW|WS_TABSTOP,headroom_id);
     a.flat=control(hwnd,L"BUTTON",L"Restablecer",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.update=control(hwnd,L"BUTTON",L"Buscar actualizaciones",BS_OWNERDRAW|WS_TABSTOP,update_id);
     a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT);
     const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
     for(auto h:a.labels)if(!h)return false;
     for(auto h:a.cards)if(!h)return false;
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
@@ -327,7 +329,8 @@ void layout(HWND hwnd,App& a){
         place(a.labels[i],cx,cy,col,17);place(editors[i],cx,cy+19,col,i==0?140:26);
     }
     place(a.enabled,x,y+148,col,30);place(a.bypass,x+125,y+148,col,30);
-    place(a.edit_hint,x,y+188,col,33);place(a.flat,x+125,y+188,col,33);
+    place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
+    place(a.edit_hint,x,y+224,240,19);
     for(unsigned i=0;i<a.model.draft().count;++i){const auto r=s.band(i,a.model.draft().count);place(a.cards[i],r.x,r.y,r.w,r.h);}
     place(a.status,20,s.height-35,s.width-225,20);
     place(a.update,s.width-189,s.height-38,169,28);
@@ -663,7 +666,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
     }
-    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
+    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
     RECT r=d.rcItem;const auto dc=d.hDC;
@@ -687,7 +690,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool card=d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
+    if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
     if(card&&i>=s.count)return false;
@@ -997,6 +1000,22 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
+        if(id==headroom_id&&event==BN_CLICKED){
+            auto settings=a->model.draft();ljeq::Headroom result{};
+            if(!ljeq::estimate_headroom(settings,a->live_rate,result)){
+                SetWindowTextW(a->status,L"Activa el EQ para calcular Auto Preamp");return 0;
+            }
+            if(settings.preamp_db!=result.preamp_db){
+                settings.preamp_db=result.preamp_db;
+                if(!commit_band_edit(hwnd,*a,settings,true))return 0;
+                a->system_dirty=true;submit_system_profile(*a,true);
+            }
+            wchar_t message[160]{};
+            swprintf_s(message,L"Auto Preamp: %+.1f dB | Pico EQ estimado: %+.1f dB",result.preamp_db,result.peak_db);
+            SetWindowTextW(a->status,message);
+            if(result.limited)MessageBoxW(hwnd,L"Los realces combinados superan la atenuación disponible. Reduce las ganancias de las bandas y el volumen. Auto Preamp no es un limitador True Peak.",L"LJ-EQ | Margen insuficiente",MB_OK|MB_ICONWARNING);
+            return 0;
+        }
         if(id>=undo_cmd&&id<=store_a_cmd&&(lp==0||event==BN_CLICKED)){
             if(a->dragging)return 0;
             const auto before=snapshot(*a);

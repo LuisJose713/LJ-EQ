@@ -59,6 +59,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SetWindowTextW(gain,L"25");SetFocus(hz);
         check(value(gain)==L"-24","out of range gain rejected");
         SetFocus(gain);SetWindowTextW(gain,L"-6.5");SetFocus(hz);
+        const auto preamp=GetDlgItem(window,108);
+        const auto original_preamp=value(preamp);
+        SetFocus(preamp);SetWindowTextW(preamp,L"0");SetFocus(hz);
+        SendMessageW(GetDlgItem(window,120),BM_CLICK,0,0);
+        check(std::stod(value(preamp))<=-1,"auto preamp applies headroom");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(preamp)==L"0","auto preamp is undoable");
+        SetFocus(preamp);SetWindowTextW(preamp,original_preamp.c_str());SetFocus(hz);
         select(window,102,LJEQ_HIGH);
         check(!IsWindowEnabled(GetDlgItem(window,105))&&IsWindowEnabled(GetDlgItem(window,106)),"shelf uses slope");
         select(window,102,LJEQ_BELL);

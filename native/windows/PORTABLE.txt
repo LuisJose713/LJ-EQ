@@ -58,3 +58,8 @@ Ganancia por banda: -24 a +24 dB; escala de respuesta: +/-36 dB.
 Las ganancias positivas se acumulan. Baja Preamp y el volumen de escucha
 antes de usar realces extremos. La ruta APO externa no comparte el limitador
 interno de LJ-EQ; verifica que no se produzca saturacion.
+
+Auto Preamp calcula el pico estimado de la respuesta combinada y ajusta
+el preamp con 1 dB de margen. Es una accion manual de un clic, no un limitador
+ni una compensacion continua; vuelve a pulsarla tras editar las bandas.
+Si -24 dB no bastan, muestra una advertencia y reduce los realces.

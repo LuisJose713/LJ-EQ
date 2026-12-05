@@ -63,7 +63,7 @@ inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,
     ljeq::AdvancedProfile p{};
     const auto result=recover_advanced_profile(path,rate,p);
     if(result==Recovery::primary||result==Recovery::backup){
-        if(p.domain)return Recovery::incompatible;
+        if(p.domain||p.has_dynamic())return Recovery::incompatible;
         settings=p.first;selected=p.first_selected;
     }
     return result;
@@ -76,9 +76,10 @@ inline bool save_profile_protected(const std::filesystem::path& path,std::string
     if(path.empty()||!ljeq::AdvancedProfileCodec::decode(raw,rate,incoming))return false;
     const auto backup=profile_backup(path);
     std::string previous;
+    if(!allow_session_mode_change&&!incoming.has_dynamic()&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.has_dynamic())return false;
     if(!allow_session_mode_change&&!incoming.domain&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.domain)return false;
     if(read_profile_bytes(path,previous)&&ljeq::AdvancedProfileCodec::decode(previous,rate,previous_profile)){
-        if(!allow_session_mode_change&&previous_profile.domain&&!incoming.domain)return false; // prevent legacy downgrade
+        if(!allow_session_mode_change&&((previous_profile.domain&&!incoming.domain)||(previous_profile.has_dynamic()&&!incoming.has_dynamic())))return false; // prevent legacy downgrade
         if(!save_profile(backup,previous))return false;
     }else{
         const auto attributes=GetFileAttributesW(path.c_str());

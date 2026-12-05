@@ -41,5 +41,12 @@ int main(){
     DirectEffect effect;check(effect.lock_split(48000,64,restored.domain,restored.first,restored.second)==LJEQ_OK);
     float x[]={.25f,-.25f},y[2]{};check(effect.process(x,y,1).status==LJEQ_OK);
     check(std::abs(y[0]-.25*std::pow(10.,-.6))<1e-6&&std::abs(y[1]+y[0])<1e-6);
+    p.dynamic[0]=default_dynamic_band(1000,4);p.dynamic[0].enabled=1;p.dynamic[15]=default_dynamic_band(60,2);
+    const auto dyn=AdvancedProfileCodec::encode(p,48000);check(!dyn.empty()&&AdvancedProfileCodec::decode(dyn,48000,restored));
+    check(restored.domain==LJEQ_EQ_MS&&restored.dynamic_enabled()&&same_dynamic_band(restored.dynamic[15],p.dynamic[15]));
+    check(AdvancedProfileCodec::encode(restored,48000)==dyn);
+    auto corrupted=dyn;corrupted[corrupted.find("CUSTOM")]='X';
+    check(!AdvancedProfileCodec::decode(corrupted,48000,restored)&&AdvancedProfileCodec::encode(restored,48000)==dyn);
+    p.dynamic[0].attack_ms=0;check(AdvancedProfileCodec::encode(p,48000).empty());
     std::cout<<"OK: 24 split profile round trips, legacy compatibility, CRC, failure atomicity and restored PCM\n";
 }

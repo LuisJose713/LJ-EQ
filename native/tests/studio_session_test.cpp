@@ -25,5 +25,14 @@ int main(){
     r=session.read();check(r.meter.audio.audio.peak_l<.051&&r.meter.audio.audio.peak_l>.049);
     session.stop();session.stop();check(!session.read().running&&session.read().analysis.spectra==0&&session.process(x,y,4800).status==LJEQ_INVALID);
     check(session.start(48000,2,4800,s)==LJEQ_OK);r=session.read();check(r.running&&r.analysis.loudness_updates==0);session.stop();
+    AdvancedProfile p{};p.first=s;p.first.preamp_db=0;p.dynamic[0]=default_dynamic_band(997,4);
+    p.dynamic[0].enabled=1;p.dynamic[0].threshold_db=-40;p.dynamic[0].range_db=-12;
+    check(session.start(48000,2,4800,p)==LJEQ_OK);
+    for(unsigned i=0;i<20;++i)check(session.process(x,y,4800).status==LJEQ_OK);
+    check(session.read().meter.audio.audio.peak_l<.03);
+    p.dynamic={};check(session.submit(p)==LJEQ_OK);
+    for(unsigned i=0;i<10;++i)check(session.process(x,y,4800).status==LJEQ_OK);
+    check(session.read().meter.audio.audio.peak_l>.09);
+    session.stop();
     std::cout<<"OK: offline session, 192000 PCM frames, actual LUFS, live preamp, stop/restart\n";
 }

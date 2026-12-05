@@ -34,9 +34,19 @@ jobs:
         env:
           GIT_DEFAULT_HASH: sha256
         with:
-          ref: 880d89178cefe0e90e16b64cd4b96fe02466de5fb9b5cccb48c1757d5b677f89
+          ref: refs/heads/main
+          fetch-depth: 0
           path: qa-baseline
           persist-credentials: false
+      - name: Pin historical checkout by full SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = '880d89178cefe0e90e16b64cd4b96fe02466de5fb9b5cccb48c1757d5b677f89'
+          git -C qa-baseline checkout --detach $sha
+          if ($LASTEXITCODE -ne 0) { throw 'Historical checkout failed.' }
+          $actual = (git -C qa-baseline rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $sha) { throw 'Historical checkout SHA mismatch.' }
       - name: Build independent older installer for upgrade test
         shell: pwsh
         run: |

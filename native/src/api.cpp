@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <baseaudioprocessingobject.h>
 #include <cstdio>
+#include <cstdint>
 #endif
 
 struct ljeq_engine {
@@ -48,6 +49,23 @@ bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,c
 // alignment for the 64-byte mailbox atomics. No fallback to pageable heap.
 ljeq_engine* allocate_engine() noexcept {
 #if defined(LJEQ_APO_RESIDENT_ENGINE)
+#if defined(LJEQ_APO_VIRTUALLOCK_ENGINE)
+    // Dedicated committed pages, never shared heap pages. Failure is fatal
+    // to this experimental allocation; no pageable fallback.
+    constexpr auto bytes=sizeof(ljeq_engine);
+    void* base=VirtualAlloc(nullptr,bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if(!base){
+        std::fprintf(stderr,"APO VirtualAlloc failed: error=%lu bytes=%zu\n",GetLastError(),bytes);
+        return nullptr;
+    }
+    if(reinterpret_cast<std::uintptr_t>(base)%alignof(ljeq_engine)||!VirtualLock(base,bytes)){
+        const auto error=GetLastError();
+        VirtualFree(base,0,MEM_RELEASE);
+        std::fprintf(stderr,"APO VirtualLock failed: error=%lu bytes=%zu\n",error,bytes);
+        return nullptr;
+    }
+    auto* engine=new(base) ljeq_engine{};engine->resident_base=base;return engine;
+#else
     constexpr auto bytes=sizeof(ljeq_engine)+alignof(ljeq_engine)-1;
     void* base=nullptr;
     const HRESULT hr=AERT_Allocate(bytes,&base);
@@ -59,13 +77,21 @@ ljeq_engine* allocate_engine() noexcept {
     void* aligned=base;std::size_t space=bytes;
     if(!std::align(alignof(ljeq_engine),sizeof(ljeq_engine),aligned,space)){(void)AERT_Free(base);return nullptr;}
     auto* engine=new(aligned) ljeq_engine{};engine->resident_base=base;return engine;
+#endif
 #else
     return new(std::nothrow) ljeq_engine{};
 #endif
 }
 void destroy_engine(ljeq_engine* e) noexcept {
 #if defined(LJEQ_APO_RESIDENT_ENGINE)
-    if(e){void* base=e->resident_base;e->~ljeq_engine();(void)AERT_Free(base);}
+    if(e){void* base=e->resident_base;e->~ljeq_engine();
+#if defined(LJEQ_APO_VIRTUALLOCK_ENGINE)
+        (void)VirtualUnlock(base,sizeof(ljeq_engine));
+        (void)VirtualFree(base,0,MEM_RELEASE);
+#else
+        (void)AERT_Free(base);
+#endif
+    }
 #else
     delete e;
 #endif

@@ -2,6 +2,8 @@
 // No IAudioSystemEffects, INF, registration, IPC or activation in audiodg.
 #include "apo_adapter.hpp"
 #include "apo_trial_id.hpp"
+#include "apo_trial_control.hpp"
+#include <ljeq/control_wire.hpp>
 #include <atomic>
 #include <new>
 #include <cstring>
@@ -25,10 +27,11 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;
 }
-class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration {
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
     ljeq_settings_v1 settings{};
+    ljeq::wire::Session control;
     bool initialized=false,locked=false;
     UINT32 channels=0;
 public:
@@ -39,6 +42,7 @@ public:
         if(iid==__uuidof(IUnknown)||iid==__uuidof(IAudioProcessingObject))*out=static_cast<IAudioProcessingObject*>(this);
         else if(iid==__uuidof(IAudioProcessingObjectRT))*out=static_cast<IAudioProcessingObjectRT*>(this);
         else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
+        else if(iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
         else return E_NOINTERFACE;
         AddRef();return S_OK;
     }
@@ -50,6 +54,20 @@ public:
         if(size||data)return E_INVALIDARG;
         const auto rc=ljeq_defaults(&settings,sizeof(settings));if(rc!=LJEQ_OK)return result(rc);
         initialized=true;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SubmitProfile(UINT32 size,const BYTE* packet) override {
+        if(!initialized||!locked)return E_UNEXPECTED;
+        if(!packet||!size||size>ljeq::wire::max_bytes)return E_INVALIDARG;
+        const auto rc=control.accept({packet,size},[&](const ljeq_settings_v1& next){
+            const auto status=adapter.submit(next);
+            if(status==LJEQ_OK)settings=next; // preserve across reset/relock
+            return status;
+        });
+        return rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):result(rc);
+    }
+    HRESULT STDMETHODCALLTYPE GetAcceptedSequence(UINT64* sequence) override {
+        if(!sequence)return E_POINTER;
+        *sequence=control.accepted_sequence();return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Reset() override {
         // Non-RT and quiescent host contract; never call from APOProcess.

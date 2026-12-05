@@ -1,0 +1,24 @@
+# Native APO development gates
+
+The current stable Studio path continues to use Equalizer APO or the explicit
+virtual cable. The experimental COM DLL is not installed or registered.
+
+## Local COM effect
+- Explicit DLL loading and SDK PCM negotiation.
+- Private in-process control interface accepts the versioned, bounded wire
+  packet from one control producer. Rejects invalid/replayed messages.
+- Accepted settings survive quiescent reset and unlock/relock.
+- CI tests flat response, -9 dB and +6 dB live edits of a 1 kHz bell on PCM,
+  stereo parity, malformed messages and lifetime. No registry writes.
+- A queue acknowledgement is not evidence of audible device processing.
+
+## Before system activation
+- Define a separate production class and supported Windows system-effect
+  initialization/format contracts; preserve OEM effects and rollback.
+- Establish authenticated, endpoint-scoped control between the user editor
+  and audio host without I/O or locks in APOProcess.
+- Verify registration/installation with supported Windows driver deployment,
+  signed packages, restricted service access and uninstall/rollback.
+- Validate on physical devices, device changes, sleep/resume, exclusive/raw
+  modes, clipping, CPU deadlines and Windows audio service recovery.
+- Only then expose the native route in Studio or replace the existing backend.

@@ -7,6 +7,10 @@
 #include <audiomediatype.h>
 #include <wrl/client.h>
 #include "apo_trial_id.hpp"
+#include "apo_trial_control.hpp"
+#include <ljeq/control_wire.hpp>
+#include <cmath>
+#include <numbers>
 #include <array>
 #include <atomic>
 #include <iostream>
@@ -36,9 +40,10 @@ using GetFactory=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);
 bool test(GetFactory get){
     ComPtr<IClassFactory> factory;ComPtr<IAudioProcessingObject> apo;
     ComPtr<IAudioProcessingObjectRT> rt;ComPtr<IAudioProcessingObjectConfiguration> cfg;
+    ComPtr<ILjeqTrialControl> control;
     if(FAILED(get(CLSID_LJEQ_Trial,IID_PPV_ARGS(factory.GetAddressOf())))||
        FAILED(factory->CreateInstance(nullptr,IID_PPV_ARGS(apo.GetAddressOf())))||
-       FAILED(apo.As(&rt))||FAILED(apo.As(&cfg))||FAILED(apo->Initialize(0,nullptr)))return false;
+       FAILED(apo.As(&rt))||FAILED(apo.As(&cfg))||FAILED(apo.As(&control))||FAILED(apo->Initialize(0,nullptr)))return false;
     ComPtr<IAudioMediaType> fmt,other;
     fmt.Attach(new(std::nothrow) Media(48000,2));other.Attach(new(std::nothrow) Media(44100,2));
     if(!fmt||!other)return false;
@@ -68,6 +73,35 @@ bool test(GetFactory get){
     rt->APOProcess(1,inputs,1,outputs);
     ok=ok&&out.u32BufferFlags==BUFFER_INVALID&&out.u32ValidFrameCount==0;
     ok=SUCCEEDED(apo->Reset())&&ok;
+    // Exercise the public COM processing path with actual non-silent PCM.
+    // Exactly ten periods per block at 1 kHz, 48 kHz sample rate.
+    in.u32ValidFrameCount=480;in.u32BufferFlags=BUFFER_VALID;
+    for(unsigned i=0;i<480;++i){x[2*i]=float(.1*std::sin(2*std::numbers::pi*i/48.));x[2*i+1]=-.5f*x[2*i];}
+    auto measure=[&](){
+        for(unsigned i=0;i<60;++i)rt->APOProcess(1,inputs,1,outputs);
+        if(out.u32BufferFlags!=BUFFER_VALID||out.u32ValidFrameCount!=480)return 999.;
+        double before=0,after=0;
+        for(unsigned i=0;i<480;++i){before+=double(x[2*i])*x[2*i];after+=double(y[2*i])*y[2*i];
+            if(std::abs(y[2*i+1]+.5f*y[2*i])>1e-6)return 999.;}
+        return 10*std::log10(after/before);
+    };
+    ljeq_settings_v1 settings{};if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return false;
+    settings.count=16;settings.bands[3].hz=1000;settings.bands[3].gain_db=-9;
+    ljeq::wire::Bytes packet{};
+    const auto size=static_cast<UINT32>(ljeq::wire::encode(settings,1,packet));
+    UINT64 sequence=0;
+    ok=ok&&std::abs(measure())<.01&&size&&SUCCEEDED(control->SubmitProfile(size,packet.data()))&&
+        SUCCEEDED(control->GetAcceptedSequence(&sequence))&&sequence==1&&
+        control->SubmitProfile(size,packet.data())==E_INVALIDARG&&std::abs(measure()+9)<.02;
+    settings.bands[3].gain_db=6;
+    const auto next=static_cast<UINT32>(ljeq::wire::encode(settings,2,packet));
+    packet[next-1]^=1;ok=ok&&control->SubmitProfile(next,packet.data())==E_INVALIDARG;
+    packet[next-1]^=1;
+    ok=ok&&SUCCEEDED(control->SubmitProfile(next,packet.data()))&&std::abs(measure()-6)<.02;
+    ok=ok&&SUCCEEDED(apo->Reset())&&std::abs(measure()-6)<.02;
+    ok=SUCCEEDED(cfg->UnlockForProcess())&&ok;
+    ok=ok&&control->SubmitProfile(next,packet.data())==E_UNEXPECTED;
+    ok=ok&&SUCCEEDED(cfg->LockForProcess(1,in_desc,1,out_desc))&&std::abs(measure()-6)<.02;
     return SUCCEEDED(cfg->UnlockForProcess())&&ok;
 }
 }
@@ -78,5 +112,5 @@ int wmain(int argc,wchar_t** argv){
     auto get=reinterpret_cast<GetFactory>(GetProcAddress(dll,"DllGetClassObject"));
     auto unload=reinterpret_cast<HRESULT(WINAPI*)()>(GetProcAddress(dll,"DllCanUnloadNow"));
     const bool ok=get&&unload&&test(get)&&unload()==S_OK;
-    FreeLibrary(dll);std::cout<<(ok?"OK":"FAIL")<<" SDK PCM format, process, silence, bounds, reset and unlock\n";return ok?0:1;
+    FreeLibrary(dll);std::cout<<(ok?"OK":"FAIL")<<" SDK PCM format, live gain changes, rejected replay/corruption, reset and relock\n";return ok?0:1;
 }

@@ -37,6 +37,18 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     try{
         auto menu=GetMenu(window);
         check(menu&&GetMenuItemCount(menu)==5,"five top-level menus");
+        HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
+        const bool high_contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+        if(!high_contrast){
+            MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;
+            check(GetMenuInfo(menu,&info)&&info.hbrBack,"main menu has custom background");
+            LOGBRUSH brush{};
+            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==RGB(20,25,33),"main menu uses dark Studio palette");
+            MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
+            check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
+            const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));
+            check(HIWORD(mnemonic)==MNC_EXECUTE&&LOWORD(mnemonic)==3,"configuration mnemonic selects correct menu");
+        }
         wchar_t shortcut_label[128]{};
         auto tools=GetSubMenu(menu,2);
         GetMenuStringW(tools,400,shortcut_label,128,MF_BYCOMMAND);

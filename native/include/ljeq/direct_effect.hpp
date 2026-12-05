@@ -7,6 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+int32_t ljeq_reset_resident(ljeq_engine*,uint32_t,const ljeq_settings_v1*,const ljeq_settings_v1*) noexcept;
+#endif
+
 namespace ljeq {
 // Single-clock float PCM adapter for a future host effect. One audio consumer,
 // one settings producer. Lock/unlock/destruction only with both quiescent.
@@ -90,6 +94,23 @@ public:
     // replace the engine transactionally and clear filter history, meters and queue.
     int32_t reset() noexcept {
         if(!engine)return LJEQ_INVALID;
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+        // Reuse the current locked region rather than requiring two engines
+        // worth of locked working-set capacity. The lab APO never enables
+        // analysis workers. All parameters below were previously validated.
+        if(spectrum_size||loudness_enabled)return LJEQ_INVALID;
+        auto rc=ljeq_reset_resident(engine,last_domain,&last,&last_second);
+        if(rc!=LJEQ_OK)return rc;
+        rc=intersample?ljeq_configure_intersample(engine,limiter_ceiling,limiter_release):lookahead_ms>0?ljeq_configure_lookahead(engine,limiter_ceiling,limiter_release,lookahead_ms):ljeq_configure_limiter(engine,limiter_enabled,limiter_ceiling,limiter_release);
+        if(rc!=LJEQ_OK)return rc;
+        for(uint32_t i=0;i<dynamic_bands.size();++i)if(dynamic_bands[i].struct_size){
+            rc=ljeq_configure_dynamic_band(engine,i,&dynamic_bands[i]);if(rc!=LJEQ_OK)return rc;
+        }
+        rc=ljeq_configure_peak_meter(engine,peak_enabled);if(rc!=LJEQ_OK)return rc;
+        if(latest_control){rc=ljeq_enable_latest_control(engine);if(rc!=LJEQ_OK)return rc;}
+        if(last_revision)return last_domain?ljeq_submit_split(engine,last_domain,&last,&last_second,last_revision):ljeq_submit_revision(engine,&last,last_revision);
+        return LJEQ_OK;
+#else
         ljeq_engine* replacement=nullptr;
         const auto result=last_domain?ljeq_create_split(rate,last_domain,&last,&last_second,&replacement):ljeq_create(rate,channels,&last,&replacement);
         if(result!=LJEQ_OK)return result;
@@ -111,6 +132,7 @@ public:
             if(tagged!=LJEQ_OK){ljeq_destroy(replacement);return tagged;}
         }
         ljeq_destroy(engine);engine=replacement;return LJEQ_OK;
+#endif
     }
     int32_t meter(ljeq_meter_v1& out) noexcept {return ljeq_meter_read(engine,&out,sizeof(out));}
     int32_t meter(ljeq_meter_v2& out) noexcept {return ljeq_meter_read_v2(engine,&out,sizeof(out));}

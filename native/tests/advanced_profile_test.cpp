@@ -1,0 +1,45 @@
+#include <ljeq/advanced_profile.hpp>
+#include <ljeq/direct_effect.hpp>
+#include <iostream>
+#include <stdexcept>
+using namespace ljeq;
+void check(bool ok){if(!ok)throw std::runtime_error("advanced profile regression");}
+int main(){
+    ljeq_settings_v1 flat{};check(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK);
+    EditorModel model;check(model.bind(48000,flat));
+    for(unsigned count=5;count<=16;++count){
+        check(model.new_flat_layout(count));
+        AdvancedProfile p{};p.first=model.draft();p.first.bands[0].gain_db=-24;p.first.bands[count-1].q=1.234567890123;
+        p.first_selected=count-1;
+        check(model.new_flat_layout(21-count));p.second=model.draft();p.second.bands[2].gain_db=24;p.second.preamp_db=-7.3;p.second_selected=2;
+        for(auto domain:{LJEQ_EQ_LR,LJEQ_EQ_MS}){
+            p.domain=domain;p.active=count%2;
+            const auto raw=AdvancedProfileCodec::encode(p,48000);check(!raw.empty());
+            AdvancedProfile decoded{};check(AdvancedProfileCodec::decode(raw,48000,decoded));
+            check(decoded.domain==domain&&decoded.active==p.active&&decoded.first.count==count&&decoded.second.count==21-count);
+            check(decoded.first.bands[0].gain_db==-24&&decoded.second.bands[2].gain_db==24);
+            check(AdvancedProfileCodec::encode(decoded,48000)==raw);
+            ljeq_settings_v1 legacy{};unsigned selected=0;check(!ProfileCodec::decode(raw,48000,legacy,selected));
+            // Corruption, truncation, unknown version, oversized and extra data.
+            auto corrupt=raw;corrupt[corrupt.find("CUSTOM")]='X';
+            auto future=raw;future[future.find("/1")+1]='2';
+            for(const auto& bad:{corrupt,future,raw.substr(0,raw.size()-1),raw+"\n",std::string(AdvancedProfileCodec::max_bytes+1,'x')}){
+                check(!AdvancedProfileCodec::decode(bad,48000,decoded));
+                check(AdvancedProfileCodec::encode(decoded,48000)==raw);
+            }
+            auto invalid=p;invalid.second.width=90;check(AdvancedProfileCodec::encode(invalid,48000).empty());
+            invalid=p;invalid.active=2;check(AdvancedProfileCodec::encode(invalid,48000).empty());
+        }
+        p.domain=0;p.active=0;p.first.mode=LJEQ_SWAP;
+        const auto legacy=ProfileCodec::encode(p.first,p.first_selected,48000);
+        AdvancedProfile decoded{};check(AdvancedProfileCodec::decode(legacy,48000,decoded)&&decoded.domain==0);
+        check(AdvancedProfileCodec::encode(decoded,48000)==legacy);
+    }
+    // Restored document initializes both domains immediately, no transient linked mode.
+    AdvancedProfile p{};p.domain=LJEQ_EQ_MS;p.first=p.second=flat;p.first.preamp_db=-6;p.second.preamp_db=-12;
+    AdvancedProfile restored{};check(AdvancedProfileCodec::decode(AdvancedProfileCodec::encode(p,48000),48000,restored));
+    DirectEffect effect;check(effect.lock_split(48000,64,restored.domain,restored.first,restored.second)==LJEQ_OK);
+    float x[]={.25f,-.25f},y[2]{};check(effect.process(x,y,1).status==LJEQ_OK);
+    check(std::abs(y[0]-.25*std::pow(10.,-.6))<1e-6&&std::abs(y[1]+y[0])<1e-6);
+    std::cout<<"OK: 24 split profile round trips, legacy compatibility, CRC, failure atomicity and restored PCM\n";
+}

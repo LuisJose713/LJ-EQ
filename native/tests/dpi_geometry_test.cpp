@@ -1,0 +1,18 @@
+#include <ljeq/dpi_geometry.hpp>
+#include <stdexcept>
+#include <iostream>
+using namespace ljeq;
+void check(bool ok){if(!ok)throw std::runtime_error("DPI geometry regression");}
+int main(){
+    unsigned cases=0;
+    for(unsigned dpi:{0u,96u,120u,144u,168u,192u,240u,288u}){
+        DpiGeometry d{dpi};
+        for(int v:{-250,-1,0,1,20,65,130,610,900,1280,2560}){
+            check(std::abs(d.dip(d.px(v))-v)<=.5/d.factor()+1e-10);
+            check(d.px(d.dip(v))==v);++cases;
+        }
+        for(int p:{900,1080,1920,2560,3840})check(d.extent(p)*d.factor()<=p+1e-10);
+    }
+    check(DpiGeometry{144}.px(900)==1350&&DpiGeometry{192}.px(610)==1220);
+    std::cout<<"OK: "<<cases<<" signed coordinate round trips at eight DPI settings\n";
+}

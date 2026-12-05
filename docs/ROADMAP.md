@@ -119,3 +119,5 @@ Development/windows-audio stage 4I: opt-in native Win32/GDI offline EQ editor pr
 Development/windows-audio stage 4J: 4I preview opened on user's Windows machine; interactive numbered band nodes and partial dark native control styling added. Targeted portable geometry regression passed in Linux, CTest registered; 4J requires Windows rebuild/visual check. No physical audio or Actions changes.
 
 Development/windows-audio stage 4K: native Studio workspace redesign (band cards, inspector, colored nodes, filled graph, double-buffer painting and dark title bar request). Targeted portable layout test passed 128 combinations. User confirmed 4J drag works on Windows; 4K needs Windows build and visual verification. No live audio or Actions changes.
+
+Stage 4L: per-monitor HiDPI geometry, physical-size rendering and native fonts. Targeted 88 round-trip checks passed; Windows build pending. Next Direct2D/DirectWrite; no audio or Actions changes.

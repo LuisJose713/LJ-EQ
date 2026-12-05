@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
@@ -27,13 +28,14 @@ struct App {
     std::array<HWND,6> labels{};
     std::array<HWND,12> cards{};
     HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),caption_font=font(12);
+    HFONT native_body=nullptr,native_caption=nullptr;
     bool edit_enabled=true,edit_bypass=false;
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0;
     bool dragging=false;
     double offset_x=0,offset_y=0;
-    ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font})if(f)DeleteObject(f);}
+    ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
     App()=default;
     App(const App&)=delete;
     App& operator=(const App&)=delete;
@@ -43,7 +45,20 @@ HWND control(HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,UIN
     if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),FALSE);
     return h;
 }
-void place(HWND h,int x,int y,int w,int height){MoveWindow(h,x,y,w,height,TRUE);}
+ljeq::DpiGeometry dpi(HWND hwnd){return {GetDpiForWindow(hwnd)};}
+void place(HWND h,int x,int y,int w,int height){
+    const auto d=dpi(GetParent(h));MoveWindow(h,d.px(x),d.px(y),d.px(x+w)-d.px(x),d.px(y+height)-d.px(y),TRUE);
+}
+void sync_fonts(HWND hwnd,App& a){
+    const auto d=dpi(hwnd);auto body=font(d.px(14)),caption=font(d.px(12));
+    if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.apply,a.flat,a.status})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
+    for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
+    for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
+    for(auto h:{a.count,a.kind})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(22));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(22));}
+    if(a.native_body)DeleteObject(a.native_body);if(a.native_caption)DeleteObject(a.native_caption);a.native_body=body;a.native_caption=caption;
+}
 void set_number(HWND h,double value){wchar_t text[64]{};swprintf_s(text,L"%.6g",value);SetWindowTextW(h,text);}
 bool number(HWND h,double& value){
     wchar_t text[64]{};const int len=GetWindowTextLengthW(h);
@@ -96,9 +111,9 @@ bool create(HWND hwnd,App& a){
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bands";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
-    refresh(hwnd,a);return true;
+    sync_fonts(hwnd,a);refresh(hwnd,a);return true;
 }
-ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);return {static_cast<int>(r.right),static_cast<int>(r.bottom)};}
+ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
     const int x=panel_rect.x+14,y=panel_rect.y+64,col=115;
@@ -194,12 +209,18 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     }
     SelectObject(dc,oldfont);
 }
+// GDI fallback uses logical coordinates mapped directly onto physical pixels.
+void logical_dc(HDC dc,unsigned dpi_value){
+    SetMapMode(dc,MM_ANISOTROPIC);SetWindowExtEx(dc,96,96,nullptr);
+    const int d=static_cast<int>(dpi_value?dpi_value:96);SetViewportExtEx(dc,d,d,nullptr);
+}
 void paint(HWND hwnd,App& a){
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);const auto l=studio(hwnd);
     if(l.width>0&&l.height>0){
-        auto mem=CreateCompatibleDC(dc);auto bitmap=mem?CreateCompatibleBitmap(dc,l.width,l.height):nullptr;
-        if(mem&&bitmap){auto old=SelectObject(mem,bitmap);paint_content(hwnd,a,mem);BitBlt(dc,0,0,l.width,l.height,mem,0,0,SRCCOPY);SelectObject(mem,old);}
-        else paint_content(hwnd,a,dc);
+        RECT physical{};GetClientRect(hwnd,&physical);
+        auto mem=CreateCompatibleDC(dc);auto bitmap=mem?CreateCompatibleBitmap(dc,physical.right,physical.bottom):nullptr;
+        if(mem&&bitmap){auto old=SelectObject(mem,bitmap);FillRect(mem,&physical,a.background);logical_dc(mem,dpi(hwnd).dpi);paint_content(hwnd,a,mem);SetMapMode(mem,MM_TEXT);BitBlt(dc,0,0,physical.right,physical.bottom,mem,0,0,SRCCOPY);SelectObject(mem,old);}
+        else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);}}
         if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);
     }
     EndPaint(hwnd,&ps);
@@ -215,7 +236,7 @@ void apply(HWND hwnd,App& a){
     if(!a.model.edit(s)){SetWindowTextW(a.status,L"Out of range: Hz 20-20000 | gain +/-12 | Q .25-10 | slope .1-1 | preamp -24..0");return;}
     refresh(hwnd,a);SetWindowTextW(a.status,L"Preview updated | Audio output remains disconnected");
 }
-void begin_drag(HWND hwnd,App& a,int x,int y){
+void begin_drag(HWND hwnd,App& a,double x,double y){
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& s=a.model.draft();unsigned hit=s.count;double nearest=14.*14.;
     for(unsigned i=0;i<s.count;++i){
@@ -228,7 +249,7 @@ void begin_drag(HWND hwnd,App& a,int x,int y){
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Drag to change frequency and gain | Unapplied text edits discarded");
 }
-void drag(HWND hwnd,App& a,int x,int y){
+void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
     const auto g=geometry(hwnd);if(!g.valid())return;
     auto s=a.model.draft();auto& b=s.bands[a.selected];
@@ -237,7 +258,7 @@ void drag(HWND hwnd,App& a,int x,int y){
     b.hz=hz;b.gain_db=gain;
     if(a.model.edit(s)){refresh(hwnd,a);SetWindowTextW(a.status,L"Preview updated | No audio device active");}
 }
-bool draw_control(const DRAWITEMSTRUCT& d,App& a){
+bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(d.CtlID>=band_id&&d.CtlID<band_id+12){
         const unsigned i=d.CtlID-band_id;const auto& s=a.model.draft();if(i>=s.count)return true;
         const auto& b=s.bands[i];const auto c=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
@@ -272,23 +293,37 @@ bool draw_control(const DRAWITEMSTRUCT& d,App& a){
     if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
     return true;
 }
+bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
+    const int saved=SaveDC(physical.hDC);if(!saved)return false;
+    const auto d=dpi(physical.hwndItem);logical_dc(physical.hDC,d.dpi);
+    POINT points[]={{physical.rcItem.left,physical.rcItem.top},{physical.rcItem.right,physical.rcItem.bottom}};
+    DPtoLP(physical.hDC,points,2);
+    auto logical=physical;logical.rcItem={points[0].x,points[0].y,points[1].x,points[1].y};
+    const bool result=draw_control_logical(logical,a);RestoreDC(physical.hDC,saved);return result;
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
     auto* a=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(!a)return DefWindowProcW(hwnd,msg,wp,lp);
     switch(msg){
     case WM_CREATE:return create(hwnd,*a)?0:-1;
-    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);RECT r{0,0,900,610};AdjustWindowRectEx(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,FALSE,WS_EX_CONTROLPARENT);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
-    case WM_SIZE:if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);const auto d=dpi(hwnd);RECT r{0,0,d.px(900),d.px(610)};AdjustWindowRectExForDpi(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,FALSE,WS_EX_CONTROLPARENT,d.dpi?d.dpi:96);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
+    case WM_DPICHANGED:{
+        a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();
+        const auto* r=reinterpret_cast<const RECT*>(lp);sync_fonts(hwnd,*a);
+        SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
+        if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    }
+    case WM_SIZE:if(wp!=SIZE_MINIMIZED&&a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lp)==a->status?a->background:a->field_background);}
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
-    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id){m->itemHeight=22;return TRUE;}break;}
+    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id){m->itemHeight=dpi(hwnd).px(22);return TRUE;}break;}
     case WM_DRAWITEM:if(draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
-    case WM_LBUTTONDOWN:begin_drag(hwnd,*a,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;
-    case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;
-    case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}return 0;
+    case WM_LBUTTONDOWN:begin_drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
+    case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
+    case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:a->dragging=false;return 0;
     case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
@@ -313,9 +348,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
+    if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)&&!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){
+        if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){MessageBoxW(nullptr,L"Per-monitor DPI awareness is unavailable.",L"LJ-EQ Studio",MB_OK|MB_ICONERROR);return 4;}
+    }
+    const ljeq::DpiGeometry initial_dpi{GetDpiForSystem()};RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
+    const int ww=work.right-work.left,wh=work.bottom-work.top;
+    const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
     App app;WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if(!RegisterClassW(&wc))return 1;
-    HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | Native Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1280,820,nullptr,nullptr,instance,&app);
+    HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | Native Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;

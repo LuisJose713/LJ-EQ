@@ -7,9 +7,49 @@
 #include <iomanip>
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
+#include <audioclient.h>
+#include <ljeq/wave_format.hpp>
+#include <ljeq/deployment_gate.hpp>
 using Microsoft::WRL::ComPtr;
 namespace {
 void report(const wchar_t* label,HRESULT hr){std::wcout<<label<<L": 0x"<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill(L'0')<<static_cast<unsigned long>(hr)<<std::dec<<L"\n";}
+ljeq::deployment::Inventory inventory(std::wstring_view endpoint){
+    using namespace ljeq::deployment;
+    Inventory result;
+    if(endpoint.size()<38||!ljeq::effects::guid_text(endpoint.substr(endpoint.size()-38))){result.complete=false;return result;}
+    const auto key=std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\")+std::wstring(endpoint.substr(endpoint.size()-38))+L"\\FxProperties";
+    HKEY raw=nullptr;
+    const auto status=RegOpenKeyExW(HKEY_LOCAL_MACHINE,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&raw);
+    // A missing legacy key is not proof that a CAPX driver has no effects.
+    if(status!=ERROR_SUCCESS){result.complete=false;return result;}
+    struct Close{HKEY h;~Close(){RegCloseKey(h);}} close{raw};
+    for(auto slot:ljeq::effects::slots){
+        const auto name=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(slot.id);
+        std::array<wchar_t,4096> data{};DWORD bytes=sizeof(data),type=0;
+        const auto rc=RegQueryValueExW(raw,name.c_str(),nullptr,&type,reinterpret_cast<BYTE*>(data.data()),&bytes);
+        if(rc==ERROR_FILE_NOT_FOUND){result.record(SlotRead::absent);continue;}
+        if(rc!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(data)||bytes%sizeof(wchar_t)){
+            result.record(SlotRead::unknown);continue;
+        }
+        const auto values=std::span(data).first(bytes/sizeof(wchar_t));
+        result.record(SlotRead::present,values,slot.composite);
+        ljeq::effects::for_each(values,slot.composite,[&](std::wstring_view id){std::wcout<<L"FX slot "<<slot.id<<L": "<<id<<L"\n";});
+    }
+    return result;
+}
+bool inspect_format(IMMDevice* endpoint,bool& supported){
+    ComPtr<IAudioClient> client;
+    auto hr=endpoint->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()));
+    if(FAILED(hr)||!client){report(L"Audio client",hr);return false;}
+    WAVEFORMATEX* raw=nullptr;hr=client->GetMixFormat(&raw);
+    struct Free{WAVEFORMATEX* p;~Free(){CoTaskMemFree(p);}} owner{raw};
+    if(FAILED(hr)||!raw){report(L"Mix format",hr);return false;}
+    ljeq::WaveFormat f{};
+    if(raw->cbSize>4096||!ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw),18u+raw->cbSize},f)){supported=false;return true;}
+    std::wcout<<L"Mix: "<<f.rate<<L" Hz, "<<f.channels<<L" channels, "<<f.container_bits<<L" bits\n";
+    supported=f.type==ljeq::SampleType::ieee_float&&(f.channels==1||f.channels==2)&&f.rate>=44100&&f.rate<=192000;
+    return true;
+}
 int inspect(){
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(L"COM",hr);return 2;}
     struct Apartment{~Apartment(){CoUninitialize();}} apartment;
@@ -28,8 +68,23 @@ int inspect(){
         ljeq::windows::PropertyValue value;
         if(SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName,&value.value))&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)std::wcout<<L"Name: "<<value.value.pwszVal<<L"\n";
     }
+    const auto fx=inventory(id);
+    std::wcout<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
+    bool supported=false;const bool format_known=inspect_format(endpoint.Get(),supported);
+    std::wcout<<L"Mix format supported: "<<(format_known?(supported?L"yes":L"no"):L"unknown")<<L"\n";
     ComPtr<IPropertyStore> store;
     hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());report(L"LJ-EQ CAPX user store read",hr);
+    using ljeq::deployment::Decision;
+    const auto decision=fx.assess(format_known,supported,SUCCEEDED(hr)&&bool(store));
+    const wchar_t* reason=L"candidate only; no authorization";
+    switch(decision){
+      case Decision::inspect_failed:reason=L"incomplete inventory/format";break;
+      case Decision::unsupported_format:reason=L"unsupported mix format";break;
+      case Decision::existing_effects:reason=L"existing effects require OEM coexistence review";break;
+      case Decision::unprovisioned:reason=L"native effect/context not established";break;
+      case Decision::candidate_only:break;
+    }
+    std::wcout<<L"Deployment review: "<<reason<<L"\n";
     if(FAILED(hr)||!store){std::wcout<<L"NOT READY: context unavailable or access denied. No changes made.\n";return 3;}
     if(id.empty()||id.size()>ljeq::wire::endpoint_limit)return 2;
     std::array<char16_t,ljeq::wire::endpoint_limit> key{};

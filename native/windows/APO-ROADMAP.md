@@ -85,3 +85,6 @@ Build `ljeq_apo_preflight` with `LJEQ_WINDOWS_APO_COM_TRIAL=ON`. Run it as the n
 
 ## Editor-side CAPX publisher
 A single-writer non-RT publisher reads the persisted endpoint revision, validates format and profile, reserves a newer revision even on ambiguous write failure, commits the complete snapshot and checks canonical readback. It refuses to overwrite malformed or foreign endpoint properties. A fresh publisher resumes the sequence; the fixture tests split-to-linked transition and final PCM revision. The publisher is not yet connected to the public editor route; exclusive writer ownership, actual store permission/provisioning and physical audio are still gates. CI pending for this increment.
+
+## Read-only deployment review
+Preflight now reports legacy/composite FX slot CLSIDs and the shared mix format, rejects malformed or inaccessible inventories as unknown, and distinguishes the LJ-EQ system CLSID from foreign effects. Existing effects require OEM coexistence review. Even a readable native context is only a candidate, never authorization to install; CAPX effects may exist outside this legacy inventory. No writes, stream initialization, service restarts, or registration. Tests cover occupied and malformed slots. Signed, device-specific driver package and real-device rollback validation remain gates.

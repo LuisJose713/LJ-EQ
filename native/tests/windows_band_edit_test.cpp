@@ -35,6 +35,20 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     EnumThreadWindows(GetCurrentThreadId(),find_editor,reinterpret_cast<LPARAM>(&window));
     if(!window){PostQuitMessage(1);return;}
     try{
+        auto menu=GetMenu(window);
+        check(menu&&GetMenuItemCount(menu)==5,"five top-level menus");
+        wchar_t shortcut_label[128]{};
+        auto tools=GetSubMenu(menu,2);
+        GetMenuStringW(tools,400,shortcut_label,128,MF_BYCOMMAND);
+        check(std::wstring_view(shortcut_label).find(L"Ctrl+Z")!=std::wstring_view::npos,"default shortcut visible");
+        // Change undo to Ctrl+Q, then attempt to assign the same key to redo.
+        SendMessageW(window,WM_COMMAND,6000+('Q'-'A'),0);
+        tools=GetSubMenu(GetMenu(window),2);
+        GetMenuStringW(tools,400,shortcut_label,128,MF_BYCOMMAND);
+        check(std::wstring_view(shortcut_label).find(L"Ctrl+Q")!=std::wstring_view::npos,"custom shortcut visible");
+        SendMessageW(window,WM_COMMAND,6000+27+('Q'-'A'),0);
+        GetMenuStringW(GetSubMenu(GetMenu(window),2),401,shortcut_label,128,MF_BYCOMMAND);
+        check(std::wstring_view(shortcut_label).find(L"Ctrl+Y")!=std::wstring_view::npos,"duplicate shortcut rejected");
         select(window,113,2); // Rock
         SendMessageW(GetDlgItem(window,203),BM_CLICK,0,0);
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103),card=GetDlgItem(window,203);
@@ -157,9 +171,12 @@ int main(){
     wchar_t dir[MAX_PATH]{},file[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
     DeleteFileW(file);
-    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());}} cleanup{file};
+    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());auto keys=std::filesystem::path(file);keys+=L".shortcuts";DeleteFileW(keys.c_str());}} cleanup{file};
     if(!SetTimer(nullptr,0,100,exercise))return 1;
     if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file,false)!=0||!exercised)return 1;
+    auto keys=std::filesystem::path(file);keys+=L".shortcuts";
+    std::string saved_keys;
+    check(studio_ui::read_profile_bytes(keys,saved_keys)&&saved_keys=="LJEQ-KEYS-1\nQYSLBARP","custom shortcuts persist independently");
     ljeq_settings_v1 result{},defaults{};
     unsigned selected=0;
     check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");

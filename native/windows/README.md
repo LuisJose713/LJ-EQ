@@ -14,3 +14,5 @@ Verify real active render/capture endpoint names and IDs, supported mix rates/de
 References: https://learn.microsoft.com/en-us/windows/win32/coreaudio/device-properties
 https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-enumaudioendpoints
 https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat
+
+Stage 3A portable stream bridge: bounded capture → decode → FIFO → native DSP → render encoding. Linux Release 8/8 CTest passed, including live -6 dB at 8 kHz, 24-bit integer to float, six integer output container/valid-bit combinations and silence on underrun. No resampler, clock drift compensation, dither or Windows audio execution. Engine must be created with the same rate/channel count as both formats and outlive the bridge. The bridge is tested independently of the Windows SDK.

@@ -45,3 +45,5 @@ Native stage 2D: post-DSP peak/RMS/correlation and frame/clip-block counters ava
 Native stage 2E: validated Windows PCM format descriptors and capture conversion, 72 configurations plus malformed descriptor tests, 6/6 Linux Release CTest suites passed. No Windows SDK/compiler or physical endpoint available locally; CI still failing. Windows endpoint discovery and render/capture integration pending. No version/tag change.
 
 Native stage 2F: explicit endpoint route policy with 12 portable tests and 7/7 Linux CTest suites. Windows SDK-specific endpoint diagnostic work isolated on development branch; no hardware verification, no driver, no global capture claim. Per user instruction, do not spend this iteration repairing Actions. No desktop tag change.
+
+Development/windows-audio stage 3A: portable capture/render bridge integrates the PCM converters, FIFO, native DSP and output encoder. 8/8 Linux Release CTest suites passed; verified -6 dB at 8 kHz during stream and six integer output formats. Windows SDK build and physical playback pending. No desktop tag change or Actions modification.

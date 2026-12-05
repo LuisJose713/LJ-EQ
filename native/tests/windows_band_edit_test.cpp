@@ -93,6 +93,22 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==L"630"&&value(gain)==L"-6.5","drag is one undo step");
         SendMessageW(window,WM_COMMAND,401,0);
+        // Modifier keys are latched for one gesture, including mouse-up
+        // after the modifier is released. Each gesture remains undoable.
+        const auto free_hz=value(hz),free_gain=value(gain);
+        const auto start=point(dragged_hz,dragged_gain);
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_SHIFT,start);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(2000,-3));
+        SendMessageW(window,WM_LBUTTONUP,0,point(2000,-3));
+        check(value(hz)==free_hz&&std::abs(std::stod(value(gain))+3)<1,"Shift locks frequency through release");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(hz)==free_hz&&value(gain)==free_gain,"undo gain-only gesture");
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_CONTROL,start);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(2000,-3));
+        SendMessageW(window,WM_LBUTTONUP,0,point(2000,-3));
+        check(value(gain)==free_gain&&std::abs(std::stod(value(hz))-2000)<80,"Ctrl locks gain through release");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(hz)==free_hz&&value(gain)==free_gain,"undo frequency-only gesture");
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
         SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
         UpdateWindow(window);SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button)==L"Fase","phase view disabled");

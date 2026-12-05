@@ -9,6 +9,7 @@
 #include "apo_trial_id.hpp"
 #include "apo_trial_control.hpp"
 #include "apo_property_store.hpp"
+#include "apo_edit_queue.hpp"
 #include <string>
 #include <ljeq/stereo_wire.hpp>
 #include <cmath>
@@ -245,6 +246,33 @@ bool system_test(GetFactory get){
     m.first.preamp_db=-9;
     ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==S_OK&&publisher.confirmed_revision()==4&&ok;
     notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Exercise the actual coalescing control pump with a burst of slider edits.
+    // Synthetic time keeps the test deterministic; no real-time wait or writes
+    // to a real device. Only the newest of 500 pending edits is committed.
+    ApoEditQueue queue(primary_id);
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&ok;
+    for(unsigned i=0;i<500;++i){
+        m.first.preamp_db=-double(i%24);
+        ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
+    }
+    auto bad=m.first;bad.preamp_db=3;
+    ok=!queue.enqueue(48000,2,0,bad,m.second)&&queue.requested_ticket()==500&&ok;
+    ok=queue.pump(device.Get(),1000)==S_OK&&queue.stored_ticket()==500&&queue.stored_revision()==5&&ok;
+    notify->HandleNotification(&n);ok=measure(-19,-19)&&ok;
+    m.first.preamp_db=-6;m.second.preamp_db=-3;
+    ok=queue.enqueue(48000,2,LJEQ_EQ_LR,m.first,m.second)&&ok;
+    ok=queue.pump(device.Get(),1069)==S_FALSE&&queue.has_pending()&&ok;
+    ok=queue.pump(device.Get(),1070)==S_OK&&queue.stored_ticket()==501&&queue.stored_revision()==6&&ok;
+    notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
+    // Denied writes fail without touching the stored revision.
+    user_store->writable=false;
+    ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=queue.pump(device.Get(),1140)==E_ACCESSDENIED&&!queue.has_pending()&&queue.stored_ticket()==501&&ok;
+    user_store->writable=true;
+    ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
+    queue.cancel();
+    ok=queue.pump(device.Get(),1210)==S_FALSE&&queue.stored_revision()==6&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     // A corrupt persisted value may not mute the device or be overwritten.
     PropertyValue corrupt;

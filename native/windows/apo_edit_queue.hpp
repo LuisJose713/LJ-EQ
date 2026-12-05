@@ -1,0 +1,63 @@
+#pragma once
+#include "apo_property_store.hpp"
+#include <optional>
+// Single-owner, non-RT control pump. Endpoint identity is immutable for the
+// lifetime of a pump; discard the pump on endpoint/authorization changes.
+// No UI or APOProcess call should perform a store write. The eventual worker
+// owns this object, COM apartment and exclusive writer lease.
+namespace ljeq::windows {
+class ApoEditQueue {
+    struct Edit {
+        uint64_t ticket;
+        unsigned rate,channels;
+        uint32_t domain;
+        ljeq_settings_v1 first,second;
+    };
+    EndpointProfilePublisher publisher;
+    std::optional<Edit> pending;
+    uint64_t requested=0,stored=0,last_attempt=0;
+    unsigned attempts=0;
+    bool attempted=false;
+    HRESULT last=E_PENDING;
+    static constexpr uint64_t interval_ms=70,retry_ms=250;
+    static constexpr unsigned max_attempts=3;
+    static bool transient(HRESULT hr) noexcept {
+        return hr==HRESULT_FROM_WIN32(ERROR_BUSY)||hr==HRESULT_FROM_WIN32(ERROR_RETRY)||
+               hr==HRESULT_FROM_WIN32(ERROR_WRITE_FAULT)||hr==RPC_E_SERVERCALL_RETRYLATER;
+    }
+public:
+    explicit ApoEditQueue(std::wstring_view endpoint):publisher(endpoint){}
+    uint64_t requested_ticket()const noexcept{return requested;}
+    uint64_t stored_ticket()const noexcept{return stored;}
+    uint64_t stored_revision()const noexcept{return publisher.confirmed_revision();}
+    HRESULT last_status()const noexcept{return last;}
+    bool has_pending()const noexcept{return pending.has_value();}
+    // Validate before replacing the last valid pending profile.
+    bool enqueue(unsigned rate,unsigned channels,uint32_t domain,
+                 const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        Prepared a{},b{};wire::StereoBytes bytes{};
+        if(requested==std::numeric_limits<uint64_t>::max()||
+           (channels!=1&&channels!=2)||(domain&&channels!=2)||
+           !EditorModel::coefficients(first,rate,a)||(domain&&!EditorModel::coefficients(second,rate,b))||
+           !wire::encode_stereo(domain,first,second,1,bytes))return false;
+        pending=Edit{++requested,rate,channels,domain,first,second};
+        attempts=0;last=E_PENDING;return true;
+    }
+    // Monotonic tick from the caller. Returns S_FALSE when no attempt is due.
+    // S_OK only means stored/readback verified, never audible processing.
+    HRESULT pump(IMMDevice* device,uint64_t now) noexcept {
+        if(!pending)return S_FALSE;
+        const auto delay=attempts?retry_ms:interval_ms;
+        if(attempted&&(now<last_attempt||now-last_attempt<delay))return S_FALSE;
+        attempted=true;last_attempt=now;++attempts;
+        const auto& edit=*pending;
+        last=publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second);
+        if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
+        else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;}
+        return last;
+    }
+    // Cancellation never attempts to restore/overwrite the persisted profile.
+    // Any authorized handoff or rollback is a separate operation.
+    void cancel()noexcept{pending.reset();attempts=0;last=HRESULT_FROM_WIN32(ERROR_CANCELLED);}
+};
+}

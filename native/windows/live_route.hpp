@@ -186,10 +186,6 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
         if(watchdog.check(now,counters.missing_frames,counters.dropped_frames)!=ljeq::StreamFault::none)break;
         dropped.store(counters.dropped_frames,std::memory_order_relaxed);
         missing.store(counters.missing_frames,std::memory_order_relaxed);
-        {std::unique_lock lock(control_mutex,std::try_to_lock);
-            if(lock.owns_lock()&&revision!=seen){settings=requested;seen=revision;dirty=true;}
-        }
-        if(dirty){const auto status=ljeq_submit(engine.get(),&settings);if(status==LJEQ_OK)dirty=false;else if(status!=LJEQ_BUSY)return E_FAIL;}
         const DWORD event=WaitForMultipleObjects(2,events,FALSE,100);
         if(event==WAIT_TIMEOUT)continue;
         if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
@@ -213,6 +209,16 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
         }else if(event==WAIT_OBJECT_0+1){
             UINT32 padding=0;hr=output.client->GetCurrentPadding(&padding);if(FAILED(hr))return hr;
             if(padding>output.capacity)return E_FAIL;const UINT32 n=output.capacity-padding;if(!n)continue;
+            // Pick up edits after the device wakes, immediately before processing this output block.
+            {
+                std::unique_lock lock(control_mutex,std::try_to_lock);
+                if(lock.owns_lock()&&revision!=seen){settings=requested;seen=revision;dirty=true;}
+            }
+            if(dirty){
+                const auto status=ljeq_submit(engine.get(),&settings);
+                if(status==LJEQ_OK)dirty=false;
+                else if(status!=LJEQ_BUSY)return E_FAIL;
+            }
             BYTE* data=nullptr;hr=render->GetBuffer(n,&data);if(FAILED(hr))return hr;
             const auto status=data?bridge->pull(std::span<std::uint8_t>(data,static_cast<std::size_t>(n)*output.info.mix->frame_bytes),n):LJEQ_INVALID;
             hr=render->ReleaseBuffer(n,status<0?AUDCLNT_BUFFERFLAGS_SILENT:0);if(FAILED(hr))return hr;

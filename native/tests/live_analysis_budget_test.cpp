@@ -1,5 +1,6 @@
 #include <ljeq/analysis_worker.hpp>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>

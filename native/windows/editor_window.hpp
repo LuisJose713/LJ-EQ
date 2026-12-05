@@ -1,0 +1,7 @@
+#pragma once
+#include <windows.h>
+#include <filesystem>
+
+namespace studio_ui {
+int run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path);
+}

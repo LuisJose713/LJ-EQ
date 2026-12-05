@@ -1,11 +1,16 @@
 #pragma once
 #include <algorithm>
+#include <ljeq/graph_geometry.hpp>
 namespace ljeq {
 struct StudioRect {int x,y,w,h;};
 // Client pixel layout; minimum supported client size 900 x 610.
 struct StudioLayout {
     int width,height;
     StudioRect graph_panel() const noexcept {return {20,82,width-326,height-302};}
+    GraphGeometry graph() const noexcept {
+        const auto r=graph_panel();
+        return {double(r.x+46),double(r.y+97),double(r.x+r.w-43),double(r.y+r.h-41)};
+    }
     StudioRect inspector() const noexcept {return {width-290,82,270,height-302};}
     StudioRect band(unsigned i,unsigned count) const noexcept {
         const unsigned columns=(count+1)/2;

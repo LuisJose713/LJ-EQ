@@ -1,0 +1,99 @@
+#include "../windows/editor_window.hpp"
+#include "../windows/profile_dialog.hpp"
+#include <ljeq/dpi_geometry.hpp>
+#include <ljeq/graph_geometry.hpp>
+#include <ljeq/music_presets.hpp>
+#include <ljeq/studio_layout.hpp>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
+bool exercised=false;
+double dragged_gain=0,dragged_hz=0;
+BOOL CALLBACK find_editor(HWND hwnd,LPARAM data){
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd,cls,64);
+    if(std::wstring_view(cls)!=L"LJEQEditorPreview")return TRUE;
+    *reinterpret_cast<HWND*>(data)=hwnd;
+    return FALSE;
+}
+std::wstring value(HWND field){
+    wchar_t text[128]{};
+    GetWindowTextW(field,text,128);
+    return text;
+}
+void select(HWND hwnd,int id,int index){
+    auto control=GetDlgItem(hwnd,id);
+    check(SendMessageW(control,CB_SETCURSEL,index,0)==index,"combo selection");
+    SendMessageW(hwnd,WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(control));
+}
+void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
+    KillTimer(nullptr,timer);
+    HWND window=nullptr;
+    EnumThreadWindows(GetCurrentThreadId(),find_editor,reinterpret_cast<LPARAM>(&window));
+    if(!window){PostQuitMessage(1);return;}
+    try{
+        select(window,113,2); // Rock
+        SendMessageW(GetDlgItem(window,203),BM_CLICK,0,0);
+        auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103),card=GetDlgItem(window,203);
+        SetFocus(gain);
+        SetWindowTextW(gain,L"-2");
+        SetWindowTextW(gain,L"-6,5");
+        check(value(gain)==L"-6,5"&&value(card).find(L"-6.5 dB")!=std::wstring::npos,"immediate edit preserves decimal text");
+        SetWindowTextW(gain,L"-");
+        check(value(gain)==L"-"&&value(card).find(L"-6.5 dB")!=std::wstring::npos,"partial number kept out of DSP");
+        SetWindowTextW(gain,L"99");
+        SetFocus(hz);
+        check(value(gain)==L"-6.5","invalid number reverts on blur");
+        SendMessageW(window,WM_COMMAND,400,0); // Undo the typing gesture
+        check(value(gain)!=L"-2"&&value(gain)!=L"-6.5","one undo for the entire field edit");
+        SendMessageW(window,WM_COMMAND,401,0);
+        check(value(gain)==L"-6.5","redo the complete field edit");
+
+        select(window,102,LJEQ_HIGH);
+        check(!IsWindowEnabled(GetDlgItem(window,105))&&IsWindowEnabled(GetDlgItem(window,106)),"shelf uses slope");
+        select(window,102,LJEQ_BELL);
+        check(IsWindowEnabled(GetDlgItem(window,105))&&!IsWindowEnabled(GetDlgItem(window,106)),"bell uses Q");
+        SetWindowTextW(GetDlgItem(window,105),L"1,75");
+        const ljeq::DpiGeometry dpi{GetDpiForWindow(window)};
+        RECT client{};GetClientRect(window,&client);
+        const ljeq::StudioLayout layout{dpi.extent(client.right),dpi.extent(client.bottom)};
+        const auto graph=layout.graph();
+        const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
+        const auto end=point(1100,5);
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,point(630,-6.5));
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(900,1));
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,end);
+        dragged_hz=std::stod(value(hz));dragged_gain=std::stod(value(gain));
+        check(std::abs(dragged_hz-1100)<40&&std::abs(dragged_gain-5)<1,"drag reaches the editor before mouse-up");
+        SendMessageW(window,WM_LBUTTONUP,0,end);
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(hz)==L"630"&&value(gain)==L"-6.5","drag is one undo step");
+        SendMessageW(window,WM_COMMAND,401,0);
+        exercised=true;
+    }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
+    PostMessageW(window,WM_CLOSE,0,0);
+}
+}
+
+int main(){
+    wchar_t dir[MAX_PATH]{},file[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
+    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);}} cleanup{file};
+    if(!SetTimer(nullptr,0,100,exercise))return 1;
+    if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file)!=0||!exercised)return 1;
+    ljeq_settings_v1 result{},defaults{};
+    unsigned selected=0;
+    check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");
+    ljeq::EditorModel rock;
+    check(ljeq_defaults(&defaults,sizeof(defaults))==LJEQ_OK&&rock.bind(48000,defaults)&&ljeq::apply_music_preset(rock,1),"reference profile");
+    auto expected=rock.draft();
+    expected.bands[3].hz=result.bands[3].hz;
+    expected.bands[3].gain_db=result.bands[3].gain_db;
+    expected.bands[3].q=1.75;
+    check(std::abs(result.bands[3].hz-dragged_hz)<.01&&std::abs(result.bands[3].gain_db-dragged_gain)<.0001,"persist graph coordinates");
+    check(ljeq::ProfileCodec::encode(expected,selected,48000)==ljeq::ProfileCodec::encode(result,selected,48000),"preserve the other bands and global settings");
+    std::cout<<"OK: real Windows edit notifications, filter type, mid-drag updates, grouped undo, and full saved curve\n";
+}

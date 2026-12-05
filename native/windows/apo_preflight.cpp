@@ -82,6 +82,41 @@ bool print_device_property(std::wostream& out,DEVINST node,const DEVPROPKEY& key
     }
     return true;
 }
+// Enumerate direct children of the verified MEDIA devnode. These are actual
+// PnP relations, not a search for all devices whose names contain Realtek.
+// Component INF names are not necessarily the parent extension INF names.
+bool inspect_components(std::wostream& out,DEVINST parent,DEVINST endpoint){
+    DEVINST child=0;auto rc=CM_Get_Child(&child,parent,0);
+    if(rc==CR_NO_SUCH_DEVNODE){out<<L"PnP component inventory unavailable: no children returned.\n";return false;}
+    std::array<DEVINST,128> seen{};
+    unsigned count=0,components=0;bool endpoint_seen=false,complete=true;
+    while(rc==CR_SUCCESS&&count<seen.size()){
+        if(child==parent||std::find(seen.begin(),seen.begin()+count,child)!=seen.begin()+count){complete=false;break;}
+        seen[count++]=child;
+        DEVINST actual_parent=0;
+        if(CM_Get_Parent(&actual_parent,child,0)!=CR_SUCCESS||actual_parent!=parent){complete=false;break;}
+        endpoint_seen|=child==endpoint;
+        std::array<wchar_t,MAX_DEVICE_ID_LEN> id{};
+        if(CM_Get_Device_IDW(child,id.data(),static_cast<ULONG>(id.size()),0)!=CR_SUCCESS)complete=false;
+        else if(CompareStringOrdinal(id.data(),14,L"SWD\\DRIVERENUM",14,TRUE)==CSTR_EQUAL&&id[14]==L'\\'){
+            ++components;
+            out<<L"Software component "<<components<<L":\n";
+            if(!print_device_property(out,child,DEVPKEY_Device_FriendlyName,L"  Name",false))
+                (void)print_device_property(out,child,DEVPKEY_Device_DeviceDesc,L"  Description",false);
+            if(!print_device_property(out,child,DEVPKEY_Device_DriverInfPath,L"  Component INF",false))complete=false;
+            (void)print_device_property(out,child,DEVPKEY_Device_DriverProvider,L"  Provider",false);
+            (void)print_device_property(out,child,DEVPKEY_Device_DriverVersion,L"  Version",false);
+            (void)print_device_property(out,child,DEVPKEY_Device_MatchingDeviceId,L"  Matching ID",false);
+        }
+        DEVINST next=0;rc=CM_Get_Sibling(&next,child,0);child=next;
+    }
+    if(rc!=CR_NO_SUCH_DEVNODE)complete=false;
+    out<<L"PnP direct children: "<<count<<L"; software components: "<<components
+       <<L"; endpoint direct child: "<<(endpoint_seen?L"yes":L"no")
+       <<L"; traversal complete: "<<(complete?L"yes":L"no")<<L"\n";
+    out<<L"Component inventory is not proof of all installed extensions or active effects.\n";
+    return complete;
+}
 bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::wstring_view endpoint_id){
     // Resolve the actual software devnode, not a matching friendly name.
     // Some endpoints omit PKEY_Device_InstanceId. The SWD candidate must
@@ -108,6 +143,7 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
         out<<L"PnP endpoint identity mismatch; review required.\n";return false;
     }
     out<<L"PnP software endpoint identity verified.\n";
+    const DEVINST endpoint_node=node;
     constexpr GUID media_class={0x4d36e96c,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
     std::array<DEVINST,16> seen{};
     for(unsigned depth=0;depth<seen.size();++depth){
@@ -121,8 +157,11 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
             const bool inf=print_device_property(out,node,DEVPKEY_Device_DriverInfPath,L"Driver INF",false);
             (void)print_device_property(out,node,DEVPKEY_Device_DriverVersion,L"Driver version",false);
             (void)print_device_property(out,node,DEVPKEY_Device_DriverProvider,L"Driver provider",false);
-            if(!ids||!inf)out<<L"Incomplete driver identity; do not generate an extension INF.\n";
-            return ids&&inf;
+            (void)print_device_property(out,node,DEVPKEY_Device_MatchingDeviceId,L"Matching hardware ID",false);
+            (void)print_device_property(out,node,DEVPKEY_Device_DriverInfSection,L"Driver INF section",false);
+            const bool children=inspect_components(out,node,endpoint_node);
+            if(!ids||!inf||!children)out<<L"Incomplete driver identity or component inventory; do not generate an extension INF.\n";
+            return ids&&inf&&children;
         }
         DEVINST parent=0;
         if(CM_Get_Parent(&parent,node,0)!=CR_SUCCESS||parent==node)break;

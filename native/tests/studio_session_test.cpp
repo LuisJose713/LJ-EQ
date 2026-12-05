@@ -1,0 +1,29 @@
+#include <ljeq/studio_session.hpp>
+#include <cmath>
+#include <numbers>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+using namespace ljeq;
+void check(bool b){if(!b)throw std::runtime_error("studio session regression");}
+int main(){
+    StudioSession session;ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
+    check(!session.read().running&&session.submit(s)==LJEQ_INVALID);
+    check(session.start(48000,3,4800,s)==LJEQ_INVALID&&!session.running());
+    check(session.start(48000,2,4800,s)==LJEQ_OK&&session.start(48000,2,4800,s)==LJEQ_BUSY);
+    std::vector<float> x(9600),y(x.size());
+    for(unsigned b=0;b<40;++b){
+        for(unsigned i=0;i<4800;++i)x[2*i]=x[2*i+1]=.1f*std::sin(2*std::numbers::pi*997*(4800*b+i)/48000.);
+        check(session.process(x,y,4800).status==LJEQ_OK&&x==y);
+        const uint64_t end=uint64_t(b+1)*4800;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        while(session.read().analysis.loudness.end_frame!=end){check(std::chrono::steady_clock::now()<deadline);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+    }
+    auto r=session.read();check(r.running&&r.meter_status==LJEQ_OK&&r.meter.audio.audio.frames==192000&&r.analysis.loudness.flags==15&&std::abs(r.analysis.loudness.integrated+20)<.2&&r.analysis.loudness.dropped_frames==0);
+    s.preamp_db=-6;check(session.submit(s)==LJEQ_OK);
+    for(unsigned i=0;i<5;++i)check(session.process(x,y,4800).status==LJEQ_OK);
+    r=session.read();check(r.meter.audio.audio.peak_l<.051&&r.meter.audio.audio.peak_l>.049);
+    session.stop();session.stop();check(!session.read().running&&session.read().analysis.spectra==0&&session.process(x,y,4800).status==LJEQ_INVALID);
+    check(session.start(48000,2,4800,s)==LJEQ_OK);r=session.read();check(r.running&&r.analysis.loudness_updates==0);session.stop();
+    std::cout<<"OK: offline session, 192000 PCM frames, actual LUFS, live preamp, stop/restart\n";
+}

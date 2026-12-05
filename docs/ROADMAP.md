@@ -127,3 +127,5 @@ Stage 4M: Direct2D/DirectWrite render paths for graph/workspace and owner-drawn 
 Stage 4N: native frequency-zone cards and inspector titles use Java thresholds, 13 listening presets (12 Java curves and Salsa), 5–12 bands with preamp headroom; custom edits mark Custom. Targeted Linux preset test passed 416 configurations. Windows UI verification pending. No physical audio or Java deletion; native parity/hardware acceptance required first. Actions unchanged.
 
 Stage 4O: named local Save/My profiles, Java .ljeq v1-v4 reader, bounded validated profile codec, applied settings and selected band preserved. Eight Linux round trips and legacy import fixtures passed. Native Windows file dialog/save validation pending; Java reverse import not guaranteed. Actions unchanged.
+
+Stage 4P: StudioSession portable lifecycle and native muted internal signal test; real post-DSP peak/RMS/LUFS/LRA/FFT values in vector preview. Targeted Linux test passed 192000 frames and preamp/restart. Windows build, device I/O and realtime acceptance pending; Java retained. Actions unchanged.

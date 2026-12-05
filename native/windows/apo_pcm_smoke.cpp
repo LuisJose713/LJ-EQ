@@ -8,6 +8,8 @@
 #include <wrl/client.h>
 #include "apo_trial_id.hpp"
 #include "apo_trial_control.hpp"
+#include "apo_property_store.hpp"
+#include <string>
 #include <ljeq/stereo_wire.hpp>
 #include <cmath>
 #include <numbers>
@@ -37,6 +39,151 @@ public:
     HRESULT STDMETHODCALLTYPE GetUncompressedAudioFormat(UNCOMPRESSEDAUDIOFORMAT*) override{return E_NOTIMPL;}
 };
 using GetFactory=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);
+constexpr wchar_t primary_id[]=L"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF00}";
+constexpr wchar_t foreign_id[]=L"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF01}";
+constexpr std::u16string_view primary_wire=u"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF00}";
+class Endpoint final:public IMMDevice,public IMMEndpoint {
+    std::atomic<ULONG> refs{1};
+    const wchar_t* id;
+    EDataFlow direction;
+public:
+    Endpoint(const wchar_t* id,EDataFlow flow=eRender):id(id),direction(flow){}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid==__uuidof(IUnknown)||iid==__uuidof(IMMDevice))*out=static_cast<IMMDevice*>(this);
+        else if(iid==__uuidof(IMMEndpoint))*out=static_cast<IMMEndpoint*>(this);
+        else return E_NOINTERFACE;
+        AddRef();return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
+    HRESULT STDMETHODCALLTYPE Activate(REFIID,DWORD,PROPVARIANT*,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;return E_ACCESSDENIED; // missing/unavailable CAPX provisioning
+    }
+    HRESULT STDMETHODCALLTYPE OpenPropertyStore(DWORD,IPropertyStore** out) override {
+        if(!out)return E_POINTER;*out=nullptr;return E_ACCESSDENIED;
+    }
+    HRESULT STDMETHODCALLTYPE GetId(LPWSTR* out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        const auto size=(std::wcslen(id)+1)*sizeof(wchar_t);
+        auto* copy=static_cast<wchar_t*>(CoTaskMemAlloc(size));if(!copy)return E_OUTOFMEMORY;
+        std::memcpy(copy,id,size);*out=copy;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetState(DWORD* state) override{if(!state)return E_POINTER;*state=DEVICE_STATE_ACTIVE;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* flow) override{if(!flow)return E_POINTER;*flow=direction;return S_OK;}
+};
+class Collection final:public IMMDeviceCollection {
+    std::atomic<ULONG> refs{1};
+    ComPtr<IMMDevice> device;
+public:
+    explicit Collection(IMMDevice* d):device(d){}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid!=__uuidof(IUnknown)&&iid!=__uuidof(IMMDeviceCollection))return E_NOINTERFACE;
+        *out=static_cast<IMMDeviceCollection*>(this);AddRef();return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
+    HRESULT STDMETHODCALLTYPE GetCount(UINT* out) override{if(!out)return E_POINTER;*out=device?1:0;return S_OK;}
+    HRESULT STDMETHODCALLTYPE Item(UINT i,IMMDevice** out) override{
+        if(!out)return E_POINTER;*out=nullptr;if(i||!device)return E_INVALIDARG;
+        return device.CopyTo(out);
+    }
+};
+bool system_test(GetFactory get){
+    using namespace ljeq::windows;
+    ComPtr<IMMDevice> device,foreign,capture;
+    device.Attach(new(std::nothrow) Endpoint(primary_id));
+    foreign.Attach(new(std::nothrow) Endpoint(foreign_id));
+    capture.Attach(new(std::nothrow) Endpoint(primary_id,eCapture));
+    if(!device||!foreign||!capture)return false;
+    ComPtr<IMMDeviceCollection> collection,wrong;
+    collection.Attach(new(std::nothrow) Collection(device.Get()));
+    wrong.Attach(new(std::nothrow) Collection(capture.Get()));
+    if(!collection||!wrong)return false;
+    ComPtr<IClassFactory> f;ComPtr<IAudioProcessingObject> apo;
+    if(FAILED(get(CLSID_LJEQ_System,IID_PPV_ARGS(f.GetAddressOf())))||
+       FAILED(f->CreateInstance(nullptr,IID_PPV_ARGS(apo.GetAddressOf()))))return false;
+    ComPtr<IAudioSystemEffects3> effects;ComPtr<IAudioProcessingObjectNotifications> notify;
+    ComPtr<IAudioProcessingObjectRT> rt;ComPtr<IAudioProcessingObjectConfiguration> cfg;
+    if(FAILED(apo.As(&effects))||FAILED(apo.As(&notify))||FAILED(apo.As(&rt))||FAILED(apo.As(&cfg)))return false;
+    APOInitSystemEffects3 init{};
+    init.APOInit.cbSize=sizeof(init);init.APOInit.clsid=CLSID_LJEQ_System;
+    init.pDeviceCollection=wrong.Get();
+    if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_INVALIDARG)return false;
+    init.pDeviceCollection=collection.Get();
+    if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=S_OK)return false;
+    LPGUID ids=nullptr;UINT count=0;
+    const auto list_hr=effects->GetEffectsList(&ids,&count,nullptr);
+    const bool list_ok=list_hr==S_OK&&ids&&count==1&&ids[0]==LJEQ_EQUALIZER_EFFECT;
+    CoTaskMemFree(ids);if(!list_ok)return false;
+    AUDIO_SYSTEMEFFECT* list=nullptr;count=0;
+    const auto ctl_hr=effects->GetControllableSystemEffectsList(&list,&count,nullptr);
+    const bool ctl_ok=ctl_hr==S_OK&&list&&count==1;
+    CoTaskMemFree(list);if(!ctl_ok)return false;
+    APO_NOTIFICATION_DESCRIPTOR* descriptors=nullptr;DWORD descriptor_count=0;
+    const auto desc_hr=notify->GetApoNotificationRegistrationInfo(&descriptors,&descriptor_count);
+    const bool desc_ok=desc_hr==S_OK&&descriptors&&descriptor_count==1&&
+        descriptors[0].type==APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE&&
+        descriptors[0].audioSystemEffectsPropertyChange.device==device.Get()&&
+        descriptors[0].audioSystemEffectsPropertyChange.propertyStoreContext==profile_context;
+    if(descriptors&&descriptor_count==1&&descriptors[0].audioSystemEffectsPropertyChange.device)
+        descriptors[0].audioSystemEffectsPropertyChange.device->Release();
+    CoTaskMemFree(descriptors);if(!desc_ok)return false;
+    ComPtr<IAudioMediaType> fmt;fmt.Attach(new(std::nothrow) Media(48000,2));if(!fmt)return false;
+    std::array<float,960> x{},y{};
+    for(unsigned i=0;i<480;++i)x[2*i]=x[2*i+1]=float(.1*std::sin(2*std::numbers::pi*i/48.));
+    APO_CONNECTION_DESCRIPTOR a{},b{};a.pBuffer=reinterpret_cast<UINT_PTR>(x.data());b.pBuffer=reinterpret_cast<UINT_PTR>(y.data());
+    a.u32MaxFrameCount=b.u32MaxFrameCount=480;a.pFormat=b.pFormat=fmt.Get();a.u32Signature=b.u32Signature=APO_CONNECTION_DESCRIPTOR_SIGNATURE;
+    APO_CONNECTION_DESCRIPTOR* ins[]={&a};APO_CONNECTION_DESCRIPTOR* outs[]={&b};
+    if(cfg->LockForProcess(1,ins,1,outs)!=S_OK)return false;
+    APO_CONNECTION_PROPERTY in{},out{};
+    in.pBuffer=a.pBuffer;out.pBuffer=b.pBuffer;in.u32Signature=out.u32Signature=APO_CONNECTION_PROPERTY_SIGNATURE;
+    in.u32ValidFrameCount=480;in.u32BufferFlags=BUFFER_VALID;
+    APO_CONNECTION_PROPERTY* inputs[]={&in};APO_CONNECTION_PROPERTY* outputs[]={&out};
+    auto measure=[&](double left,double right){
+        for(unsigned block=0;block<60;++block)rt->APOProcess(1,inputs,1,outputs);
+        if(out.u32BufferFlags!=BUFFER_VALID||out.u32ValidFrameCount!=480)return false;
+        double before=0,l=0,r=0;
+        for(unsigned i=0;i<480;++i){before+=double(x[2*i])*x[2*i];l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
+        const auto dl=10*std::log10(l/before),dr=10*std::log10(r/before);
+        if(std::abs(dl-left)>.03||std::abs(dr-right)>.03)std::cerr<<"CAPX PCM expected "<<left<<"/"<<right<<" measured "<<dl<<"/"<<dr<<"\n";
+        return std::abs(dl-left)<.03&&std::abs(dr-right)<.03;
+    };
+    ComPtr<IPropertyStore> store;
+    if(FAILED(PSCreateMemoryPropertyStore(IID_PPV_ARGS(store.GetAddressOf()))))return false;
+    ljeq::wire::StereoMessage m{};m.sequence=1;m.domain=LJEQ_EQ_LR;
+    if(ljeq_defaults(&m.first,sizeof(m.first))!=LJEQ_OK)return false;
+    m.second=m.first;m.first.preamp_db=-6;m.second.preamp_db=-3;
+    if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
+    APO_NOTIFICATION n{};n.type=APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE;
+    auto& p=n.audioSystemEffectsPropertyChange;p.endpoint=foreign.Get();p.propertyStore=store.Get();
+    p.propertyStoreContext=profile_context;p.propertyStoreType=AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_USER;p.propertyKey=profile_key;
+    bool ok=measure(0,0);
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    p.endpoint=device.Get();p.propertyKey.pid++;
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    p.propertyKey=profile_key;notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
+    m.sequence=2;m.domain=0;m.first.preamp_db=-9;
+    ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+    m.sequence=1;m.first.preamp_db=-12;
+    ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+    ok=apo->Reset()==S_OK&&measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    notify->HandleNotification(&n); // unlocked: ignored
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Discovery-only initialization may enumerate but must never lock audio.
+    ComPtr<IAudioProcessingObject> discovery;
+    if(FAILED(f->CreateInstance(nullptr,IID_PPV_ARGS(discovery.GetAddressOf()))))return false;
+    init.InitializeForDiscoveryOnly=TRUE;
+    if(discovery->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=S_OK)return false;
+    ComPtr<IAudioProcessingObjectConfiguration> discovery_cfg;
+    if(FAILED(discovery.As(&discovery_cfg))||discovery_cfg->LockForProcess(1,ins,1,outs)!=E_UNEXPECTED)return false;
+    return ok;
+}
 bool test(GetFactory get){
     ComPtr<IClassFactory> factory;ComPtr<IAudioProcessingObject> apo;
     ComPtr<IAudioProcessingObjectRT> rt;ComPtr<IAudioProcessingObjectConfiguration> cfg;
@@ -132,6 +279,8 @@ int wmain(int argc,wchar_t** argv){
     if(!dll)return 1;
     auto get=reinterpret_cast<GetFactory>(GetProcAddress(dll,"DllGetClassObject"));
     auto unload=reinterpret_cast<HRESULT(WINAPI*)()>(GetProcAddress(dll,"DllCanUnloadNow"));
-    const bool ok=get&&unload&&test(get)&&unload()==S_OK;
-    FreeLibrary(dll);std::cout<<(ok?"OK":"FAIL")<<" SDK PCM format, live gain changes, rejected replay/corruption, reset and relock\n";return ok?0:1;
+    const auto apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    const bool ok=SUCCEEDED(apartment)&&get&&unload&&test(get)&&system_test(get)&&unload()==S_OK;
+    if(SUCCEEDED(apartment))CoUninitialize();
+    FreeLibrary(dll);std::cout<<(ok?"OK":"FAIL")<<" SDK PCM and CAPX system-host fixture: discovery, live gain changes, foreign endpoint/replay rejection, reset and relock\n";return ok?0:1;
 }

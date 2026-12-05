@@ -874,12 +874,12 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"-180°",right+3,bottom-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"EQ (dB) / Fase teórica (°), no latencia",left,bottom+22,right-left,18,muted,F::caption);
-    }else if(r.running||a.frozen_spectrum){
+    }else if(a.frozen_spectrum||a.spectrum_display){
         c.label(L"0",right+3,top-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
         c.label(a.frozen_spectrum?L"FFT CONGELADA · EQ y medidores en directo":L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,a.frozen_spectrum?accent:muted,F::caption);
-    }else c.label(L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",left,bottom+22,right-left,18,muted,F::caption);
+    }else c.label(r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",left,bottom+22,right-left,18,muted,F::caption);
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
 void logical_dc(HDC dc,unsigned dpi_value){
@@ -1491,6 +1491,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id==spectrum_hold_cmd){
             if(a->frozen_spectrum){
                 clear_spectrum_hold(hwnd,*a);
+                // Resume from the newest measurement instead of leaving a blank graph until the next tick.
+                const auto latest=a->reading;publish_reading(*a,latest);
                 SetWindowTextW(a->status,L"Espectro en directo");
             }else{
                 if(!spectrum_projection(*a,[](unsigned,double,double){})){

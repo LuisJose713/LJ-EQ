@@ -434,11 +434,25 @@ bool system_test(GetFactory get){
         return InitPropVariantFromString(chars.data(),&value.value)==S_OK&&store->SetValue(advanced_key,value.value)==S_OK&&store->Commit()==S_OK;
     };
     HNSTIME latency=0;
-    ok=store_advanced(primary_wire,false)&&ok;
+    publisher.release_writer();
+    NativeWriterLease advanced_blocker;
+    ok=advanced_blocker.acquire()==S_OK&&ok;
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
+    advanced_blocker.release();
+    ok=publish_endpoint_advanced(foreign.Get(),primary_id,48000,advanced)==E_INVALIDARG&&ok;
+    ok=publish_endpoint_advanced(capture.Get(),primary_id,48000,advanced)==E_INVALIDARG&&ok;
+    primary->set_state(DEVICE_STATE_UNPLUGGED);
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
+    primary->set_state(DEVICE_STATE_ACTIVE);
+    user_store->writable=false;
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==E_ACCESSDENIED&&ok;
+    user_store->writable=true;
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_OK&&ok;
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_FALSE&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
     // A changed advanced property cannot change an active stream's delay.
     advanced.peak_guard=false;advanced.bands[0].enabled=0;
-    ok=store_advanced(primary_wire,false)&&ok;
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_OK&&ok;
     p.propertyKey=advanced_key;notify->HandleNotification(&n);p.propertyKey=profile_key;
     ok=apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
@@ -447,6 +461,7 @@ bool system_test(GetFactory get){
     advanced.peak_guard=true;advanced.bands[0].enabled=1;
     for(bool damaged:{false,true}){
         ok=store_advanced(damaged?primary_wire:std::u16string_view(u"foreign endpoint"),damaged)&&ok;
+        ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==E_INVALIDARG&&ok;
         ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
         ok=cfg->UnlockForProcess()==S_OK&&ok;
     }

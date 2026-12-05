@@ -1,12 +1,46 @@
 #pragma once
 #include <array>
+#include <cstddef>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
 #include <span>
 namespace ljeq {
+// Worker-only exact two-pass gate over complete 400 ms windows. Bounded session
+// storage: never silently discard old windows or claim a full result on overflow.
+class IntegratedGate {
+public:
+    static constexpr unsigned capacity=36000;
+    struct Reading {
+        bool ready=false,overflow=false;
+        unsigned windows=0,accepted=0;
+        double lufs=-std::numeric_limits<double>::infinity();
+    };
+private:
+    std::array<double,capacity> energies{};
+    unsigned used=0;
+    bool overflow=false;
+public:
+    void reset() noexcept {used=0;overflow=false;}
+    void push(double energy) noexcept {
+        if(used==capacity){overflow=true;return;}
+        energies[used++]=std::isfinite(energy)&&energy>0?energy:0.;
+    }
+    Reading read() const noexcept {
+        Reading r{};r.windows=used;r.overflow=overflow;if(overflow)return r;
+        const double absolute=std::pow(10.,(-70.+.691)/10.);
+        double sum=0;unsigned count=0;
+        for(unsigned i=0;i<used;++i)if(energies[i]>absolute){sum+=energies[i];++count;}
+        if(!count)return r;
+        const double threshold=std::max(absolute,.1*sum/count);
+        sum=0;for(unsigned i=0;i<used;++i)if(energies[i]>threshold){sum+=energies[i];++r.accepted;}
+        if(r.accepted){r.ready=true;r.lufs=-.691+10*std::log10(sum/r.accepted);}
+        return r;
+    }
+};
 // Worker-owned mono/stereo K-weighted loudness; 100 ms update cadence.
-// Experimental BS.1770/EBU-style M/S, not a certified meter. No gating here.
+// Experimental BS.1770/EBU-style M/S/I, not a certified meter.
 class Loudness {
     struct Coeff {double b0=1,b1=0,b2=0,a1=0,a2=0;};
     struct State {
@@ -20,6 +54,7 @@ class Loudness {
     std::array<double,30> blocks{};
     unsigned rate=0,channels=0,hop=0,pos=0,filled=0,count=0;
     double energy=0;
+    IntegratedGate integrated;
     static double level(double mean) noexcept {return mean>0?-.691+10*std::log10(mean):-std::numeric_limits<double>::infinity();}
     double mean(unsigned n) const noexcept {
         double sum=0;for(unsigned i=0;i<n;++i)sum+=blocks[(pos+30-1-i)%30];return sum/n;
@@ -39,16 +74,17 @@ public:
         highpass={1,-2,1,2*(t*t-1)/b,(1-t/r+t*t)/b};
         rate=fs;channels=ch;hop=fs/10;reset();return true;
     }
-    void reset() noexcept {state={};blocks={};pos=filled=count=0;energy=0;}
+    void reset() noexcept {state={};blocks={};pos=filled=count=0;energy=0;integrated.reset();}
     bool push(std::span<const float> pcm) noexcept {
         if(!rate||pcm.size()%channels)return false;
         for(std::size_t i=0;i<pcm.size();i+=channels){
             for(unsigned c=0;c<channels;++c){double x=pcm[i+c];if(!std::isfinite(x))x=0;
                 const double y=state[c][1].run(state[c][0].run(x,shelf),highpass);energy+=y*y;}
-            if(++count==hop){blocks[pos]=energy/hop;pos=(pos+1)%30;if(filled<30)++filled;count=0;energy=0;}
+            if(++count==hop){blocks[pos]=energy/hop;pos=(pos+1)%30;if(filled<30)++filled;count=0;energy=0;if(filled>=4)integrated.push(mean(4));}
         }
         return true;
     }
+    IntegratedGate::Reading read_integrated() const noexcept {return integrated.read();}
     Reading read() const noexcept {
         Reading r{};if(filled>=4){r.momentary_ready=true;r.momentary=level(mean(4));}
         if(filled==30){r.short_ready=true;r.short_term=level(mean(30));}return r;

@@ -42,7 +42,11 @@ enum class UpdateStatus { current, available, unavailable };
 template<class ArchiveExists>
 UpdateStatus check_release(const WindowsRelease& release, std::string_view installed, ArchiveExists&& archive_exists){
     const auto local=release_version(installed);
-    if(!local)return UpdateStatus::unavailable;
+    const auto remote=release_version(release.version);
+    // Revalidate at the network boundary even if a caller constructs a
+    // WindowsRelease directly. An inconsistent version must not produce
+    // an archive path or trigger a network request.
+    if(!local||!remote||*remote!=release.number)return UpdateStatus::unavailable;
     if(release.number<=*local)return UpdateStatus::current;
     return archive_exists(windows_zip(release))?UpdateStatus::available:UpdateStatus::unavailable;
 }

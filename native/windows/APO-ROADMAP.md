@@ -63,3 +63,6 @@ this class. No installer registers it; it starts flat and does not yet receive
 profiles from the editor. Before enabling it, complete endpoint-scoped control,
 nonpageable RT memory/code validation, discovery/effect state, driver installation
 and physical audio validation.
+
+## Endpoint-bound Windows IPC verification
+The same-logon pipe trial now transports full endpoint-bound linked/split snapshots and checks accepted versus completed DSP revisions on the client side, before and after PCM processing. The final PCM response is -9 dB left / +6 dB right. The endpoint is a synthetic fixture, not a registered hardware endpoint. This still does not establish cross-session service authorization or install an APO.

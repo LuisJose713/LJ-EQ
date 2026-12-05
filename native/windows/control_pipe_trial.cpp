@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <sddl.h>
 #include <bcrypt.h>
-#include <ljeq/control_reply.hpp>
+#include <ljeq/endpoint_control.hpp>
 #include <ljeq/direct_effect.hpp>
 #include <iostream>
 #include <vector>
@@ -76,6 +76,8 @@ bool transfer(HANDLE pipe,void* data,DWORD size,DWORD& n,bool writing){
     DWORD error=ok?0:GetLastError();
     return op.complete(pipe,ok,error,5000,n);
 }
+// Fixture only: never register or select an actual system endpoint.
+constexpr std::u16string_view fixture_endpoint=u"{0.0.0.00000000}.{99887766-5544-3322-1100-AABBCCDDEEFF}";
 const std::wstring prefix=L"\\\\.\\pipe\\LJEQ-control-trial-";
 bool name_ok(const std::wstring& s){
     return s.size()==prefix.size()+32&&s.compare(0,prefix.size(),prefix)==0&&s.find_first_not_of(L"0123456789abcdef",prefix.size())==std::wstring::npos;
@@ -120,7 +122,7 @@ int server(bool automated=false){
     Local sd_owner;sd_owner.p=sd;SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
     const auto name=random_name();if(name.empty())return 1;
     Handle pipe(CreateNamedPipeW(name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED|FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,1024,1024,0,&sa));
+        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,static_cast<DWORD>(ljeq::wire::endpoint_bytes),static_cast<DWORD>(ljeq::wire::endpoint_bytes),0,&sa));
     if(!pipe.ok())return 1;
     ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return 1;
     ljeq::DirectEffect effect;if(effect.lock(48000,2,480,s)!=LJEQ_OK)return 1;
@@ -129,26 +131,37 @@ int server(bool automated=false){
     else std::wcout<<L"Client command (same logon, within 30 seconds):\nljeq_control_pipe_trial.exe client \""<<name<<L"\" "<<GetCurrentProcessId()<<std::endl;
     if(!connect(pipe.h))return 1;
     if(automated){ULONG peer=0;if(!GetNamedPipeClientProcessId(pipe.h,&peer)||peer!=child.pid)return 1;}
-    ljeq::wire::Bytes bytes{};DWORD n=0;
-    ljeq::wire::AuthorizedControl control;ljeq::wire::ReplyBytes reply{};
+    ljeq::wire::EndpointBytes bytes{};DWORD n=0;
+    ljeq::wire::EndpointControl control;ljeq::wire::ReplyBytes reply{};
+    ljeq::wire::ProgressBytes progress{};
     unsigned submissions=0;
     std::array<float,960> input{},output{};
     for(unsigned i=0;i<480;++i)input[2*i]=input[2*i+1]=float(.1*std::sin(2*std::numbers::pi*i/48.));
     for(unsigned request=0;request<3;++request){
         if(!transfer(pipe.h,bytes.data(),static_cast<DWORD>(bytes.size()),n,false)||!authorized_client(pipe.h,sid))return 1;
-        auto packet=std::span(bytes).first(n);ljeq::wire::Message decoded{};
-        if(!ljeq::wire::decode(packet,decoded))return 1;
-        if(!control.request(packet,[&](const auto& v){++submissions;return effect.submit(v,decoded.sequence);},reply))return 1;
+        auto packet=std::span(bytes).first(n);
+        if(!control.request(packet,fixture_endpoint,[&](const ljeq::wire::StereoMessage& v){
+            ++submissions;
+            return v.domain?effect.submit_split(v.domain,v.first,v.second,v.sequence):effect.submit(v.first,v.sequence);
+        },reply))return 1;
         if(!transfer(pipe.h,reply.data(),static_cast<DWORD>(reply.size()),n,true)||n!=reply.size())return 1;
+        uint64_t revision=0;
+        const auto send_progress=[&](){
+            return effect.processed_revision(revision)==LJEQ_OK&&control.progress(revision,progress)&&
+                transfer(pipe.h,progress.data(),static_cast<DWORD>(progress.size()),n,true)&&n==progress.size();
+        };
+        if(!send_progress())return 1;
         for(unsigned i=0;i<60;++i)if(effect.process(input,output,480).status!=LJEQ_OK)return 1;
+        if(!send_progress())return 1;
     }
     // The client confirms receipt before the server closes the pipe.
     BYTE receipt=0;if(!transfer(pipe.h,&receipt,1,n,false)||n!=1||receipt!=0xa5)return 1;
     uint64_t processed=0;
-    double before=0,after=0;for(unsigned i=0;i<input.size();++i){before+=double(input[i])*input[i];after+=double(output[i])*output[i];}
-    if(submissions!=2||effect.processed_revision(processed)!=LJEQ_OK||processed!=2||std::abs(10*std::log10(after/before)-6)>.02)return 1;
+    double before=0,left=0,right=0;
+    for(unsigned i=0;i<480;++i){before+=double(input[2*i])*input[2*i];left+=double(output[2*i])*output[2*i];right+=double(output[2*i+1])*output[2*i+1];}
+    if(submissions!=2||effect.processed_revision(processed)!=LJEQ_OK||processed!=2||std::abs(10*std::log10(left/before)+9)>.02||std::abs(10*std::log10(right/before)-6)>.02)return 1;
     if(automated&&!child.success())return 1;
-    std::wcout<<L"OK: authenticated local IPC, duplicate acknowledgement, two PCM transitions and +6 dB final response.\n";return 0;
+    std::wcout<<L"OK: authenticated endpoint-scoped local IPC, duplicate acknowledgement, processed revision and -9/+6 dB split PCM response.\n";return 0;
 }
 int client(const std::wstring& name,DWORD expected_pid){
     if(!name_ok(name)||!expected_pid)return 2;
@@ -163,13 +176,22 @@ int client(const std::wstring& name,DWORD expected_pid){
     DWORD mode=PIPE_READMODE_MESSAGE;
     if(!SetNamedPipeHandleState(pipe.h,&mode,nullptr,nullptr))return 1;
     ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return 1;s.count=16;s.bands[3].hz=1000;
-    ljeq::wire::Bytes bytes{};DWORD n=0;
+    ljeq::wire::EndpointBytes bytes{};ljeq::wire::StereoBytes payload{};DWORD n=0;
     ljeq::wire::ReplyBytes reply{};ljeq::wire::Reply r{};
+    ljeq::wire::ProgressBytes progress{};ljeq::wire::Progress state{};
     for(unsigned request=0;request<3;++request){
-        const uint64_t seq=request==2?2:1;s.bands[3].gain_db=seq==1?-9:6;
-        const auto size=ljeq::wire::encode(s,seq,bytes);
+        const uint64_t seq=request==2?2:1;s.bands[3].gain_db=-9;auto second=s;
+        second.bands[3].gain_db=6;
+        const auto body=ljeq::wire::encode_stereo(seq==1?0:LJEQ_EQ_LR,s,second,seq,payload);
+        if(!body)return 1;
+        const auto size=ljeq::wire::encode_endpoint(fixture_endpoint,std::span(payload).first(body),bytes);
         if(!size||!transfer(pipe.h,bytes.data(),static_cast<DWORD>(size),n,true)||n!=size)return 1;
         if(!transfer(pipe.h,reply.data(),static_cast<DWORD>(reply.size()),n,false)||!ljeq::wire::decode_reply(std::span(reply).first(n),seq,r)||r.status!=LJEQ_OK)return 1;
+        const auto read_progress=[&](uint64_t processed){
+            return transfer(pipe.h,progress.data(),static_cast<DWORD>(progress.size()),n,false)&&
+                ljeq::wire::decode_progress(std::span(progress).first(n),state)&&state.status==LJEQ_OK&&state.accepted==seq&&state.processed==processed;
+        };
+        if(!read_progress(request==0?0:1)||!read_progress(seq))return 1;
     }
     BYTE receipt=0xa5;if(!transfer(pipe.h,&receipt,1,n,true)||n!=1)return 1;
     std::wcout<<L"Sequence "<<r.sequence<<L", queue status "<<r.status<<L"\n";return r.status==LJEQ_OK?0:1;

@@ -48,6 +48,7 @@ public:
     int32_t spectrum_poll(ljeq_spectrum_v1& out) noexcept {return effect.spectrum_poll(out);}
     int32_t configure_loudness(uint32_t enabled) noexcept {return effect.configure_loudness(enabled);}
     int32_t loudness_poll(ljeq_loudness_v1& out) noexcept {return effect.loudness_poll(out);}
+    int32_t enable_latest_control() noexcept {return effect.enable_latest_control();}
     int32_t submit(const ljeq_settings_v1& s,uint64_t revision=0) noexcept {return effect.submit(s,revision);}
     int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return effect.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return effect.processed_revision(revision);}

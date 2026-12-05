@@ -19,7 +19,7 @@ class DirectEffect {
     uint64_t last_revision=0;
     uint32_t peak_enabled=0,spectrum_size=0,loudness_enabled=0;
     std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
-    bool intersample=false;
+    bool intersample=false,latest_control=false;
     uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100,lookahead_ms=0;
 public:
     DirectEffect()=default;
@@ -40,7 +40,8 @@ public:
         if(rc==LJEQ_OK){rate=fs;channels=2;maximum=max_frames;last=first;last_second=second;last_domain=domain;last_revision=0;}
         return rc;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;dynamic_bands={};}
+    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;latest_control=false;dynamic_bands={};}
+    int32_t enable_latest_control() noexcept {const auto rc=ljeq_enable_latest_control(engine);if(rc==LJEQ_OK)latest_control=true;return rc;}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {
         const auto result=ljeq_submit_revision(engine,&settings,revision);
         if(result==LJEQ_OK){last=settings;last_revision=revision;last_domain=0;}return result;
@@ -104,6 +105,7 @@ public:
         if(spectrum_rc!=LJEQ_OK){ljeq_destroy(replacement);return spectrum_rc;}
         const auto loud_rc=ljeq_configure_loudness(replacement,loudness_enabled);
         if(loud_rc!=LJEQ_OK){ljeq_destroy(replacement);return loud_rc;}
+        if(latest_control){const auto latest=ljeq_enable_latest_control(replacement);if(latest!=LJEQ_OK){ljeq_destroy(replacement);return latest;}}
         if(last_revision){
             const auto tagged=last_domain?ljeq_submit_split(replacement,last_domain,&last,&last_second,last_revision):ljeq_submit_revision(replacement,&last,last_revision);
             if(tagged!=LJEQ_OK){ljeq_destroy(replacement);return tagged;}

@@ -46,6 +46,7 @@ public:
     }
     void unlock() noexcept {host.unlock();}
     int32_t reset() noexcept {return host.reset();}
+    int32_t enable_latest_control() noexcept {return host.enable_latest_control();}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {return host.submit(settings,revision);}
     int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return host.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return host.processed_revision(revision);}

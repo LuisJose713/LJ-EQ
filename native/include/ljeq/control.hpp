@@ -25,11 +25,37 @@ public:
     }
 };
 using ControlQueue=SnapshotQueue<Prepared>;
+// SPSC triple-buffer mailbox. Each slot is exclusively owned by the writer,
+// reader, or atomic middle index. Publish/exchange transfers ownership;
+// the reader never copies a slot still owned by the writer. A dirty middle
+// bit records publication, so old snapshots are never reconsumed.
+template<class T> class LatestSnapshot {
+    static constexpr unsigned dirty=4,mask=3;
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
+    std::array<T,3> slots{};
+    alignas(64) std::atomic<unsigned> middle{1};
+    alignas(64) unsigned writer=0;
+    alignas(64) unsigned reader=2;
+public:
+    void push(const T& p) noexcept {
+        slots[writer]=p;
+        writer=middle.exchange(writer|dirty,std::memory_order_acq_rel)&mask;
+    }
+    bool pop(T& p) noexcept {
+        if(!(middle.load(std::memory_order_acquire)&dirty))return false;
+        reader=middle.exchange(reader,std::memory_order_acq_rel)&mask;
+        p=slots[reader];return true;
+    }
+    // Quiescent only.
+    void clear() noexcept {writer=0;reader=2;middle.store(1,std::memory_order_relaxed);}
+};
 // Drain only a bounded number of queued updates at each block boundary.
 // Use only prepared snapshots at the current sample rate.
 class RealtimeControl {
     Engine engine;
     ControlQueue queue;
+    LatestSnapshot<Prepared> latest;
+    bool latest_mode=false;
     SnapshotQueue<DynamicEq::PreparedBand> dynamic_queue;
     Prepared pending{};
     bool has_pending=false;
@@ -39,7 +65,7 @@ class RealtimeControl {
 public:
     bool reset(const Prepared& p,std::size_t channels) noexcept {
         if(!engine.reset(p,channels))return false;
-        Prepared unused{};while(queue.pop(unused)){}has_pending=false;
+        Prepared unused{};while(queue.pop(unused)){}latest.clear();has_pending=false;
         DynamicEq::PreparedBand discarded{};while(dynamic_queue.pop(discarded)){}
         current_revision=p.revision;transition_revision=0;processed_revision.store(0,std::memory_order_relaxed);return true;
     }
@@ -51,13 +77,16 @@ public:
     std::size_t latency_frames() const noexcept {return engine.latency_frames();}
     double min_gain() const noexcept {return engine.min_gain();}
     double end_gain() const noexcept {return engine.end_gain();}
-    bool submit(const Prepared& p) noexcept {return queue.push(p);}
+    // Select before the first live submission, with both threads quiescent.
+    void enable_latest() noexcept {latest_mode=true;}
+    bool submit(const Prepared& p) noexcept {if(latest_mode){latest.push(p);return true;}return queue.push(p);}
     std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
     bool process(float* samples,std::size_t frames) noexcept {
         DynamicEq::PreparedBand dynamic{};
         for(unsigned i=0;i<7&&dynamic_queue.pop(dynamic);++i)engine.offer_dynamic(dynamic);
         Prepared value{};
         for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
+        if(latest_mode&&latest.pop(value)){pending=value;has_pending=true;}
         if(has_pending&&!engine.transitioning()){
             if(engine.transition(pending)){transition_revision=pending.revision;has_pending=false;}
         }

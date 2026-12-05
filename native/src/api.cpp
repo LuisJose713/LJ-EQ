@@ -78,6 +78,9 @@ int32_t ljeq_latency_frames(ljeq_engine* e,uint32_t* frames){
     if(!e||!frames)return LJEQ_INVALID;
     *frames=static_cast<uint32_t>(e->control.latency_frames());return LJEQ_OK;
 }
+int32_t ljeq_enable_latest_control(ljeq_engine* e){
+    if(!e)return LJEQ_INVALID;e->control.enable_latest();return LJEQ_OK;
+}
 int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
     return ljeq_submit_revision(e,s,0);
 }

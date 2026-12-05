@@ -142,6 +142,7 @@ public:
         }
         const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
         if(FAILED(hr))return hr;
+        if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}
         const auto sequence=system_host?startup_sequence:control.accepted_sequence();
         if(sequence){
             const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);

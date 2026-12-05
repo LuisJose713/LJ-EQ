@@ -125,6 +125,11 @@ LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settin
    Intermediate snapshots may be coalesced. Untagged submission clears the tag
    when its transition completes. BUSY never changes the accepted settings. */
 LJEQ_API int32_t ljeq_submit_revision(ljeq_engine* engine, const ljeq_settings_v1* settings, uint64_t revision);
+/* Opt-in latest-only static snapshot delivery. Call before first submission,
+   with both producer and consumer quiescent. Older unpublished edits may be
+   superseded; valid static submissions no longer return BUSY due to queue full.
+   Dynamic-band submissions retain their separate bounded FIFO. */
+LJEQ_API int32_t ljeq_enable_latest_control(ljeq_engine* engine);
 /* Additive API; existing settings layout and profile/wire formats unchanged.
    Stereo engines only. First/second are L/R or M/S, independently validated.
    Both settings must have neutral global stereo controls (STEREO, 0, 100).

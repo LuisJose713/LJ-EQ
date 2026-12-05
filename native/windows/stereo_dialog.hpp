@@ -1,47 +1,153 @@
 #pragma once
 #include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <algorithm>
+#include <initializer_list>
 #include <cwchar>
-#include <cwctype>
-#include <cerrno>
 #include <ljeq/api.h>
 #include "studio_resources.h"
+
 namespace studio_ui {
+namespace stereo_detail {
+inline constexpr COLORREF bg=RGB(12,15,20),panel=RGB(20,25,33),edge=RGB(43,52,65),fg=RGB(233,239,246),muted=RGB(145,160,177),accent=RGB(68,222,194);
 inline constexpr const wchar_t* channel_names[]={L"Estéreo",L"Mono (L+R)",L"Solo izquierda",L"Solo derecha",L"Intercambiar L/R"};
-inline bool stereo_integer(HWND dlg,int id,long low,long high,long& out){
-    wchar_t value[32]{};auto h=GetDlgItem(dlg,id);const int len=GetWindowTextLengthW(h);
-    if(len<=0||len>=32||GetWindowTextW(h,value,32)!=len)return false;
-    wchar_t* end=nullptr;errno=0;const long n=std::wcstol(value,&end,10);
-    if(end==value||errno==ERANGE||n<low||n>high)return false;
-    while(*end&&std::iswspace(*end))++end;if(*end)return false;out=n;return true;
+struct State {
+    ljeq_settings_v1* output;
+    unsigned mode;
+    int balance,width;
+    HBRUSH background=CreateSolidBrush(bg);
+    HFONT title=nullptr;
+    explicit State(ljeq_settings_v1& s):output(&s),mode(s.mode),balance(s.balance),width(static_cast<int>(s.width)){}
+    ~State(){if(background)DeleteObject(background);if(title)DeleteObject(title);}
+    State(const State&)=delete;
+    State& operator=(const State&)=delete;
+};
+inline int px(HWND h,int value){const auto dpi=GetDpiForWindow(h);return MulDiv(value,dpi?dpi:96,96);}
+inline void fill(HDC dc,const RECT& r,COLORREF color){
+    if(auto b=CreateSolidBrush(color)){FillRect(dc,&r,b);DeleteObject(b);}
 }
-inline void stereo_fields(HWND dlg,uint32_t mode,int32_t balance,uint32_t width){
-    SendDlgItemMessageW(dlg,IDC_CHANNEL_MODE,CB_SETCURSEL,mode,0);
-    wchar_t text[32]{};swprintf_s(text,L"%d",balance);SetDlgItemTextW(dlg,IDC_BALANCE,text);
-    swprintf_s(text,L"%u",width);SetDlgItemTextW(dlg,IDC_WIDTH,text);
+inline void rounded(HDC dc,RECT r,COLORREF color,COLORREF border,int radius){
+    HBRUSH b=CreateSolidBrush(color);HPEN p=CreatePen(PS_SOLID,1,border);
+    if(b&&p){auto ob=SelectObject(dc,b),op=SelectObject(dc,p);RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);SelectObject(dc,op);SelectObject(dc,ob);}
+    if(b)DeleteObject(b);if(p)DeleteObject(p);
 }
-inline INT_PTR CALLBACK stereo_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+inline void text(HDC dc,RECT r,const wchar_t* label,COLORREF color,UINT format){
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
+    DrawTextW(dc,label,-1,&r,format|DT_NOPREFIX);
+}
+inline void update_values(HWND dlg,State& s){
+    wchar_t label[64]{};
+    if(s.balance==0)wcscpy_s(label,L"Centro");
+    else swprintf_s(label,L"%ls %d%%",s.balance<0?L"Izq.":L"Der.",s.balance<0?-s.balance:s.balance);
+    SetDlgItemTextW(dlg,IDC_BALANCE_VALUE,label);
+    swprintf_s(label,L"%d%%",s.width);SetDlgItemTextW(dlg,IDC_WIDTH_VALUE,label);
+}
+inline void set_values(HWND dlg,State& s,unsigned mode,int balance,int width){
+    s.mode=mode;s.balance=balance;s.width=width;
+    SendDlgItemMessageW(dlg,IDC_BALANCE,TBM_SETPOS,TRUE,balance);
+    SendDlgItemMessageW(dlg,IDC_WIDTH,TBM_SETPOS,TRUE,width);
+    update_values(dlg,s);
+    for(unsigned i=0;i<5;++i)InvalidateRect(GetDlgItem(dlg,IDC_MODE_STEREO+i),nullptr,FALSE);
+}
+inline bool draw_button(const DRAWITEMSTRUCT& d,const State& s){
+    const bool mode=d.CtlID>=IDC_MODE_STEREO&&d.CtlID<=IDC_MODE_SWAP;
+    if(!mode&&d.CtlID!=IDOK&&d.CtlID!=IDCANCEL&&d.CtlID!=IDC_STEREO_RESET)return false;
+    const bool chosen=mode&&s.mode==d.CtlID-IDC_MODE_STEREO;
+    const bool primary=d.CtlID==IDOK,pressed=(d.itemState&ODS_SELECTED)!=0;
+    const auto r=d.rcItem;const auto dc=d.hDC;fill(dc,r,bg);
+    const COLORREF color=primary?(pressed?RGB(43,168,146):accent):chosen?RGB(23,54,51):pressed?RGB(33,43,52):panel;
+    rounded(dc,r,color,primary||chosen?accent:edge,px(d.hwndItem,9));
+    wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);
+    auto font=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));auto previous=font?SelectObject(dc,font):nullptr;
+    text(dc,r,label,primary?bg:chosen?accent:fg,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+    if(previous)SelectObject(dc,previous);
+    if(d.itemState&ODS_FOCUS){RECT f=r;InflateRect(&f,-px(d.hwndItem,4),-px(d.hwndItem,4));DrawFocusRect(dc,&f);}
+    return true;
+}
+inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d,const State&){
+    const HWND h=d.hdr.hwndFrom;
+    const auto id=GetDlgCtrlID(h);
+    if((id!=IDC_BALANCE&&id!=IDC_WIDTH)||d.dwDrawStage!=CDDS_PREPAINT)return false;
+    RECT all{},track{},thumb{};GetClientRect(h,&all);
+    SendMessageW(h,TBM_GETCHANNELRECT,0,reinterpret_cast<LPARAM>(&track));
+    SendMessageW(h,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
+    const auto dc=d.hdc;fill(dc,all,bg);
+    const int cy=(thumb.top+thumb.bottom)/2;
+    const int x1=track.left,x2=track.right;
+    const int point=(thumb.left+thumb.right)/2;
+    const int half=std::max(2,px(h,3));
+    RECT rail{x1,cy-half,x2,cy+half};
+    rounded(dc,rail,edge,edge,2*half);
+    const int neutral=id==IDC_BALANCE?(x1+x2)/2:x1+(x2-x1)*2/3;
+    RECT active{std::max(x1,std::min(neutral,point)),cy-half,std::min(x2,std::max(neutral,point)),cy+half};
+    if(active.right>active.left)rounded(dc,active,accent,accent,2*half);
+    const int mark=std::max(1,px(h,1));
+    RECT reference{neutral-mark,cy-px(h,7),neutral+mark,cy+px(h,7)};fill(dc,reference,muted);
+    const int radius=std::max(4,px(h,6));
+    RECT knob{point-radius,cy-radius,point+radius+1,cy+radius+1};
+    rounded(dc,knob,accent,fg,2*radius);
+    if(GetFocus()==h){RECT f=all;InflateRect(&f,-1,-1);DrawFocusRect(dc,&f);}
+    SetWindowLongPtrW(dlg,DWLP_MSGRESULT,CDRF_SKIPDEFAULT);return true;
+}
+inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
-        auto* s=reinterpret_cast<ljeq_settings_v1*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
-        for(auto name:channel_names)SendDlgItemMessageW(dlg,IDC_CHANNEL_MODE,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
-        stereo_fields(dlg,s->mode,s->balance,s->width);return TRUE;
+        auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        s->title=CreateFontW(-px(dlg,23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+        if(s->title)SendDlgItemMessageW(dlg,IDC_STEREO_TITLE,WM_SETFONT,reinterpret_cast<WPARAM>(s->title),TRUE);
+        SendDlgItemMessageW(dlg,IDC_BALANCE,TBM_SETRANGE,TRUE,MAKELONG(static_cast<WORD>(-100),100));
+        SendDlgItemMessageW(dlg,IDC_WIDTH,TBM_SETRANGE,TRUE,MAKELONG(0,150));
+        for(int id:{IDC_BALANCE,IDC_WIDTH}){
+            SendDlgItemMessageW(dlg,id,TBM_SETLINESIZE,0,1);SendDlgItemMessageW(dlg,id,TBM_SETPAGESIZE,0,10);
+        }
+        set_values(dlg,*s,s->mode,s->balance,s->width);
+        SetFocus(GetDlgItem(dlg,IDC_MODE_STEREO+s->mode));return FALSE;
     }
-    auto* s=reinterpret_cast<ljeq_settings_v1*>(GetWindowLongPtrW(dlg,DWLP_USER));
-    if(msg==WM_COMMAND&&s){
-        switch(LOWORD(wp)){
-        case IDCANCEL:EndDialog(dlg,IDCANCEL);return TRUE;
-        case IDC_STEREO_RESET:stereo_fields(dlg,LJEQ_STEREO,0,100);return TRUE;
-        case IDOK:{
-            const auto mode=SendDlgItemMessageW(dlg,IDC_CHANNEL_MODE,CB_GETCURSEL,0,0);long b=0,w=0;
-            if(mode<0||mode>LJEQ_SWAP||!stereo_integer(dlg,IDC_BALANCE,-100,100,b)||!stereo_integer(dlg,IDC_WIDTH,0,150,w)){
-                MessageBoxW(dlg,L"Balance entre -100 y 100; amplitud entre 0 y 150.",L"Control estéreo",MB_OK|MB_ICONWARNING);return TRUE;
-            }
-            s->mode=static_cast<uint32_t>(mode);s->balance=static_cast<int32_t>(b);s->width=static_cast<uint32_t>(w);EndDialog(dlg,IDOK);return TRUE;
+    auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(dlg,DWLP_USER));if(!s)return FALSE;
+    switch(msg){
+    case WM_ERASEBKGND:{RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
+    case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(s->background);
+    case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:{
+        const auto dc=reinterpret_cast<HDC>(wp);const int id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+        SetBkColor(dc,bg);SetBkMode(dc,OPAQUE);SetTextColor(dc,id==IDC_BALANCE_VALUE||id==IDC_WIDTH_VALUE?accent:id==IDC_STEREO_TITLE?fg:muted);
+        return reinterpret_cast<INT_PTR>(s->background);
+    }
+    case WM_DRAWITEM:if(lp&&draw_button(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*s))return TRUE;break;
+    case WM_NOTIFY:if(lp&&reinterpret_cast<NMHDR*>(lp)->code==NM_CUSTOMDRAW&&draw_slider(dlg,*reinterpret_cast<NMCUSTOMDRAW*>(lp),*s))return TRUE;break;
+    case WM_HSCROLL:{
+        const auto h=reinterpret_cast<HWND>(lp);
+        if(h==GetDlgItem(dlg,IDC_BALANCE))s->balance=static_cast<int>(SendMessageW(h,TBM_GETPOS,0,0));
+        else if(h==GetDlgItem(dlg,IDC_WIDTH))s->width=static_cast<int>(SendMessageW(h,TBM_GETPOS,0,0));
+        else break;
+        update_values(dlg,*s);InvalidateRect(h,nullptr,FALSE);return TRUE;
+    }
+    case WM_COMMAND:{
+        const unsigned id=LOWORD(wp);
+        if(id>=IDC_MODE_STEREO&&id<=IDC_MODE_SWAP&&HIWORD(wp)==BN_CLICKED){
+            s->mode=id-IDC_MODE_STEREO;for(unsigned i=0;i<5;++i)InvalidateRect(GetDlgItem(dlg,IDC_MODE_STEREO+i),nullptr,FALSE);return TRUE;
         }
+        if(id==IDC_STEREO_RESET){set_values(dlg,*s,LJEQ_STEREO,0,100);return TRUE;}
+        if(id==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(id==IDOK){
+            // Read final control positions, not just the last notification.
+            s->balance=static_cast<int>(SendDlgItemMessageW(dlg,IDC_BALANCE,TBM_GETPOS,0,0));
+            s->width=static_cast<int>(SendDlgItemMessageW(dlg,IDC_WIDTH,TBM_GETPOS,0,0));
+            if(s->mode>LJEQ_SWAP||s->balance<-100||s->balance>100||s->width<0||s->width>150)return TRUE;
+            s->output->mode=s->mode;s->output->balance=s->balance;s->output->width=static_cast<unsigned>(s->width);EndDialog(dlg,IDOK);return TRUE;
         }
+        break;
+    }
+    case WM_CLOSE:EndDialog(dlg,IDCANCEL);return TRUE;
     }
     return FALSE;
 }
+}
 inline bool edit_stereo(HWND owner,ljeq_settings_v1& s){
-    return DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_STEREO),owner,stereo_proc,reinterpret_cast<LPARAM>(&s))==IDOK;
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES};
+    if(!InitCommonControlsEx(&controls))return false;
+    stereo_detail::State state(s);
+    if(!state.background)return false;
+    return DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_STEREO),owner,stereo_detail::proc,reinterpret_cast<LPARAM>(&state))==IDOK;
 }
 }

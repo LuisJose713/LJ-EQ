@@ -145,3 +145,5 @@ Stage 5F: bounded 64-snapshot undo/redo (one drag = one undo), A/B swap without 
 Stage 5G: visible Undo/Redo/A/B/Store A controls above band strip, enabled-state feedback, single Studio instance per interactive session to avoid duplicate audio routes/autosave collisions, autosave failure reporting and shutdown save. Windows SDK and visual acceptance still pending.
 
 Stage 5H: Spanish Windows workspace, profile labels, stereo/file dialogs, provisional LJ attribution, custom dark closed combo face with native keyboard/dropdown semantics and larger accent-marked list rows. UTF-8 compiler/resource configuration; profile and DSP wire data unchanged. Windows SDK compile/HiDPI visual tests pending. No macOS/Java changes.
+
+Stage 5I: replace Windows stereo modal with dark native owner-drawn channel buttons, accessible trackbars for balance and width, value readouts, reset/cancel/apply and dark title-bar request. Edits remain transactional until Apply; existing global DSP settings and undo integration unchanged. Windows SDK compile and 100/125/150/200% DPI visual validation pending; no per-band Mid/Side or APO claim.

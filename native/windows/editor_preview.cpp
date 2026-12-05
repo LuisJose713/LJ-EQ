@@ -737,7 +737,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?colors[a.selected]:muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
-    text(dc,20,l.height-207,L"FILTROS PARAMÉTRICOS",muted);
+    text(dc,20,l.height-207,L"FILTROS",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
@@ -810,7 +810,8 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
     c.label(L"RESPUESTA EN FRECUENCIA",gp.x+16,gp.y+8,240,32,fg);
-    if(gp.w>=690){
+    c.line(gp.x+16,gp.y+37,gp.x+gp.w-16,gp.y+37,grid);
+    if(gp.w>=720){
         const auto source_color=graph_source_color(a);
         c.surface(gp.x+257,gp.y+10,176,27,RGB(16,21,28),grid,5);
         c.circle(gp.x+270,gp.y+23,3.5f,source_color,source_color,1.f);
@@ -820,9 +821,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?colors[a.selected]:muted,F::value);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
+    c.line(inspector.x+14,inspector.y+59,inspector.x+inspector.w-14,inspector.y+59,grid);
     const int x=inspector.x+14,y=inspector.y+64;
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
-    c.label(L"FILTROS PARAMÉTRICOS",20,l.height-212,250,27,muted,F::caption);
+    c.label(L"FILTROS",20,l.height-212,64,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& r=a.reading;const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
@@ -834,8 +836,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const float cell=(gp.w-28)/6.f;
     for(unsigned i=0;i<6;++i){
         const float xx=gp.x+14+cell*i;c.surface(xx,gp.y+41,cell-5,44,RGB(16,21,28),grid,5);
+        const bool overload=i==0&&valid[i]&&values[i]>=0.;
+        const auto meter_color=overload?RGB(248,115,112):valid[i]?fg:muted;
         c.label(names[i],xx+2,gp.y+43,cell-9,17,muted,F::caption,true);
-        wchar_t val[32]{};metric_value(val,valid[i],values[i]);c.label(val,xx+4,gp.y+60,cell-13,22,valid[i]?fg:muted,F::body,true);
+        wchar_t val[32]{};metric_value(val,valid[i],values[i]);c.label(val,xx+4,gp.y+60,cell-13,22,meter_color,F::body,true);
     }
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     c.box(left,top,right-left,bottom-top,RGB(16,21,28));

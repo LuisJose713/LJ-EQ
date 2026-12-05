@@ -47,3 +47,9 @@ peer process ID and logon SID, sends two profiles and one exact duplicate over
 a local named pipe, and verifies the final +6 dB PCM response and revision.
 This is not yet a privileged audio service or cross-session transport; no system
 effect is installed or registered by the test.
+
+## Endpoint compatibility
+Read-only inventory now validates legacy and composite effect CLSID slots, including
+REG_MULTI_SZ properties 13–15. It resolves machine COM registration rather than
+merged per-user registration. Malformed lists remain unknown, not absent. No OEM
+or system effect settings are changed. See Microsoft PKEY_CompositeFX documentation.

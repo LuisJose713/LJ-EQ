@@ -2,6 +2,7 @@
 #include "live_route.hpp"
 #include <ljeq/system_profile.hpp>
 #include <filesystem>
+#include <ljeq/effect_registry.hpp>
 
 namespace studio_ui {
 enum class EndpointEffect { unknown, absent, disabled, pre_mix, post_mix };
@@ -17,28 +18,25 @@ inline EndpointEffect endpoint_effect(const std::string& guid){
     const auto flag=RegGetValueW(raw,nullptr,L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",RRF_RT_REG_DWORD,nullptr,&disabled,&bytes);
     if(flag==ERROR_SUCCESS&&disabled)return EndpointEffect::disabled;
     bool pre=false,post=false,uncertain=flag!=ERROR_SUCCESS&&flag!=ERROR_FILE_NOT_FOUND;
-    for(int id:{1,2,5,6,7}){
-        const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(id);
-        wchar_t clsid[64]{};bytes=sizeof(clsid);
-        const auto status=RegGetValueW(raw,nullptr,property.c_str(),RRF_RT_REG_SZ,nullptr,clsid,&bytes);
+    for(const auto slot:ljeq::effects::slots){
+        const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(slot.id);
+        // Bounded query; no driver property writes and no allocation based on a
+        // registry-supplied byte count. Malformed/unreadable slots stay unknown.
+        std::array<wchar_t,4096> values{};bytes=static_cast<DWORD>(sizeof(values));DWORD type=0;
+        const auto status=RegQueryValueExW(raw,property.c_str(),nullptr,&type,reinterpret_cast<BYTE*>(values.data()),&bytes);
         if(status==ERROR_FILE_NOT_FOUND)continue;
-        if(status!=ERROR_SUCCESS){uncertain=true;continue;}
-        GUID parsed{};
-        if(FAILED(CLSIDFromString(clsid,&parsed)))continue;
-        const auto server=std::wstring(L"CLSID\\")+clsid+L"\\InprocServer32";
-        wchar_t dll[2048]{};bytes=sizeof(dll);
-        if(RegGetValueW(HKEY_CLASSES_ROOT,server.c_str(),nullptr,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,dll,&bytes)!=ERROR_SUCCESS){uncertain=true;continue;}
-        const std::filesystem::path path(dll);
-        auto name=path.filename().wstring();
-        for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
-        if(name!=L"equalizerapo.dll")continue;
-        if(id==1||id==5)pre=true;else post=true;
-    }
-    // Modern multi-effect registration is not interpreted as proof of absence.
-    for(int id:{13,14,15}){
-        const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(id);
-        DWORD size=0;
-        if(RegQueryValueExW(raw,property.c_str(),nullptr,nullptr,nullptr,&size)==ERROR_SUCCESS)uncertain=true;
+        if(status!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(values)||bytes%sizeof(wchar_t)){uncertain=true;continue;}
+        const auto valid=ljeq::effects::for_each(std::span(values).first(bytes/sizeof(wchar_t)),slot.composite,[&](std::wstring_view clsid){
+            const auto server=std::wstring(L"CLSID\\")+std::wstring(clsid)+L"\\InprocServer32";
+            wchar_t dll[2048]{};DWORD dll_bytes=sizeof(dll);
+            // Machine registration only; HKCR merges per-user registrations.
+            if(RegGetValueW(HKEY_LOCAL_MACHINE,(std::wstring(L"SOFTWARE\\Classes\\")+server).c_str(),nullptr,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,dll,&dll_bytes)!=ERROR_SUCCESS){uncertain=true;return;}
+            auto name=std::filesystem::path(dll).filename().wstring();
+            for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
+            if(name!=L"equalizerapo.dll")return;
+            if(slot.post_mix)post=true;else pre=true;
+        });
+        if(!valid)uncertain=true;
     }
     return post?EndpointEffect::post_mix:pre&&!uncertain?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
 }

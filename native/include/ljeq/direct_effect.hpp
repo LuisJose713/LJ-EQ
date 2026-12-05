@@ -120,15 +120,21 @@ public:
     // Accept exact alias and overlap via memmove. Invalid input produces silence
     // when the output range is valid; invalid output is left untouched.
     Result process(std::span<const float> input,std::span<float> output,uint32_t frames,bool silent_input=false) noexcept {
-        if(!engine||frames>maximum||frames>output.size()/channels)return {LJEQ_INVALID,false};
+        if(!engine||frames>maximum)return {LJEQ_INVALID,false};
+        // A locked engine has at most two channels and LJEQ_MAX_BLOCK_FRAMES.
         const auto n=std::size_t(frames)*channels;
+        if(n>output.size())return {LJEQ_INVALID,false};
         if(!n)return {LJEQ_OK,true};
-        if(!silent_input&&input.size()<n){std::fill_n(output.data(),n,0.f);return {LJEQ_INVALID,true};}
-        if(silent_input)std::fill_n(output.data(),n,0.f);
-        else if(input.data()!=output.data())std::memmove(output.data(),input.data(),n*sizeof(float));
-        const auto status=ljeq_process(engine,output.data(),frames);
-        if(status<0)std::fill_n(output.data(),n,0.f);
-        const bool silent=std::all_of(output.begin(),output.begin()+n,[](float v){return v==0.f;});
+        const auto block=output.first(n);
+        if(silent_input||input.size()<n){
+            std::fill(block.begin(),block.end(),0.f);
+            if(!silent_input)return {LJEQ_INVALID,true};
+        }else if(input.data()!=block.data()){
+            std::memmove(block.data(),input.data(),block.size_bytes());
+        }
+        const auto status=ljeq_process(engine,block.data(),frames);
+        if(status<0)std::fill(block.begin(),block.end(),0.f);
+        const bool silent=std::all_of(block.begin(),block.end(),[](float v){return v==0.f;});
         return {status,silent};
     }
 };

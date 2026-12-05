@@ -48,12 +48,16 @@ bool format(IAudioMediaType* media,ljeq::WaveFormat& f) noexcept {
     return w&&w->cbSize<=4096&&ljeq::parse_wave_format({reinterpret_cast<const std::uint8_t*>(w),18u+w->cbSize},f)&&f.type==ljeq::SampleType::ieee_float;
 }
 HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMediaType** supported) noexcept {
-    if(!supported)return E_POINTER;
-    *supported=nullptr;
     if(!requested)return E_POINTER;
     ljeq::WaveFormat a{},b{};
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
-    requested->AddRef();*supported=requested;return S_OK;
+    // The host can query support using just the HRESULT. Transfer a COM
+    // reference only when requested, and leave the caller's slot intact on failure.
+    if(supported){
+        requested->AddRef();
+        *supported=requested;
+    }
+    return S_OK;
 }
 class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public ILjeqTrialAdvanced,public ILjeqTrialDynamic,public IAudioSystemEffects3,public IAudioProcessingObjectNotifications {
     std::atomic<ULONG> refs{1};
@@ -294,7 +298,7 @@ public:
         });
     }
     void STDMETHODCALLTYPE APOProcess(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) override {
-        // Adapter returns invalid/zero output for an unlocked host with valid v1 descriptors.
+        // With a recognized output descriptor an unlocked host reports zero valid frames.
         const ScopedRealtimeFloatMode float_mode;
         adapter.process(ni,in,no,out);
     }

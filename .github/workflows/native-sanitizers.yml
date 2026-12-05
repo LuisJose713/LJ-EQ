@@ -1,0 +1,43 @@
+name: Native memory safety
+on:
+  push:
+    paths: ['native/**', '.github/workflows/native-sanitizers.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/native-sanitizers.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-memory-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  asan-ubsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Configure instrumented core
+        run: >
+          cmake -S native -B native-sanitized -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+          "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"
+      - name: Build targeted tests
+        run: >
+          cmake --build native-sanitized --parallel 2 --target
+          ljeq_concurrent_audio_test ljeq_latest_control_test ljeq_effect_host_test
+          ljeq_effect_reset_test ljeq_endpoint_control_test ljeq_stereo_wire_test
+          ljeq_dynamic_live_test ljeq_api_test
+      - name: Run instrumented regressions
+        run: >
+          ctest --test-dir native-sanitized --output-on-failure --timeout 180
+          -R '^native_(concurrent_audio|latest_control|effect_host|effect_reset|endpoint_control|stereo_wire|dynamic_live|c_abi)$'

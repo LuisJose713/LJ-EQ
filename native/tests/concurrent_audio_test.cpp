@@ -1,0 +1,63 @@
+#include <ljeq/direct_effect.hpp>
+#include <atomic>
+#include <array>
+#include <thread>
+#include <cmath>
+#include <numbers>
+#include <limits>
+#include <stdexcept>
+#include <iostream>
+using namespace ljeq;
+void check(bool v){if(!v)throw std::runtime_error("concurrent PCM control regression");}
+int main(){
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        constexpr unsigned frames=256;
+        constexpr uint64_t final=5000;
+        ljeq_settings_v1 flat{};check(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK);
+        flat.count=LJEQ_MAX_BANDS;
+        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
+            flat.bands[i].kind=LJEQ_BELL;flat.bands[i].hz=40*std::pow(400.,i/15.);
+            flat.bands[i].gain_db=0;flat.bands[i].q=1;flat.bands[i].enabled=1;
+        }
+        DirectEffect effect;
+        check(effect.lock(rate,2,frames,flat)==LJEQ_OK&&effect.enable_latest_control()==LJEQ_OK);
+        std::atomic<bool> go=false,done=false,producer_ok=true;
+        std::thread producer([&]{
+            while(!go.load(std::memory_order_acquire))std::this_thread::yield();
+            auto a=flat,b=flat;
+            for(uint64_t seq=1;seq<=final;++seq){
+                for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
+                    a.bands[i].gain_db=seq==final?0:double((seq+i)%13)-6;
+                    b.bands[i].gain_db=seq==final?0:double((seq+2*i)%11)-5;
+                }
+                a.preamp_db=seq==final?-6:-12;b.preamp_db=seq==final?3:-12;
+                const auto rc=seq==final?effect.submit_split(LJEQ_EQ_LR,a,b,seq):seq%3==1?effect.submit(a,seq):effect.submit_split(seq%3==2?LJEQ_EQ_MS:LJEQ_EQ_LR,a,b,seq);
+                if(rc!=LJEQ_OK)producer_ok=false;
+            }
+            done.store(true,std::memory_order_release);
+        });
+        std::array<float,frames*2> input{},output{};
+        uint64_t last=0,revision=0,block=0;bool audio_ok=true;
+        go.store(true,std::memory_order_release);
+        auto process=[&](bool inject){
+            for(unsigned i=0;i<frames;++i)
+                input[2*i]=input[2*i+1]=float(.1*std::sin(2*std::numbers::pi*1000*(block*frames+i)/rate));
+            if(inject&&block%23==0){input[0]=std::numeric_limits<float>::quiet_NaN();input[1]=std::numeric_limits<float>::infinity();}
+            const auto r=effect.process(input,output,frames);
+            audio_ok&=r.status==LJEQ_OK||r.status==LJEQ_CLIPPED;
+            for(float v:output)audio_ok&=std::isfinite(v)&&std::abs(v)<=1;
+            audio_ok&=effect.processed_revision(revision)==LJEQ_OK&&revision>=last&&revision<=final;
+            last=revision;++block;
+        };
+        // Bound CPU time even if the producer is delayed; always join before
+        // assertions or destruction. The consumer continues through the final fade.
+        while(!done.load(std::memory_order_acquire)&&block<200000){process(true);if(block%64==0)std::this_thread::yield();}
+        producer.join();
+        for(unsigned i=0;i<200;++i)process(false);
+        check(producer_ok.load()&&audio_ok&&revision==final);
+        double in=0,l=0,r=0;
+        for(unsigned i=0;i<frames;++i){in+=double(input[2*i])*input[2*i];l+=double(output[2*i])*output[2*i];r+=double(output[2*i+1])*output[2*i+1];}
+        check(in>0&&std::abs(10*std::log10(l/in)+6)<.03&&std::abs(10*std::log10(r/in)-3)<.03);
+        std::cout<<rate<<" Hz: concurrent static edits, finite PCM, final revision "<<revision<<" and -6/+3 dB verified\n";
+    }
+}

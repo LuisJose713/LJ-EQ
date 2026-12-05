@@ -20,6 +20,8 @@ int main(void){
     float block[1920];for(int i=0;i<960;++i){block[i*2]=.5f;block[i*2+1]=-.25f;}
     CHECK(ljeq_process(e,block,960)==LJEQ_OK);CHECK(fabsf(block[1918]-.125f)<1e-6f && fabsf(block[1919]-.125f)<1e-6f);
     float bad[]={NAN,0};CHECK(ljeq_process(e,bad,1)==LJEQ_CLIPPED && isfinite(bad[0]));
+    ljeq_meter_v1 meter;CHECK(ljeq_meter_read(e,&meter,sizeof(meter)-1)==LJEQ_INVALID);
+    CHECK(ljeq_meter_read(e,&meter,sizeof(meter))==LJEQ_OK && meter.frames==962 && meter.clip_blocks==1 && meter.peak_l==0);
     ljeq_destroy(e);ljeq_destroy(0);
     puts("OK: C ABI v1, defaults, validation, bounded block, queue full, real mono transition, invalid PCM");return 0;
 }

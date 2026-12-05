@@ -41,6 +41,11 @@ typedef struct ljeq_settings_v1 {
     double preamp_db;
     ljeq_band_v1 bands[LJEQ_MAX_BANDS];
 } ljeq_settings_v1;
+typedef struct ljeq_meter_v1 {
+    float peak_l, peak_r, rms_l, rms_r, correlation;
+    uint32_t reserved;
+    uint64_t frames, clip_blocks;
+} ljeq_meter_v1;
 typedef struct ljeq_engine ljeq_engine;
 LJEQ_API uint32_t ljeq_abi_version(void);
 /* Initialize caller-owned settings, with a flat 8-band response. */
@@ -52,6 +57,8 @@ LJEQ_API void ljeq_destroy(ljeq_engine* engine);
 LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settings);
 /* One audio consumer; caller owns an interleaved float buffer of frames * channels samples. */
 LJEQ_API int32_t ljeq_process(ljeq_engine* engine, float* samples, uint32_t frames);
+/* UI/control thread: coherent post-DSP block meter, or BUSY; no hardware latency claim. */
+LJEQ_API int32_t ljeq_meter_read(ljeq_engine* engine, ljeq_meter_v1* out, uint32_t bytes);
 #ifdef __cplusplus
 }
 #endif

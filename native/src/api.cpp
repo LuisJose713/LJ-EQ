@@ -1,10 +1,12 @@
 #include <ljeq/api.h>
 #include <ljeq/control.hpp>
 #include <new>
+#include <ljeq/meter.hpp>
 
 struct ljeq_engine {
     ljeq::RealtimeControl control;
-    uint32_t rate;
+    ljeq::Meter meter;
+    uint32_t rate,channels;
 };
 namespace {
 bool convert(const ljeq_settings_v1* s,uint32_t rate,ljeq::Prepared& prepared) noexcept {
@@ -28,7 +30,7 @@ int32_t ljeq_create(uint32_t rate,uint32_t channels,const ljeq_settings_v1* s,lj
     *out=nullptr;ljeq::Prepared p{};
     if(channels<1||channels>2||!convert(s,rate,p))return LJEQ_INVALID;
     auto* e=new(std::nothrow) ljeq_engine{};if(!e)return LJEQ_NO_MEMORY;
-    e->rate=rate;if(!e->control.reset(p,channels)){delete e;return LJEQ_INVALID;}
+    e->rate=rate;e->channels=channels;if(!e->control.reset(p,channels)){delete e;return LJEQ_INVALID;}
     *out=e;return LJEQ_OK;
 }
 void ljeq_destroy(ljeq_engine* e){delete e;}
@@ -38,5 +40,12 @@ int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
 }
 int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     if(!e||!samples||frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
-    return e->control.process(samples,frames)?LJEQ_CLIPPED:LJEQ_OK;
+    const bool clipped=e->control.process(samples,frames);
+    e->meter.publish(samples,frames,e->channels,clipped);
+    return clipped?LJEQ_CLIPPED:LJEQ_OK;
+}
+int32_t ljeq_meter_read(ljeq_engine* e,ljeq_meter_v1* out,uint32_t bytes){
+    if(!e||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
+    ljeq::Meter::Snapshot s{};if(!e->meter.snapshot(s))return LJEQ_BUSY;
+    *out={s.peak_l,s.peak_r,s.rms_l,s.rms_r,s.correlation,0,s.frames,s.clip_blocks};return LJEQ_OK;
 }

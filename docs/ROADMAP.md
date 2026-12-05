@@ -39,3 +39,5 @@ Native stage 2A: stereo/mono L/R swap, balance and peak-bounded width, 40 ms fil
 Native stage 2B: C ABI v1 and shared library with bounded float PCM processing, validated configuration and explicit backpressure. Linux GCC 14.2 Release CTest 3/3 passed. CI for cd7ab15f: 3 native and 5 packaging jobs failed at checkout (remote ref not found; git 128), no compile stage reached. Windows/macOS integration, driver, signing and hardware remain unverified. Desktop version unchanged.
 
 Native stage 2C: bounded PCM FIFO with silence on underrun, dropped/missing frame counters, 200,000 ordered threaded frames verified, 4/4 Linux Release CTest suites pass. No OS endpoint connection or clock drift compensation yet. CI at c548f3ad still failed. No desktop version change.
+
+Native stage 2D: post-DSP peak/RMS/correlation and frame/clip-block counters available through C ABI, coherent bounded snapshots, 50,000 publication stress test, 5/5 Linux CTest suites. No true peak/LUFS claims. Native Windows audio backend and signed driver still pending; CI checkout unresolved. No desktop version change.

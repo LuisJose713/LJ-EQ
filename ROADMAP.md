@@ -1,0 +1,31 @@
+# LJ-EQ Studio — Windows product milestones
+
+Configuration/settings UI is intentionally last. Preserve existing profiles,
+automatic default-output behavior and the working backend until native playback
+is verified. Do not label an unregistered local test as a finished system effect.
+
+## 0.7 Native Audio Engine
+- [x] Native DSP and sixteen live bands, +/-24 dB
+- [x] Local COM PCM host, revision tracking and control transport tests
+- [ ] Windows system-effect initialization and endpoint-scoped profile delivery
+- [ ] RT/nonpageable validation, device/format changes, sleep/resume
+- [ ] Signed installation, OEM coexistence, rollback and real playback validation
+
+## 0.8 Precision Audio
+- [x] One-click estimated Auto Preamp (CI validation required on each change)
+- [ ] True peak protection (not merely sample peak)
+- [ ] Dynamic EQ, independent L/R and Mid/Side, phase response
+- [ ] Pre/post spectrum, band solo and level-matched A/B
+- [ ] Performance and listening regression tests
+
+## 0.9 Intelligent Audio
+- [ ] Explainable listening recommendations with confidence, not fabricated genre labels
+- [ ] Device-specific profile import and automatic selection
+- [ ] Microphone measurement and bounded acoustic correction
+- [ ] User approval before applying inferred corrections
+
+## 1.0 LJ-EQ Studio Professional
+- [ ] Complete configuration panel (last UI feature)
+- [ ] Signed installer, safe upgrades, update channel, uninstall and recovery
+- [ ] Windows physical audio acceptance matrix and release checksums
+- [ ] No dependence on external APO or virtual cable for supported shared-mode devices

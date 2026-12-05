@@ -53,3 +53,13 @@ Read-only inventory now validates legacy and composite effect CLSID slots, inclu
 REG_MULTI_SZ properties 13–15. It resolves machine COM registration rather than
 merged per-user registration. Malformed lists remain unknown, not absent. No OEM
 or system effect settings are changed. See Microsoft PKEY_CompositeFX documentation.
+
+## Separate system-host class
+A separate CLSID now exposes IAudioSystemEffects and parses the legacy and v2
+system initialization records. It checks the class and size, resolves the last
+IMMDevice in the collection as a render endpoint, and rejects processing locks
+for discovery-only initialization. The local test interface is not exposed on
+this class. No installer registers it; it starts flat and does not yet receive
+profiles from the editor. Before enabling it, complete endpoint-scoped control,
+nonpageable RT memory/code validation, discovery/effect state, driver installation
+and physical audio validation.

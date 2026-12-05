@@ -1,7 +1,8 @@
 // Native in-process COM audio engine. System-effect registration is not enabled.
-// No IAudioSystemEffects, INF, registration, IPC or activation in audiodg.
+// System-host initialization is separate from the local test class. No INF, registration or activation in audiodg.
 #include "apo_adapter.hpp"
 #include "apo_trial_id.hpp"
+#include "apo_system_context.hpp"
 #include "apo_trial_control.hpp"
 #include <ljeq/control_wire.hpp>
 #include <atomic>
@@ -27,22 +28,25 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;
 }
-class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl {
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
     ljeq_settings_v1 settings{};
     ljeq::wire::Session control;
     bool initialized=false,locked=false;
+    const bool system_host;
+    ljeq::windows::SystemContext context;
     UINT32 channels=0;
 public:
-    Trial(){++objects;}
+    explicit Trial(bool system):system_host(system){++objects;}
     ~Trial(){--objects;}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
         if(iid==__uuidof(IUnknown)||iid==__uuidof(IAudioProcessingObject))*out=static_cast<IAudioProcessingObject*>(this);
         else if(iid==__uuidof(IAudioProcessingObjectRT))*out=static_cast<IAudioProcessingObjectRT*>(this);
         else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
-        else if(iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
+        else if(!system_host&&iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
+        else if(system_host&&iid==__uuidof(IAudioSystemEffects))*out=static_cast<IAudioSystemEffects*>(this);
         else return E_NOINTERFACE;
         AddRef();return S_OK;
     }
@@ -50,8 +54,8 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE Initialize(UINT32 size,BYTE* data) override {
         if(initialized)return APOERR_ALREADY_INITIALIZED;
-        // This trial only accepts its own zero-byte initialization, not system effect init structures.
-        if(size||data)return E_INVALIDARG;
+        if(system_host){const auto hr=ljeq::windows::system_context(size,data,context);if(FAILED(hr))return hr;}
+        else if(size||data)return E_INVALIDARG;
         const auto rc=ljeq_defaults(&settings,sizeof(settings));if(rc!=LJEQ_OK)return result(rc);
         initialized=true;return S_OK;
     }
@@ -88,7 +92,7 @@ public:
         if(!out)return E_POINTER;*out=nullptr;
         auto* p=static_cast<APO_REG_PROPERTIES*>(CoTaskMemAlloc(sizeof(APO_REG_PROPERTIES)));
         if(!p)return E_OUTOFMEMORY;std::memset(p,0,sizeof(*p));
-        p->clsid=CLSID_LJEQ_Trial;p->Flags=static_cast<APO_FLAG>(APO_FLAG_INPLACE|APO_FLAG_DEFAULT);
+        p->clsid=system_host?CLSID_LJEQ_System:CLSID_LJEQ_Trial;p->Flags=static_cast<APO_FLAG>(APO_FLAG_INPLACE|APO_FLAG_DEFAULT);
         constexpr wchar_t label[]=L"LJ-EQ Native Audio Engine";
         std::memcpy(p->szFriendlyName,label,sizeof(label));
         p->u32MajorVersion=0;p->u32MinorVersion=1;
@@ -106,7 +110,7 @@ public:
         if(!count)return E_POINTER;if(!locked)return E_UNEXPECTED;*count=channels;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE LockForProcess(UINT32 ni,APO_CONNECTION_DESCRIPTOR** in,UINT32 no,APO_CONNECTION_DESCRIPTOR** out) override {
-        if(!initialized||locked)return E_UNEXPECTED;
+        if(!initialized||locked||(system_host&&context.discovery_only))return E_UNEXPECTED;
         ljeq::HostConnection a{};
         if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
         const auto hr=adapter.lock(ni,in,no,out,settings);
@@ -131,7 +135,8 @@ public:
 class Factory final:public IClassFactory {
     std::atomic<ULONG> refs{1};
 public:
-    Factory(){++objects;}
+    const bool system_host;
+    explicit Factory(bool system):system_host(system){++objects;}
     ~Factory(){--objects;}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -142,7 +147,7 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer,REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;if(outer)return CLASS_E_NOAGGREGATION;
-        auto* obj=new(std::nothrow) Trial;if(!obj)return E_OUTOFMEMORY;
+        auto* obj=new(std::nothrow) Trial(system_host);if(!obj)return E_OUTOFMEMORY;
         const auto hr=obj->QueryInterface(iid,out);obj->Release();return hr;
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override {
@@ -153,8 +158,8 @@ public:
 };
 }
 STDAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void** out){
-    if(!out)return E_POINTER;*out=nullptr;if(clsid!=CLSID_LJEQ_Trial)return CLASS_E_CLASSNOTAVAILABLE;
-    auto* factory=new(std::nothrow) Factory;if(!factory)return E_OUTOFMEMORY;
+    if(!out)return E_POINTER;*out=nullptr;if(clsid!=CLSID_LJEQ_Trial&&clsid!=CLSID_LJEQ_System)return CLASS_E_CLASSNOTAVAILABLE;
+    auto* factory=new(std::nothrow) Factory(clsid==CLSID_LJEQ_System);if(!factory)return E_OUTOFMEMORY;
     const auto hr=factory->QueryInterface(iid,out);factory->Release();return hr;
 }
 STDAPI DllCanUnloadNow(){

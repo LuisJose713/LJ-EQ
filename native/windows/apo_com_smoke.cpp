@@ -5,6 +5,8 @@
 #include <audioenginebaseapo.h>
 #include <wrl/client.h>
 #include "apo_trial_id.hpp"
+#include "apo_trial_control.hpp"
+#include "apo_system_context.hpp"
 #include <iostream>
 using Microsoft::WRL::ComPtr;
 int wmain(int argc,wchar_t** argv){
@@ -27,6 +29,25 @@ int wmain(int argc,wchar_t** argv){
             CoTaskMemFree(props);
         }
         config.Reset();rt.Reset();apo.Reset();f.Reset();
+        if(unload()!=S_OK)code=1;
+    }
+    if(code==0){
+        ComPtr<IClassFactory> f;ComPtr<IAudioProcessingObject> system;
+        ComPtr<IAudioSystemEffects> effects;ComPtr<ILjeqTrialControl> private_control;
+        if(FAILED(get(CLSID_LJEQ_System,IID_PPV_ARGS(f.GetAddressOf())))||
+           FAILED(f->CreateInstance(nullptr,IID_PPV_ARGS(system.GetAddressOf())))||
+           FAILED(system.As(&effects))||system.As(&private_control)!=E_NOINTERFACE||
+           system->Initialize(0,nullptr)!=E_POINTER)code=1;
+        if(code==0){
+            APOInitSystemEffects2 init{};init.APOInit.cbSize=sizeof(init);init.APOInit.clsid=CLSID_LJEQ_Trial;
+            if(system->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_INVALIDARG)code=1;
+            init.APOInit.clsid=CLSID_LJEQ_System; // No endpoint collection must be rejected.
+            if(system->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_INVALIDARG)code=1;
+            APO_REG_PROPERTIES* props=nullptr;
+            if(FAILED(system->GetRegistrationProperties(&props))||!props||props->clsid!=CLSID_LJEQ_System)code=1;
+            CoTaskMemFree(props);
+        }
+        private_control.Reset();effects.Reset();system.Reset();f.Reset();
         if(unload()!=S_OK)code=1;
     }
     FreeLibrary(dll);

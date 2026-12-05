@@ -110,6 +110,14 @@ LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settin
    Intermediate snapshots may be coalesced. Untagged submission clears the tag
    when its transition completes. BUSY never changes the accepted settings. */
 LJEQ_API int32_t ljeq_submit_revision(ljeq_engine* engine, const ljeq_settings_v1* settings, uint64_t revision);
+/* Additive API; existing settings layout and profile/wire formats unchanged.
+   Stereo engines only. First/second are L/R or M/S, independently validated.
+   Both settings must have neutral global stereo controls (STEREO, 0, 100).
+   Per-domain bypass and preamp are independent. A normal submit returns to
+   linked EQ. The final limiter acts on reconstructed L/R. */
+#define LJEQ_EQ_LR 1u
+#define LJEQ_EQ_MS 2u
+LJEQ_API int32_t ljeq_submit_split(ljeq_engine* engine, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, uint64_t revision);
 /* Most recent revision whose DSP transition has completed on a nonempty PCM
    block. Zero before processing, or for untagged settings. Does not confirm
    physical playback or compensate for any enabled lookahead delay. */

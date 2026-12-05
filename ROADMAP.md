@@ -14,7 +14,8 @@ is verified. Do not label an unregistered local test as a finished system effect
 ## 0.8 Precision Audio
 - [x] One-click estimated Auto Preamp (CI validation required on each change)
 - [ ] True peak protection (not merely sample peak): optional conservative 4x finite-kernel guard implemented in DSP/host, pending CI, performance and listening validation; not BS.1770 certified or enabled in the Windows route
-- [ ] Dynamic EQ, independent L/R and Mid/Side
+- [ ] Dynamic EQ
+- [ ] Independent L/R and Mid/Side: additive DSP API with live transitions and PCM tests implemented; editor, versioned profiles, control transport and Windows output integration still pending
 - [x] Static IIR phase response overlay (wrapped degrees, not hardware measurement; CI pending)
 - [ ] Pre/post spectrum, band solo and level-matched A/B
 - [ ] Performance and listening regression tests

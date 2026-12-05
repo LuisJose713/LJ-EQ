@@ -61,6 +61,16 @@ int32_t ljeq_submit_revision(ljeq_engine* e,const ljeq_settings_v1* s,uint64_t r
     p.revision=revision;
     return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;
 }
+int32_t ljeq_submit_split(ljeq_engine* e,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second,uint64_t revision){
+    if(!e||e->channels!=2||(domain!=LJEQ_EQ_LR&&domain!=LJEQ_EQ_MS))return LJEQ_INVALID;
+    ljeq::Prepared p{},other{};
+    if(!convert(first,e->rate,p)||!convert(second,e->rate,other))return LJEQ_INVALID;
+    const auto neutral=[](const ljeq::Stereo& stereo){return stereo.mode==ljeq::Channels::stereo&&stereo.balance==0&&stereo.width==100;};
+    if(!neutral(p.stereo)||!neutral(other.stereo))return LJEQ_INVALID;
+    p.domain=domain==LJEQ_EQ_LR?ljeq::EqDomain::independent:ljeq::EqDomain::mid_side;
+    p.second=other.stages;p.second_count=other.count;p.second_gain=other.gain;p.revision=revision;
+    return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;
+}
 int32_t ljeq_processed_revision(ljeq_engine* e,uint64_t* revision){
     if(!e||!revision)return LJEQ_INVALID;
     *revision=e->control.processed();return LJEQ_OK;

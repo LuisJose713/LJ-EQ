@@ -36,7 +36,20 @@ struct Stereo {
 struct Band { Kind kind=Kind::bell; double hz=1000, gain=0, q=1, slope=.85; bool enabled=true; };
 struct Settings { std::array<Band,max_bands> bands{}; std::size_t count=8; double preamp=0; bool bypass=false; Stereo stereo{}; };
 struct Coeff { double b0=1,b1=0,b2=0,a1=0,a2=0; bool operator==(const Coeff&) const noexcept = default; };
-struct Prepared { std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1; double rate=0; Stereo stereo{}; std::uint64_t revision=0; };
+enum class EqDomain { linked, independent, mid_side };
+struct Prepared {
+    std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1;
+    double rate=0; Stereo stereo{}; std::uint64_t revision=0;
+    EqDomain domain=EqDomain::linked;
+    std::array<Coeff,max_bands> second{};std::size_t second_count=0;double second_gain=1;
+    bool valid_domain(std::size_t channels)const noexcept {
+        return domain==EqDomain::linked||((domain==EqDomain::independent||domain==EqDomain::mid_side)&&channels==2&&second_count>=5&&second_count<=max_bands);
+    }
+    bool same_filters(const Prepared& p)const noexcept {
+        return domain==p.domain&&count==p.count&&stages==p.stages&&
+            (domain==EqDomain::linked||(second_count==p.second_count&&second==p.second));
+    }
+};
 inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
     if(!s.stereo.valid()||!std::isfinite(rate)||rate<44100||rate>192000||s.count<5||s.count>max_bands||!std::isfinite(s.preamp)||s.preamp < -24||s.preamp>0)return false;
     Prepared p{}; p.rate=rate;p.count=s.count;p.stereo=s.stereo;p.gain=s.bypass?1:std::pow(10.,s.preamp/20.);
@@ -59,8 +72,19 @@ class Engine {
     struct Bank {
         Prepared p{}; std::array<std::array<double,max_bands>,max_channels> z1{},z2{};
         double sample(double x,std::size_t ch) noexcept {
-            for(std::size_t i=0;i<p.count;++i){const auto& c=p.stages[i];double y=c.b0*x+z1[ch][i];z1[ch][i]=c.b1*x-c.a1*y+z2[ch][i];z2[ch][i]=c.b2*x-c.a2*y;x=y;}
-            return x*p.gain;
+            const bool secondary=ch==1&&p.domain!=EqDomain::linked;
+            const auto& stages=secondary?p.second:p.stages;
+            const auto count=secondary?p.second_count:p.count;
+            for(std::size_t i=0;i<count;++i){const auto& c=stages[i];double y=c.b0*x+z1[ch][i];z1[ch][i]=c.b1*x-c.a1*y+z2[ch][i];z2[ch][i]=c.b2*x-c.a2*y;x=y;}
+            return x*(secondary?p.second_gain:p.gain);
+        }
+        void pair(double l,double r,std::size_t channels,double& left,double& right) noexcept {
+            if(p.domain==EqDomain::mid_side&&channels==2){
+                const double mid=sample((l+r)*.5,0),side=sample((l-r)*.5,1);
+                left=mid+side;right=mid-side;
+            }else {
+                left=sample(l,0);right=channels==2?sample(r,1):left;
+            }
         }
     };
     PeakLimiter limiter;
@@ -76,7 +100,7 @@ class Engine {
     void advance(std::size_t& pos) const noexcept {if(++pos==history_size)pos=0;}
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
-        if(!p.stereo.valid()||ch<1||ch>max_channels||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
+        if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
         limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
     }
     // Mode changes only with processing/control quiescent; discard delayed audio.
@@ -99,9 +123,9 @@ public:
     // Returns false during warmup or fade; caller coalesces pending changes.
     // No bulk history replay here: at most four historical frames per live frame.
     bool transition(const Prepared& p) noexcept {
-        if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||p.count<5||p.count>max_bands)return false;
+        if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||!p.valid_domain(channels)||p.count<5||p.count>max_bands)return false;
         next={};next.p=p;fade=0;
-        if(p.count==current.p.count&&p.stages==current.p.stages){
+        if(p.same_filters(current.p)){
             next.z1=current.z1;next.z2=current.z2;replay_pending=0;
         }else {replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;}
         changing=true;return true;
@@ -112,7 +136,8 @@ public:
         for(std::size_t f=0;f<frames;++f){
             if(changing){
                 for(std::size_t j=0;j<replay_per_frame&&replay_pending;++j){
-                    for(std::size_t ch=0;ch<channels;++ch)next.sample(history[ch][replay_pos],ch);
+                    double ignored_l=0,ignored_r=0;
+                    next.pair(history[0][replay_pos],channels==2?history[1][replay_pos]:history[0][replay_pos],channels,ignored_l,ignored_r);
                     advance(replay_pos);--replay_pending;
                 }
             }
@@ -121,8 +146,9 @@ public:
             double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;
             if(!std::isfinite(l)){l=0;over=true;}if(!std::isfinite(r)){r=0;over=true;}
             history[0][head]=l;if(channels==2)history[1][head]=r;
-            const double old_l=current.sample(l,0),old_r=channels==2?current.sample(r,1):old_l;
-            const double new_l=fading?next.sample(l,0):0,new_r=fading?(channels==2?next.sample(r,1):new_l):0;
+            double old_l=0,old_r=0,new_l=0,new_r=0;
+            current.pair(l,r,channels,old_l,old_r);
+            if(fading)next.pair(l,r,channels,new_l,new_r);
             double routed[2]{};
             for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
             if(use_guard)guard.process(routed[0],routed[1]);

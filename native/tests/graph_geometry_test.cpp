@@ -13,5 +13,12 @@ int main(){
         check(g.x(20)==g.left&&g.x(20000)==g.right&&g.y(0)==(g.top+g.bottom)/2);
     }
     check(!GraphGeometry{1,1,1,4}.valid());
-    std::cout<<"OK: log frequency, gain inversion, resize and drag bounds\n";
+    struct Node{double hz,gain_db;};
+    const Node nodes[]={{100,0},{100,0},{1000,6}};
+    const GraphGeometry g{65,83,1000,400};
+    check(nearest_band(g,nodes,3,1,g.x(100),g.y(0),13)==1);
+    check(nearest_band(g,nodes,3,0,g.x(1000),g.y(6),13)==2);
+    check(nearest_band(g,nodes,3,0,g.x(1000)+20,g.y(6),13)==3);
+    check(nearest_band(GraphGeometry{0,0,0,1},nodes,3,0,0,0,13)==3);
+    std::cout<<"OK: log frequency, gain inversion, resize, drag bounds and overlapping-node selection\n";
 }

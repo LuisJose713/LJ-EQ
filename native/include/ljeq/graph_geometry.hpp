@@ -16,4 +16,12 @@ struct GraphGeometry {
         return std::clamp(24.-48.*((py-top)/(bottom-top)),-12.,12.);
     }
 };
+// Nearest node in logical pixels; prefer the active band for overlapping nodes.
+template<class Band> unsigned nearest_band(const GraphGeometry& g,const Band* bands,unsigned count,unsigned selected,double x,double y,double radius) noexcept {
+    if(!g.valid()||!bands||radius<=0)return count;
+    unsigned hit=count;double nearest=radius*radius;
+    for(unsigned i=0;i<count;++i){const double dx=x-g.x(bands[i].hz),dy=y-g.y(bands[i].gain_db),distance=dx*dx+dy*dy;
+        if(distance<nearest||(distance==nearest&&i==selected)){hit=i;nearest=distance;}}
+    return hit;
+}
 }

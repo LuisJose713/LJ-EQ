@@ -1,0 +1,69 @@
+name: Windows APO WDK package QA
+on:
+  push:
+    paths:
+      - '.github/workflows/windows-apo-wdk-qa.yml'
+      - 'native/windows/*ApoComponent.inf'
+      - 'native/windows/*apo-package.ps1'
+      - 'native/VERSION'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Build exact native APO candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Checkout SHA mismatch.' }
+          cmake -S native -B apo-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
+          cmake --build apo-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
+          if ($LASTEXITCODE -ne 0) { throw 'APO build failed.' }
+          ctest --test-dir apo-build -C Release -R '^windows_apo_(com|pcm)_smoke$' --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'APO smoke test failed.' }
+      - name: Restore Microsoft WDK tools from pinned NuGet package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          nuget install Microsoft.Windows.WDK.x64 -Version 10.0.26100.6584 -Source https://api.nuget.org/v3/index.json -OutputDirectory wdk-tools -NonInteractive -DirectDownload
+          if ($LASTEXITCODE -ne 0) { throw 'WDK restore failed.' }
+          $root = Get-Item -LiteralPath 'wdk-tools/Microsoft.Windows.WDK.x64.10.0.26100.6584'
+          function FindTool([string]$name) {
+            $matches = @(Get-ChildItem -LiteralPath $root.FullName -Recurse -File -Filter $name | Where-Object { $_.Directory.Name -in @('x64','x86') })
+            $tool = $matches | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+            if (-not $tool) { $tool = $matches | Where-Object { $_.Directory.Name -eq 'x86' } | Select-Object -First 1 }
+            if (-not $tool) { throw "Pinned WDK missing $name." }
+            $tool.FullName
+          }
+          "LJEQ_INFVERIF=$(FindTool 'infverif.exe')" >> $env:GITHUB_ENV
+          "LJEQ_INF2CAT=$(FindTool 'inf2cat.exe')" >> $env:GITHUB_ENV
+      - name: Validate INF and generate unsigned CAT in an isolated directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & native/windows/build-apo-package.ps1 -ApoDll apo-build/Release/ljeq_apo_com_trial.dll -OutputDirectory apo-component-qa -InfVerif $env:LJEQ_INFVERIF -Inf2Cat $env:LJEQ_INF2CAT
+          $files = @(Get-ChildItem -LiteralPath apo-component-qa -File)
+          if ($files.Count -ne 3) { throw 'Unexpected package layout.' }
+          New-Item -ItemType Directory -Path apo-evidence | Out-Null
+          Set-Content -LiteralPath apo-evidence/SOURCE-SHA.txt -Value $env:GITHUB_SHA -Encoding ascii
+          $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)  $($_.Name)" } | Set-Content -LiteralPath apo-evidence/SHA256SUMS.txt -Encoding ascii
+          Set-Content -LiteralPath apo-evidence/STATUS.txt -Value 'UNSIGNED LAB ONLY. No driver installation, signing, physical playback or deployment approval.' -Encoding ascii
+      - name: Retain unsigned WDK candidate separately from Studio
+        uses: actions/upload-artifact@v4
+        with:
+          name: LJ-EQ-APO-WDK-UNSIGNED-QA
+          path: |
+            apo-component-qa/
+            apo-evidence/
+          if-no-files-found: error
+          retention-days: 7

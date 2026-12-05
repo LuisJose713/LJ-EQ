@@ -19,6 +19,8 @@ public:
         uint64_t requested=0,stored=0,revision=0;
         HRESULT status=E_PENDING;
         bool running=false;
+        uint64_t advanced_requested=0,advanced_stored=0;
+        HRESULT advanced_status=E_PENDING;
     };
 private:
     struct Edit {
@@ -27,10 +29,16 @@ private:
         uint32_t domain;
         ljeq_settings_v1 first,second;
     };
+    struct AdvancedEdit {
+        uint64_t ticket;
+        unsigned rate,channels;
+        AdvancedProfile value;
+    };
     const std::wstring endpoint;
     mutable std::mutex mutex;
     std::condition_variable wake;
     std::optional<Edit> mailbox;
+    std::optional<AdvancedEdit> advanced_mailbox;
     Snapshot latest{};
     bool stopping=false;
     std::thread worker;
@@ -44,18 +52,20 @@ private:
                 uint64_t active_ticket=0;
                 for(;;){
                     std::optional<Edit> edit;
+                    std::optional<AdvancedEdit> advanced;
                     {
                         std::unique_lock lock(mutex);
-                        if(queue.has_pending())wake.wait_for(lock,std::chrono::milliseconds(10),[&]{return stopping||mailbox.has_value();});
-                        else wake.wait(lock,[&]{return stopping||mailbox.has_value();});
+                        if(queue.has_pending())wake.wait_for(lock,std::chrono::milliseconds(10),[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
+                        else wake.wait(lock,[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
                         if(stopping)break;
                         edit=std::exchange(mailbox,std::nullopt);
+                        advanced=std::exchange(advanced_mailbox,std::nullopt);
                     }
                     if(edit){
                         if(!queue.enqueue(edit->rate,edit->channels,edit->domain,edit->first,edit->second)){terminal=E_INVALIDARG;break;}
                         active_ticket=edit->ticket;
                     }
-                    if(!queue.due(GetTickCount64()))continue;
+                    if(!advanced&&!queue.due(GetTickCount64()))continue;
                     // Resolve fresh on every actual attempt; never use a stale
                     // default endpoint or carry a COM pointer from the GUI.
                     device.Reset();
@@ -65,19 +75,24 @@ private:
                         std::lock_guard lock(mutex);
                         if(stopping)break;
                     }
-                    if(resolved==S_OK&&device)result=queue.pump(device.Get(),GetTickCount64());
+                    if(resolved==S_OK&&device)result=advanced?
+                        queue.publish_advanced(device.Get(),advanced->rate,advanced->channels,advanced->value):
+                        queue.pump(device.Get(),GetTickCount64());
                     else {queue.release_writer();if(SUCCEEDED(resolved))result=E_UNEXPECTED;}
                     // Close admission atomically with publication of terminal status.
                     // A newer UI ticket cannot hide a route failure or be accepted
                     // after that failure has been published. COM cleanup remains
                     // outside the mailbox mutex.
-                    const bool fatal=FAILED(result)&&!queue.has_pending();
+                    const bool fatal=FAILED(result)&&(advanced.has_value()||!queue.has_pending());
                     {
                         std::lock_guard lock(mutex);
-                        if(result==S_OK){latest.stored=active_ticket;latest.revision=queue.stored_revision();}
+                        if(advanced){
+                            latest.advanced_status=result;
+                            if(result==S_OK||result==S_FALSE)latest.advanced_stored=advanced->ticket;
+                        }else if(result==S_OK){latest.stored=active_ticket;latest.revision=queue.stored_revision();}
                         if(fatal){
-                            terminal=result;stopping=true;mailbox.reset();latest.status=result;
-                        }else if(latest.requested==active_ticket&&result!=S_FALSE)latest.status=result;
+                            terminal=result;stopping=true;mailbox.reset();advanced_mailbox.reset();latest.status=result;
+                        }else if(!advanced&&latest.requested==active_ticket&&result!=S_FALSE)latest.status=result;
                     }
                     // Never resume an old authorization simply because a device returns.
                     if(fatal)break;
@@ -92,7 +107,8 @@ private:
             std::lock_guard lock(mutex);
             latest.running=false;
             if(latest.requested!=latest.stored||terminal!=HRESULT_FROM_WIN32(ERROR_CANCELLED))latest.status=terminal;
-            mailbox.reset();stopping=true;
+            if(latest.advanced_requested!=latest.advanced_stored)latest.advanced_status=terminal;
+            mailbox.reset();advanced_mailbox.reset();stopping=true;
         }
         wake.notify_all();
     }
@@ -106,7 +122,7 @@ public:
     bool start(Resolver resolver){
         if(!resolver||endpoint.empty()||endpoint.size()>wire::endpoint_limit||worker.joinable())return false;
         std::lock_guard lock(mutex);
-        stopping=false;latest={};latest.running=true;mailbox.reset();
+        stopping=false;latest={};latest.running=true;mailbox.reset();advanced_mailbox.reset();
         try{worker=std::thread([this,r=std::move(resolver)]()mutable{run(std::move(r));});}
         catch(...){latest.running=false;latest.status=E_FAIL;stopping=true;return false;}
         return true;
@@ -115,14 +131,29 @@ public:
         if(!ApoEditQueue::valid_edit(rate,channels,domain,first,second))return false;
         {
             std::lock_guard lock(mutex);
-            if(stopping||!latest.running||latest.requested==std::numeric_limits<uint64_t>::max())return false;
+            if(stopping||!latest.running||latest.requested==std::numeric_limits<uint64_t>::max()||
+               latest.advanced_requested!=latest.advanced_stored)return false;
             mailbox=Edit{++latest.requested,rate,channels,domain,first,second};latest.status=E_PENDING;
+        }
+        wake.notify_one();return true;
+    }
+    // Admit advanced writes only after all static edits are confirmed. Block
+    // new static submissions until this transaction ends. No UI COM calls,
+    // no latency changes on a running stream. Stored does not mean applied.
+    bool submit_advanced(unsigned rate,unsigned channels,const AdvancedProfile& value){
+        if(!valid_advanced(value,rate)||(channels!=1&&channels!=2))return false;
+        {
+            std::lock_guard lock(mutex);
+            if(stopping||!latest.running||!latest.revision||latest.requested!=latest.stored||
+               latest.advanced_requested!=latest.advanced_stored||latest.advanced_requested==std::numeric_limits<uint64_t>::max())return false;
+            advanced_mailbox=AdvancedEdit{++latest.advanced_requested,rate,channels,value};
+            latest.advanced_status=E_PENDING;
         }
         wake.notify_one();return true;
     }
     Snapshot snapshot()const{std::lock_guard lock(mutex);return latest;}
     // Nonblocking request. An already-started COM write may finish.
-    void request_stop(){ {std::lock_guard lock(mutex);stopping=true;mailbox.reset();}wake.notify_all();}
+    void request_stop(){ {std::lock_guard lock(mutex);stopping=true;mailbox.reset();advanced_mailbox.reset();}wake.notify_all();}
     void join(){if(worker.joinable())worker.join();}
     static HRESULT resolve_default(Device& out){
         out.Reset();

@@ -1,5 +1,5 @@
 #pragma once
-#include "apo_property_store.hpp"
+#include "apo_advanced_property.hpp"
 #include <optional>
 // Single-owner, non-RT control pump. Endpoint identity is immutable for the
 // lifetime of a pump; discard the pump on endpoint/authorization changes.
@@ -61,6 +61,24 @@ public:
         if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
         else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;publisher.release_writer();}
         return last;
+    }
+    // Explicit advanced-profile transaction on the same serialized owner.
+    // Wait until the static edit queue is drained, and require a confirmed
+    // compatible static snapshot. S_OK/S_FALSE report storage, not playback.
+    // The stream must relock to consume the advanced property.
+    HRESULT publish_advanced(IMMDevice* device,unsigned rate,unsigned channels,const AdvancedProfile& candidate) noexcept {
+        if(pending)return HRESULT_FROM_WIN32(ERROR_BUSY);
+        if(!valid_advanced(candidate,rate)||(channels!=1&&channels!=2))return E_INVALIDARG;
+        if(!publisher.confirmed_revision())return E_UNEXPECTED;
+        const auto hr=publisher.with_user_store(device,[&](IPropertyStore* store,std::u16string_view id) noexcept {
+            wire::StereoMessage current{};
+            const auto status=startup_profile(store,id,rate,channels,current);
+            if(status!=S_OK)return FAILED(status)?status:E_UNEXPECTED;
+            if(current.sequence!=publisher.confirmed_revision())return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+            return publish_advanced_property(store,id,rate,candidate);
+        });
+        if(FAILED(hr))publisher.release_writer();
+        return hr;
     }
     // Cancellation never attempts to restore/overwrite the persisted profile.
     // Any authorized handoff or rollback is a separate operation.

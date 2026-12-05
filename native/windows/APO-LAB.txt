@@ -29,3 +29,7 @@ If no ancestor is resolved, do not guess from the friendly name.
 
 PnP mapping uses the official device instance property. If it is absent,
 the deployment review remains incomplete; no device ID is guessed.
+
+If the endpoint instance property is unavailable, the diagnostic now
+checks the exact software endpoint in the live PnP tree and validates
+its identity before inspecting its parent. No friendly-name guesses.

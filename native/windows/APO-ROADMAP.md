@@ -110,3 +110,6 @@ The Windows SDK PCM smoke test now creates synthetic IMMDevice/IMMEndpoint/IMMDe
 
 ## CAPX startup and relock integration
 Extend the system-host fixture with a simulated IAudioSystemEffectsPropertyStore, matching the SDK activation IID, CLSCTX and VT_CLSID context. The actual DLL reads the user store at each lock, applies persisted linked and split profiles, and starts flat for corrupt settings; the writer refuses to overwrite a corrupt snapshot. The fixture rejects destructive store operations. Tests verify gain on synthetic PCM; actual Windows permissions and INF provisioning remain unverified. CI pending.
+
+## Automatic hardware discovery: missing instance property
+Physical diagnostic showed PKEY_Device_InstanceId absent on a normal Realtek endpoint; PnP enumeration confirmed its exact SWD/MMDEVAPI child belongs to the MEDIA device. The preflight now checks that exact live software devnode, round-trips its instance ID, rejects conflicting properties, and walks verified ancestry. No user-specific hardware IDs or OEM INF contents are embedded. Existing composite effects still block automatic activation. Latest previous SHA 988d01fc passed native packages, DSP and memory-safety workflows. New change awaits CI and physical rerun.

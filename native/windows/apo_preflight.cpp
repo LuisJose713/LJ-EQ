@@ -80,19 +80,32 @@ bool print_device_property(DEVINST node,const DEVPROPKEY& key,const wchar_t* lab
     }
     return true;
 }
-bool inspect_driver(IPropertyStore* endpoint_properties){
+bool inspect_driver(IPropertyStore* endpoint_properties,std::wstring_view endpoint_id){
+    // Resolve the actual software devnode, not a matching friendly name.
+    // Some endpoints omit PKEY_Device_InstanceId. The SWD candidate must
+    // exist in the live PnP tree and round-trip to the same instance ID.
+    constexpr std::wstring_view prefix=L"SWD\\MMDEVAPI\\";
+    if(endpoint_id.size()!=std::wstring_view(L"{0.0.0.00000000}.").size()+38||!endpoint_id.starts_with(L"{0.0.0.00000000}.")||
+       !ljeq::effects::guid_text(endpoint_id.substr(endpoint_id.size()-38)))return false;
+    std::wstring expected(prefix);expected.append(endpoint_id);
     ljeq::windows::PropertyValue value;
-    if(!endpoint_properties||FAILED(endpoint_properties->GetValue(PKEY_Device_InstanceId,&value.value))||
-       value.value.vt!=VT_LPWSTR||!value.value.pwszVal||!*value.value.pwszVal){
-        std::wcout<<L"PnP instance property unavailable; no hardware target inferred.\n";return false;
-    }
-    const std::wstring_view id(value.value.pwszVal);
-    if(id.size()>=MAX_DEVICE_ID_LEN)return false;
-    std::wstring instance(id);
+    if(endpoint_properties&&SUCCEEDED(endpoint_properties->GetValue(PKEY_Device_InstanceId,&value.value))&&
+       value.value.vt==VT_LPWSTR&&value.value.pwszVal&&*value.value.pwszVal){
+        if(CompareStringOrdinal(expected.c_str(),-1,value.value.pwszVal,-1,TRUE)!=CSTR_EQUAL){
+            std::wcout<<L"PnP property conflicts with endpoint identity; review required.\n";return false;
+        }
+    }else std::wcout<<L"PnP instance property unavailable; checking exact software devnode.\n";
+    if(expected.size()>=MAX_DEVICE_ID_LEN)return false;
     DEVINST node=0;
-    if(CM_Locate_DevNodeW(&node,instance.data(),CM_LOCATE_DEVNODE_NORMAL)!=CR_SUCCESS){
+    if(CM_Locate_DevNodeW(&node,expected.data(),CM_LOCATE_DEVNODE_NORMAL)!=CR_SUCCESS){
         std::wcout<<L"PnP endpoint mapping unavailable; do not infer a hardware target.\n";return false;
     }
+    std::array<wchar_t,MAX_DEVICE_ID_LEN> actual{};
+    if(CM_Get_Device_IDW(node,actual.data(),static_cast<ULONG>(actual.size()),0)!=CR_SUCCESS||
+       CompareStringOrdinal(expected.c_str(),-1,actual.data(),-1,TRUE)!=CSTR_EQUAL){
+        std::wcout<<L"PnP endpoint identity mismatch; review required.\n";return false;
+    }
+    std::wcout<<L"PnP software endpoint identity verified.\n";
     constexpr GUID media_class={0x4d36e96c,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
     std::array<DEVINST,16> seen{};
     for(unsigned depth=0;depth<seen.size();++depth){
@@ -133,7 +146,7 @@ int inspect(){
         ljeq::windows::PropertyValue value;
         if(SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName,&value.value))&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)std::wcout<<L"Name: "<<value.value.pwszVal<<L"\n";
     }
-    const bool driver_known=inspect_driver(properties.Get());
+    const bool driver_known=inspect_driver(properties.Get(),id);
     const auto fx=inventory(id);
     std::wcout<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     bool supported=false;const bool format_known=inspect_format(endpoint.Get(),supported);

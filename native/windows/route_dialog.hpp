@@ -165,10 +165,11 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(HIWORD(wp)==CBN_SELCHANGE)update_route_status(dlg,*route);
             return TRUE;
         case IDC_SYSTEM_USE:EndDialog(dlg,IDC_SYSTEM_USE);return TRUE;
+        case IDC_SYSTEM_DIAG:EndDialog(dlg,IDC_SYSTEM_DIAG);return TRUE;
         case IDC_SYSTEM_LINK:{
             if(route->apo_installed&&!route->apo_selector.empty()){
                 if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",route->apo_selector.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32){
-                    SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selector abierto. Habilita esta salida en post-mix, activa las mejoras de Windows y acepta el reinicio si se solicita.");
+                    SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selector abierto. Habilita esta salida (post-mix preferido), activa las mejoras de Windows y acepta el reinicio si se solicita.");
                     return TRUE;
                 }
             }

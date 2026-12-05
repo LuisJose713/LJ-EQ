@@ -39,3 +39,6 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [x] Recover valid backups; preserve unreadable files, including unknown versions
 - [ ] Signed releases, dependency audit, migration tests and supported Windows matrix
 - [ ] Long-running device-change, memory and audio continuity tests
+
+### Audio route regression gate
+- Do not prioritize new effects until band changes are heard on the physical default Windows endpoint. Check exact endpoint, APO stage and enhancements, include/write access, shared playback, and relative -18 dB diagnostic with automatic restoration. A saved profile and loopback meter alone do not establish audible processing.

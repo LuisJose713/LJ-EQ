@@ -42,3 +42,5 @@
 #define IDC_DYN_RELEASE 588
 #define IDC_DYN_ERROR 589
 #define IDC_DYN_CLEAR 590
+
+#define IDC_SYSTEM_DIAG 550

@@ -83,5 +83,11 @@ int main(){
     routed.first.bands[0].gain_db=-12;
     const auto pre=ljeq::system_profile(routed,48000,2,device,ljeq::ApoStage::pre_mix);
     check(pre.find("Stage: pre-mix\r\n")!=pre.npos&&pre.find("Stage: post-mix")==pre.npos&&pre.find("Gain -12.000000000000")!=pre.npos,"pre-mix fallback retains actual band gain");
+    routed.first.bypass=0;
+    const auto normal=ljeq::system_profile(routed,48000,2,device,ljeq::ApoStage::pre_mix);
+    const auto probe=ljeq::diagnostic_profile(routed,48000,2,device,ljeq::ApoStage::pre_mix);
+    check(probe.starts_with(normal)&&probe.ends_with("Preamp: -18 dB\r\n"),"probe appends relative attenuation");
+    check(ljeq::diagnostic_profile(routed,48000,2,"all",ljeq::ApoStage::post_mix).empty(),"probe cannot target every device");
+    check(ljeq::system_profile(routed,48000,2,device,ljeq::ApoStage::pre_mix)==normal,"probe leaves profile unchanged");
     std::cout<<"16 manual band edits, four rates and independent stereo export ordering.\n";
 }

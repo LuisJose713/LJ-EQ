@@ -38,7 +38,7 @@ inline EndpointEffect endpoint_effect(const std::string& guid){
         });
         if(!valid)uncertain=true;
     }
-    return post?EndpointEffect::post_mix:pre&&!uncertain?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
+    return post?EndpointEffect::post_mix:pre?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
 }
 struct DefaultReading {
     std::wstring id,name;

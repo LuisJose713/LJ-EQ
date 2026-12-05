@@ -27,6 +27,7 @@ int main(){
     studio_ui::ApoLink link(config.path);
     link.discover();check(!link.linked()&&read(root)==original,"discovery only reads");
     check(link.connect_existing(),"automatic link to existing installation");
+    check(link.write_access(true)==ERROR_SUCCESS&&link.write_access(false)==ERROR_SUCCESS,"read-only access check");
     const auto hooked=read(root);
     check(hooked.starts_with(original)&&hooked.ends_with("Include: LJ-EQ-Studio.txt\r\n"),"preserve pre-existing settings");
     check(link.connect_existing()&&read(root)==hooked&&link.supports_pre_mix(),"idempotent automatic connection with both stages");

@@ -126,6 +126,7 @@ public:
         if(writer.joinable())writer.join();
     }
     void discover(){
+        linked_=false;pre_hook_=false;legacy_hook_=false;
         if(directory.empty())directory=config_directory();
         if(directory.empty())return;
         const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
@@ -138,8 +139,15 @@ public:
         if(ok){linked_=includes_profile(text)&&owned();legacy_hook_=text.find(legacy_hook)!=text.npos;pre_hook_=text.find(hook)!=text.npos||text.find(extra_pre_hook)!=text.npos;}
     }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
+    const std::filesystem::path& config_path()const noexcept{return directory;}
     bool linked()const noexcept{return linked_;}
     bool supports_pre_mix()const noexcept{return linked_&&pre_hook_;}
+    DWORD write_access(bool root)const {
+        if(directory.empty())return ERROR_PATH_NOT_FOUND;
+        const auto path=directory/(root?L"config.txt":L"LJ-EQ-Studio.txt");
+        const auto h=CreateFileW(path.c_str(),FILE_WRITE_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return GetLastError();CloseHandle(h);return ERROR_SUCCESS;
+    }
     // The official install location is separate from the editable config directory.
     std::filesystem::path selector_path()const {
         wchar_t path[32768]{};DWORD bytes=sizeof(path);
@@ -197,8 +205,8 @@ public:
         if(!linked_)return true;
         enqueue(std::string(ljeq::system_profile_header),true);
         std::unique_lock lock(mutex);
-        changed.wait(lock,[&]{return result!=WriteState::pending;});
-        return result==WriteState::applied;
+        const bool finished=changed.wait_for(lock,std::chrono::seconds(3),[&]{return result!=WriteState::pending;});
+        return finished&&result==WriteState::applied;
     }
 };
 }

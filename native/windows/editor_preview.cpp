@@ -76,6 +76,7 @@ struct App {
     uint64_t signal_position=0;
     bool session_pending=false;
     bool solo=false;ULONGLONG solo_deadline=0;
+    bool audio_probe=false;ULONGLONG probe_deadline=0;
     studio_ui::Canvas main_canvas,control_canvas;
     unsigned laid_out_count=0;
     bool vector_rendered=false,curve_valid=false;
@@ -253,6 +254,7 @@ void submit_system_profile(App& a,bool priority=false){
     auto data=a.output_guid.empty()?std::string(ljeq::system_profile_header):
         ljeq::system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.domain&&a.output_channels!=2)data=std::string(ljeq::system_profile_header);
+    if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(data.empty())return;
     a.apo.publish(std::move(data),priority);
@@ -262,7 +264,11 @@ void cancel_solo(App& a){
     if(!a.solo)return;a.solo=false;a.solo_deadline=0;
     set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a,true);
 }
+void cancel_audio_probe(App& a){
+    if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
+}
 void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
+    cancel_audio_probe(a);
     a.system_dirty=true;
     submit_system_profile(a);
     a.typing_group=typing;
@@ -820,7 +826,7 @@ bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
     const bool result=draw_control_logical(logical,a);RestoreDC(physical.hDC,saved);return result;
 }
 void profile_file(HWND hwnd,App& a,bool save){
-    cancel_solo(a);
+    cancel_audio_probe(a);cancel_solo(a);
     try{
         const auto path=studio_ui::choose_profile(hwnd,save);if(path.empty())return;
         bool recovered=false;
@@ -851,7 +857,7 @@ void start_default(App& a){
     a.monitor.start();
 }
 bool pause_default(HWND hwnd,App& a){
-    cancel_solo(a);
+    cancel_audio_probe(a);cancel_solo(a);
     if(!a.apo.neutral()){
         SetWindowTextW(a.status,L"No se pudo retirar el perfil del sistema. Revisa los permisos de Equalizer APO antes de cambiar de ruta.");return false;
     }
@@ -861,8 +867,9 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.live.active()||a.session.running()||!a.background_services||!IsWindowEnabled(a.test))return;
     const auto now=GetTickCount64();
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
+    if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
-        cancel_solo(a);
+        cancel_audio_probe(a);cancel_solo(a);
         if(now<a.next_monitor_retry)return;
         a.next_monitor_retry=now+2000;start_default(a);
         if(!a.monitor.running()){set_text_if_changed(a.status,L"No se pudo iniciar el monitor de Windows; reintentando");return;}
@@ -887,7 +894,7 @@ void monitor_tick(HWND hwnd,App& a){
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
     const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
-        cancel_solo(a);
+        cancel_audio_probe(a);cancel_solo(a);
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;a.output_stage=stage;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;a.next_profile_retry=0;
@@ -911,6 +918,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.end())>0.5)status+=L" · Riesgo de saturación: baja Preamp";
     if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}
     if(a.solo)status+=L" · SOLO temporal | -12 dB | Pulsa Solo para volver";
+    if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";
     if(advanced(a).dynamic_enabled())status+=L" · Dynamic EQ no disponible en APO externo";
     if(a.model.draft().bypass)status+=a.domain?L" · BYPASS canal editado":L" · BYPASS";
     set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
@@ -961,16 +969,44 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
     SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
 }
+void audio_diagnostic(HWND hwnd,App& a){
+    cancel_audio_probe(a);cancel_solo(a);
+    a.apo.connect_existing();
+    const auto m=a.monitor.read();
+    using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
+    const wchar_t* effect=m.effect==E::post_mix?L"Post-mix registrado":m.effect==E::pre_mix?L"Pre-mix registrado":m.effect==E::disabled?L"Mejoras desactivadas":m.effect==E::absent?L"No registrado":L"No determinado";
+    const auto state=a.apo.state();
+    std::wstring report=L"Salida: "+(m.name.empty()?std::wstring(L"No detectada"):m.name);
+    report+=L"\nGUID: "+std::wstring(m.guid.begin(),m.guid.end());
+    report+=L"\nFormato: "+std::to_wstring(m.rate)+L" Hz / "+std::to_wstring(m.channels)+L" canales";
+    report+=L"\nEfecto: "+std::wstring(effect);
+    report+=L"\nConfiguración: "+a.apo.config_path().wstring();
+    report+=a.apo.linked()?L"\nInclude: vinculado":L"\nInclude: NO vinculado";
+    report+=L"\nAcceso escritura raíz / perfil (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
+    report+=state==W::applied?L"\nÚltima escritura: verificada":state==W::failed?L"\nÚltima escritura: error":state==W::pending?L"\nÚltima escritura: pendiente":L"\nÚltima escritura: sin cambios";
+    report+=L"\nBypass del canal editado: "+std::wstring(a.model.draft().bypass?L"Sí":L"No");
+    const bool possible=a.monitor.running()&&a.apo.linked()&&!m.cable&&!a.output_guid.empty()&&m.guid==a.output_guid&&
+        !a.live.active()&&!a.session.running()&&(!a.domain||a.output_channels==2)&&m.effect!=E::disabled&&m.effect!=E::absent&&
+        (m.effect!=E::pre_mix||a.apo.supports_pre_mix())&&!ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage).empty();
+    if(!possible){report+=L"\n\nNo se puede iniciar la prueba. Revisa el dispositivo, las mejoras y los permisos. En TIDAL desactiva el modo exclusivo.";studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Entendido");return;}
+    report+=L"\n\nReproduce música en modo compartido, a volumen bajo. La prueba añade -18 dB durante 8 segundos y luego restaura tu perfil. Si no oyes cambio, el efecto no está comprobado. No subas el volumen durante la prueba.";
+    if(studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Probar -18 dB",L"Cerrar")!=IDYES)return;
+    const auto latest=a.monitor.read();
+    if(latest.id!=m.id||latest.guid!=m.guid||latest.effect!=m.effect||a.output_guid!=m.guid)return;
+    a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
+    SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
+}
 void toggle_route(HWND hwnd,App& a){
     using LR=studio_ui::live_detail::LiveRoute;
     if(a.live.active()){finish_route(hwnd,a,L"Audio detenido | Restaura la salida original de Windows si es necesario");return;}
-    if(a.domain){SetWindowTextW(a.status,L"L/R y M/S: usa la salida automática vinculada o la prueba interna | Cable requiere EQ Stereo");return;}
+    cancel_audio_probe(a);
     if(a.session.running())stop_signal(hwnd,a,L"Prueba de señal detenida");
     try{
         studio_ui::RouteDialog route;
         route.default_name=a.monitor.read().name;
         a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();route.apo_selector=a.apo.selector_path().wstring();
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
+        if(result==IDC_SYSTEM_DIAG){audio_diagnostic(hwnd,a);return;}
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
             if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
                 studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
@@ -982,6 +1018,7 @@ void toggle_route(HWND hwnd,App& a){
             if(result!=IDCANCEL)SetWindowTextW(a.status,L"No se pudo abrir la selección de dispositivos");
             return;
         }
+        if(a.domain){SetWindowTextW(a.status,L"La ruta con cable requiere EQ Stereo");return;}
         if(!pause_default(hwnd,a))return;
         const auto settings=a.model.draft();a.live_rate=route.input.mix->rate;a.curve_valid=false;
         if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,settings)){
@@ -1093,6 +1130,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
         if(id==solo_id&&event==BN_CLICKED){
+            cancel_audio_probe(*a);
             if(a->solo){cancel_solo(*a);SetWindowTextW(a->status,L"Escucha normal restaurada");return 0;}
             if(a->live.active()||a->session.running()||!a->monitor.running()||!a->apo.linked()||a->output_guid.empty()||a->domain){SetWindowTextW(a->status,L"Solo requiere salida automática vinculada y EQ Stereo");return 0;}
             a->solo=true;a->solo_deadline=GetTickCount64()+30000;set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);

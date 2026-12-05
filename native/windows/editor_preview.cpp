@@ -26,14 +26,14 @@ struct App {
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},apply{},flat{},status{};
     std::array<HWND,6> labels{};
     std::array<HWND,12> cards{};
-    HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),small=font(12);
+    HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),caption_font=font(12);
     bool edit_enabled=true,edit_bypass=false;
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0;
     bool dragging=false;
     double offset_x=0,offset_y=0;
-    ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,small})if(f)DeleteObject(f);}
+    ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font})if(f)DeleteObject(f);}
     App()=default;
     App(const App&)=delete;
     App& operator=(const App&)=delete;
@@ -92,7 +92,7 @@ bool create(HWND hwnd,App& a){
     for(auto h:a.labels)if(!h)return false;
     for(auto h:a.cards)if(!h)return false;
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
-    for(auto h:a.labels)if(a.small)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.small),FALSE);
+    for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bands";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
@@ -148,7 +148,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,20,12,L"LJ-EQ Studio",fg);
-    SelectObject(dc,a.small?a.small:GetStockObject(DEFAULT_GUI_FONT));
+    SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,22,45,L"PARAMETRIC EQUALIZER  /  NATIVE DSP",muted);
     surface(dc,{l.width-340,22,170,30},RGB(23,41,41),RGB(43,77,72));
     text(dc,l.width-326,30,L"OFFLINE PREVIEW",accent);
@@ -157,11 +157,11 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+16,gpanel.y+14,L"FREQUENCY RESPONSE",fg);
-    SelectObject(dc,a.small?a.small:GetStockObject(DEFAULT_GUI_FONT));
+    SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+gpanel.w-150,gpanel.y+15,L"20 Hz - 20 kHz",muted);
     wchar_t band_title[32]{};swprintf_s(band_title,L"BAND %02u",a.selected+1);
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,colors[a.selected]);
-    SelectObject(dc,a.small?a.small:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,L"FILTER INSPECTOR",muted);
+    SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,L"FILTER INSPECTOR",muted);
     text(dc,20,l.height-207,L"BAND STRIP  /  Select a band to edit its parameters",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);
@@ -243,10 +243,10 @@ bool draw_control(const DRAWITEMSTRUCT& d,App& a){
         const auto& b=s.bands[i];const auto c=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
         const auto r=d.rcItem;const auto dc=d.hDC;
         fill_rect(dc,r,bg);surface(dc,{r.left,r.top,r.right-r.left,r.bottom-r.top},selected?tint(c,panel,12):panel,selected?c:grid);
-        auto old=SelectObject(dc,a.small?a.small:GetStockObject(DEFAULT_GUI_FONT));
+        auto old=SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
         wchar_t label[40]{};swprintf_s(label,L"%02u  %ls",i+1,kind_name(b.kind));text(dc,r.left+9,r.top+6,label,c);
         SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%+.1f dB",b.gain_db);text(dc,r.left+9,r.top+21,label,fg);
-        SelectObject(dc,a.small?a.small:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / OFF");text(dc,r.left+9,r.top+43,label,muted);
+        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / OFF");text(dc,r.left+9,r.top+43,label,muted);
         SelectObject(dc,old);
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;

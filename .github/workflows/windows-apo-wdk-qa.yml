@@ -112,6 +112,27 @@ jobs:
             apo-inf-evidence/
           if-no-files-found: error
           retention-days: 7
+      - name: Verify Microsoft author signature on exact WDK package (diagnostic)
+        if: env.LJEQ_INF2CAT == ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Microsoft NuGet team's published author certificate fingerprints:
+          # https://devblogs.microsoft.com/dotnet/microsoft-author-signing-certificate-update-2026/
+          # This diagnostic establishes package provenance only; it does not
+          # authorize execution of a tool rejected by Authenticode.
+          $pins = @(
+            '3F9001EA83C560D712C24CF213C3D312CB3BFF51EE89435D3430BD06B5D0EECE',
+            'AA12DA22A49BCE7D5C1AE64CC1F3D892F150DA76140F210ABD2CBFFCA2C18A27',
+            '566A31882BE208BE4422F7CFD66ED09F5D4524A5994F50CCC8B05EC0528C1353',
+            '9A1B131BEE0605433056A4EA3815478A8E177961A968C6C0027C1093D1FEB630'
+          )
+          $package = Get-Item -LiteralPath 'wdk-tools/Microsoft.Windows.WDK.x64.10.0.28000.3231/Microsoft.Windows.WDK.x64.10.0.28000.3231.nupkg'
+          $env:NUGET_CERT_REVOCATION_MODE = 'online'
+          nuget verify -Signatures $package.FullName -CertificateFingerprint ($pins -join ';') -NonInteractive -ForceEnglishOutput -Verbosity detailed
+          if ($LASTEXITCODE -ne 0) { throw 'Official Microsoft author package verification failed.' }
+          Write-Host "Verified WDK package SHA256: $((Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash)"
+          Write-Host 'Package provenance verified; individual executable trust and driver signing remain independent requirements.'
       - name: Validate INF and generate unsigned CAT in an isolated directory
         shell: pwsh
         run: |

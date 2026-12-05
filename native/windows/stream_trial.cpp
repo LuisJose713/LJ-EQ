@@ -14,6 +14,7 @@
 #include <string>
 #include <ljeq/route_policy.hpp>
 #include <ljeq/stream_bridge.hpp>
+#include <ljeq/stream_watchdog.hpp>
 using Microsoft::WRL::ComPtr;
 namespace {
 struct Apartment {
@@ -33,9 +34,26 @@ struct Stream {
     ljeq::Endpoint info{};
     UINT32 capacity=0;
     bool started=false;
-    ~Stream(){if(started)client->Stop();}
+    ~Stream(){stop();}
+    HRESULT stop(){if(!started)return S_OK;const auto hr=client->Stop();if(SUCCEEDED(hr))started=false;return hr;}
     HRESULT start(){HRESULT hr=client->Start();started=SUCCEEDED(hr);return hr;}
 };
+// Stop render first, including on partial initialization or early error.
+struct StopGuard {
+    Stream& input;Stream& output;
+    ~StopGuard(){output.stop();input.stop();}
+};
+const wchar_t* fault_name(ljeq::StreamFault f){
+    switch(f){
+    case ljeq::StreamFault::capture_stalled:return L"capture stalled";
+    case ljeq::StreamFault::render_stalled:return L"render stalled";
+    case ljeq::StreamFault::excessive_underrun:return L"excessive underrun";
+    case ljeq::StreamFault::overflow:return L"buffer overflow";
+    case ljeq::StreamFault::device_lost:return L"endpoint unavailable";
+    case ljeq::StreamFault::clock_regressed:return L"clock regressed";
+    default:return L"none";
+    }
+}
 bool known_virtual(std::wstring name){
     for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
     return name.find(L"vb-audio")!=std::wstring::npos||name.find(L"vb audio")!=std::wstring::npos||name.find(L"cable output")!=std::wstring::npos||name.find(L"cable input")!=std::wstring::npos;
@@ -85,12 +103,23 @@ HRESULT trial(Stream& input,Stream& output){
     hr=output.client->GetService(IID_PPV_ARGS(render.GetAddressOf()));if(FAILED(hr))return hr;
     BYTE* first=nullptr;hr=render->GetBuffer(output.capacity,&first);if(FAILED(hr))return hr;
     hr=render->ReleaseBuffer(output.capacity,AUDCLNT_BUFFERFLAGS_SILENT);if(FAILED(hr))return hr;
+    StopGuard guard{input,output};
     hr=input.start();if(FAILED(hr))return hr;
     hr=output.start();if(FAILED(hr))return hr;
     const HANDLE events[]={input.ready.value,output.ready.value};
-    const auto deadline=GetTickCount64()+30000;
-    unsigned discontinuities=0;bool dirty=false,stop=false;
-    while(!stop&&GetTickCount64()<deadline){
+    const auto started=GetTickCount64(),deadline=started+30000;
+    ljeq::StreamWatchdog watchdog(started,2000,input.info.mix->rate/2);
+    auto last_device_check=started;
+    unsigned discontinuities=0;bool dirty=false;
+    while(GetTickCount64()<deadline){
+        const auto now=GetTickCount64();
+        const auto counters=bridge->stats();
+        if(now-last_device_check>=250){
+            DWORD a=0,b=0;
+            if(FAILED(input.device->GetState(&a))||FAILED(output.device->GetState(&b))||a!=DEVICE_STATE_ACTIVE||b!=DEVICE_STATE_ACTIVE)watchdog.fail(ljeq::StreamFault::device_lost);
+            last_device_check=now;
+        }
+        if(watchdog.check(now,counters.missing_frames,counters.dropped_frames)!=ljeq::StreamFault::none)break;
         if(_kbhit()){
             const int key=_getch();
             if(key==27)break;
@@ -117,7 +146,8 @@ HRESULT trial(Stream& input,Stream& output){
                     accepted=bridge->push(bytes,frames,silent);
                 }
                 hr=capture->ReleaseBuffer(frames);if(FAILED(hr))return hr;
-                if(!accepted)return E_FAIL;
+                if(!accepted){watchdog.fail(bridge->stats().dropped_frames?ljeq::StreamFault::overflow:ljeq::StreamFault::device_lost);break;}
+                watchdog.captured(GetTickCount64(),frames);
             }
         }else if(event==WAIT_OBJECT_0+1){
             UINT32 padding=0;hr=output.client->GetCurrentPadding(&padding);if(FAILED(hr))return hr;
@@ -126,17 +156,17 @@ HRESULT trial(Stream& input,Stream& output){
             const auto status=data?bridge->pull(std::span<std::uint8_t>(data,static_cast<std::size_t>(n)*output.info.mix->frame_bytes),n):LJEQ_INVALID;
             hr=render->ReleaseBuffer(n,status<0?AUDCLNT_BUFFERFLAGS_SILENT:0);if(FAILED(hr))return hr;
             if(status<0)return E_FAIL;
-            if(bridge->stats().missing_frames>input.info.mix->rate/2)stop=true;
+            watchdog.rendered(GetTickCount64(),n);
         }else return E_FAIL;
     }
     // Stop both streams before reporting; no callback runs after this function.
-    hr=output.client->Stop();if(SUCCEEDED(hr))output.started=false;else return hr;
-    hr=input.client->Stop();if(SUCCEEDED(hr))input.started=false;else return hr;
+    const auto render_stop=output.stop(),capture_stop=input.stop();
+    if(FAILED(render_stop))return render_stop;if(FAILED(capture_stop))return capture_stop;
     const auto stats=bridge->stats();ljeq_meter_v1 meter{};const auto measured=ljeq_meter_read(engine.get(),&meter,sizeof(meter));
     std::wcout<<L"Trial stopped. Dropped frames: "<<stats.dropped_frames<<L"; missing frames: "<<stats.missing_frames<<L"; discontinuities: "<<discontinuities<<L"\n";
     std::wcout<<L"Final clock correction: "<<stats.correction_ppm<<L" ppm; queued frames: "<<stats.queued_frames<<L"\n";
     if(measured==LJEQ_OK)std::wcout<<L"DSP frames: "<<meter.frames<<L"; clipped/invalid blocks: "<<meter.clip_blocks<<L"\n";
-    if(stop){std::wcerr<<L"Stopped early: excessive underruns.\n";return E_FAIL;}
+    if(watchdog.status()!=ljeq::StreamFault::none){std::wcerr<<L"Stopped safely: "<<fault_name(watchdog.status())<<L". Reinspect the selected devices and explicitly restart.\n";return E_FAIL;}
     return S_OK;
 }
 }
@@ -155,6 +185,6 @@ int wmain(int argc,wchar_t** argv){
     if(ljeq::validate_route(input.info,output.info,true,true)!=ljeq::RouteError::ok){std::wcerr<<L"Route rejected: incompatible endpoint formats or direction.\n";return 1;}
     std::wcout<<L"Esc stops. -/+ adjusts 8 kHz cut between -12 and 0 dB; 0 resets the band. Preamp -6 dB.\n";
     hr=input.info.mix->channels==2?trial<2>(input,output):trial<1>(input,output);
-    if(FAILED(hr)){std::wcerr<<L"Stream trial failed: 0x"<<std::hex<<hr<<L"\n";return 1;}
+    if(FAILED(hr)){std::wcerr<<L"Stream trial failed: 0x"<<std::hex<<hr<<L"\n";if(hr==AUDCLNT_E_DEVICE_INVALIDATED)std::wcerr<<L"Device removed or reconfigured. No automatic fallback; rerun the probe before restarting.\n";return 1;}
     return 0;
 }

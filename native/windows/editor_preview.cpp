@@ -557,7 +557,11 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
 std::optional<ljeq::Endpoint> pick_endpoint(HWND hwnd,EDataFlow flow){
     auto endpoints=studio_ui::live_detail::endpoints(flow);
     if(endpoints.empty()){
-        MessageBoxW(hwnd,flow==eCapture?L"No supported VB-CABLE capture endpoint. Install/configure VB-CABLE and retry.":L"No supported output endpoint.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);return std::nullopt;
+        if(flow==eCapture){
+            if(MessageBoxW(hwnd,L"No supported VB-CABLE capture endpoint was found. Open the official VB-Audio download page? Install the cable yourself, then configure Windows Sound and retry.",L"LJ-EQ | Audio setup",MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2)==IDYES)
+                ShellExecuteW(hwnd,L"open",L"https://vb-audio.com/Cable/",nullptr,nullptr,SW_SHOWNORMAL);
+        }else MessageBoxW(hwnd,L"No supported physical output endpoint. Connect your speakers or DAC and check Windows Sound.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
+        return std::nullopt;
     }
     HMENU menu=CreatePopupMenu();if(!menu)return std::nullopt;
     for(unsigned i=0;i<endpoints.size();++i){
@@ -588,7 +592,8 @@ void toggle_route(HWND hwnd,App& a){
         if(!a.model.bind(a.live_rate,settings)||!a.live.start(*input,*output,settings)){
             finish_route(hwnd,a,L"Could not start route");return;
         }
-        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(output->mix->valid_bits)+L" valid bits / "+std::to_wstring(output->mix->channels)+L" ch";
+        const auto& fmt=*output->mix;
+        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bit"+(fmt.type==ljeq::SampleType::ieee_float?L" float":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" ch";
         if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"Could not start monitor timer");return;}
         SetWindowTextW(a.route,L"Stop audio");EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Starting WASAPI...");
     }catch(...){finish_route(hwnd,a,L"Audio route setup failed");}
@@ -602,7 +607,12 @@ void signal_tick(HWND hwnd,App& a){
     if(a.live.active()){
         a.reading=a.live.read();
         if(a.live.status()==LR::State::playing){
-            const auto text=L"WASAPI shared | "+a.live_format+L" | -1 dBFS limiter | missing "+std::to_wstring(a.live.missing_frames())+L" / dropped "+std::to_wstring(a.live.dropped_frames())+L" / gaps "+std::to_wstring(a.live.discontinuities());
+            const auto& meter=a.reading.meter.audio.audio;
+            const bool measured=a.reading.meter_status==LJEQ_OK&&meter.frames>0;
+            const bool signal=measured&&std::max(meter.peak_l,meter.peak_r)>0.00001f;
+            const auto text=L"WASAPI shared | "+a.live_format+(measured?(signal?L" | Signal":L" | Quiet output"):L" | Waiting for meters")+
+                L" | missing "+std::to_wstring(a.live.missing_frames())+L" / dropped "+std::to_wstring(a.live.dropped_frames())+L" / gaps "+std::to_wstring(a.live.discontinuities());
+            // Meter reports processed output, not the original streaming codec.
             SetWindowTextW(a.status,text.c_str());
         }
         InvalidateRect(hwnd,nullptr,FALSE);return;
@@ -657,7 +667,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}break;
-    case WM_SYSCOMMAND:if((wp&0xfff0)==0x1f10){
+    case WM_SYSCOMMAND:if((wp&0xfff0)==0x1f20){
+        MessageBoxW(hwnd,L"1. Install VB-CABLE from its official publisher if needed.\n2. Select CABLE Input in TIDAL (shared mode; exclusive off).\n3. In Windows Sound, set CABLE Output and your physical DAC/speakers to the same supported sample rate and channel count. Disable Listen to this device.\n4. Lower physical volume. Click Audio route, choose CABLE Output and the physical output, then start.\n5. Play music and check signal meters; stop audio and restore your original output when finished.\n\nThis is shared PCM with adaptive resampling, not bit-perfect or an installed APO.",L"LJ-EQ | Windows and TIDAL setup",MB_OK|MB_ICONINFORMATION);return 0;
+    }else if((wp&0xfff0)==0x1f10){
         const auto result=ShellExecuteW(hwnd,L"open",L"https://github.com/LuisJose713/LJ-EQ/releases",nullptr,nullptr,SW_SHOWNORMAL);
         if(reinterpret_cast<INT_PTR>(result)<=32)SetWindowTextW(a->status,L"Could not open official releases page");return 0;
     }break;
@@ -716,7 +728,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | HiDPI Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f10,L"Official releases...");}
+    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Windows / TIDAL audio setup...");AppendMenuW(menu,MF_STRING,0x1f10,L"Official releases...");}
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}}
     return result<0?3:static_cast<int>(msg.wParam);

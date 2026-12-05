@@ -21,3 +21,10 @@ Profiles default to %LOCALAPPDATA%\LJ-EQ\Profiles.
 Back up your .ljeq files before upgrading.
 Official release page: https://github.com/LuisJose713/LJ-EQ/releases
 No automatic update/download or code-signing in this preview.
+
+Optional native installer: install NSIS from its official project and run
+Crear-native-installer.cmd from the repository in Developer PowerShell.
+The generated unsigned setup is a preview; it installs only the application,
+DSP DLL and this readme. No audio drivers, Java or APO registration.
+Uninstall through Windows Apps; profiles in LocalAppData are not part of the package.
+Right-click the Studio title bar for Windows / TIDAL audio setup.

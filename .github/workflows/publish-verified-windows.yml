@@ -1,0 +1,92 @@
+name: Publish verified Windows update
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run:
+        description: 'Run ID containing the independently signed installer'
+        required: true
+        type: string
+      artifact_name:
+        description: 'Name of the signed installer artifact'
+        required: true
+        type: string
+      installer_sha256:
+        description: 'Approved installer SHA-256 from independent release record'
+        required: true
+        type: string
+      notes:
+        description: 'Release notes in one line'
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: windows-release-channel
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    environment: windows-release
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+      - name: Obtain reviewed signed artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run }}
+          name: ${{ inputs.artifact_name }}
+          path: signed-candidate
+      - name: Verify and stage versioned package
+        shell: pwsh
+        env:
+          APPROVED_HASH: ${{ inputs.installer_sha256 }}
+          PUBLISHER_PIN: ${{ vars.STUDIO_PUBLISHER_CERT_SHA256 }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -LiteralPath native/VERSION -Raw).Trim()
+          $channel = 'downloads/windows/channel.txt'
+          $prior = @(Get-Content -LiteralPath $channel)
+          $pattern = '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$'
+          if ($version -notmatch $pattern -or $prior.Count -ne 3 -or $prior[0] -cne 'LJEQ-WINDOWS-1' -or $prior[1] -notmatch $pattern) {
+            throw 'Invalid version or existing channel.'
+          }
+          if ([version]$version -le [version]$prior[1]) { throw 'Release must be newer than the published version.' }
+          $notes = $env:RELEASE_NOTES
+          if ([string]::IsNullOrWhiteSpace($notes) -or [Text.Encoding]::UTF8.GetByteCount($notes) -gt 500 -or $notes -match '[\x00-\x1f\x7f]') {
+            throw 'Release notes must be a single nonempty line of at most 500 UTF-8 bytes.'
+          }
+          $files = @(Get-ChildItem -LiteralPath signed-candidate -Force)
+          if ($files.Count -ne 1 -or $files[0].PSIsContainer -or
+              $files[0].Name -cne "LJ-EQ-Studio-$version-x64.exe") {
+            throw 'Expected one signed version-matched installer, not an unsigned QA artifact.'
+          }
+          & native/windows/verify-studio-release.ps1 -Installer $files[0].FullName -PublisherCertificateSha256 $env:PUBLISHER_PIN -InstallerSha256 $env:APPROVED_HASH
+          $zip = "downloads/windows/LJ-EQ-Studio-$version-x64.zip"
+          if (Test-Path -LiteralPath $zip) { throw 'Refusing to replace existing release package.' }
+          $guide = 'signed-candidate/LEEME.txt'
+          Set-Content -LiteralPath $guide -Encoding UTF8 -Value @(
+            "LJ-EQ Studio $version - Windows x64",
+            'Cierra Studio antes de abrir el instalador firmado.',
+            'Verifica la firma del publicador en Propiedades > Firmas digitales.',
+            "SHA-256 del instalador: $env:APPROVED_HASH"
+          )
+          Compress-Archive -LiteralPath @($files[0].FullName, $guide) -DestinationPath $zip
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Package was not created.' }
+          # Update archive and channel together in one commit; no partial publication.
+          $manifest = (@('LJEQ-WINDOWS-1', $version, $notes, '') -join [char]10)
+          [IO.File]::WriteAllText((Join-Path (Get-Location) $channel), $manifest, [Text.UTF8Encoding]::new($false))
+          git config user.name 'LJ-EQ Release'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- $zip $channel
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stage release.' }
+          git commit -m "Publish verified Windows Studio $version"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not commit release.' }
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw 'Main changed or publication was denied; no force push.' }

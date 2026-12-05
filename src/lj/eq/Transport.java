@@ -44,6 +44,18 @@ final class Transport extends JPanel {
         JMenuItem h=new JMenuItem("Calcular margen de seguridad (headroom)");h.addActionListener(e->{double db=eq.recommendedPreamp();if(db < -24){JOptionPane.showMessageDialog(this,"La curva requiere aproximadamente "+Equalizer.signed(db)+" dB de margen conservador. Reduce las ganancias positivas antes de continuar. No es un limitador ni garantiza ausencia de picos transitorios.");return;}if(JOptionPane.showConfirmDialog(this,"Aplicar preamp de "+Equalizer.signed(db)+" dB según la suma de ganancias positivas? No garantiza ausencia de picos transitorios.","Headroom",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)eq.setPreamp(db);});m.add(h);
         JMenuItem u=new JMenuItem("Actualizaciones de GitHub");u.addActionListener(e->Updates.configure(this));m.add(u);m.show(anchor,0,-m.getPreferredSize().height);
     }
+    void showDiagnostics() { JOptionPane.showMessageDialog(this,player.diagnostics()+"\nCanales DSP: "+eq.channelMode.label,"Señal PCM · diagnóstico",JOptionPane.INFORMATION_MESSAGE); }
+    void showMeters() {
+        JDialog d=new JDialog(SwingUtilities.getWindowAncestor(this),"LJ-EQ · Signal Lab",Dialog.ModalityType.MODELESS);d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);d.add(new MeterPanel(player.meter));d.pack();d.setLocationRelativeTo(this);d.setVisible(true);
+    }
+    void channelDialog() {
+        JComboBox<Equalizer.Channels> modes=new JComboBox<>(Equalizer.Channels.values());modes.setSelectedItem(eq.channelMode);
+        modes.setRenderer(new DefaultListCellRenderer(){@Override public Component getListCellRendererComponent(JList<?> list,Object value,int index,boolean selected,boolean focus){return super.getListCellRendererComponent(list,value instanceof Equalizer.Channels mode?mode.label:value,index,selected,focus);}});
+        JSlider balance=new JSlider(-100,100,eq.balance),width=new JSlider(0,150,eq.width);
+        for(JSlider slider:new JSlider[]{balance,width}){slider.setMajorTickSpacing(50);slider.setPaintTicks(true);slider.setPaintLabels(true);}
+        JPanel panel=new JPanel(new GridLayout(0,1,5,5));panel.add(new JLabel("Distribución de canales"));panel.add(modes);panel.add(new JLabel("Balance · izquierda / centro / derecha"));panel.add(balance);panel.add(new JLabel("Amplitud · 0 mono / 100 original / 150 amplia"));panel.add(width);
+        if(JOptionPane.showConfirmDialog(this,panel,"Stereo Lab · canales",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION){eq.setChannelMode((Equalizer.Channels)modes.getSelectedItem());eq.setStereoControls(balance.getValue(),width.getValue());}
+    }
     private void stereoDialog() {
         JSlider balance = new JSlider(-100, 100, eq.balance), width = new JSlider(0, 150, eq.width);
         balance.setMajorTickSpacing(50); balance.setPaintTicks(true); balance.setPaintLabels(true);
@@ -55,7 +67,7 @@ final class Transport extends JPanel {
         if (JOptionPane.showConfirmDialog(this,panel,"Control estéreo",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION) eq.setStereoControls(balance.getValue(),width.getValue());
     }
     private static Mixer.Info[] devices(boolean input){return java.util.Arrays.stream(AudioSystem.getMixerInfo()).filter(i->{try{Mixer m=AudioSystem.getMixer(i);return java.util.Arrays.stream(input?m.getTargetLineInfo():m.getSourceLineInfo()).anyMatch(l->(input?TargetDataLine.class:SourceDataLine.class).isAssignableFrom(l.getLineClass()));}catch(Exception e){return false;}}).toArray(Mixer.Info[]::new);}
-    private void liveDialog(){
+    void liveDialog(){
         Mixer.Info[] ins=devices(true),outs=devices(false);if(ins.length==0||outs.length==0){JOptionPane.showMessageDialog(this,"No hay dispositivos de entrada/salida PCM disponibles.");return;}
         JComboBox<Mixer.Info> in=new JComboBox<>(ins),out=new JComboBox<>(outs);JComboBox<Integer> rate=new JComboBox<>(new Integer[]{44100,48000,88200,96000,176400,192000}),bits=new JComboBox<>(new Integer[]{24,16});rate.setSelectedItem(48000);
         JPanel p=new JPanel(new GridLayout(0,1,4,4));p.add(new JLabel("Entrada (interfaz o cable virtual)"));p.add(in);p.add(new JLabel("Salida física / DAC (no el cable virtual)"));p.add(out);p.add(new JLabel("Frecuencia Hz (sin conversión en LJ-EQ)"));p.add(rate);p.add(new JLabel("Profundidad PCM"));p.add(bits);p.add(new JLabel("Baja el volumen y evita rutas de realimentación."));
@@ -63,12 +75,19 @@ final class Transport extends JPanel {
         Mixer.Info i=(Mixer.Info)in.getSelectedItem(),o=(Mixer.Info)out.getSelectedItem();if(i.equals(o)){JOptionPane.showMessageDialog(this,"Entrada y salida deben ser distintas.");return;}
         player.stop();eq.setSampleRate((Integer)rate.getSelectedItem());player.startInput(i,o,(Integer)rate.getSelectedItem(),(Integer)bits.getSelectedItem());
     }
-    private void outputDialog(){
+    void outputDialog(){
         JComboBox<Object> out=new JComboBox<>();out.addItem("Salida predeterminada");for(Mixer.Info i:devices(false))out.addItem(i);if(player.outputMixer!=null)out.setSelectedItem(player.outputMixer);
         JCheckBox strict=new JCheckBox("Mantener profundidad PCM (sin reducción a 16 bits)",player.strictDepth);JPanel p=new JPanel(new GridLayout(0,1));p.add(out);p.add(strict);
         if(JOptionPane.showConfirmDialog(this,p,"Salida de archivos WAV",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION){player.stop();player.outputMixer=out.getSelectedItem() instanceof Mixer.Info m?m:null;player.strictDepth=strict.isSelected();}
     }
-    private void chooseFile() {
+    void chooseFile() {
+        if (Main.isMac() && SwingUtilities.getWindowAncestor(this) instanceof Frame owner) {
+            FileDialog dialog=new FileDialog(owner,"Abrir WAV",FileDialog.LOAD);
+            dialog.setFilenameFilter((dir,name)->name.toLowerCase(java.util.Locale.ROOT).endsWith(".wav")||name.toLowerCase(java.util.Locale.ROOT).endsWith(".wave"));
+            dialog.setVisible(true);
+            if(dialog.getFile()!=null&&dialog.getDirectory()!=null)player.load(new java.io.File(dialog.getDirectory(),dialog.getFile()));
+            dialog.dispose();return;
+        }
         if (chooser == null) {
             chooser = new JFileChooser(); chooser.setDialogTitle("Abrir un WAV local"); chooser.setAcceptAllFileFilterUsed(false);
             chooser.setFileFilter(new FileNameExtensionFilter("Audio WAV (*.wav)", "wav", "wave"));

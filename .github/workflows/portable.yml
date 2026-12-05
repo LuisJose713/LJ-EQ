@@ -54,7 +54,7 @@ jobs:
           mkdir -p build input/audio
           java tools/GenerateDemo.java audio/Prueba-de-cuerdas.wav
           javac --release 17 -encoding UTF-8 -d build src/lj/eq/*.java tests/lj/eq/*.java
-          for test in EditorTest StudioTest ProTest SignalProfileTest BandVerificationTest ProfileFileTest ProcessingStatsTest RmsTest ChannelModeTest StereoTest ReleaseLookupTest; do
+          for test in EditorTest StudioTest ProTest SignalProfileTest BandVerificationTest ProfileFileTest ProcessingStatsTest RmsTest ChannelModeTest StereoTest ReleaseLookupTest NavigationTest; do
             java -Djava.awt.headless=true -cp build lj.eq.$test
           done
           java -Djava.awt.headless=true -cp build lj.eq.AudioTest audio/Prueba-de-cuerdas.wav

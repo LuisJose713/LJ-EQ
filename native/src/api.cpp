@@ -51,8 +51,16 @@ int32_t ljeq_latency_frames(ljeq_engine* e,uint32_t* frames){
     *frames=static_cast<uint32_t>(e->control.latency_frames());return LJEQ_OK;
 }
 int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
+    return ljeq_submit_revision(e,s,0);
+}
+int32_t ljeq_submit_revision(ljeq_engine* e,const ljeq_settings_v1* s,uint64_t revision){
     ljeq::Prepared p{};if(!e||!convert(s,e->rate,p))return LJEQ_INVALID;
+    p.revision=revision;
     return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;
+}
+int32_t ljeq_processed_revision(ljeq_engine* e,uint64_t* revision){
+    if(!e||!revision)return LJEQ_INVALID;
+    *revision=e->control.processed();return LJEQ_OK;
 }
 int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     if(!e||!samples||frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;

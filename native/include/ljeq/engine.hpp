@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <numbers>
 #include <algorithm>
 #include <ljeq/peak_limiter.hpp>
@@ -33,7 +34,7 @@ struct Stereo {
 struct Band { Kind kind=Kind::bell; double hz=1000, gain=0, q=1, slope=.85; bool enabled=true; };
 struct Settings { std::array<Band,max_bands> bands{}; std::size_t count=8; double preamp=0; bool bypass=false; Stereo stereo{}; };
 struct Coeff { double b0=1,b1=0,b2=0,a1=0,a2=0; bool operator==(const Coeff&) const noexcept = default; };
-struct Prepared { std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1; double rate=0; Stereo stereo{}; };
+struct Prepared { std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1; double rate=0; Stereo stereo{}; std::uint64_t revision=0; };
 inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
     if(!s.stereo.valid()||!std::isfinite(rate)||rate<44100||rate>192000||s.count<5||s.count>max_bands||!std::isfinite(s.preamp)||s.preamp < -24||s.preamp>0)return false;
     Prepared p{}; p.rate=rate;p.count=s.count;p.stereo=s.stereo;p.gain=s.bypass?1:std::pow(10.,s.preamp/20.);

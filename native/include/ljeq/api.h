@@ -100,6 +100,14 @@ LJEQ_API int32_t ljeq_configure_lookahead(ljeq_engine* engine, double ceiling_db
 LJEQ_API int32_t ljeq_latency_frames(ljeq_engine* engine, uint32_t* frames);
 /* One control producer. BUSY means retry later on control thread; no settings were queued. */
 LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settings);
+/* Optional caller-owned revision. Use increasing nonzero tags from one producer.
+   Intermediate snapshots may be coalesced. Untagged submission clears the tag
+   when its transition completes. BUSY never changes the accepted settings. */
+LJEQ_API int32_t ljeq_submit_revision(ljeq_engine* engine, const ljeq_settings_v1* settings, uint64_t revision);
+/* Most recent revision whose DSP transition has completed on a nonempty PCM
+   block. Zero before processing, or for untagged settings. Does not confirm
+   physical playback or compensate for any enabled lookahead delay. */
+LJEQ_API int32_t ljeq_processed_revision(ljeq_engine* engine, uint64_t* revision);
 /* One audio consumer; caller owns an interleaved float buffer of frames * channels samples. */
 LJEQ_API int32_t ljeq_process(ljeq_engine* engine, float* samples, uint32_t frames);
 /* UI/control thread: coherent post-DSP block meter, or BUSY; no hardware latency claim. */

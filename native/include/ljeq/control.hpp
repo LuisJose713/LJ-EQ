@@ -31,10 +31,14 @@ class RealtimeControl {
     ControlQueue queue;
     Prepared pending{};
     bool has_pending=false;
+    std::uint64_t current_revision=0,transition_revision=0;
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> processed_revision{0};
 public:
     bool reset(const Prepared& p,std::size_t channels) noexcept {
         if(!engine.reset(p,channels))return false;
-        Prepared unused{};while(queue.pop(unused)){}has_pending=false;return true;
+        Prepared unused{};while(queue.pop(unused)){}has_pending=false;
+        current_revision=p.revision;transition_revision=0;processed_revision.store(0,std::memory_order_relaxed);return true;
     }
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return engine.configure_limiter(enabled,ceiling_db,release_ms);}
     bool configure_lookahead(double ceiling,double release,double delay) noexcept {return engine.configure_lookahead(ceiling,release,delay);}
@@ -42,11 +46,20 @@ public:
     double min_gain() const noexcept {return engine.min_gain();}
     double end_gain() const noexcept {return engine.end_gain();}
     bool submit(const Prepared& p) noexcept {return queue.push(p);}
+    std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
     bool process(float* samples,std::size_t frames) noexcept {
         Prepared value{};
         for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
-        if(has_pending&&!engine.transitioning()){engine.transition(pending);has_pending=false;}
-        return engine.process(samples,frames);
+        if(has_pending&&!engine.transitioning()){
+            if(engine.transition(pending)){transition_revision=pending.revision;has_pending=false;}
+        }
+        const bool was_transitioning=engine.transitioning();
+        const bool clipped=engine.process(samples,frames);
+        if(frames&&samples&&!engine.transitioning()){
+            if(was_transitioning)current_revision=transition_revision;
+            processed_revision.store(current_revision,std::memory_order_release);
+        }
+        return clipped;
     }
 };
 }

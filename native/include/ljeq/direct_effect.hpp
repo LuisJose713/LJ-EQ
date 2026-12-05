@@ -14,6 +14,7 @@ class DirectEffect {
     ljeq_engine* engine=nullptr;
     std::uint32_t rate=0,channels=0,maximum=0;
     ljeq_settings_v1 last{};
+    uint64_t last_revision=0;
     uint32_t peak_enabled=0,spectrum_size=0,loudness_enabled=0;
     uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100,lookahead_ms=0;
 public:
@@ -25,13 +26,15 @@ public:
         if(engine)return LJEQ_BUSY;
         if(!max_frames||max_frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
         const auto result=ljeq_create(rate,ch,&settings,&engine);
-        if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;}
+        if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;last_revision=0;}
         return result;
     }
     void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;}
-    int32_t submit(const ljeq_settings_v1& settings) noexcept {
-        const auto result=ljeq_submit(engine,&settings);if(result==LJEQ_OK)last=settings;return result;
+    int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {
+        const auto result=ljeq_submit_revision(engine,&settings,revision);
+        if(result==LJEQ_OK){last=settings;last_revision=revision;}return result;
     }
+    int32_t processed_revision(uint64_t& revision) const noexcept{return ljeq_processed_revision(engine,&revision);}
     // Configure only with processing and control threads quiescent.
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {
         const auto rc=ljeq_configure_limiter(engine,enabled,ceiling,release);
@@ -69,6 +72,10 @@ public:
         if(spectrum_rc!=LJEQ_OK){ljeq_destroy(replacement);return spectrum_rc;}
         const auto loud_rc=ljeq_configure_loudness(replacement,loudness_enabled);
         if(loud_rc!=LJEQ_OK){ljeq_destroy(replacement);return loud_rc;}
+        if(last_revision){
+            const auto tagged=ljeq_submit_revision(replacement,&last,last_revision);
+            if(tagged!=LJEQ_OK){ljeq_destroy(replacement);return tagged;}
+        }
         ljeq_destroy(engine);engine=replacement;return LJEQ_OK;
     }
     int32_t meter(ljeq_meter_v1& out) noexcept {return ljeq_meter_read(engine,&out,sizeof(out));}

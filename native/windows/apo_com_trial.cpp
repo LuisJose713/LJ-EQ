@@ -58,8 +58,10 @@ public:
     HRESULT STDMETHODCALLTYPE SubmitProfile(UINT32 size,const BYTE* packet) override {
         if(!initialized||!locked)return E_UNEXPECTED;
         if(!packet||!size||size>ljeq::wire::max_bytes)return E_INVALIDARG;
+        ljeq::wire::Message message{};
+        if(!ljeq::wire::decode({packet,size},message))return E_INVALIDARG;
         const auto rc=control.accept({packet,size},[&](const ljeq_settings_v1& next){
-            const auto status=adapter.submit(next);
+            const auto status=adapter.submit(next,message.sequence);
             if(status==LJEQ_OK)settings=next; // preserve across reset/relock
             return status;
         });
@@ -68,6 +70,11 @@ public:
     HRESULT STDMETHODCALLTYPE GetAcceptedSequence(UINT64* sequence) override {
         if(!sequence)return E_POINTER;
         *sequence=control.accepted_sequence();return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetProcessedSequence(UINT64* sequence) override {
+        if(!sequence)return E_POINTER;
+        if(!locked)return E_UNEXPECTED;
+        return result(adapter.processed_revision(*sequence));
     }
     HRESULT STDMETHODCALLTYPE Reset() override {
         // Non-RT and quiescent host contract; never call from APOProcess.
@@ -102,7 +109,14 @@ public:
         if(!initialized||locked)return E_UNEXPECTED;
         ljeq::HostConnection a{};
         if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
-        const auto hr=adapter.lock(ni,in,no,out,settings);if(SUCCEEDED(hr)){locked=true;channels=a.format.channels;}return hr;
+        const auto hr=adapter.lock(ni,in,no,out,settings);
+        if(FAILED(hr))return hr;
+        const auto sequence=control.accepted_sequence();
+        if(sequence){
+            const auto tagged=adapter.submit(settings,sequence);
+            if(tagged!=LJEQ_OK){adapter.unlock();return result(tagged);}
+        }
+        locked=true;channels=a.format.channels;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE UnlockForProcess() override {
         if(!locked)return E_UNEXPECTED;adapter.unlock();locked=false;channels=0;return S_OK;

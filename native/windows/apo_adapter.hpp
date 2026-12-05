@@ -40,7 +40,8 @@ public:
     }
     void unlock() noexcept {host.unlock();}
     int32_t reset() noexcept {return host.reset();}
-    int32_t submit(const ljeq_settings_v1& settings) noexcept {return host.submit(settings);}
+    int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {return host.submit(settings,revision);}
+    int32_t processed_revision(uint64_t& revision) const noexcept{return host.processed_revision(revision);}
     // Called by future IAudioProcessingObjectRT::APOProcess. No COM calls,
     // heap allocation or I/O here. Only v1 property layout currently supported.
     void process(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) noexcept {

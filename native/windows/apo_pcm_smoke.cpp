@@ -97,11 +97,17 @@ bool test(GetFactory get){
     const auto next=static_cast<UINT32>(ljeq::wire::encode(settings,2,packet));
     packet[next-1]^=1;ok=ok&&control->SubmitProfile(next,packet.data())==E_INVALIDARG;
     packet[next-1]^=1;
-    ok=ok&&SUCCEEDED(control->SubmitProfile(next,packet.data()))&&std::abs(measure()-6)<.02;
-    ok=ok&&SUCCEEDED(apo->Reset())&&std::abs(measure()-6)<.02;
+    UINT64 processed=0;
+    ok=ok&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==1;
+    ok=ok&&SUCCEEDED(control->SubmitProfile(next,packet.data()))&&
+        SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==1&&
+        std::abs(measure()-6)<.02&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==2;
+    ok=ok&&SUCCEEDED(apo->Reset())&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==0&&
+        std::abs(measure()-6)<.02&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==2;
     ok=SUCCEEDED(cfg->UnlockForProcess())&&ok;
     ok=ok&&control->SubmitProfile(next,packet.data())==E_UNEXPECTED;
-    ok=ok&&SUCCEEDED(cfg->LockForProcess(1,in_desc,1,out_desc))&&std::abs(measure()-6)<.02;
+    ok=ok&&SUCCEEDED(cfg->LockForProcess(1,in_desc,1,out_desc))&&std::abs(measure()-6)<.02&&
+        SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==2;
     return SUCCEEDED(cfg->UnlockForProcess())&&ok;
 }
 }

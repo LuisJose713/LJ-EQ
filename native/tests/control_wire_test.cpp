@@ -19,5 +19,18 @@ int main(){
     len=wire::encode(s,8,bytes);data=std::span(bytes).first(len);check(session.accept(data,submit)==LJEQ_BUSY&&session.accepted_sequence()==7);
     float pcm[960]{};check(effect.process(pcm,pcm,480).status==LJEQ_OK);check(session.accept(data,submit)==LJEQ_OK&&session.accepted_sequence()==8);check(session.accept(data,submit)==LJEQ_INVALID);
     len=wire::encode(s,7,bytes);check(session.accept(std::span(bytes).first(len),submit)==LJEQ_INVALID);
+    // Tagged updates distinguish queue acceptance from completed PCM transitions.
+    DirectEffect tagged;check(tagged.lock(48000,2,480,s)==LJEQ_OK);
+    uint64_t observed=99;check(tagged.processed_revision(observed)==LJEQ_OK&&observed==0);
+    for(uint64_t seq=1;seq<=7;++seq){s.bands[6].gain_db=-double(seq);check(tagged.submit(s,seq)==LJEQ_OK);}
+    s.bands[6].gain_db=6;check(tagged.submit(s,8)==LJEQ_BUSY);
+    check(tagged.processed_revision(observed)==LJEQ_OK&&observed==0);
+    check(tagged.process(pcm,pcm,480).status==LJEQ_OK);
+    check(tagged.submit(s,8)==LJEQ_OK);
+    for(unsigned i=0;i<20;++i)check(tagged.process(pcm,pcm,480).status==LJEQ_OK);
+    check(tagged.processed_revision(observed)==LJEQ_OK&&observed==8);
+    check(tagged.reset()==LJEQ_OK&&tagged.processed_revision(observed)==LJEQ_OK&&observed==0);
+    for(unsigned i=0;i<20;++i)check(tagged.process(pcm,pcm,480).status==LJEQ_OK);
+    check(tagged.processed_revision(observed)==LJEQ_OK&&observed==8);
     std::cout<<"OK: 12 wire sizes, byte corruption, truncation, semantic validation, real DSP backpressure and replay rejection\n";
 }

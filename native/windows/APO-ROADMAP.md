@@ -10,7 +10,9 @@ virtual cable. The experimental COM DLL is not installed or registered.
 - Accepted settings survive quiescent reset and unlock/relock.
 - CI tests flat response, -9 dB and +6 dB live edits of a 1 kHz bell on PCM,
   stereo parity, malformed messages and lifetime. No registry writes.
-- A queue acknowledgement is not evidence of audible device processing.
+- Separate accepted and PCM-processed sequence tags. A processed sequence
+  means its DSP transition completed; superseded edits may be coalesced.
+  Neither tag is evidence of audible device processing.
 
 ## Before system activation
 - Define a separate production class and supported Windows system-effect

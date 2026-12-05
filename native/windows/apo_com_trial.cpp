@@ -1,4 +1,4 @@
-// Experimental in-process COM host. Not a registered system effect.
+// Native in-process COM audio engine. System-effect registration is not enabled.
 // No IAudioSystemEffects, INF, registration, IPC or activation in audiodg.
 #include "apo_adapter.hpp"
 #include "apo_trial_id.hpp"
@@ -89,7 +89,7 @@ public:
         auto* p=static_cast<APO_REG_PROPERTIES*>(CoTaskMemAlloc(sizeof(APO_REG_PROPERTIES)));
         if(!p)return E_OUTOFMEMORY;std::memset(p,0,sizeof(*p));
         p->clsid=CLSID_LJEQ_Trial;p->Flags=static_cast<APO_FLAG>(APO_FLAG_INPLACE|APO_FLAG_DEFAULT);
-        constexpr wchar_t label[]=L"LJ-EQ experimental direct effect";
+        constexpr wchar_t label[]=L"LJ-EQ Native Audio Engine";
         std::memcpy(p->szFriendlyName,label,sizeof(label));
         p->u32MajorVersion=0;p->u32MinorVersion=1;
         p->u32MinInputConnections=p->u32MaxInputConnections=p->u32MinOutputConnections=p->u32MaxOutputConnections=1;

@@ -1,7 +1,7 @@
 # Native APO development gates
 
 The current stable Studio path continues to use Equalizer APO or the explicit
-virtual cable. The experimental COM DLL is not installed or registered.
+virtual cable. LJ-EQ Native Audio Engine is currently validated in a local COM host; its DLL is not installed or registered as a system effect.
 
 ## Local COM effect
 - Explicit DLL loading and SDK PCM negotiation.

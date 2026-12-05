@@ -40,7 +40,7 @@ inline bool request_update(HINTERNET connection,const wchar_t* method,const std:
 }
 class UpdateCheck {
 public:
-    enum class State { idle,checking,current,available,offline };
+    enum class State { idle,checking,current,available,offline,channel_behind,invalid_channel,archive_missing };
 private:
     struct Result {std::atomic<State> state{State::checking};ljeq::WindowsRelease release{};};
     std::shared_ptr<Result> result;
@@ -51,7 +51,11 @@ private:
         std::string body;
         if(!connection||!request_update(connection.get(),L"GET",std::wstring(channel_dir)+L"channel.txt",&body))return;
         auto release=ljeq::parse_channel(body);
-        if(!release||utf8_text(release->notes).empty())return;
+        if(!release||utf8_text(release->notes).empty()){r.state.store(State::invalid_channel,std::memory_order_release);return;}
+        r.release=*release;
+        const auto installed=ljeq::release_version(LJEQ_VERSION);
+        if(!installed){r.state.store(State::invalid_channel,std::memory_order_release);return;}
+        if(release->number<*installed){r.state.store(State::channel_behind,std::memory_order_release);return;}
         const auto decision=ljeq::check_release(*release,LJEQ_VERSION,[&](const std::string& archive){
             return request_update(connection.get(),L"HEAD",std::wstring(channel_dir)+utf8_text(archive),nullptr);
         });
@@ -59,10 +63,15 @@ private:
             r.release=std::move(*release);
             r.state.store(State::available,std::memory_order_release);
         }else if(decision==ljeq::UpdateStatus::current)r.state.store(State::current,std::memory_order_release);
+        else r.state.store(State::archive_missing,std::memory_order_release);
     }
 public:
     State state()const{return result?result->state.load(std::memory_order_acquire):State::idle;}
     const ljeq::WindowsRelease* available()const{return state()==State::available?&result->release:nullptr;}
+    std::string published_version()const{
+        const auto s=state();
+        return s==State::current||s==State::available||s==State::channel_behind||s==State::archive_missing?result->release.version:std::string{};
+    }
     void start(){
         if(state()==State::checking)return;
         auto next=std::make_shared<Result>();result=next;

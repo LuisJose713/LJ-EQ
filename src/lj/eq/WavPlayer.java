@@ -40,6 +40,8 @@ final class WavPlayer implements AutoCloseable {
     private State state = State.EMPTY;
     private String route = "", issue = "";
     String signalDetails = "Sin reproducción activa.";
+    private volatile ProcessingStats processing = new ProcessingStats();
+    String diagnostics() { return signalDetails + "\n\n" + processing.snapshot().summary(); }
     private boolean clip;
     final SignalMeter meter = new SignalMeter();
     volatile boolean strictDepth = true;
@@ -60,9 +62,10 @@ final class WavPlayer implements AutoCloseable {
     }
     void play() {
         if (track == null || state != State.READY) return;
-        long id = ++generation; Track source = track; state = State.PLAYING; signalDetails = "Abriendo salida…"; issue = ""; route = ""; clip = false; publish();
+        long id = ++generation; processing = new ProcessingStats(); Track source = track; state = State.PLAYING; signalDetails = "Abriendo salida…"; issue = ""; route = ""; clip = false; publish();
+        ProcessingStats stats = processing;
         worker.submit(() -> {
-            try { stream(id, source); post(id, this::ready); }
+            try { stream(id, source, stats); post(id, this::ready); }
             catch (Exception e) { post(id, () -> { ready(); route = ""; issue = problem(e); }); }
         });
     }
@@ -75,7 +78,7 @@ final class WavPlayer implements AutoCloseable {
         if (error instanceof IOException && error.getMessage() != null) return "Audio: " + error.getMessage();
         return "No se pudo reproducir el WAV. Revisa el archivo y la salida de audio.";
     }
-    private void stream(long id, Track t) throws Exception {
+    private void stream(long id, Track t, ProcessingStats stats) throws Exception {
         BooleanSupplier live = () -> id == generation && !Thread.currentThread().isInterrupted();
         if (!live.getAsBoolean()) return;
         if (!t.equals(Track.inspect(t.file))) throw new IOException("el archivo cambió. Vuelve a abrirlo.");
@@ -91,7 +94,9 @@ final class WavPlayer implements AutoCloseable {
             while (live.getAsBoolean() && (read = in.read(input)) >= 0) {
                 if (read == 0) continue;
                 int n = read / in.getFormat().getFrameSize(); framesRead += n;
+                long started = System.nanoTime();
                 boolean over = dsp.process(input, n, t.bits / 8, output, outWidth, outChannels, curve);
+                stats.record(n, t.rate, System.nanoTime() - started);
                 if (over && !reported) { reported = true; post(id, () -> clip = true); }
                 meter.feed(output,n,outWidth,outChannels,t.rate);
                 sink.write(output, n * out.getFrameSize(), live);
@@ -100,14 +105,15 @@ final class WavPlayer implements AutoCloseable {
                 if (t.frames > 0 && framesRead != t.frames) throw new IOException("archivo WAV incompleto.");
                 sink.finish(live);
             }
-        }
+        } finally { stats.publish(); }
     }
     void startInput(Mixer.Info input, Mixer.Info output, int rate, int bits) {
         if (input.equals(output)) throw new IllegalArgumentException("Selecciona una salida diferente para evitar realimentación.");
-        long id=++generation; track=null; liveInput=true; state=State.PLAYING; issue="";clip=false;route="Abriendo entrada…";signalDetails="Abriendo entrada…";publish();
-        worker.submit(()->{try{streamInput(id,input,output,rate,bits);post(id,this::ready);}catch(Exception e){post(id,()->{ready();route="";issue="Entrada/salida no disponible: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());});}});
+        long id=++generation; processing = new ProcessingStats(); track=null; liveInput=true; state=State.PLAYING; issue="";clip=false;route="Abriendo entrada…";signalDetails="Abriendo entrada…";publish();
+        ProcessingStats stats = processing;
+        worker.submit(()->{try{streamInput(id,input,output,rate,bits,stats);post(id,this::ready);}catch(Exception e){post(id,()->{ready();route="";issue="Entrada/salida no disponible: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());});}});
     }
-    private void streamInput(long id,Mixer.Info input,Mixer.Info output,int rate,int bits)throws Exception{
+    private void streamInput(long id,Mixer.Info input,Mixer.Info output,int rate,int bits,ProcessingStats stats)throws Exception{
         BooleanSupplier live=()->id==generation&&!Thread.currentThread().isInterrupted();
         if(!live.getAsBoolean())return;
         AudioFormat f=new AudioFormat(rate,bits,2,true,false);int stride=f.getFrameSize();
@@ -124,10 +130,10 @@ final class WavPlayer implements AutoCloseable {
                 int size=Math.min(data.length,line.available());size-=size%stride;
                 if(size==0){if(System.nanoTime()-last>2_000_000_000L)throw new IOException("la entrada dejó de responder");Thread.sleep(2);continue;}
                 int n=line.read(data,0,size)/stride;if(n<=0)continue;last=System.nanoTime();
-                boolean over=dsp.process(data,n,bits/8,processed,bits/8,2,curve);if(over&&!reported){reported=true;post(id,()->clip=true);}
+                long started = System.nanoTime(); boolean over=dsp.process(data,n,bits/8,processed,bits/8,2,curve); stats.record(n,rate,System.nanoTime()-started);if(over&&!reported){reported=true;post(id,()->clip=true);}
                 meter.feed(processed,n,bits/8,2,rate);sink.write(processed,n*stride,live);
             }
-        }
+        } finally { stats.publish(); }
     }
     static Sink openDevice(Track track) throws LineUnavailableException { return openDevice(track,null,false); }
     static Sink openDevice(Track track, Mixer.Info mixer, boolean strict) throws LineUnavailableException {

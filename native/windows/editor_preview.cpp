@@ -1053,11 +1053,12 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         const auto& b=s.bands[i];const auto c=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
         const auto r=d.rcItem;const auto dc=d.hDC;
         fill_rect(dc,r,bg);surface(dc,{r.left,r.top,r.right-r.left,r.bottom-r.top},selected?tint(c,panel,12):panel,selected?c:grid);
+        RECT bar{r.left+3,r.top+8,r.left+5,r.bottom-8};fill_rect(dc,bar,c);
         auto old=SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-        wchar_t label[40]{};swprintf_s(label,L"%ls",zone_name(b.hz));RECT heading{r.left+7,r.top+3,r.right-7,r.top+20};SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);DrawTextW(dc,label,-1,&heading,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        wchar_t label[40]{};swprintf_s(label,L"%ls",b.enabled?zone_name(b.hz):L"Desactivado");RECT heading{r.left+10,r.top+3,r.right-7,r.top+20};SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);DrawTextW(dc,label,-1,&heading,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         wchar_t freq[32]{};frequency_label(freq,b.hz);
-        SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));text(dc,r.left+7,r.top+21,freq,fg);
-        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%+.1f dB%ls",b.gain_db,b.enabled?L"":L" · NO");text(dc,r.left+7,r.top+40,label,muted);
+        SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));text(dc,r.left+10,r.top+21,freq,b.enabled?fg:muted);
+        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%+.1f dB",b.gain_db);text(dc,r.left+10,r.top+40,label,b.enabled&&std::abs(b.gain_db)>.05?c:muted);
         SelectObject(dc,old);
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
@@ -1100,9 +1101,10 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     if(card){
         const auto& b=s.bands[i];const auto edge=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
         c.surface(0,0,w,height,selected?tint(edge,panel,12):panel,selected?edge:grid);
-        c.label(zone_name(b.hz),7,2,w-14,19,edge,F::caption);
-        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,7,20,w-14,20,fg,F::body);
-        wchar_t str[64]{};swprintf_s(str,L"%+.1f dB%ls",b.gain_db,b.enabled?L"":L" · NO");c.label(str,7,40,w-14,16,muted,F::caption);
+        c.box(3,8,2,height-16,edge);
+        c.label(b.enabled?zone_name(b.hz):L"Desactivado",10,2,w-17,19,edge,F::caption);
+        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,10,20,w-17,20,b.enabled?fg:muted,F::body);
+        wchar_t str[64]{};swprintf_s(str,L"%+.1f dB",b.gain_db);c.label(str,10,40,w-17,16,b.enabled&&std::abs(b.gain_db)>.05?edge:muted,F::caption);
     }else{
         const auto fill=highlighted?RGB(34,81,79):toggle&&on?RGB(23,50,48):panel;
         if(button)c.surface(0,0,w,height,fill,grid,5);

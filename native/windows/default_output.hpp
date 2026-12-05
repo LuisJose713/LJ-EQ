@@ -86,10 +86,15 @@ class DefaultOutput {
         info.name=stream.info.name;
         if(!stream.device)return hr;
         info.guid=playback_guid(stream.device.Get());
-    if(info.guid.empty()&&info.id.size()>=38){
-        const auto tail=std::wstring_view(info.id).substr(info.id.size()-38);
-        if(ljeq::effects::guid_text(tail))info.guid.assign(tail.begin(),tail.end());
-    }
+        if(info.guid.empty()&&info.id.size()>=38){
+            const auto tail=std::wstring_view(info.id).substr(info.id.size()-38);
+            // guid_text accepts only ASCII hexadecimal digits, braces and
+            // hyphens. Explicit conversion is lossless after validation.
+            if(ljeq::effects::guid_text(tail)){
+                info.guid.reserve(tail.size());
+                for(const wchar_t c:tail)info.guid.push_back(static_cast<char>(c));
+            }
+        }
         info.cable=known_virtual(info.name);
         info.effect=endpoint_effect(info.guid);
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;

@@ -66,6 +66,20 @@ typedef struct ljeq_spectrum_v1 {
     uint64_t end_frame, dropped_frames, gaps;
     float left[LJEQ_SPECTRUM_MAX_BINS], right[LJEQ_SPECTRUM_MAX_BINS];
 } ljeq_spectrum_v1;
+/* Worker-owned readings. Flags distinguish readiness, provisional range,
+   history overflow and any analysis loss. end_frame is exclusive/session-relative. */
+#define LJEQ_LOUD_M_READY 1u
+#define LJEQ_LOUD_S_READY 2u
+#define LJEQ_LOUD_I_READY 4u
+#define LJEQ_LOUD_R_READY 8u
+#define LJEQ_LOUD_R_60S 16u
+#define LJEQ_LOUD_OVERFLOW 32u
+#define LJEQ_LOUD_LOSS 64u
+typedef struct ljeq_loudness_v1 {
+    uint32_t flags, reserved;
+    uint64_t end_frame, dropped_frames, gaps;
+    double momentary, short_term, integrated, range, range_low, range_high;
+} ljeq_loudness_v1;
 typedef struct ljeq_engine ljeq_engine;
 LJEQ_API uint32_t ljeq_abi_version(void);
 /* Initialize caller-owned settings, with a flat 8-band response. */
@@ -96,6 +110,11 @@ LJEQ_API int32_t ljeq_meter_read_v3(ljeq_engine* engine, ljeq_meter_v3* out, uin
 LJEQ_API int32_t ljeq_configure_spectrum(ljeq_engine* engine, uint32_t fft_size);
 /* Single analysis worker, never the audio callback. BUSY leaves output unchanged. */
 LJEQ_API int32_t ljeq_spectrum_poll(ljeq_engine* engine, ljeq_spectrum_v1* out, uint32_t bytes);
+/* 0 disables, 1 starts a fresh session. Quiesce audio/control/analysis. */
+LJEQ_API int32_t ljeq_configure_loudness(ljeq_engine* engine, uint32_t enabled);
+/* Single worker only. BUSY leaves output unchanged. Any loss invalidates I/LRA
+   until a new session. M/S refer to the contiguous segment ending at end_frame. */
+LJEQ_API int32_t ljeq_loudness_poll(ljeq_engine* engine, ljeq_loudness_v1* out, uint32_t bytes);
 #ifdef __cplusplus
 }
 #endif

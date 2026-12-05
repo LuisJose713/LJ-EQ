@@ -3,12 +3,14 @@
 #include <new>
 #include <memory>
 #include <ljeq/spectrum_tap.hpp>
+#include <ljeq/loudness_tap.hpp>
 #include <ljeq/meter.hpp>
 
 struct ljeq_engine {
     ljeq::RealtimeControl control;
     ljeq::Meter meter;
     std::unique_ptr<ljeq::SpectrumTap> spectrum;
+    std::unique_ptr<ljeq::LoudnessTap> loudness;
     uint32_t rate,channels;
 };
 namespace {
@@ -56,6 +58,7 @@ int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     const bool clipped=e->control.process(samples,frames);
     e->meter.publish(samples,frames,e->channels,clipped,static_cast<float>(e->control.min_gain()),static_cast<float>(e->control.end_gain()));
     if(e->spectrum)e->spectrum->push({samples,std::size_t(frames)*e->channels},frames);
+    if(e->loudness)e->loudness->push({samples,std::size_t(frames)*e->channels},frames);
     return clipped?LJEQ_CLIPPED:LJEQ_OK;
 }
 int32_t ljeq_meter_read(ljeq_engine* e,ljeq_meter_v1* out,uint32_t bytes){
@@ -92,4 +95,20 @@ int32_t ljeq_spectrum_poll(ljeq_engine* e,ljeq_spectrum_v1* out,uint32_t bytes){
     out->fft_size=s.spectrum.size;out->rate=s.spectrum.rate;out->bins=s.spectrum.bins;out->reserved=0;
     out->end_frame=s.end_frame;out->dropped_frames=s.dropped;out->gaps=s.gaps;
     std::copy(s.spectrum.left.begin(),s.spectrum.left.end(),out->left);std::copy(s.spectrum.right.begin(),s.spectrum.right.end(),out->right);return LJEQ_OK;
+}
+int32_t ljeq_configure_loudness(ljeq_engine* e,uint32_t enabled){
+    if(!e||enabled>1)return LJEQ_INVALID;
+    if(!enabled){e->loudness.reset();return LJEQ_OK;}
+    std::unique_ptr<ljeq::LoudnessTap> next(new(std::nothrow) ljeq::LoudnessTap{});
+    if(!next)return LJEQ_NO_MEMORY;
+    if(!next->configure(e->rate,e->channels))return LJEQ_INVALID;
+    e->loudness=std::move(next);return LJEQ_OK;
+}
+int32_t ljeq_loudness_poll(ljeq_engine* e,ljeq_loudness_v1* out,uint32_t bytes){
+    if(!e||!e->loudness||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
+    ljeq::LoudnessTap::Result s{};if(!e->loudness->poll(s))return LJEQ_BUSY;
+    const uint32_t flags=(s.local.momentary_ready?LJEQ_LOUD_M_READY:0)|(s.local.short_ready?LJEQ_LOUD_S_READY:0)|
+        (s.integrated.ready?LJEQ_LOUD_I_READY:0)|(s.range.ready?LJEQ_LOUD_R_READY:0)|(s.range.stable?LJEQ_LOUD_R_60S:0)|
+        (s.integrated.overflow||s.range.overflow?LJEQ_LOUD_OVERFLOW:0)|(s.dropped?LJEQ_LOUD_LOSS:0);
+    *out={flags,0,s.end_frame,s.dropped,s.gaps,s.local.momentary,s.local.short_term,s.integrated.lufs,s.range.range,s.range.low,s.range.high};return LJEQ_OK;
 }

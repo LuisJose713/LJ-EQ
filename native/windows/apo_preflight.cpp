@@ -2,7 +2,7 @@
 // elevation, audible playback, property changes or service restarts.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include "apo_property_store.hpp"
+#include "apo_advanced_property.hpp"
 #include "native_preflight.hpp"
 #include "apo_trial_id.hpp"
 #include <sstream>
@@ -92,7 +92,7 @@ void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFO
     }
     out<<L"Effect type GUIDs are not APO CLSIDs. This session does not establish another app's effect chain, processing order, or audible EQ.\n";
 }
-bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported){
+bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported,ljeq::WaveFormat& format){
     ComPtr<IAudioClient> client;
     auto hr=endpoint->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()));
     if(FAILED(hr)||!client){report(out,L"Audio client",hr);return false;}
@@ -103,6 +103,7 @@ bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported){
     if(raw->cbSize>4096||!ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw),18u+raw->cbSize},f)){supported=false;return true;}
     out<<L"Mix: "<<f.rate<<L" Hz, "<<f.channels<<L" channels, "<<f.container_bits<<L" bits\n";
     supported=f.type==ljeq::SampleType::ieee_float&&(f.channels==1||f.channels==2)&&f.rate>=44100&&f.rate<=192000;
+    format=f;
     if(supported)inspect_stream_effects(out,client.Get(),raw);
     return true;
 }
@@ -258,7 +259,8 @@ int inspect(std::wostream& out,std::wstring& endpoint_id){
     const bool driver_known=inspect_driver(out,properties.Get(),id);
     const auto fx=inventory(out,id);
     out<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
-    bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported);
+    ljeq::WaveFormat mix{};
+    bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported,mix);
     out<<L"Mix format supported: "<<(format_known?(supported?L"yes":L"no"):L"unknown")<<L"\n";
     ComPtr<IPropertyStore> store;
     hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());report(out,L"LJ-EQ CAPX user store read",hr);
@@ -278,11 +280,26 @@ int inspect(std::wostream& out,std::wstring& endpoint_id){
     std::array<char16_t,ljeq::wire::endpoint_limit> key{};
     for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
     ljeq::wire::StereoMessage profile{};
-    hr=ljeq::windows::read_profile_property(store.Get(),{key.data(),id.size()},profile);
+    const std::u16string_view wire_id{key.data(),id.size()};
+    hr= supported?ljeq::windows::startup_profile(store.Get(),wire_id,mix.rate,mix.channels,profile):
+        ljeq::windows::read_profile_property(store.Get(),wire_id,profile);
     report(out,L"Profile read",hr);
-    if(hr==S_OK)out<<L"Profile revision: "<<profile.sequence<<L"\n";
+    const bool static_valid=hr==S_OK&&supported;
+    if(hr==S_OK)out<<L"Stored profile revision: "<<profile.sequence<<L"; compatible with current mix: "<<(static_valid?L"yes":L"not established")<<L"\n";
     else if(hr==S_FALSE)out<<L"Profile not configured.\n";
     else{out<<L"Profile unreadable or invalid. No changes made.\n";return 4;}
+    // Report the exact settings the host would latch at its next format lock,
+    // without mistaking persisted CAPX values for an active audio effect.
+    if(static_valid){
+        ljeq::windows::AdvancedProfile advanced{};
+        const auto status=ljeq::windows::read_advanced_property(store.Get(),wire_id,mix.rate,advanced);
+        report(out,L"Advanced profile read",status);
+        if(status==S_OK){
+            unsigned dynamic=0;for(const auto& band:advanced.bands)if(band.struct_size&&band.enabled&&band.range_db<0)++dynamic;
+            out<<L"Stored advanced settings: peak protection "<<(advanced.peak_guard?L"on":L"off")<<L"; dynamic bands: "<<dynamic<<L". Apply at next format lock only.\n";
+        }else if(status==S_FALSE)out<<L"Advanced profile not configured.\n";
+        else out<<L"Advanced profile invalid or inaccessible; advanced effects remain disabled at startup.\n";
+    }else out<<L"Advanced effects not eligible at this format lock without a valid compatible static profile.\n";
     if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed during review. Discard this report and retry.\n";return 5;}
     out<<L"Default active render endpoint revalidated after inspection.\n";
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;

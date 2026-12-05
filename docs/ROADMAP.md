@@ -33,3 +33,5 @@ Genre profiles are adjustable starting points, not genre detection, calibration 
 Native migration stage 1 (desktop version remains 0.4.11): independent C++20 DSP module and CMake test suite under native/, 32 configurations verified on Linux; separate Windows/macOS/Linux CI. No driver, installer, or runtime integration yet. See native/README.md. Keep Java working until native parity and platform acceptance gates pass.
 
 Native product sequencing: Windows first, then Swift/SwiftUI macOS sharing C++ DSP. Mandatory baseline parity and release gates: [NATIVE-PARITY.md](NATIVE-PARITY.md). No desktop version bump for documentation-only change.
+
+Native stage 2A: stereo/mono L/R swap, balance and peak-bounded width, 40 ms filter history warmup, bounded lock-free SPSC settings transfer and input sanitization. Linux Release and ASan/UBSan Debug 2/2 tests passed (32 DSP configurations, 125 stereo configurations and 100,000 ordered transfers). Windows/macOS CI pending, no ABI/driver/hardware validation. No desktop version/tag change. Follow NATIVE-PARITY.md.

@@ -8,13 +8,33 @@
 namespace ljeq {
 constexpr std::size_t max_bands=12, max_channels=2;
 enum class Kind { low, bell, high };
+enum class Channels { stereo, mono, left, right, swap };
+struct Stereo {
+    Channels mode=Channels::stereo; int balance=0,width=100;
+    bool valid() const noexcept {
+        return (mode==Channels::stereo||mode==Channels::mono||mode==Channels::left||mode==Channels::right||mode==Channels::swap)&&balance>=-100&&balance<=100&&width>=0&&width<=150;
+    }
+    double route(std::size_t ch,std::size_t outputs,double l,double r) const noexcept {
+        double a=0,other=0;
+        switch(mode){
+            case Channels::stereo:a=ch==0?l:r;other=ch==0?r:l;break;
+            case Channels::swap:a=ch==0?r:l;other=ch==0?l:r;break;
+            case Channels::mono:a=(l+r)*.5;break;
+            case Channels::left:a=l;break;
+            case Channels::right:a=r;break;
+        }
+        if(outputs==1)return a;
+        if((mode==Channels::stereo||mode==Channels::swap)&&width!=100){double w=width/100.;a=((1+w)*a+(1-w)*other)/(2*std::max(1.,w));}
+        return a*(ch==0?1-std::max(0,balance)/100.:1-std::max(0,-balance)/100.);
+    }
+};
 struct Band { Kind kind=Kind::bell; double hz=1000, gain=0, q=1, slope=.85; bool enabled=true; };
-struct Settings { std::array<Band,max_bands> bands{}; std::size_t count=8; double preamp=0; bool bypass=false; };
+struct Settings { std::array<Band,max_bands> bands{}; std::size_t count=8; double preamp=0; bool bypass=false; Stereo stereo{}; };
 struct Coeff { double b0=1,b1=0,b2=0,a1=0,a2=0; };
-struct Prepared { std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1; double rate=0; };
+struct Prepared { std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1; double rate=0; Stereo stereo{}; };
 inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
-    if(!std::isfinite(rate)||rate<44100||rate>192000||s.count<5||s.count>max_bands||!std::isfinite(s.preamp)||s.preamp < -24||s.preamp>0)return false;
-    Prepared p{}; p.rate=rate;p.count=s.count;p.gain=s.bypass?1:std::pow(10.,s.preamp/20.);
+    if(!s.stereo.valid()||!std::isfinite(rate)||rate<44100||rate>192000||s.count<5||s.count>max_bands||!std::isfinite(s.preamp)||s.preamp < -24||s.preamp>0)return false;
+    Prepared p{}; p.rate=rate;p.count=s.count;p.stereo=s.stereo;p.gain=s.bypass?1:std::pow(10.,s.preamp/20.);
     for(std::size_t i=0;i<s.count;++i){
         const auto& b=s.bands[i];
         if((b.kind!=Kind::low&&b.kind!=Kind::bell&&b.kind!=Kind::high)||!std::isfinite(b.hz)||b.hz<20||b.hz>20000||b.hz>=rate/2||!std::isfinite(b.gain)||std::abs(b.gain)>12||!std::isfinite(b.q)||b.q<.25||b.q>10||!std::isfinite(b.slope)||b.slope<.1||b.slope>1)return false;
@@ -39,22 +59,35 @@ class Engine {
         }
     };
     Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false;
+    static constexpr std::size_t max_history=192000/25;
+    std::array<std::array<double,max_history>,max_channels> history{};
+    std::size_t head=0,filled=0,history_size=0;
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
-        if(ch<1||ch>max_channels||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;return true;
+        if(!p.stereo.valid()||ch<1||ch>max_channels||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
+        current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
     }
+    bool transitioning() const noexcept {return changing;}
     // Returns false while fading; caller coalesces pending changes and retries on next block.
     bool transition(const Prepared& p) noexcept {
-        if(!channels||changing||p.rate!=current.p.rate||p.count<5||p.count>max_bands)return false;
-        next={};next.p=p;fade=0;changing=true;return true;
+        if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||p.count<5||p.count>max_bands)return false;
+        next={};next.p=p;fade=0;
+        std::size_t pos=(head+history_size-filled)%history_size;
+        for(std::size_t i=0;i<filled;++i){for(std::size_t ch=0;ch<channels;++ch)next.sample(history[ch][pos],ch);pos=(pos+1)%history_size;}
+        changing=true;return true;
     }
     bool process(float* samples,std::size_t frames) noexcept {
         if(!channels||!samples)return false;
         bool over=false;
         for(std::size_t f=0;f<frames;++f){
             const double mix=changing?double(fade+1)/fade_total:0;
-            for(std::size_t ch=0;ch<channels;++ch){auto& slot=samples[f*channels+ch];double x=std::isfinite(slot)?slot:0.;double y=current.sample(x,ch);if(changing)y+=mix*(next.sample(x,ch)-y);if(!std::isfinite(y)){y=0;over=true;}over|=std::abs(y)>1.;slot=static_cast<float>(std::clamp(y,-1.,1.));}
+            double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;
+            if(!std::isfinite(l)){l=0;over=true;}if(!std::isfinite(r)){r=0;over=true;}
+            history[0][head]=l;if(channels==2)history[1][head]=r;
+            const double old_l=current.sample(l,0),old_r=channels==2?current.sample(r,1):old_l;
+            const double new_l=changing?next.sample(l,0):0,new_r=changing?(channels==2?next.sample(r,1):new_l):0;
+            for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(changing)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
+            head=(head+1)%history_size;if(filled<history_size)++filled;
             if(changing&&++fade==fade_total){current=next;changing=false;}
         }
         return over;

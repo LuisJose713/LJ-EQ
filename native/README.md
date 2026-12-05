@@ -1,4 +1,4 @@
-# Native engine — Stage 1
+# Native engine — Stage 2A
 
 Independent C++20 DSP module. Does not replace Java yet, and does not capture or route system audio. No driver or installer is included. Build with a C++20 compiler and CMake 3.20+:
 
@@ -6,7 +6,7 @@ Independent C++20 DSP module. Does not replace Java yet, and does not capture or
     cmake --build native-build --config Release
     ctest --test-dir native-build -C Release --output-on-failure
 
-Float interleaved mono/stereo PCM, internal double precision, 5–12 RBJ filters, preamp, bypass, 20 ms crossfade. The callback owns the engine; prepare settings off the audio thread and deliver validated snapshots at block boundaries. No allocation, locking or I/O in process. Transition currently starts a new filter bank from zero state. Output saturation is not a limiter. No ABI, IPC, stereo width/balance parity, warmup, independent reference verification for shelves, or hardware tests yet.
+Float interleaved mono/stereo PCM, internal double precision, 5–12 RBJ filters, preamp, bypass, 20 ms crossfade. The callback owns the engine; prepare settings off the audio thread and deliver validated snapshots at block boundaries. No allocation, locking or I/O in process. New banks are warmed with up to 40 ms of bounded input history before crossfading. Output saturation is not a limiter. Stereo routing, balance and width now match the existing Java matrix semantics for mono/stereo output. A bounded SPSC control queue transfers prepared settings to the audio callback. No ABI, cross-process IPC, independent reference verification for shelves, measured realtime deadlines, or hardware tests yet.
 
 Verified locally: GCC 14.2 Linux, 32 configurations (4 sample rates × 8 band counts), unity, bell -6 dB, channel isolation, transition, bypass, invalid settings. Cross-platform CI added, results pending.
 
@@ -20,3 +20,5 @@ References:
 - https://learn.microsoft.com/windows-hardware/drivers/audio/audio-processing-object-architecture
 - https://learn.microsoft.com/windows-hardware/drivers/audio/implementing-audio-processing-objects
 - https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in
+
+Stage 2A verification: Linux Release and Debug AddressSanitizer/UndefinedBehaviorSanitizer both passed 2/2 CTest suites: 32 prior DSP configurations, 125 stereo configurations (9 sample pairs each), 100,000 ordered SPSC transfers with separate producer/consumer, full queue behavior, mono transition and nonfinite input. Not a ThreadSanitizer run, driver test or realtime benchmark. ControlQueue has one producer and one consumer, usable capacity seven; producer handles rejected submissions. RealtimeControl coalesces queued snapshots at block boundaries. Prepare settings at the negotiated sample rate outside the audio callback; reset only while quiescent. Next: versioned ABI, endpoint integration and measured callback performance. Desktop remains 0.4.11.

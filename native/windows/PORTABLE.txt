@@ -9,8 +9,8 @@ Escuchar por la salida predeterminada de Windows
    Studio y reproduce música. El nombre de la salida aparece abajo. Si la
    cambias, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
    compartida mono o estéreo entre 44,1 y 192 kHz.
-2. Para oír el ecualizador en esa misma salida, abre Ruta de audio y pulsa
-   Obtener Equalizer APO. En el Selector de dispositivos de Equalizer APO
+2. Para oír el ecualizador en esa misma salida, si aún no tienes el motor,
+   abre Audio e instala Equalizer APO. En el Selector de dispositivos de Equalizer APO
    selecciona la salida física que utilizas y sigue las indicaciones de
    reinicio. En Windows, activa las mejoras de audio para esa salida.
 3. Studio intenta vincular el motor automáticamente. Agrega una
@@ -19,7 +19,9 @@ Escuchar por la salida predeterminada de Windows
    de Equalizer APO. Habilita también en el Selector cualquier otra salida
    a la que quieras cambiar mientras escuchas.
    Si el estado indica APO no registrado, solo pre-mix o mejoras desactivadas,
-   corrige esa salida en el Selector de dispositivos de Equalizer APO.
+   pulsa Configurar motor para abrir directamente el Selector de dispositivos.
+   El medidor puede no estar disponible en algunos formatos; esto no impide
+   por sí solo que Equalizer APO procese las bandas.
 4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.
    Mueve una banda mientras suena la música. Studio envía filtros paramétricos independientes,
    el preamplificador y los controles estéreo durante el arrastre. «Solo

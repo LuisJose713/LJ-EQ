@@ -9,7 +9,7 @@ namespace studio_ui {
 struct RouteDialog {
     live_detail::EndpointList inputs, outputs;
     ljeq::Endpoint input, output;
-    std::wstring default_name;
+    std::wstring default_name,apo_selector;
     bool apo_installed=false,apo_linked=false;
     HBRUSH background=CreateSolidBrush(RGB(12,15,20));
     HBRUSH field=CreateSolidBrush(RGB(20,25,33));
@@ -148,7 +148,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 const auto hint=route->apo_linked?L"Modo automático. Perfil vinculado; el efecto debe estar habilitado en esta salida.":
                     L"Modo automático. Solo medición hasta que el motor APO esté instalado y habilitado en esta salida.";
                 SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,(name+L"\r\n"+hint).c_str());
-                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_linked?L"Configurar motor":route->apo_installed?L"Reintentar vínculo":L"Instalar motor APO");
+                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_installed?L"Configurar motor":L"Instalar motor APO");
             }
             set_endpoints(dlg,IDC_ROUTE_INPUT,route->inputs,live_detail::endpoints(eCapture));
             set_endpoints(dlg,IDC_ROUTE_OUTPUT,route->outputs,live_detail::endpoints(eRender));
@@ -165,11 +165,18 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(HIWORD(wp)==CBN_SELCHANGE)update_route_status(dlg,*route);
             return TRUE;
         case IDC_SYSTEM_USE:EndDialog(dlg,IDC_SYSTEM_USE);return TRUE;
-        case IDC_SYSTEM_LINK:
-            if(route->apo_installed&&!route->apo_linked){EndDialog(dlg,IDC_SYSTEM_LINK);return TRUE;}
-            ShellExecuteW(dlg,L"open",route->apo_linked?L"https://sourceforge.net/p/equalizerapo/wiki/Documentation/":L"https://sourceforge.net/projects/equalizerapo/",nullptr,nullptr,SW_SHOWNORMAL);
+        case IDC_SYSTEM_LINK:{
+            if(route->apo_installed&&!route->apo_selector.empty()){
+                if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",route->apo_selector.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32){
+                    SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selector abierto. Habilita esta salida en post-mix, activa las mejoras de Windows y acepta el reinicio si se solicita.");
+                    return TRUE;
+                }
+            }
+            const auto url=route->apo_installed?L"https://sourceforge.net/p/equalizerapo/wiki/Documentation/":L"https://sourceforge.net/projects/equalizerapo/";
+            ShellExecuteW(dlg,L"open",url,nullptr,nullptr,SW_SHOWNORMAL);
             SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selecciona tu salida en Equalizer APO y activa las mejoras de audio. LJ-EQ intenta vincular el motor automáticamente.");
             return TRUE;
+        }
         case IDC_ROUTE_SETTINGS:
             if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",L"ms-settings:sound",nullptr,nullptr,SW_SHOWNORMAL))<=32)
                 SetDlgItemTextW(dlg,IDC_ROUTE_STATUS,L"Abre Configuración > Sistema > Sonido en Windows.");

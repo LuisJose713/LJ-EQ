@@ -790,11 +790,14 @@ void monitor_tick(HWND hwnd,App& a){
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
     // Loopback is a meter, not the playback effect. A transient capture failure
     // must not remove a valid profile from the still-present playback endpoint.
-    const bool identified=!m.id.empty()&&m.rate>=44100&&m.rate<=192000&&(m.channels==1||m.channels==2);
-    const unsigned rate=identified?m.rate:48000;
-    const auto guid=identified&&!m.cable?m.guid:std::string{};
-    if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||m.channels!=a.output_channels){
-        a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=m.channels;
+    const bool identified=!m.id.empty()&&!m.name.empty();
+    const bool format_known=m.rate>=44100&&m.rate<=192000&&(m.channels==1||m.channels==2);
+    // The APO recalculates the parametric filters at its own rate. A fallback
+    // graph rate is sufficient when WASAPI cannot expose its monitoring format.
+    const unsigned rate=format_known?m.rate:48000,channels=format_known?m.channels:2;
+    const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
+    if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels){
+        a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;a.next_profile_retry=0;
     }
@@ -814,6 +817,7 @@ void monitor_tick(HWND hwnd,App& a){
     else if(m.effect==studio_ui::EndpointEffect::pre_mix)status+=L" · APO solo pre-mix; habilita post-mix en su selector";
     else status+=a.apo.state()==WriteState::applied?L" · Filtros guardados (audición no verificada)":L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
+    if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.end())>0.5)status+=L" · Riesgo de saturación: baja Preamp";
     if(a.model.draft().bypass)status+=L" · BYPASS";
     set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -870,7 +874,7 @@ void toggle_route(HWND hwnd,App& a){
     try{
         studio_ui::RouteDialog route;
         route.default_name=a.monitor.read().name;
-        a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();
+        a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();route.apo_selector=a.apo.selector_path().wstring();
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
             if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){

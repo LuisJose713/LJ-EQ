@@ -137,6 +137,25 @@ public:
     }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     bool linked()const noexcept{return linked_;}
+    // The official install location is separate from the editable config directory.
+    std::filesystem::path selector_path()const {
+        wchar_t path[32768]{};DWORD bytes=sizeof(path);
+        std::filesystem::path root;
+        if(RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\EqualizerAPO",L"InstallPath",RRF_RT_REG_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,path,&bytes)==ERROR_SUCCESS&&*path)root=path;
+        else {
+            PWSTR program=nullptr;
+            if(FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles,0,nullptr,&program)))return {};
+            root=std::filesystem::path(program)/L"EqualizerAPO";CoTaskMemFree(program);
+        }
+        if(!root.is_absolute())return {};
+        std::error_code ec;
+        for(const auto* name:{L"DeviceSelector.exe",L"Configurator.exe"}){
+            const auto exe=root/name;
+            if(std::filesystem::is_regular_file(exe,ec)&&!ec)return exe;
+            ec.clear();
+        }
+        return {};
+    }
     // Append once under an exclusive writer handle. No driver or endpoint changes.
     bool connect(){
         if(!installed())return false;

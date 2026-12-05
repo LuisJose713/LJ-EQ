@@ -53,7 +53,8 @@ struct DefaultReading {
 };
 inline HRESULT default_render_id(IMMDeviceEnumerator* enumerator,std::wstring& id){
     live_detail::ComPtr<IMMDevice> endpoint;
-    auto hr=enumerator->GetDefaultAudioEndpoint(eRender,eConsole,endpoint.GetAddressOf());
+    auto hr=enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,endpoint.GetAddressOf());
+    if(FAILED(hr))hr=enumerator->GetDefaultAudioEndpoint(eRender,eConsole,endpoint.ReleaseAndGetAddressOf());
     if(FAILED(hr))return hr;
     LPWSTR raw=nullptr;hr=endpoint->GetId(&raw);
     std::unique_ptr<wchar_t,live_detail::TaskFree> value(raw);

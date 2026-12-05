@@ -33,7 +33,7 @@ final class Session {
     }
     static Equalizer decode(String text) {
         Equalizer result = new Equalizer();
-        if (text.isEmpty()) return result;
+        if (text.isEmpty() || text.length() > 4096) return result;
         try {
             String[] rows = text.split(";", -1); int n=rows.length-1; if (n < 5 || n > Equalizer.MAX_BANDS) return result;
             String[] head = rows[0].split(",", -1); if (!(head.length == 4 && head[0].equals("1")) && !(head.length == 5 && head[0].equals("2"))) return result;

@@ -25,7 +25,7 @@ try {
     $package = Join-Path $jdk 'bin\jpackage.exe'
     $runtimeModules = 'java.desktop,java.prefs,java.net.http'
     Write-Host "JDK utilizado: $jdk"
-    & $package --type app-image --name LJ-EQ --app-version 0.4.0 --input (Join-Path $root 'input') --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest $output --add-modules $runtimeModules
+    & $package --type app-image --name LJ-EQ --app-version 0.4.1 --input (Join-Path $root 'input') --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest $output --add-modules $runtimeModules
     if ($LASTEXITCODE -ne 0) { throw "jpackage fallo: $LASTEXITCODE" }
     $app = Join-Path $output 'LJ-EQ'
     foreach ($required in @('LJ-EQ.exe','runtime\bin\server\jvm.dll','app\LJ-EQ.jar','app\audio\Prueba-de-cuerdas.wav')) {

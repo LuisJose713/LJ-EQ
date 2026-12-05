@@ -22,7 +22,7 @@ public final class Main {
     }
     private static void open() {
         theme(); Equalizer eq = Session.load(); Editor editor = new Editor(eq); editor.setPreferredSize(new Dimension(1280, 780));
-        JFrame frame = new JFrame("LJ EQ Studio · 0.4"); frame.setName("LJ EQ"); frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        JFrame frame = new JFrame("LJ EQ Studio · " + Updates.VERSION); frame.setName("LJ EQ"); frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB); Graphics2D ig = icon.createGraphics();
         ig.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         Style.Mark.draw(ig, 128); ig.dispose(); frame.setIconImage(icon);

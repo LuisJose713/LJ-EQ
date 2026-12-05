@@ -27,6 +27,7 @@ final class Transport extends JPanel {
     }
     private void tools(JButton anchor){
         JPopupMenu m=new JPopupMenu();
+        JMenuItem info=new JMenuItem("Información de señal y buffers");info.addActionListener(e->JOptionPane.showMessageDialog(this,player.signalDetails,"Señal PCM · diagnóstico",JOptionPane.INFORMATION_MESSAGE));m.add(info);
         JMenuItem a=new JMenuItem("Entrada en vivo / consola / cable virtual");a.addActionListener(e->liveDialog());m.add(a);
         JMenuItem b=new JMenuItem("Salida WAV / DAC y profundidad");b.addActionListener(e->outputDialog());m.add(b);
         JMenuItem c=new JMenuItem("Analizador FFT y medidores L/R");c.addActionListener(e->{JDialog d=new JDialog(SwingUtilities.getWindowAncestor(this),"LJ-EQ · Signal Lab",Dialog.ModalityType.MODELESS);d.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);d.add(new MeterPanel(player.meter));d.pack();d.setLocationRelativeTo(this);d.setVisible(true);});m.add(c);
@@ -65,7 +66,7 @@ final class Transport extends JPanel {
         else if (!v.issue().isEmpty()) label = v.issue();
         else if (t != null && t.frames() > 0) { long s = t.frames() / t.rate(); label += String.format("   ·   %d:%02d", s / 60, s % 60); }
         status.setForeground(v.issue().isEmpty() ? SOFT : BANDS[0]); status.setText(label); status.setToolTipText(label);
-        String detail = t == null ? "Modelo a 48 kHz" : Equalizer.frequency(t.rate()) + " · " + t.bits() + " bits";
-        format.setText(v.route().isEmpty() ? detail : v.route()); peak.setVisible(v.clip()); revalidate(); repaint();
+        String detail = t == null ? "Sin señal activa" : new SignalFormat(t.rate(), t.bits(), t.channels()).summary();
+        format.setText(v.route().isEmpty() ? detail : v.route()); format.setToolTipText(player == null ? "Formato PCM" : player.signalDetails.replace("\n", " | ")); peak.setVisible(v.clip()); revalidate(); repaint();
     }
 }

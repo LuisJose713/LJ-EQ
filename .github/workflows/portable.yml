@@ -29,7 +29,7 @@ jobs:
       - name: Verify release version
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
-        run: test "$GITHUB_REF_NAME" = "v0.4.0"
+        run: test "$GITHUB_REF_NAME" = "v0.4.1"
       - name: Compile and test
         shell: bash
         run: |
@@ -39,6 +39,7 @@ jobs:
           java -Djava.awt.headless=true -cp build lj.eq.EditorTest
           java -Djava.awt.headless=true -cp build lj.eq.StudioTest
           java -Djava.awt.headless=true -cp build lj.eq.ProTest
+          java -Djava.awt.headless=true -cp build lj.eq.SignalProfileTest
           java -Djava.awt.headless=true -cp build lj.eq.BandVerificationTest
           java -Djava.awt.headless=true -cp build lj.eq.AudioTest audio/Prueba-de-cuerdas.wav
           jar --create --file input/LJ-EQ.jar --main-class lj.eq.Main -C build lj
@@ -47,7 +48,7 @@ jobs:
       - name: Package standalone app
         shell: bash
         run: |
-          jpackage --type app-image --name LJ-EQ --app-version 0.4.0 --input input --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest portable --add-modules java.desktop,java.prefs,java.net.http
+          jpackage --type app-image --name LJ-EQ --app-version 0.4.1 --input input --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest portable --add-modules java.desktop,java.prefs,java.net.http
       - name: Archive Windows
         if: runner.os == 'Windows'
         shell: pwsh

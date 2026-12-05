@@ -24,6 +24,7 @@ final class WavPlayer implements AutoCloseable {
     record View(Track track, State state, String route, boolean clip, String issue) {}
     interface Sink extends AutoCloseable {
         AudioFormat format();
+        default double bufferMs() { return Double.NaN; }
         void write(byte[] data, int length, BooleanSupplier live) throws Exception;
         void finish(BooleanSupplier live) throws Exception;
         @Override void close();
@@ -38,6 +39,7 @@ final class WavPlayer implements AutoCloseable {
     private Track track;
     private State state = State.EMPTY;
     private String route = "", issue = "";
+    String signalDetails = "Sin reproducción activa.";
     private boolean clip;
     final SignalMeter meter = new SignalMeter();
     volatile boolean strictDepth = true;
@@ -48,9 +50,9 @@ final class WavPlayer implements AutoCloseable {
     void updateCurve(Equalizer model) { curve = new AudioProcessor.Curve(model); }
     private void publish() { view.accept(new View(track, state, route, clip, issue)); }
     private void post(long id, Runnable task) { SwingUtilities.invokeLater(() -> { if (generation == id) { task.run(); publish(); } }); }
-    private void ready() { liveInput=false; state = track == null ? State.EMPTY : State.READY; }
+    private void ready() { route=""; signalDetails="Sin reproducción activa."; liveInput=false; state = track == null ? State.EMPTY : State.READY; }
     void load(File file) {
-        long id = ++generation; liveInput=false; state = State.LOADING; route = ""; issue = ""; clip = false; publish();
+        long id = ++generation; liveInput=false; state = State.LOADING; signalDetails = "Abriendo archivo…"; route = ""; issue = ""; clip = false; publish();
         worker.submit(() -> {
             try { Track selected = Track.inspect(file); post(id, () -> { track = selected; ready(); }); }
             catch (Exception e) { post(id, () -> { ready(); issue = problem(e); }); }
@@ -58,7 +60,7 @@ final class WavPlayer implements AutoCloseable {
     }
     void play() {
         if (track == null || state != State.READY) return;
-        long id = ++generation; Track source = track; state = State.PLAYING; issue = ""; route = ""; clip = false; publish();
+        long id = ++generation; Track source = track; state = State.PLAYING; signalDetails = "Abriendo salida…"; issue = ""; route = ""; clip = false; publish();
         worker.submit(() -> {
             try { stream(id, source); post(id, this::ready); }
             catch (Exception e) { post(id, () -> { ready(); route = ""; issue = problem(e); }); }
@@ -80,8 +82,9 @@ final class WavPlayer implements AutoCloseable {
         meter.reset();
         try (AudioInputStream in = AudioSystem.getAudioInputStream(t.file); Sink sink = device == null ? openDevice(t,outputMixer,strictDepth) : device.open(t)) {
             AudioFormat out = sink.format(); int outWidth = out.getSampleSizeInBits() / 8, outChannels = out.getChannels();
-            String format = Equalizer.frequency(t.rate) + " · " + t.bits + (t.bits == outWidth * 8 ? "" : " → " + (outWidth * 8)) + " bits";
-            post(id, () -> route = format);
+            SignalFormat inputFormat = new SignalFormat(t.rate, t.bits, t.channels), outputFormat = SignalFormat.of(out);
+            double outputBuffer = sink.bufferMs();
+            post(id, () -> describe(inputFormat, outputFormat, outputBuffer, Double.NaN, "WAV local"));
             AudioProcessor dsp = new AudioProcessor(t.rate, t.channels, curve);
             byte[] input = new byte[512 * t.channels * t.bits / 8], output = new byte[512 * out.getFrameSize()];
             long framesRead = 0; boolean reported = false; int read;
@@ -101,7 +104,7 @@ final class WavPlayer implements AutoCloseable {
     }
     void startInput(Mixer.Info input, Mixer.Info output, int rate, int bits) {
         if (input.equals(output)) throw new IllegalArgumentException("Selecciona una salida diferente para evitar realimentación.");
-        long id=++generation; track=null; liveInput=true; state=State.PLAYING; issue="";clip=false;route="Abriendo entrada…";publish();
+        long id=++generation; track=null; liveInput=true; state=State.PLAYING; issue="";clip=false;route="Abriendo entrada…";signalDetails="Abriendo entrada…";publish();
         worker.submit(()->{try{streamInput(id,input,output,rate,bits);post(id,this::ready);}catch(Exception e){post(id,()->{ready();route="";issue="Entrada/salida no disponible: "+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage());});}});
     }
     private void streamInput(long id,Mixer.Info input,Mixer.Info output,int rate,int bits)throws Exception{
@@ -110,8 +113,11 @@ final class WavPlayer implements AutoCloseable {
         AudioFormat f=new AudioFormat(rate,bits,2,true,false);int stride=f.getFrameSize();
         TargetDataLine line=AudioSystem.getTargetDataLine(f,input);
         try(line; Sink sink=openDevice(new Track(null,rate,bits,2,-1),output,true)){
-            line.open(f,Math.max(512,rate/50)*stride);line.start();meter.reset();
-            post(id,()->route="LIVE · "+Equalizer.frequency(rate)+" · "+bits+" bits");
+            line.open(f,Math.max(512,rate/50)*stride);if (!f.matches(line.getFormat()) || !line.getFormat().matches(f)) throw new IOException("formato de captura distinto del solicitado");line.start();meter.reset();
+            SignalFormat captured = SignalFormat.of(line.getFormat()), rendered = SignalFormat.of(sink.format());
+            double inputBuffer = SignalFormat.bufferMs(line.getBufferSize(), line.getFormat());
+            double outputBuffer = sink.bufferMs();
+            post(id,()->describe(captured,rendered,outputBuffer,inputBuffer,"Entrada PCM en vivo"));
             AudioProcessor dsp=new AudioProcessor(rate,2,curve);byte[] data=new byte[256*stride],processed=new byte[data.length];boolean reported=false;
             long last=System.nanoTime();
             while(live.getAsBoolean()){
@@ -131,13 +137,23 @@ final class WavPlayer implements AutoCloseable {
             AudioFormat f = new AudioFormat(track.rate, bits, ch, true, false); SourceDataLine line = null;
             try {
                 line = mixer == null ? AudioSystem.getSourceDataLine(f) : AudioSystem.getSourceDataLine(f,mixer); line.open(f, Math.max(1024, track.rate / 20) * f.getFrameSize()); line.start();
-                return new JavaSoundSink(line, f);
+                AudioFormat actual = line.getFormat();
+                if (!actual.matches(f) || !f.matches(actual)) { line.close(); continue; }
+                return new JavaSoundSink(line, actual);
             } catch (LineUnavailableException | IllegalArgumentException e) { if (line != null) line.close(); }
             catch (RuntimeException e) { if (line != null) line.close(); throw e; }
         }
         throw new LineUnavailableException();
     }
+    private void describe(SignalFormat input, SignalFormat output, double outputBuffer, double inputBuffer, String source) {
+        route = output.summary();
+        signalDetails = source + "\nEntrada: " + input.summary() + "\nSalida Java Sound: " + output.summary()
+                + "\nBuffer de salida: " + (Double.isFinite(outputBuffer) ? Equalizer.fmt(outputBuffer,1)+" ms" : "desconocido")
+                + (Double.isFinite(inputBuffer) ? "\nBuffer de entrada: " + Equalizer.fmt(inputBuffer,1)+" ms" : "")
+                + "\nNo es latencia extremo a extremo. Formato físico del DAC y bitrate original de streaming: no verificados.";
+    }
     private record JavaSoundSink(SourceDataLine line, AudioFormat format) implements Sink {
+        @Override public double bufferMs() { return SignalFormat.bufferMs(line.getBufferSize(), format); }
         @Override public void write(byte[] data, int length, BooleanSupplier live) throws Exception {
             int pos = 0; long lastProgress = System.nanoTime(); int stride = format.getFrameSize();
             while (pos < length && live.getAsBoolean()) {

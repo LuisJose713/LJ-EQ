@@ -47,7 +47,7 @@ final class Editor extends JPanel {
     }
     JPopupMenu presetMenu() {
         Equalizer.Preset[] presets = Equalizer.Preset.values();
-        return menu(Arrays.stream(presets).map(p -> p.label).toArray(String[]::new), eq.preset == null ? -1 : eq.preset.ordinal(), i -> eq.apply(presets[i]));
+        return menu(Arrays.stream(presets).map(p -> p.label).toArray(String[]::new), eq.preset == null ? -1 : eq.preset.ordinal(), i -> eq.applyListeningPreset(presets[i]));
     }
     JPopupMenu filterMenu() {
         Equalizer.Kind[] kinds = Equalizer.Kind.values();
@@ -81,8 +81,8 @@ final class Editor extends JPanel {
         JLabel word = label("LJ EQ", medium(29), TXT); left.add(word); left.add(Box.createHorizontalStrut(21));
         JPanel rule = new JPanel(); rule.setBackground(LINE); rule.setPreferredSize(new Dimension(1, 27)); left.add(rule); left.add(Box.createHorizontalStrut(18));
         left.add(label("STUDIO  /  EQ PARAMÉTRICO", regular(12), SOFT)); bar.add(left, BorderLayout.WEST);
-        JPanel right = clear(new FlowLayout(FlowLayout.RIGHT, 0, 4)); right.add(label("Curva", regular(13), MUTED)); right.add(Box.createHorizontalStrut(9));
-        bank.setPreferredSize(new Dimension(166, 35)); bank.setName("preset"); right.add(bank); right.add(Box.createHorizontalStrut(10));
+        JPanel right = clear(new FlowLayout(FlowLayout.RIGHT, 0, 4)); right.add(label("Perfil musical", regular(13), MUTED)); right.add(Box.createHorizontalStrut(9));
+        bank.setToolTipText("Elige un género como punto de partida. Aplica margen de ganancia; puedes editar todas las bandas."); bank.setPreferredSize(new Dimension(166, 35)); bank.setName("preset"); right.add(bank); right.add(Box.createHorizontalStrut(10));
         bypass.setPreferredSize(new Dimension(94, 35)); bypass.setToolTipText("Comparar la curva con una respuesta plana"); right.add(bypass); bar.add(right, BorderLayout.EAST); return bar;
     }
     private JPanel graphCard() {

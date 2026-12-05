@@ -21,7 +21,16 @@ final class Equalizer {
     enum Preset {
         FLAT("Plana", new double[]{0, 0, 0, 0, 0}),
         CONTOUR("Contorno suave", new double[]{4.5, -3.0, 3.2, -2.4, 3.5}),
-        GUITAR("Detalle de guitarra", new double[]{-3, -2, 1.5, 3, 0.5});
+        GUITAR("Detalle de guitarra", new double[]{-3, -2, 1.5, 3, 0.5}),
+        ROCK("Rock", new double[]{2, -1.5, 0, 2, 1}),
+        METAL("Metal", new double[]{1.5, -2, 1, 2, 0.5}),
+        JAZZ("Jazz", new double[]{1, 0.5, 0, -0.5, 1.5}),
+        BLUES("Blues", new double[]{1, 1, 1.5, 0.5, -0.5}),
+        REGGAETON("Reggaetón", new double[]{3, -1, -0.5, 1, 1}),
+        HIP_HOP("Hip-hop", new double[]{3, -1.5, 0, 1, 0.5}),
+        CLASSICAL("Clásica", new double[]{0, -0.5, 0, 0.5, 1}),
+        ELECTRONIC("Electrónica", new double[]{2.5, -1.5, 0, 1.5, 1.5}),
+        VOCALS("Voces / acústica", new double[]{-1.5, -1, 1, 2, 0.5});
         final String label;
         final double[] gains;
         Preset(String label, double[] gains) { this.label = label; this.gains = gains; }
@@ -120,6 +129,10 @@ final class Equalizer {
         }
         preset = p;
         changed.run();
+    }
+    void applyListeningPreset(Preset p) {
+        apply(p);
+        setPreamp(p == Preset.FLAT ? 0 : recommendedPreamp());
     }
     void setSampleRate(int rate) {
         if (rate == sampleRate) return;

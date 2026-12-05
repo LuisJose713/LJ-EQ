@@ -1,8 +1,13 @@
-# LJ-EQ Professional roadmap
+# LJ-EQ Professional — roadmap and release gates
 
-1. DSP verification: independently measure every band on PCM at all six supported sample rates; regression test neutral, bypass, L/R isolation, gain and session persistence. Never ship decorative controls.
-2. System routing: native Windows WASAPI and macOS Core Audio with explicit input/output, format negotiation, bounded buffers, clock-drift and dropout monitoring. Virtual cable routing is experimental.
-3. Home Hi-Fi: profile per DAC/headphones/speakers, A/B matched listening, peak/RMS/LUFS metering, true-peak limiting (optional), dither on bit-depth reduction, import/export parametric presets and room-correction filters. EQ is not bit-perfect.
-4. DJ: ASIO/Core Audio master and separate cue routing, physical console line/USB input, low-latency tests with real hardware. VirtualDJ plug-in integration to be evaluated, not claimed.
-5. Distribution: Windows x64 and macOS ARM64/x64 app images with bundled Java runtime, signed releases and hashes; default public GitHub release notification (no silent executable downloads).
-6. Release gate: test native routes and actual DAC/consoles, no clipping in specified test cases, measure round-trip latency, long playback soak test, device unplug/reconnect, and verify release artifacts on clean OS installations. No stable label before these pass.
+0.4 Audio Engine: Java Sound PCM routing is experimental; 0.4.1 adds measured negotiated PCM format, calculated throughput, actual buffer capacity, genre presets and bounded HTTPS update checks. Next: native WASAPI (Windows) and Core Audio (macOS), explicit virtual routing, separate capture/render clocks, bounded queues, dropout counters and loopback latency measurement. No claim of bit-perfect or hardware DAC rate when the OS mixer is in the path.
+
+0.5 DJ Professional: native ASIO where licensed and supported, USB audio console and separate master/cue routing; verify VirtualDJ integration and avoid feedback. Measure low latency and recover from unplug/replug.
+
+0.6 Mastering: true peak (oversampled), LUFS per applicable BS.1770, RMS, advanced filters, optional dither only when reducing bit depth, matched A/B, per-device profiles and room correction. Validate against independent reference signals.
+
+1.0 Professional: standalone Windows x64 and macOS arm64/x64 installers with bundled runtime, code signing/notarization, release checksums, clean-machine installation, audio hardware and soak tests. No stable label without these gates.
+
+Security: no login, telemetry or remote audio upload. Preferences local. Update notifications via HTTPS, response limited to 256 KiB, no redirects or automatic execution/download. Future: signed artifacts, dependency review and checksums; security is not guaranteed by these controls alone.
+
+Genre profiles are adjustable starting points, not genre detection, calibration or universal mastering settings. Conservative headroom is not a true peak limiter. Displayed PCM kbps = negotiated sample rate × sample bits × channels / 1000, not original streaming codec bitrate. Buffer duration is not end-to-end latency.

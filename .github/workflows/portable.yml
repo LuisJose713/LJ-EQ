@@ -4,90 +4,36 @@ on:
   push:
     branches: [main]
     tags: ['v*.*.*']
+    paths: ['native/**', '.github/workflows/portable.yml']
 permissions:
   contents: read
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            label: Windows-x64
-            architecture: x64
-          - os: macos-15
-            label: macOS-Apple-Silicon
-            architecture: aarch64
-          - os: macos-15-intel
-            label: macOS-Intel
-            architecture: x64
-          - os: ubuntu-24.04
-            label: Linux-x64
-            architecture: x64
-          - os: ubuntu-24.04-arm
-            label: Linux-arm64
-            architecture: aarch64
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
-      - name: Verify checked-out revision
-        shell: bash
-        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          architecture: ${{ matrix.architecture }}
-      - name: Resolve version
+      - name: Verify checked-out revision and version
         shell: bash
         run: |
-          version=$(sed -n 's/.*static final String VERSION="\([0-9.]*\)";.*/\1/p' src/lj/eq/Updates.java)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(tr -d '\r\n' < native/VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Compile and test
-        shell: bash
-        run: |
-          mkdir -p build input audio
-          java tools/GenerateDemo.java audio/Prueba-de-cuerdas.wav
-          javac --release 17 -encoding UTF-8 -d build src/lj/eq/*.java tests/lj/eq/*.java
-          for test in EditorTest StudioTest ProTest SignalProfileTest BandVerificationTest ProfileFileTest ProcessingStatsTest RmsTest ChannelModeTest StereoTest ReleaseLookupTest NavigationTest SessionAutosaveTest EquipmentProfileTest GlobalAudioFormatsTest; do
-            java -Djava.awt.headless=true -cp build lj.eq.$test
-          done
-          java -Djava.awt.headless=true -cp build lj.eq.AudioTest audio/Prueba-de-cuerdas.wav
-          javac --release 17 -encoding UTF-8 -d build-app src/lj/eq/*.java
-          jar --create --file input/LJ-EQ.jar --main-class lj.eq.Main -C build-app lj
-      - name: Package standalone app
-        shell: bash
-        run: |
-          jpackage --type app-image --name LJ-EQ --app-version "$APP_VERSION" --input input --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest portable --add-modules java.desktop,java.prefs,java.net.http
-      - name: Archive Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (!(Test-Path portable/LJ-EQ/LJ-EQ.exe)) { throw 'Missing launcher' }
-          Compress-Archive -Path portable/LJ-EQ -DestinationPath "LJ-EQ-$env:APP_VERSION-Windows-x64.zip"
-      - name: Archive Mac
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          test -x portable/LJ-EQ.app/Contents/MacOS/LJ-EQ
-          ditto -c -k --sequesterRsrc --keepParent portable/LJ-EQ.app "LJ-EQ-$APP_VERSION-${{ matrix.label }}.zip"
-      - name: Archive Linux
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          test -x portable/LJ-EQ/bin/LJ-EQ
-          tar -C portable -czf "LJ-EQ-$APP_VERSION-${{ matrix.label }}.tar.gz" LJ-EQ
+      - name: Compile native Studio
+        run: cmake -S native -B native-build -A x64 -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON
+      - run: cmake --build native-build --config Release
+      - run: ctest --test-dir native-build -C Release --output-on-failure
+      - run: cpack --config native-build/CPackConfig.cmake -C Release -G ZIP -B native-packages
       - uses: actions/upload-artifact@v4
         with:
-          name: LJ-EQ-${{ matrix.label }}
-          path: |
-            LJ-EQ-*.zip
-            LJ-EQ-*.tar.gz
+          name: LJ-EQ-Studio-Windows-x64
+          path: native-packages/*.zip
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/')
@@ -98,13 +44,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: LJ-EQ-Studio-Windows-x64
           path: release-files
-          merge-multiple: true
-      - name: Publish preview packages
+      - name: Publish tested native package
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           cd release-files
-          sha256sum LJ-EQ-*.zip LJ-EQ-*.tar.gz > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" LJ-EQ-*.zip LJ-EQ-*.tar.gz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
+          sha256sum LJ-EQ-Studio-*.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" LJ-EQ-Studio-*.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

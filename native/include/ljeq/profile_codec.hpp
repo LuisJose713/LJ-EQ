@@ -4,6 +4,10 @@
 #include <string>
 #include <string_view>
 #include <limits>
+#include <locale>
+#include <sstream>
+#include <iomanip>
+#include <type_traits>
 namespace ljeq {
 struct ProfileCodec {
     static constexpr std::size_t max_bytes=4096;
@@ -13,7 +17,19 @@ struct ProfileCodec {
         count=0;for(;;){if(count==fields.size())return false;auto pos=text.find(delim);fields[count++]=text.substr(0,pos);if(pos==text.npos)return true;text.remove_prefix(pos+1);}
     }
     template<class T> static bool number(std::string_view s,T& v){
-        if(s.empty())return false;const auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();
+        if(s.empty()||s.front()=='+')return false;
+        if constexpr(std::is_floating_point_v<T>){
+            // Floating from_chars/to_chars are unavailable on some Apple libc++ SDKs.
+            // Classic locale, full consumption, no whitespace and finite values.
+            std::istringstream in{std::string(s)};
+            in.imbue(std::locale::classic());
+            T parsed{};
+            if(!(in>>std::noskipws>>parsed)||!in.eof()||!std::isfinite(parsed))return false;
+            v=parsed;return true;
+        }else{
+            const auto r=std::from_chars(s.data(),s.data()+s.size(),v);
+            return r.ec==std::errc{}&&r.ptr==s.data()+s.size();
+        }
     }
     static bool boolean(std::string_view s,uint32_t& v){if(s=="true"){v=1;return true;}if(s=="false"){v=0;return true;}return false;}
     static bool decode(std::string_view raw,unsigned rate,ljeq_settings_v1& out,unsigned& selected){
@@ -37,7 +53,7 @@ struct ProfileCodec {
     static std::string encode(const ljeq_settings_v1& s,unsigned selected,unsigned rate){
         EditorModel validator;if(selected>=s.count||!validator.bind(rate,s))return {};
         std::string raw="4,"+std::to_string(selected)+","+(s.bypass?"true":"false")+",CUSTOM,";
-        const auto add=[&](double v){char buf[64];auto r=std::to_chars(buf,buf+sizeof(buf),v,std::chars_format::general,std::numeric_limits<double>::max_digits10);raw.append(buf,r.ptr);};
+        const auto add=[&](double v){std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(std::numeric_limits<double>::max_digits10)<<v;raw+=out.str();};
         add(s.preamp_db);raw+=',';raw+=modes[s.mode];raw+=','+std::to_string(s.balance)+','+std::to_string(s.width);
         for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];raw+=';';raw+=kinds[b.kind];raw+=b.enabled?",true,":",false,";add(b.hz);raw+=',';add(b.gain_db);raw+=',';add(b.q);raw+=',';add(b.slope);}
         return raw.size()<=max_bytes?raw:std::string{};

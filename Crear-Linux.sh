@@ -9,6 +9,6 @@ mkdir -p "$DEST/classes" "$DEST/input/audio"
 "$JDK/bin/javac" --release 17 -encoding UTF-8 -d "$DEST/classes" src/lj/eq/*.java
 "$JDK/bin/jar" --create --file "$DEST/input/LJ-EQ.jar" --main-class lj.eq.Main -C "$DEST/classes" lj
 "$JDK/bin/java" tools/GenerateDemo.java "$DEST/input/audio/Prueba-de-cuerdas.wav"
-"$JDK/bin/jpackage" --type app-image --name LJ-EQ --app-version 0.4.5 --input "$DEST/input" --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest "$DEST" --add-modules java.desktop,java.prefs,java.net.http
+"$JDK/bin/jpackage" --type app-image --name LJ-EQ --app-version 0.4.6 --input "$DEST/input" --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest "$DEST" --add-modules java.desktop,java.prefs,java.net.http
 [[ -x "$DEST/LJ-EQ/bin/LJ-EQ" ]]
 echo "Aplicacion autonoma: $DEST/LJ-EQ/bin/LJ-EQ"

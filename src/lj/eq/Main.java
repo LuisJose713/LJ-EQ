@@ -14,14 +14,18 @@ public final class Main {
         SwingUtilities.invokeLater(Main::open);
     }
     static void theme() {
-        try { UIManager.setLookAndFeel(new javax.swing.plaf.metal.MetalLookAndFeel()); }
+        try { javax.swing.plaf.metal.MetalLookAndFeel.setCurrentTheme(new StudioTheme()); UIManager.setLookAndFeel(new javax.swing.plaf.metal.MetalLookAndFeel()); }
         catch (UnsupportedLookAndFeelException e) { /* Keep the installed system theme. */ }
+        StudioTheme.installDefaults();
         UIManager.put("MenuItem.selectionBackground", Style.c(0x37423B)); UIManager.put("MenuItem.selectionForeground", Style.TXT);
         UIManager.put("PopupMenu.background", Style.PANEL); UIManager.put("ToolTip.background", Style.PANEL); UIManager.put("ToolTip.foreground", Style.TXT);
         UIManager.put("ToolTip.font", Style.regular(13)); UIManager.put("ToolTip.border", BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Style.LINE), BorderFactory.createEmptyBorder(4, 8, 4, 8)));
     }
     private static void open() {
-        theme(); Equalizer eq = Session.load(); Editor editor = new Editor(eq); editor.setPreferredSize(new Dimension(1280, 780));
+        theme();
+        boolean customChrome = !System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") && UIManager.getLookAndFeel().getSupportsWindowDecorations();
+        JFrame.setDefaultLookAndFeelDecorated(customChrome); JDialog.setDefaultLookAndFeelDecorated(customChrome);
+        Equalizer eq = Session.load(); Editor editor = new Editor(eq); editor.setPreferredSize(new Dimension(1280, 780));
         JFrame frame = new JFrame("LJ EQ Studio · " + Updates.VERSION); frame.setName("LJ EQ"); frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB); Graphics2D ig = icon.createGraphics();
         ig.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);

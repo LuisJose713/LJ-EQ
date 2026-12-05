@@ -30,7 +30,7 @@ struct Stereo {
 };
 struct Band { Kind kind=Kind::bell; double hz=1000, gain=0, q=1, slope=.85; bool enabled=true; };
 struct Settings { std::array<Band,max_bands> bands{}; std::size_t count=8; double preamp=0; bool bypass=false; Stereo stereo{}; };
-struct Coeff { double b0=1,b1=0,b2=0,a1=0,a2=0; };
+struct Coeff { double b0=1,b1=0,b2=0,a1=0,a2=0; bool operator==(const Coeff&) const noexcept = default; };
 struct Prepared { std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1; double rate=0; Stereo stereo{}; };
 inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
     if(!s.stereo.valid()||!std::isfinite(rate)||rate<44100||rate>192000||s.count<5||s.count>max_bands||!std::isfinite(s.preamp)||s.preamp < -24||s.preamp>0)return false;
@@ -61,34 +61,46 @@ class Engine {
     Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false;
     static constexpr std::size_t max_history=192000/25;
     std::array<std::array<double,max_history>,max_channels> history{};
-    std::size_t head=0,filled=0,history_size=0;
+    std::size_t head=0,filled=0,history_size=0,replay_pos=0,replay_pending=0;
+    static constexpr std::size_t replay_per_frame=4;
+    void advance(std::size_t& pos) const noexcept {if(++pos==history_size)pos=0;}
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
+        current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
     }
     bool transitioning() const noexcept {return changing;}
-    // Returns false while fading; caller coalesces pending changes and retries on next block.
+    // Returns false during warmup or fade; caller coalesces pending changes.
+    // No bulk history replay here: at most four historical frames per live frame.
     bool transition(const Prepared& p) noexcept {
         if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||p.count<5||p.count>max_bands)return false;
         next={};next.p=p;fade=0;
-        std::size_t pos=(head+history_size-filled)%history_size;
-        for(std::size_t i=0;i<filled;++i){for(std::size_t ch=0;ch<channels;++ch)next.sample(history[ch][pos],ch);pos=(pos+1)%history_size;}
+        if(p.count==current.p.count&&p.stages==current.p.stages){
+            next.z1=current.z1;next.z2=current.z2;replay_pending=0;
+        }else {replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;}
         changing=true;return true;
     }
     bool process(float* samples,std::size_t frames) noexcept {
         if(!channels||!samples)return false;
         bool over=false;
         for(std::size_t f=0;f<frames;++f){
-            const double mix=changing?double(fade+1)/fade_total:0;
+            if(changing){
+                for(std::size_t j=0;j<replay_per_frame&&replay_pending;++j){
+                    for(std::size_t ch=0;ch<channels;++ch)next.sample(history[ch][replay_pos],ch);
+                    advance(replay_pos);--replay_pending;
+                }
+            }
+            const bool fading=changing&&replay_pending==0;
+            const double mix=fading?double(fade+1)/fade_total:0;
             double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;
             if(!std::isfinite(l)){l=0;over=true;}if(!std::isfinite(r)){r=0;over=true;}
             history[0][head]=l;if(channels==2)history[1][head]=r;
             const double old_l=current.sample(l,0),old_r=channels==2?current.sample(r,1):old_l;
-            const double new_l=changing?next.sample(l,0):0,new_r=changing?(channels==2?next.sample(r,1):new_l):0;
-            for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(changing)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
-            head=(head+1)%history_size;if(filled<history_size)++filled;
-            if(changing&&++fade==fade_total){current=next;changing=false;}
+            const double new_l=fading?next.sample(l,0):0,new_r=fading?(channels==2?next.sample(r,1):new_l):0;
+            for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
+            advance(head);if(filled<history_size)++filled;
+            if(changing&&!fading)++replay_pending; // live frame joins the history backlog
+            if(fading&&++fade==fade_total){current=next;changing=false;}
         }
         return over;
     }

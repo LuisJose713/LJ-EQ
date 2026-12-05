@@ -39,6 +39,8 @@
 #include <cwctype>
 #include <cerrno>
 #include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace {
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,band_id=200;
@@ -91,6 +93,67 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
     const auto mix=[&](int a,int b){return (a*percent+b*(100-percent))/100;};
     return RGB(mix(GetRValue(c),GetRValue(base)),mix(GetGValue(c),GetGValue(base)),mix(GetBValue(c),GetBValue(base)));
 }
+// Keep native menu interaction, but render the application palette ourselves.
+// Original strings remain in the menu for accessibility and inspection.
+struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;};
+using MenuPaintItems=std::vector<std::unique_ptr<MenuPaintItem>>;
+bool theme_menu(HMENU menu,HBRUSH background,MenuPaintItems& items,bool bar){
+    MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;info.hbrBack=background;
+    if(!SetMenuInfo(menu,&info))return false;
+    for(int i=0;i<GetMenuItemCount(menu);++i){
+        wchar_t label[256]{};
+        MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_SUBMENU|MIIM_STRING;mi.dwTypeData=label;mi.cch=255;
+        if(!GetMenuItemInfoW(menu,i,TRUE,&mi))return false;
+        if(mi.fType&MFT_SEPARATOR)continue;
+        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;
+        auto* ptr=data.get();items.push_back(std::move(data));
+        MENUITEMINFOW style{};style.cbSize=sizeof(style);style.fMask=MIIM_FTYPE|MIIM_DATA;
+        style.fType=mi.fType|MFT_OWNERDRAW;style.dwItemData=reinterpret_cast<ULONG_PTR>(ptr);
+        if(!SetMenuItemInfoW(menu,i,TRUE,&style))return false;
+        if(mi.hSubMenu&&!theme_menu(mi.hSubMenu,background,items,false))return false;
+    }
+    return true;
+}
+int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
+HFONT menu_font(HWND hwnd){return font(menu_px(hwnd,14));}
+bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m){
+    if(m.CtlType!=ODT_MENU||!m.itemData)return false;
+    const auto& item=*reinterpret_cast<const MenuPaintItem*>(m.itemData);
+    auto dc=GetDC(hwnd);if(!dc)return false;
+    auto f=menu_font(hwnd);auto prev=f?SelectObject(dc,f):nullptr;
+    RECT r{};DrawTextW(dc,item.label.c_str(),-1,&r,DT_CALCRECT|DT_SINGLELINE|DT_EXPANDTABS);
+    if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);ReleaseDC(hwnd,dc);
+    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?20:70));
+    m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?27:29));
+    return true;
+}
+bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH background){
+    if(d.CtlType!=ODT_MENU||!d.itemData)return false;
+    const auto& item=*reinterpret_cast<const MenuPaintItem*>(d.itemData);
+    const bool selected=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
+    const auto dc=d.hDC;const int saved=SaveDC(dc);if(!saved)return false;
+    auto selection=selected?CreateSolidBrush(RGB(36,57,65)):nullptr;
+    FillRect(dc,&d.rcItem,selection?selection:background);
+    if(selection)DeleteObject(selection);
+    auto f=menu_font(hwnd);if(f)SelectObject(dc,f);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?RGB(100,113,128):selected?accent:fg);
+    RECT r=d.rcItem;r.left+=menu_px(hwnd,item.bar?10:26);r.right-=menu_px(hwnd,item.bar?10:22);
+    const auto tab=item.label.find(L'\t');
+    const UINT flags=DT_SINGLELINE|DT_VCENTER|((d.itemState&ODS_NOACCEL)?DT_HIDEPREFIX:0);
+    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|DT_LEFT);
+    else{
+        DrawTextW(dc,item.label.c_str(),static_cast<int>(tab),&r,flags|DT_LEFT);
+        SetTextColor(dc,disabled?RGB(100,113,128):muted);
+        DrawTextW(dc,item.label.c_str()+tab+1,-1,&r,flags|DT_RIGHT);
+    }
+    if(!item.bar&&(d.itemState&ODS_CHECKED)){
+        RECT mark=d.rcItem;mark.right=mark.left+menu_px(hwnd,24);
+        SetTextColor(dc,accent);DrawTextW(dc,L"✓",-1,&mark,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+    }
+    // The native menu manager draws the submenu arrow outside our text area.
+    RestoreDC(dc,saved);if(f)DeleteObject(f);
+    return true;
+}
 struct App {
     ljeq::EditorModel model;
     ljeq_settings_v1 other{};
@@ -102,6 +165,7 @@ struct App {
     studio_ui::Recovery session_recovery=studio_ui::Recovery::missing;
     std::filesystem::path session_path;
     Shortcuts shortcuts=default_shortcuts();
+    MenuPaintItems menu_paint_items;
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
@@ -158,7 +222,8 @@ struct App {
     App& operator=(const App&)=delete;
 };
 // Native menu bar keeps existing command handlers and exposes shortcuts visibly.
-bool install_main_menu(HWND hwnd,const Shortcuts& keys,bool frozen=false){
+bool install_main_menu(HWND hwnd,App& a){
+    const auto& keys=a.shortcuts;const bool frozen=a.frozen_spectrum.has_value();
     HMENU root=CreateMenu();if(!root)return false;
     const auto group=[](HMENU parent,const wchar_t* name){
         HMENU child=CreatePopupMenu();if(!child)return static_cast<HMENU>(nullptr);
@@ -198,9 +263,15 @@ bool install_main_menu(HWND hwnd,const Shortcuts& keys,bool frozen=false){
         }
         if(ok)ok=AppendMenuW(bindings,MF_SEPARATOR,0,nullptr)&&item(bindings,shortcut_reset,L"Restablecer atajos");
     }
+    MenuPaintItems painted;
+    // Respect Windows high contrast instead of overriding accessibility colors.
+    HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
+    const bool high_contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+    if(ok&&!high_contrast)ok=theme_menu(root,a.field_background,painted,true);
     const auto previous=GetMenu(hwnd);
     if(!ok||!SetMenu(hwnd,root)){DestroyMenu(root);return false;}
     if(previous)DestroyMenu(previous);
+    a.menu_paint_items=std::move(painted);
     DrawMenuBar(hwnd);return true;
 }
 HWND control(HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,UINT id=0,DWORD ex=0){
@@ -1299,8 +1370,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
-    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
-    case WM_DRAWITEM:if(draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
+    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m&&measure_menu(hwnd,*m))return TRUE;if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
+    case WM_DRAWITEM:if(lp&&draw_menu(hwnd,*reinterpret_cast<DRAWITEMSTRUCT*>(lp),a->field_background))return TRUE;if(lp&&draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
     case WM_SETCURSOR:
         if(LOWORD(lp)==HTCLIENT&&reinterpret_cast<HWND>(wp)==hwnd){
             POINT pt{};if(GetCursorPos(&pt)&&ScreenToClient(hwnd,&pt)){
@@ -1337,7 +1408,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else{const unsigned index=(id-shortcut_base)/27,key=(id-shortcut_base)%27;candidate[index]=key==26?'-':static_cast<char>('A'+key);}
             if(!valid_shortcuts(candidate)){SetWindowTextW(a->status,L"Atajo ocupado por otro comando");return 0;}
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
-            a->shortcuts=candidate;install_main_menu(hwnd,a->shortcuts,a->frozen_spectrum.has_value());
+            a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
         if(id==spectrum_hold_cmd){
@@ -1536,7 +1607,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
-    install_main_menu(hwnd,app.shortcuts);
+    install_main_menu(hwnd,app);
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         if(msg.message==WM_KEYDOWN&&GetFocus()==hwnd&&!(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&graph_key(hwnd,app,msg.wParam))continue;

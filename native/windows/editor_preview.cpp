@@ -67,6 +67,7 @@ struct App {
     std::string output_guid;
     std::wstring output_id;
     unsigned output_channels=0;
+    ljeq::ApoStage output_stage=ljeq::ApoStage::post_mix;
     ULONGLONG next_profile_retry=0,next_update_check=0,next_apo_discovery=0,next_monitor_retry=0;
     unsigned live_rate=48000;
     std::wstring live_format;
@@ -250,9 +251,9 @@ void layout(HWND hwnd,App& a);
 void submit_system_profile(App& a,bool priority=false){
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
     auto data=a.output_guid.empty()?std::string(ljeq::system_profile_header):
-        ljeq::system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid);
+        ljeq::system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.domain&&a.output_channels!=2)data=std::string(ljeq::system_profile_header);
-    if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid);
+    if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(data.empty())return;
     a.apo.publish(std::move(data),priority);
     a.system_dirty=false;
@@ -884,9 +885,10 @@ void monitor_tick(HWND hwnd,App& a){
     // graph rate is sufficient when WASAPI cannot expose its monitoring format.
     const unsigned rate=format_known?m.rate:48000,channels=format_known?m.channels:2;
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
-    if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels){
+    const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
+    if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
         cancel_solo(a);
-        a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;
+        a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;a.output_stage=stage;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;a.next_profile_retry=0;
     }
@@ -903,8 +905,8 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
     else if(m.effect==studio_ui::EndpointEffect::absent)status+=L" · APO no registrado en esta salida";
-    else if(m.effect==studio_ui::EndpointEffect::pre_mix)status+=L" · APO solo pre-mix; habilita post-mix en su selector";
-    else status+=a.apo.state()==WriteState::applied?L" · Filtros guardados (audición no verificada)":L" · Actualizando perfil";
+    else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
+    else status+=a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · Filtros pre-mix guardados (audición no verificada)":L" · Filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
     if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.end())>0.5)status+=L" · Riesgo de saturación: baja Preamp";
     if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}

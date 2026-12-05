@@ -68,7 +68,8 @@ inline std::string playback_guid(IMMDevice* device){
         if(SUCCEEDED(CLSIDFromString(value.pwszVal,&guid))&&StringFromGUID2(guid,canonical,40)==39)
             for(const wchar_t* p=canonical;*p;++p)result.push_back(static_cast<char>(*p));
     }
-    PropVariantClear(&value);return result;
+    PropVariantClear(&value);
+    return result;
 }
 // A loopback client only reads the system mix. Audible filtering on this same
 // device is performed in-place by the linked endpoint effect, never by replay.
@@ -85,6 +86,10 @@ class DefaultOutput {
         info.name=stream.info.name;
         if(!stream.device)return hr;
         info.guid=playback_guid(stream.device.Get());
+    if(info.guid.empty()&&info.id.size()>=38){
+        const auto tail=std::wstring_view(info.id).substr(info.id.size()-38);
+        if(ljeq::effects::guid_text(tail))info.guid.assign(tail.begin(),tail.end());
+    }
         info.cable=known_virtual(info.name);
         info.effect=endpoint_effect(info.guid);
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;

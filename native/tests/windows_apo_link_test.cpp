@@ -29,7 +29,12 @@ int main(){
     check(link.connect_existing(),"automatic link to existing installation");
     const auto hooked=read(root);
     check(hooked.starts_with(original)&&hooked.ends_with("Include: LJ-EQ-Studio.txt\r\n"),"preserve pre-existing settings");
-    check(link.connect_existing()&&read(root)==hooked,"idempotent automatic connection");
+    check(link.connect_existing()&&read(root)==hooked&&link.supports_pre_mix(),"idempotent automatic connection with both stages");
+    const std::string old=original+"\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
+    write(root,old);check(link.connect_existing()&&link.supports_pre_mix(),"migrate legacy post-mix-only hook");
+    const auto migrated=read(root);check(migrated.starts_with(old)&&migrated.find("Stage: pre-mix\r\nInclude: LJ-EQ-Studio.txt")!=migrated.npos,"preserve old root and append pre-mix once");
+    check(link.connect_existing()&&read(root)==migrated,"migration is idempotent");
+    write(root,hooked);link.discover();
     studio_ui::ApoLink restored(config.path);restored.discover();check(restored.linked(),"discover after restart");
     const auto header=std::string(ljeq::system_profile_header);
     for(unsigned i=0;i<80;++i)link.publish(header+"# edit "+std::to_string(i));

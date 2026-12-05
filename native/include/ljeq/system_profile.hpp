@@ -7,6 +7,8 @@
 #include <string_view>
 
 namespace ljeq {
+enum class ApoStage { post_mix, pre_mix };
+inline constexpr const char* stage_name(ApoStage stage) noexcept {return stage==ApoStage::pre_mix?"pre-mix":"post-mix";}
 inline constexpr std::string_view system_profile_header="# LJ-EQ Studio managed output profile\r\n";
 inline bool endpoint_guid(std::string_view value) noexcept {
     if(value.size()!=38||value.front()!='{'||value.back()!='}')return false;
@@ -23,22 +25,22 @@ inline double apo_band_q(const ljeq_band_v1& b) noexcept {
     const double a=std::pow(10.,b.gain_db/40.);
     return 1./std::sqrt((a+1./a)*(1./b.slope-1.)+2.);
 }
-inline std::string audition_profile(const ljeq_band_v1& band,unsigned rate,unsigned channels,std::string_view guid){
+inline std::string audition_profile(const ljeq_band_v1& band,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
     Prepared p{};
     if(!endpoint_guid(guid)||(channels!=1&&channels!=2)||!prepare_audition(band,rate,p))return {};
     std::ostringstream out;out.imbue(std::locale::classic());
-    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\nChannel: all\r\n"
+    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: "<<stage_name(stage)<<"\r\nChannel: all\r\n"
        <<"Preamp: -12 dB\r\nIf: sampleRate > "<<2*band.hz<<"\r\nFilter: ON "
        <<(band.kind==LJEQ_BELL?"BP":band.kind==LJEQ_LOW?"LP":"HP")<<" Fc "<<band.hz<<" Hz";
     if(band.kind==LJEQ_BELL)out<<" Q "<<band.q;
     out<<"\r\nEndIf:\r\n";return out.str();
 }
-inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate,unsigned channels,std::string_view guid){
+inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
     Prepared p{};
     if(!endpoint_guid(guid)||(channels!=1&&channels!=2)||!EditorModel::coefficients(settings,rate,p))return {};
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\nChannel: all\r\n";
+    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: "<<stage_name(stage)<<"\r\nChannel: all\r\n";
     if(!settings.bypass){
         if(settings.preamp_db!=0)out<<"Preamp: "<<settings.preamp_db<<" dB\r\n";
         for(unsigned i=0;i<settings.count;++i){
@@ -57,14 +59,14 @@ inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate
     }
     return out.str();
 }
-inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid){
-    if(!profile.domain)return system_profile(profile.first,rate,channels,guid);
+inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
+    if(!profile.domain)return system_profile(profile.first,rate,channels,guid,stage);
     Prepared a{},b{};
     if(!endpoint_guid(guid)||channels!=2||(profile.domain!=LJEQ_EQ_LR&&profile.domain!=LJEQ_EQ_MS)||
        !AdvancedProfileCodec::neutral(profile.first)||!AdvancedProfileCodec::neutral(profile.second)||
        !EditorModel::coefficients(profile.first,rate,a)||!EditorModel::coefficients(profile.second,rate,b))return {};
     std::ostringstream out;out.imbue(std::locale::classic());
-    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\n"
+    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: "<<stage_name(stage)<<"\r\n"
        <<"If: inputChannelCount == 2 and outputChannelCount == 2\r\nChannel: all\r\n";
     if(profile.domain==LJEQ_EQ_MS)out<<"Copy: L=0.5*L+0.5*R R=0.5*L+-0.5*R\r\n";
     const auto emit=[&](const ljeq_settings_v1& settings,const char* channel){

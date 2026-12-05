@@ -79,5 +79,9 @@ int main(){
     check(ms.find("Copy: L=L+R R=L+-1.0*R")>ms.find("Channel: R\r\n")&&ms.find("Copy: L=L+R R=L+-1.0*R")!=ms.npos,"decode after filters");
     check(ljeq::system_profile(split,48000,1,device).empty(),"no split on mono");
     split.second.width=90;check(ljeq::system_profile(split,48000,2,device).empty(),"reject ambiguous routing");
+    ljeq::AdvancedProfile routed{};routed.first=initial;
+    routed.first.bands[0].gain_db=-12;
+    const auto pre=ljeq::system_profile(routed,48000,2,device,ljeq::ApoStage::pre_mix);
+    check(pre.find("Stage: pre-mix\r\n")!=pre.npos&&pre.find("Stage: post-mix")==pre.npos&&pre.find("Gain -12.000000000000")!=pre.npos,"pre-mix fallback retains actual band gain");
     std::cout<<"16 manual band edits, four rates and independent stereo export ordering.\n";
 }

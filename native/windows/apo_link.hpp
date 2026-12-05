@@ -14,7 +14,7 @@ public:
     enum class WriteState { idle, pending, applied, failed };
 private:
     std::filesystem::path directory;
-    bool linked_=false;
+    bool linked_=false,pre_hook_=false,legacy_hook_=false;
     std::mutex mutex;
     std::condition_variable changed;
     std::thread writer;
@@ -23,7 +23,9 @@ private:
     std::string pending,published;
     bool notify_again=false;
     static constexpr char filename[]="LJ-EQ-Studio.txt";
-    static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
+    static constexpr std::string_view legacy_hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
+    static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: pre-mix post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
+    static constexpr std::string_view extra_pre_hook="\r\n# LJ-EQ Studio pre-mix compatibility\r\nDevice: all\r\nStage: pre-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
     static constexpr DWORD max_config=1024*1024;
     static std::filesystem::path config_directory(){
         wchar_t path[32768]{};DWORD bytes=sizeof(path);
@@ -133,10 +135,11 @@ public:
             return;
         }
         std::string text;const bool ok=read_handle(file,text);CloseHandle(file);
-        if(ok)linked_=includes_profile(text)&&owned();
+        if(ok){linked_=includes_profile(text)&&owned();legacy_hook_=text.find(legacy_hook)!=text.npos;pre_hook_=text.find(hook)!=text.npos||text.find(extra_pre_hook)!=text.npos;}
     }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     bool linked()const noexcept{return linked_;}
+    bool supports_pre_mix()const noexcept{return linked_&&pre_hook_;}
     // The official install location is separate from the editable config directory.
     std::filesystem::path selector_path()const {
         wchar_t path[32768]{};DWORD bytes=sizeof(path);
@@ -169,18 +172,22 @@ public:
         const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         if(file==INVALID_HANDLE_VALUE)return false;
         std::string text;bool ok=read_handle(file,text);
-        if(ok&&!includes_profile(text)&&text.size()+hook.size()>max_config)ok=false;
-        if(ok&&!includes_profile(text)){
+        const bool existing=ok&&includes_profile(text);
+        const bool has_pre=ok&&(text.find(hook)!=text.npos||text.find(extra_pre_hook)!=text.npos);
+        const bool legacy=ok&&text.find(legacy_hook)!=text.npos;
+        const auto addition=!existing?hook:legacy&&!has_pre?extra_pre_hook:std::string_view{};
+        if(ok&&text.size()+addition.size()>max_config)ok=false;
+        if(ok&&!addition.empty()){
             LARGE_INTEGER original{};original.QuadPart=text.size();DWORD n=0;
-            ok=WriteFile(file,hook.data(),static_cast<DWORD>(hook.size()),&n,nullptr)&&n==hook.size()&&FlushFileBuffers(file);
+            ok=WriteFile(file,addition.data(),static_cast<DWORD>(addition.size()),&n,nullptr)&&n==addition.size()&&FlushFileBuffers(file);
             if(!ok&&SetFilePointerEx(file,original,nullptr,FILE_BEGIN))SetEndOfFile(file);
         }
-        CloseHandle(file);linked_=ok;
+        CloseHandle(file);linked_=ok||(existing&&owned());pre_hook_=has_pre||(ok&&!addition.empty());legacy_hook_=legacy;
         if(ok){std::lock_guard lock(mutex);published.clear();}
         return ok;
     }
     // Automatic mode: use an already installed engine and preserve existing configuration.
-    bool connect_existing(){discover();return linked_||(installed()&&connect());}
+    bool connect_existing(){discover();if(linked_&&(!legacy_hook_||pre_hook_))return true;if(installed())connect();return linked_;}
     void publish(std::string data,bool priority=false){
         if(!linked_||data.empty())return;
         enqueue(std::move(data),priority);

@@ -1,0 +1,58 @@
+#ifndef LJEQ_API_H
+#define LJEQ_API_H
+#include <stdint.h>
+#if defined(_WIN32)
+# if defined(LJEQ_BUILD_DLL)
+#  define LJEQ_API __declspec(dllexport)
+# else
+#  define LJEQ_API __declspec(dllimport)
+# endif
+#else
+# define LJEQ_API __attribute__((visibility("default")))
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define LJEQ_ABI_VERSION 1u
+#define LJEQ_MAX_BANDS 12u
+#define LJEQ_MAX_BLOCK_FRAMES 8192u
+#define LJEQ_OK 0
+#define LJEQ_CLIPPED 1
+#define LJEQ_INVALID -1
+#define LJEQ_BUSY -2
+#define LJEQ_NO_MEMORY -3
+#define LJEQ_LOW 0u
+#define LJEQ_BELL 1u
+#define LJEQ_HIGH 2u
+#define LJEQ_STEREO 0u
+#define LJEQ_MONO 1u
+#define LJEQ_LEFT 2u
+#define LJEQ_RIGHT 3u
+#define LJEQ_SWAP 4u
+typedef struct ljeq_band_v1 {
+    double hz, gain_db, q, slope;
+    uint32_t kind, enabled;
+} ljeq_band_v1;
+typedef struct ljeq_settings_v1 {
+    uint32_t abi_version, struct_size, count, bypass;
+    uint32_t mode, width;
+    int32_t balance;
+    uint32_t reserved;
+    double preamp_db;
+    ljeq_band_v1 bands[LJEQ_MAX_BANDS];
+} ljeq_settings_v1;
+typedef struct ljeq_engine ljeq_engine;
+LJEQ_API uint32_t ljeq_abi_version(void);
+/* Initialize caller-owned settings, with a flat 8-band response. */
+LJEQ_API int32_t ljeq_defaults(ljeq_settings_v1* settings, uint32_t bytes);
+/* Create/destroy outside the audio callback; quiesce producer and consumer before destroy. */
+LJEQ_API int32_t ljeq_create(uint32_t rate, uint32_t channels, const ljeq_settings_v1* settings, ljeq_engine** out);
+LJEQ_API void ljeq_destroy(ljeq_engine* engine);
+/* One control producer. BUSY means retry later on control thread; no settings were queued. */
+LJEQ_API int32_t ljeq_submit(ljeq_engine* engine, const ljeq_settings_v1* settings);
+/* One audio consumer; caller owns an interleaved float buffer of frames * channels samples. */
+LJEQ_API int32_t ljeq_process(ljeq_engine* engine, float* samples, uint32_t frames);
+#ifdef __cplusplus
+}
+#endif
+#endif

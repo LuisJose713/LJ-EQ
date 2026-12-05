@@ -35,3 +35,5 @@ Native migration stage 1 (desktop version remains 0.4.11): independent C++20 DSP
 Native product sequencing: Windows first, then Swift/SwiftUI macOS sharing C++ DSP. Mandatory baseline parity and release gates: [NATIVE-PARITY.md](NATIVE-PARITY.md). No desktop version bump for documentation-only change.
 
 Native stage 2A: stereo/mono L/R swap, balance and peak-bounded width, 40 ms filter history warmup, bounded lock-free SPSC settings transfer and input sanitization. Linux Release and ASan/UBSan Debug 2/2 tests passed (32 DSP configurations, 125 stereo configurations and 100,000 ordered transfers). Windows/macOS CI pending, no ABI/driver/hardware validation. No desktop version/tag change. Follow NATIVE-PARITY.md.
+
+Native stage 2B: C ABI v1 and shared library with bounded float PCM processing, validated configuration and explicit backpressure. Linux GCC 14.2 Release CTest 3/3 passed. CI for cd7ab15f: 3 native and 5 packaging jobs failed at checkout (remote ref not found; git 128), no compile stage reached. Windows/macOS integration, driver, signing and hardware remain unverified. Desktop version unchanged.

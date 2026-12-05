@@ -1,0 +1,23 @@
+LJ-EQ Native Audio Engine - experimental lab (x64)
+==================================================
+NOT an installer. Do not register this DLL, copy it into Windows
+system directories, change endpoint effects, or disable driver signing.
+Existing Studio / Equalizer APO installation remains unchanged.
+
+SOURCE-SHA.txt identifies the source commit. SHA256SUMS.txt checks
+archive integrity, not publisher authenticity or driver signing.
+
+From a normal (non-admin) PowerShell in this extracted directory:
+  .\ljeq_apo_preflight.exe
+
+This reads the default multimedia render device and its effects,
+mix format, and CAPX store. No audio stream is started.
+Missing CAPX store is expected on a device not provisioned for LJ-EQ.
+An incomplete inventory or existing effects requires further review.
+
+Optional standalone COM smoke test (no hardware access):
+  .\ljeq_apo_com_smoke.exe "$PWD\ljeq_apo_com_trial.dll"
+
+Do not interpret a successful test as audible processing.
+Actual device-specific signed driver deployment, OEM coexistence,
+real-time validation and rollback are separate release gates.

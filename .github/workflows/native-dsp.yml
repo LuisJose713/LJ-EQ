@@ -24,6 +24,33 @@ jobs:
       - run: cmake --build native-build --config Release
       - run: ctest --test-dir native-build -C Release --output-on-failure
       - if: runner.os == 'Windows'
+        name: Stage standalone native effect lab
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lab = New-Item -ItemType Directory -Path native-apo-lab
+          $names = @('ljeq_apo_com_trial.dll','ljeq_apo_com_smoke.exe','ljeq_apo_preflight.exe')
+          foreach ($name in $names) {
+            Copy-Item -LiteralPath "native-build/Release/$name" -Destination $lab.FullName
+          }
+          Copy-Item -LiteralPath native/windows/APO-LAB.txt -Destination $lab.FullName
+          Set-Content -LiteralPath "$($lab.FullName)/SOURCE-SHA.txt" -Value $env:GITHUB_SHA -Encoding ascii
+          Push-Location $lab.FullName
+          try {
+            & .\ljeq_apo_com_smoke.exe (Join-Path (Get-Location).Path 'ljeq_apo_com_trial.dll')
+            if ($LASTEXITCODE -ne 0) { throw 'Standalone effect smoke test failed' }
+            Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($_.Name)"
+            } | Set-Content -LiteralPath SHA256SUMS.txt -Encoding ascii
+          } finally { Pop-Location }
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LJ-EQ-Native-APO-Lab-x64
+          path: native-apo-lab/
+          if-no-files-found: error
+      - if: runner.os == 'Windows'
         run: cpack --config native-build/CPackConfig.cmake -C Release -G ZIP -B native-packages
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4

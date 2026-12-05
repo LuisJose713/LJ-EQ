@@ -11,8 +11,10 @@
 using Microsoft::WRL::ComPtr;
 int wmain(int argc,wchar_t** argv){
     if(argc!=2)return 2;
+    if(GetModuleHandleW(L"ljeq_native.dll"))return 1;
     HMODULE dll=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!dll)return 1;
+    if(GetModuleHandleW(L"ljeq_native.dll")){FreeLibrary(dll);std::cerr<<"FAIL: effect depends on sibling DSP DLL\n";return 1;}
     auto get=reinterpret_cast<HRESULT(WINAPI*)(REFCLSID,REFIID,void**)>(GetProcAddress(dll,"DllGetClassObject"));
     auto unload=reinterpret_cast<HRESULT(WINAPI*)()>(GetProcAddress(dll,"DllCanUnloadNow"));
     int code=1;
@@ -63,6 +65,7 @@ int wmain(int argc,wchar_t** argv){
         notifications.Reset();private_control.Reset();effects3.Reset();effects2.Reset();effects.Reset();system.Reset();f.Reset();
         if(unload()!=S_OK)code=1;
     }
+    if(GetModuleHandleW(L"ljeq_native.dll"))code=1;
     FreeLibrary(dll);
     std::cout<<(code?"FAIL":"OK")<<" COM factory, initialization, interfaces, properties, unload\n";
     return code;

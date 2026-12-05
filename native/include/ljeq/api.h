@@ -1,7 +1,9 @@
 #ifndef LJEQ_API_H
 #define LJEQ_API_H
 #include <stdint.h>
-#if defined(_WIN32)
+#if defined(LJEQ_STATIC_API)
+# define LJEQ_API
+#elif defined(_WIN32)
 # if defined(LJEQ_BUILD_DLL)
 #  define LJEQ_API __declspec(dllexport)
 # else

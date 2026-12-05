@@ -258,8 +258,11 @@ if(LJEQ_WINDOWS_APO_COM_TRIAL)
   if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "COM trial requires 64-bit MSVC and Windows SDK/WDK headers")
   endif()
-  add_library(ljeq_apo_com_trial SHARED windows/apo_com_trial.cpp windows/apo_exports.def)
-  target_link_libraries(ljeq_apo_com_trial PRIVATE ljeq_dsp ljeq_native ole32 uuid propsys)
+  # Embed the exact same DSP implementation in the effect DLL; the editor
+  # continues to use the shared C ABI. No sibling DLL lookup in the audio host.
+  add_library(ljeq_apo_com_trial SHARED windows/apo_com_trial.cpp windows/apo_exports.def src/api.cpp)
+  target_compile_definitions(ljeq_apo_com_trial PRIVATE LJEQ_STATIC_API)
+  target_link_libraries(ljeq_apo_com_trial PRIVATE ljeq_dsp ole32 uuid propsys)
   add_executable(ljeq_apo_preflight windows/apo_preflight.cpp)
   target_link_libraries(ljeq_apo_preflight PRIVATE ljeq_dsp ole32 uuid propsys advapi32)
   add_executable(ljeq_apo_property_test tests/windows_apo_property_test.cpp)

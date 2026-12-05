@@ -3,5 +3,5 @@
 #include <filesystem>
 
 namespace studio_ui {
-int run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path);
+int run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path,bool background_services=true);
 }

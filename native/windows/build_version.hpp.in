@@ -1,0 +1,3 @@
+#pragma once
+#define LJEQ_VERSION "@LJEQ_VERSION@"
+#define LJEQ_VERSION_W L"@LJEQ_VERSION@"

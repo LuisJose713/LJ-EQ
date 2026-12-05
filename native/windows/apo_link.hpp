@@ -1,0 +1,149 @@
+#pragma once
+#include "profile_dialog.hpp"
+#include <ljeq/system_profile.hpp>
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+namespace studio_ui {
+class ApoLink {
+public:
+    enum class WriteState { idle, pending, applied, failed };
+private:
+    std::filesystem::path directory;
+    bool linked_=false;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::thread writer;
+    bool closing=false,urgent=false,writing=false;
+    WriteState result=WriteState::idle;
+    std::string pending,published;
+    static constexpr char filename[]="LJ-EQ-Studio.txt";
+    static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
+    static constexpr DWORD max_config=1024*1024;
+    static std::filesystem::path config_directory(){
+        wchar_t path[32768]{};DWORD bytes=sizeof(path);
+        if(RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\EqualizerAPO",L"ConfigPath",RRF_RT_REG_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,path,&bytes)==ERROR_SUCCESS&&*path)return path;
+        PWSTR root=nullptr;
+        if(FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles,0,nullptr,&root)))return {};
+        auto result=std::filesystem::path(root)/L"EqualizerAPO"/L"config";CoTaskMemFree(root);
+        return result;
+    }
+    static bool read_handle(HANDLE h,std::string& text){
+        LARGE_INTEGER size{};if(!GetFileSizeEx(h,&size)||size.QuadPart<0||size.QuadPart>max_config)return false;
+        text.resize(static_cast<std::size_t>(size.QuadPart));DWORD n=0;
+        return ReadFile(h,text.data(),static_cast<DWORD>(text.size()),&n,nullptr)&&n==text.size()&&
+            text.find('\0')==std::string::npos&&!text.starts_with("\xff\xfe")&&!text.starts_with("\xfe\xff");
+    }
+    bool owned() const {
+        std::ifstream file(directory/filename,std::ios::binary);
+        std::string header(ljeq::system_profile_header.size(),'\0');
+        return file.read(header.data(),static_cast<std::streamsize>(header.size()))&&header==ljeq::system_profile_header;
+    }
+    static bool includes_profile(const std::string& text){
+        std::istringstream lines(text);std::string line;
+        while(std::getline(lines,line)){
+            std::transform(line.begin(),line.end(),line.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            std::string_view value=line;
+            if(value.starts_with("\xef\xbb\xbf"))value.remove_prefix(3);
+            const auto colon=value.find(':');
+            if(colon==value.npos)continue;
+            const auto trim=[](std::string_view part){
+                const auto first=part.find_first_not_of(" \t\r");
+                return first==part.npos?std::string_view{}:part.substr(first,part.find_last_not_of(" \t\r")-first+1);
+            };
+            if(trim(value.substr(0,colon))=="include"&&trim(value.substr(colon+1))=="lj-eq-studio.txt")return true;
+        }
+        return false;
+    }
+    void write_changes(){
+        using Clock=std::chrono::steady_clock;
+        auto next_write=Clock::now();
+        std::unique_lock lock(mutex);
+        while(!closing){
+            changed.wait(lock,[&]{return closing||!pending.empty();});
+            if(closing)break;
+            changed.wait_until(lock,next_write,[&]{return closing||urgent;});
+            if(closing)break;
+            std::string data;
+            data.swap(pending);
+            urgent=false;writing=true;
+            const bool same=data==published;
+            lock.unlock();
+            bool ok=same;
+            try{if(!same)ok=owned()&&save_profile(directory/filename,data);}catch(...){ok=false;}
+            lock.lock();
+            if(ok)published=std::move(data);else published.clear();
+            writing=false;
+            if(pending.empty())result=ok?WriteState::applied:WriteState::failed;
+            next_write=Clock::now()+std::chrono::milliseconds(25);
+            changed.notify_all();
+        }
+    }
+    void enqueue(std::string data,bool priority){
+        std::lock_guard lock(mutex);
+        if(!writer.joinable()){
+            try{writer=std::thread([this]{write_changes();});}
+            catch(const std::system_error&){result=WriteState::failed;return;}
+        }
+        if(!writing&&pending.empty()&&data==published){result=WriteState::applied;return;}
+        pending=std::move(data);urgent=priority;result=WriteState::pending;
+        changed.notify_one();
+    }
+public:
+    ApoLink()=default;
+    explicit ApoLink(std::filesystem::path path):directory(std::move(path)){}
+    ~ApoLink(){
+        {std::lock_guard lock(mutex);closing=true;}
+        changed.notify_all();
+        if(writer.joinable())writer.join();
+    }
+    void discover(){
+        if(directory.empty())directory=config_directory();
+        if(directory.empty())return;
+        const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return;
+        std::string text;const bool ok=read_handle(file,text);CloseHandle(file);
+        if(ok)linked_=includes_profile(text)&&owned();
+    }
+    bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
+    bool linked()const noexcept{return linked_;}
+    // Called only on explicit user action. Append once under an exclusive writer handle.
+    bool connect(){
+        if(!installed())return false;
+        const auto profile=directory/filename;
+        const std::string neutral(ljeq::system_profile_header);
+        const auto created=CreateFileW(profile.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(created!=INVALID_HANDLE_VALUE){
+            DWORD n=0;const bool ok=WriteFile(created,neutral.data(),static_cast<DWORD>(neutral.size()),&n,nullptr)&&n==neutral.size()&&FlushFileBuffers(created);
+            CloseHandle(created);if(!ok){DeleteFileW(profile.c_str());return false;}
+        }else if(!owned())return false;
+        const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return false;
+        std::string text;bool ok=read_handle(file,text);
+        if(ok&&!includes_profile(text)){
+            LARGE_INTEGER original{};original.QuadPart=text.size();DWORD n=0;
+            ok=WriteFile(file,hook.data(),static_cast<DWORD>(hook.size()),&n,nullptr)&&n==hook.size()&&FlushFileBuffers(file);
+            if(!ok&&SetFilePointerEx(file,original,nullptr,FILE_BEGIN))SetEndOfFile(file);
+        }
+        CloseHandle(file);linked_=ok;
+        if(ok){std::lock_guard lock(mutex);published.clear();}
+        return ok;
+    }
+    void publish(std::string data){
+        if(!linked_||data.empty())return;
+        enqueue(std::move(data),false);
+    }
+    WriteState state(){std::lock_guard lock(mutex);return result;}
+    bool neutral(){
+        if(!linked_)return true;
+        enqueue(std::string(ljeq::system_profile_header),true);
+        std::unique_lock lock(mutex);
+        changed.wait(lock,[&]{return result!=WriteState::pending;});
+        return result==WriteState::applied;
+    }
+};
+}

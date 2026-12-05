@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/direct_effect.hpp>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -18,17 +19,18 @@ public:
 private:
     mutable std::mutex mutex;
     Snapshot latest{};
-    std::jthread thread;
-    void run(std::stop_token stop,DirectEffect& effect,bool spectrum,bool loudness) {
+    std::thread thread;
+    std::atomic<bool> stopping{false};
+    void run(DirectEffect& effect,bool spectrum,bool loudness) {
         ljeq_spectrum_v1 fft{};ljeq_loudness_v1 loud{};
-        while(!stop.stop_requested()){
+        while(!stopping.load(std::memory_order_relaxed)){
             // Bound FFT work per iteration so loudness cannot starve.
-            if(spectrum)for(unsigned i=0;i<8&&!stop.stop_requested();++i){
+            if(spectrum)for(unsigned i=0;i<8&&!stopping.load(std::memory_order_relaxed);++i){
                 auto rc=effect.spectrum_poll(fft);if(rc==LJEQ_BUSY)break;
                 {std::lock_guard guard(mutex);latest.spectrum_status=rc;if(rc==LJEQ_OK){latest.spectrum=fft;++latest.spectra;}}
                 if(rc!=LJEQ_OK)break;
             }
-            if(loudness&&!stop.stop_requested()){
+            if(loudness&&!stopping.load(std::memory_order_relaxed)){
                 auto rc=effect.loudness_poll(loud);if(rc!=LJEQ_BUSY){std::lock_guard guard(mutex);latest.loudness_status=rc;if(rc==LJEQ_OK){latest.loudness=loud;++latest.loudness_updates;}}
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -42,11 +44,12 @@ public:
     bool start(DirectEffect& effect,bool spectrum,bool loudness) {
         if(thread.joinable()||(!spectrum&&!loudness))return false;
         {std::lock_guard guard(mutex);latest={};}
-        try {thread=std::jthread([this,&effect,spectrum,loudness](std::stop_token stop){run(stop,effect,spectrum,loudness);});}
+        stopping.store(false,std::memory_order_relaxed);
+        try {thread=std::thread([this,&effect,spectrum,loudness]{run(effect,spectrum,loudness);});}
         catch(const std::system_error&){return false;}
         return true;
     }
-    void stop(){if(thread.joinable()){thread.request_stop();thread.join();}}
+    void stop(){if(thread.joinable()){stopping.store(true,std::memory_order_relaxed);thread.join();}}
     Snapshot snapshot() const {std::lock_guard guard(mutex);return latest;}
 };
 }

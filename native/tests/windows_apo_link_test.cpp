@@ -1,0 +1,48 @@
+#include "../windows/apo_link.hpp"
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using Path=std::filesystem::path;
+void check(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+std::string read(const Path& path){
+    std::ifstream in(path,std::ios::binary);
+    return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
+}
+void write(const Path& path,const std::string& data){
+    std::ofstream out(path,std::ios::binary);
+    check(bool(out.write(data.data(),data.size())),"write fixture");
+}
+struct TempConfig {
+    Path path=std::filesystem::temp_directory_path()/(L"ljeq-apo-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+    TempConfig(){check(std::filesystem::create_directory(path),"create private fixture");}
+    ~TempConfig(){std::error_code ec;std::filesystem::remove_all(path,ec);}
+};
+}
+int main(){
+    TempConfig config;
+    const auto root=config.path/L"config.txt",profile=config.path/L"LJ-EQ-Studio.txt";
+    const std::string original="Preamp: -1 dB\r\n# existing settings";
+    write(root,original);
+    studio_ui::ApoLink link(config.path);
+    link.discover();check(!link.linked()&&read(root)==original,"discovery only reads");
+    check(link.connect(),"connect");
+    const auto hooked=read(root);
+    check(hooked.starts_with(original)&&hooked.ends_with("Include: LJ-EQ-Studio.txt\r\n"),"preserve pre-existing settings");
+    check(link.connect()&&read(root)==hooked,"idempotent connection");
+    studio_ui::ApoLink restored(config.path);restored.discover();check(restored.linked(),"discover after restart");
+    const auto header=std::string(ljeq::system_profile_header);
+    for(unsigned i=0;i<80;++i)link.publish(header+"# edit "+std::to_string(i));
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(link.state()==studio_ui::ApoLink::WriteState::pending&&std::chrono::steady_clock::now()<deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header+"# edit 79","latest drag applied");
+    link.publish(header+"# next edit");
+    check(link.neutral()&&read(profile)==header,"neutral wins before a route switch");
+    write(profile,"other user's file");
+    studio_ui::ApoLink conflict(config.path);
+    check(!conflict.connect()&&read(profile)=="other user's file"&&read(root)==hooked,"leave unrelated file intact");
+    const std::string utf16="\xff\xfe";
+    write(profile,header);write(root,utf16);
+    check(!conflict.connect()&&read(root)==utf16,"unsupported root encoding stays intact");
+}

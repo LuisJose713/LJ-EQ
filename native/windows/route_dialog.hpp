@@ -8,6 +8,8 @@ namespace studio_ui {
 struct RouteDialog {
     live_detail::EndpointList inputs, outputs;
     ljeq::Endpoint input, output;
+    std::wstring default_name;
+    bool apo_installed=false,apo_linked=false;
 };
 
 inline const ljeq::Endpoint* selected_endpoint(HWND dlg,int control,const live_detail::EndpointList& list){
@@ -81,6 +83,13 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(!route)return FALSE;
     try{
         if(msg==WM_INITDIALOG||(msg==WM_COMMAND&&LOWORD(wp)==IDC_ROUTE_REFRESH)){
+            if(msg==WM_INITDIALOG){
+                const auto name=route->default_name.empty()?std::wstring(L"Windows está detectando la salida."):route->default_name;
+                const auto hint=route->apo_linked?L"Perfil vinculado. Activa Equalizer APO en cada salida que uses con el Selector de dispositivos.":
+                    L"Los medidores siguen esta salida. Para oír las bandas en ella, activa Equalizer APO en su Selector de dispositivos y vincúlalo aquí.";
+                SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,(name+L"\r\n"+hint).c_str());
+                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_linked?L"Guía de Equalizer APO":route->apo_installed?L"Vincular Equalizer APO":L"Obtener Equalizer APO");
+            }
             set_endpoints(dlg,IDC_ROUTE_INPUT,route->inputs,live_detail::endpoints(eCapture));
             set_endpoints(dlg,IDC_ROUTE_OUTPUT,route->outputs,live_detail::endpoints(eRender));
             ShowWindow(GetDlgItem(dlg,IDC_ROUTE_DRIVER),SUCCEEDED(route->inputs.status)&&route->inputs.devices.empty()?SW_SHOW:SW_HIDE);
@@ -94,6 +103,12 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         case IDC_ROUTE_INPUT:
         case IDC_ROUTE_OUTPUT:
             if(HIWORD(wp)==CBN_SELCHANGE)update_route_status(dlg,*route);
+            return TRUE;
+        case IDC_SYSTEM_USE:EndDialog(dlg,IDC_SYSTEM_USE);return TRUE;
+        case IDC_SYSTEM_LINK:
+            if(route->apo_installed&&!route->apo_linked){EndDialog(dlg,IDC_SYSTEM_LINK);return TRUE;}
+            ShellExecuteW(dlg,L"open",route->apo_linked?L"https://sourceforge.net/p/equalizerapo/wiki/Documentation/":L"https://sourceforge.net/projects/equalizerapo/",nullptr,nullptr,SW_SHOWNORMAL);
+            SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"En Equalizer APO, selecciona tus audífonos, activa las mejoras de Windows y sigue las indicaciones de reinicio. Vuelve a abrir este panel para vincular el EQ.");
             return TRUE;
         case IDC_ROUTE_SETTINGS:
             if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",L"ms-settings:sound",nullptr,nullptr,SW_SHOWNORMAL))<=32)

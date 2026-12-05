@@ -1,44 +1,51 @@
-LJ-EQ Studio Native 0.5.0-preview.1
-EXPERIMENTAL WINDOWS PREVIEW - not a signed production release
+LJ-EQ Studio 0.6.0 para Windows x64
 
-Keep ljeq_editor_preview.exe and ljeq_native.dll together.
-Open the executable. No Java runtime required.
-Ruta de audio en Windows:
-1. Abre Ruta de audio. En Entrada elige CABLE Output (VB-Audio Virtual Cable).
-   Si falta, revisa que Windows lo tenga activo en Sonido > Entrada. El sitio
-   oficial del controlador es https://vb-audio.com/Cable/.
-2. En Salida elige tus audífonos, altavoces o DAC. Para probar, configura ambos
-   dispositivos en estéreo a 48 000 Hz y pulsa Actualizar lista.
-3. Baja el volumen físico, desactiva Escuchar este dispositivo en CABLE Output
-   y pulsa Iniciar audio.
-4. En la salida de Windows elige CABLE Input (VB-Audio Virtual Cable). Para
-   esta ruta estéreo usa la opción llamada CABLE Input. En TIDAL elige la
-   salida predeterminada del sistema y desactiva el modo exclusivo.
-5. Reproduce música. Para comprobar la ruta, pulsa Detener audio: si la música
-   continúa en tus audífonos, hay otra ruta de reproducción. Para volver a
-   escuchar directamente, selecciona tus audífonos como salida de Windows.
-La opción Prueba señal genera una señal interna sin reproducción.
+Extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja ljeq_native.dll en
+la misma carpeta. Los perfiles están en %LOCALAPPDATA%\LJ-EQ\Profiles.
 
-The app does not install drivers or change the default playback device.
-Do not use this preview for live events until long-run hardware testing passes.
-Sample limiter is not a hearing or speaker safety guarantee.
-Profiles default to %LOCALAPPDATA%\LJ-EQ\Profiles.
-Back up your .ljeq files before upgrading.
-Official release page: https://github.com/LuisJose713/LJ-EQ/releases
-No automatic update/download or code-signing in this preview.
+Escuchar por la salida predeterminada de Windows
 
-Optional native installer: install NSIS from its official project and run
-Crear-native-installer.cmd from the repository in Developer PowerShell.
-The generated unsigned setup is a preview; it installs only the application,
-DSP DLL and this readme. No audio drivers, Java or APO registration.
-Uninstall through Windows Apps; profiles in LocalAppData are not part of the package.
-Right-click the Studio title bar for Windows / TIDAL audio setup.
+1. Selecciona tus audífonos, altavoces o DAC como salida de Windows. Abre
+   Studio y reproduce música. El nombre de la salida aparece abajo. Si la
+   cambias, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
+   compartida mono o estéreo entre 44,1 y 192 kHz.
+2. Para oír el ecualizador en esa misma salida, abre Ruta de audio y pulsa
+   Obtener Equalizer APO. En el Selector de dispositivos de Equalizer APO
+   selecciona la salida física que utilizas y sigue las indicaciones de
+   reinicio. En Windows, activa las mejoras de audio para esa salida.
+3. Vuelve a Ruta de audio y pulsa Vincular Equalizer APO. Studio agrega una
+   referencia a LJ-EQ-Studio.txt en la configuración existente. Si aparece
+   un error de escritura, revisa el permiso para modificar la carpeta config
+   de Equalizer APO. Habilita también en el Selector cualquier otra salida
+   a la que quieras cambiar mientras escuchas.
+4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.
+   Mueve una banda mientras suena la música. Studio envía la curva completa,
+   el preamplificador y los controles estéreo durante el arrastre. «Solo
+   medición» significa que los medidores están activos y falta vincular el EQ.
 
-Right-click the title bar for Undo/Redo, Store reference A and Compare A/B.
-Ctrl+Z / Ctrl+Y work outside numeric edit fields. A/B uses original levels,
-not loudness matching. History is session-only. Last applied EQ settings
-are autosaved locally and restored on startup; audio never auto-starts.
-For a build with automated tests before packaging, run Validar-native-windows.cmd.
+Ruta con VB-CABLE y el motor nativo de Studio
 
-Undo, Redo, A/B and Store A are also visible above the band strip.
-Only one Studio instance may run in the same Windows session.
+1. En Ruta de audio elige CABLE Output como entrada y tus audífonos como
+   salida. Ambos deben tener la misma frecuencia y el mismo número de canales.
+   Si necesitas un punto de partida, usa estéreo a 48 000 Hz.
+2. Desactiva «Escuchar este dispositivo» en CABLE Output. Baja el volumen
+   físico, pulsa Iniciar con cable y elige CABLE Input como salida de Windows.
+3. Esta ruta usa el limitador del motor de Studio. Al detenerla, vuelve a
+   seleccionar tus audífonos como salida de Windows. Al usar la ruta directa,
+   los filtros se ejecutan en Equalizer APO.
+
+Edición y actualizaciones
+
+Los puntos del gráfico permiten cambiar frecuencia y ganancia con el ratón.
+También puedes escribir los valores mientras suena el audio. Deshacer,
+Rehacer y Comparar A/B están sobre las bandas. Studio guarda la última curva
+para la próxima sesión. Prueba señal genera una señal interna para los medidores.
+
+Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
+un ZIP disponible. Pulsa Nueva versión para leer los cambios y descargarla.
+Cierra Studio y extrae la nueva versión completa antes de abrirla. Para
+comprobarlo en cualquier momento, usa el botón inferior o el menú del título.
+
+Equalizer APO: https://sourceforge.net/projects/equalizerapo/
+VB-CABLE: https://vb-audio.com/Cable/
+Proyecto: https://github.com/LuisJose713/LJ-EQ

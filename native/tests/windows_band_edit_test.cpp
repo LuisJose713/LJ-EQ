@@ -83,7 +83,7 @@ int main(){
     if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
     struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);}} cleanup{file};
     if(!SetTimer(nullptr,0,100,exercise))return 1;
-    if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file)!=0||!exercised)return 1;
+    if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file,false)!=0||!exercised)return 1;
     ljeq_settings_v1 result{},defaults{};
     unsigned selected=0;
     check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");

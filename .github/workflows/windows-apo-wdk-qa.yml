@@ -97,9 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Resident configuration failed.' }
           cmake --build resident-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
           if ($LASTEXITCODE -ne 0) { throw 'Resident build failed.' }
-          ctest --test-dir resident-build -C Release -R '^windows_apo_com_smoke
-          Write-Output 'Locked DSP engine allocation exercised. Does not establish callback code residency or physical host compliance.'
- --output-on-failure --no-tests=error
+          ctest --test-dir resident-build -C Release -R '^windows_apo_com_smoke$' --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { throw 'Resident COM smoke test failed.' }
           $dll = (Resolve-Path resident-build/Release/ljeq_apo_com_trial.dll).Path
           & resident-build/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab

@@ -9,6 +9,7 @@
 #include <functiondiscoverykeys_devpkey.h>
 #include <audioclient.h>
 #include <cfgmgr32.h>
+#include <initguid.h>
 #include <devpkey.h>
 #include <ljeq/wave_format.hpp>
 #include <ljeq/deployment_gate.hpp>
@@ -63,27 +64,40 @@ bool print_device_property(DEVINST node,const DEVPROPKEY& key,const wchar_t* lab
        !bytes||bytes>sizeof(data)||bytes%sizeof(wchar_t))return false;
     const auto n=bytes/sizeof(wchar_t);
     if(data[n-1]!=0||(multi&&(n<2||data[n-2]!=0)))return false;
-    // Validate every terminator within the returned byte count.
-    std::size_t at=0;bool printed=false;
-    while(at<n&&data[at]){
-        auto end=at;while(end<n&&data[end])++end;
-        if(end==n||(!multi&&end!=n-1))return false;
-        std::wcout<<label<<L": "<<std::wstring_view(data.data()+at,end-at)<<L"\n";
-        printed=true;at=end+1;
-        if(!multi)break;
+    // Reject malformed values before printing any candidate hardware ID.
+    const std::size_t limit=multi?n-1:n;
+    std::size_t at=0;
+    while(at<limit){
+        auto end=at;while(end<limit&&data[end])++end;
+        if(end==at||end==limit||(!multi&&end!=n-1))return false;
+        at=end+1;
     }
-    return printed;
+    if(at!=limit||!data[0])return false;
+    for(at=0;at<limit;){
+        auto end=at;while(data[end])++end;
+        std::wcout<<label<<L": "<<std::wstring_view(data.data()+at,end-at)<<L"\n";
+        at=end+1;
+    }
+    return true;
 }
-void inspect_driver(std::wstring_view id){
-    if(id.empty()||id.size()>ljeq::wire::endpoint_limit)return;
-    // MMDevice render endpoint ID maps to SWD\\MMDEVAPI\\<ID>.
-    std::wstring instance=L"SWD\\MMDEVAPI\\";instance.append(id);
+bool inspect_driver(IPropertyStore* endpoint_properties){
+    ljeq::windows::PropertyValue value;
+    if(!endpoint_properties||FAILED(endpoint_properties->GetValue(PKEY_Device_InstanceId,&value.value))||
+       value.value.vt!=VT_LPWSTR||!value.value.pwszVal||!*value.value.pwszVal){
+        std::wcout<<L"PnP instance property unavailable; no hardware target inferred.\n";return false;
+    }
+    const std::wstring_view id(value.value.pwszVal);
+    if(id.size()>=MAX_DEVICE_ID_LEN)return false;
+    std::wstring instance(id);
     DEVINST node=0;
     if(CM_Locate_DevNodeW(&node,instance.data(),CM_LOCATE_DEVNODE_NORMAL)!=CR_SUCCESS){
-        std::wcout<<L"PnP endpoint mapping unavailable; do not infer a hardware target.\n";return;
+        std::wcout<<L"PnP endpoint mapping unavailable; do not infer a hardware target.\n";return false;
     }
     constexpr GUID media_class={0x4d36e96c,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
-    for(unsigned depth=0;depth<16;++depth){
+    std::array<DEVINST,16> seen{};
+    for(unsigned depth=0;depth<seen.size();++depth){
+        if(std::find(seen.begin(),seen.begin()+depth,node)!=seen.begin()+depth)break;
+        seen[depth]=node;
         GUID cls{};DEVPROPTYPE type=0;ULONG bytes=sizeof(cls);
         if(CM_Get_DevNode_PropertyW(node,&DEVPKEY_Device_ClassGuid,&type,reinterpret_cast<PBYTE>(&cls),&bytes,0)==CR_SUCCESS&&
            type==DEVPROP_TYPE_GUID&&bytes==sizeof(cls)&&cls==media_class){
@@ -93,13 +107,13 @@ void inspect_driver(std::wstring_view id){
             (void)print_device_property(node,DEVPKEY_Device_DriverVersion,L"Driver version",false);
             (void)print_device_property(node,DEVPKEY_Device_DriverProvider,L"Driver provider",false);
             if(!ids||!inf)std::wcout<<L"Incomplete driver identity; do not generate an extension INF.\n";
-            return;
+            return ids&&inf;
         }
         DEVINST parent=0;
         if(CM_Get_Parent(&parent,node,0)!=CR_SUCCESS||parent==node)break;
         node=parent;
     }
-    std::wcout<<L"No MEDIA-class ancestor resolved; OEM topology review required.\n";
+    std::wcout<<L"No MEDIA-class ancestor resolved; OEM topology review required.\n";return false;
 }
 int inspect(){
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(L"COM",hr);return 2;}
@@ -119,7 +133,7 @@ int inspect(){
         ljeq::windows::PropertyValue value;
         if(SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName,&value.value))&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)std::wcout<<L"Name: "<<value.value.pwszVal<<L"\n";
     }
-    inspect_driver(id);
+    const bool driver_known=inspect_driver(properties.Get());
     const auto fx=inventory(id);
     std::wcout<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     bool supported=false;const bool format_known=inspect_format(endpoint.Get(),supported);
@@ -127,10 +141,10 @@ int inspect(){
     ComPtr<IPropertyStore> store;
     hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());report(L"LJ-EQ CAPX user store read",hr);
     using ljeq::deployment::Decision;
-    const auto decision=fx.assess(format_known,supported,SUCCEEDED(hr)&&bool(store));
+    const auto decision=driver_known?fx.assess(format_known,supported,SUCCEEDED(hr)&&bool(store)):Decision::inspect_failed;
     const wchar_t* reason=L"candidate only; no authorization";
     switch(decision){
-      case Decision::inspect_failed:reason=L"incomplete inventory/format";break;
+      case Decision::inspect_failed:reason=L"incomplete driver identity/inventory/format";break;
       case Decision::unsupported_format:reason=L"unsupported mix format";break;
       case Decision::existing_effects:reason=L"existing effects require OEM coexistence review";break;
       case Decision::unprovisioned:reason=L"native effect/context not established";break;

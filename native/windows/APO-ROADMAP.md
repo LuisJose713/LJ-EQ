@@ -97,3 +97,5 @@ The system effect DLL now embeds the same C ABI DSP implementation used by Studi
 
 ## Device-specific driver identity
 Read-only preflight now attempts to map the selected MMDevice endpoint to its software PnP devnode and walk bounded parent links to a MEDIA-class ancestor. It reports hardware IDs and the installed INF, provider and version only for that ancestor. Failure remains unknown. Actual topology/pin association and OEM INF compatibility must be reviewed before creating any device-specific extension. No device instance IDs of ancestors are printed, no driver package or registry value is modified. Windows CI compiles the diagnostic; actual hardware mapping requires the user's machine.
+
+The PnP review now uses PKEY_Device_InstanceId directly, rejects malformed hardware ID lists before displaying them, detects cycles, and blocks candidate status if the actual MEDIA ancestor or INF is unknown. It never derives a device instance from the opaque MMDevice endpoint ID.

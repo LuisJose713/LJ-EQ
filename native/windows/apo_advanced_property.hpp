@@ -1,0 +1,88 @@
+#pragma once
+#include "apo_property_store.hpp"
+#include <ljeq/dynamic_eq.hpp>
+
+namespace ljeq::windows {
+// Separate startup-only CAPX property. Existing static profile wire and
+// revision delivery are unchanged. A missing/invalid value disables all
+// advanced effects. Never change algorithmic delay on an active stream.
+inline constexpr PROPERTYKEY advanced_key={profile_context,3};
+struct AdvancedProfile {
+    bool peak_guard=false;
+    double ceiling=-1.,release=100.;
+    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> bands{};
+};
+inline bool valid_advanced(const AdvancedProfile& p,unsigned rate) noexcept {
+    if(rate<44100||rate>192000||!wire::range(p.ceiling,-12,0)||!wire::range(p.release,10,1000))return false;
+    for(unsigned i=0;i<p.bands.size();++i){
+        const auto& b=p.bands[i];
+        if(!b.struct_size)continue;
+        DynamicEq::PreparedBand prepared{};
+        if(!DynamicEq::prepare(rate,i,b,prepared))return false;
+    }
+    return true;
+}
+inline constexpr uint32_t advanced_magic=0x41514a4c;
+inline constexpr std::size_t advanced_header=32,advanced_band_bytes=56;
+inline constexpr std::size_t advanced_max=advanced_header+2*wire::endpoint_limit+LJEQ_MAX_BANDS*advanced_band_bytes+4;
+using AdvancedBytes=std::array<uint8_t,advanced_max>;
+inline std::size_t encode_advanced(std::u16string_view id,const AdvancedProfile& value,AdvancedBytes& bytes) noexcept {
+    if(!wire::valid_endpoint(id)||!valid_advanced(value,44100))return 0;
+    const auto n=advanced_header+2*id.size()+LJEQ_MAX_BANDS*advanced_band_bytes+4;
+    std::span<uint8_t> out(bytes);std::size_t p=0;
+    auto u32=[&](uint32_t v){wire::put(out,p,v,4);};
+    auto f64=[&](double v){wire::put(out,p,std::bit_cast<uint64_t>(v),8);};
+    u32(advanced_magic);u32(1);u32(static_cast<uint32_t>(id.size()));u32(value.peak_guard?1u:0u);
+    f64(value.ceiling);f64(value.release);
+    for(auto c:id)wire::put(out,p,c,2);
+    for(const auto& b:value.bands){
+        // Canonical absent record: zero presence and a zero payload.
+        if(!b.struct_size){u32(0);u32(0);for(unsigned j=0;j<6;++j)f64(0);continue;}
+        u32(1);u32(b.enabled);f64(b.hz);f64(b.q);f64(b.threshold_db);f64(b.range_db);f64(b.attack_ms);f64(b.release_ms);
+    }
+    u32(wire::crc(out.first(p)));return p==n?n:0;
+}
+inline bool decode_advanced(std::span<const uint8_t> in,std::u16string_view id,unsigned rate,AdvancedProfile& out) noexcept {
+    if(!wire::valid_endpoint(id)||in.size()!=advanced_header+2*id.size()+LJEQ_MAX_BANDS*advanced_band_bytes+4)return false;
+    std::size_t p=0;auto u32=[&](){return static_cast<uint32_t>(wire::get(in,p,4));};
+    auto f64=[&](){return std::bit_cast<double>(wire::get(in,p,8));};
+    if(u32()!=advanced_magic||u32()!=1||u32()!=id.size())return false;
+    const auto enabled=u32();if(enabled>1)return false;
+    AdvancedProfile candidate{};candidate.peak_guard=enabled!=0;candidate.ceiling=f64();candidate.release=f64();
+    for(auto c:id)if(wire::get(in,p,2)!=c)return false;
+    for(auto& b:candidate.bands){
+        const auto present=u32();b.enabled=u32();b.hz=f64();b.q=f64();b.threshold_db=f64();b.range_db=f64();b.attack_ms=f64();b.release_ms=f64();
+        if(present>1)return false;
+        if(!present){
+            if(b.enabled||b.hz!=0||b.q!=0||b.threshold_db!=0||b.range_db!=0||b.attack_ms!=0||b.release_ms!=0)return false;
+            b={};
+        }else b.struct_size=sizeof(b);
+    }
+    const auto sum=wire::crc(in.first(p));if(u32()!=sum||!valid_advanced(candidate,rate))return false;
+    out=candidate;return true;
+}
+// This is a read-only startup consumer. A future authorized publisher must
+// coordinate writes with the endpoint lease and verify canonical readback.
+inline HRESULT read_advanced_property(IPropertyStore* store,std::u16string_view id,unsigned rate,AdvancedProfile& out) noexcept {
+    if(!store)return E_POINTER;
+    PropertyValue v;const auto hr=store->GetValue(advanced_key,&v.value);if(FAILED(hr))return hr;
+    if(v.value.vt==VT_EMPTY)return S_FALSE;
+    if(v.value.vt!=VT_LPWSTR||!v.value.pwszVal)return E_INVALIDARG;
+    const auto* chars=v.value.pwszVal;std::size_t n=0;
+    while(n<=advanced_max*2&&chars[n])++n;
+    if(!n||n>advanced_max*2||n%2)return E_INVALIDARG;
+    AdvancedBytes bytes{};
+    auto hex=[](wchar_t c){return c>=L'0'&&c<=L'9'?int(c-L'0'):c>=L'a'&&c<=L'f'?int(c-L'a'+10):-1;};
+    for(std::size_t i=0;i<n/2;++i){const int a=hex(chars[2*i]),b=hex(chars[2*i+1]);if(a<0||b<0)return E_INVALIDARG;bytes[i]=static_cast<uint8_t>((a<<4)|b);}
+    return decode_advanced(std::span(bytes).first(n/2),id,rate,out)?S_OK:E_INVALIDARG;
+}
+inline HRESULT startup_advanced(IMMDevice* endpoint,std::wstring_view id,unsigned rate,AdvancedProfile& out) noexcept {
+    if(id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
+    std::array<char16_t,wire::endpoint_limit> key{};
+    for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
+    Microsoft::WRL::ComPtr<IPropertyStore> store;
+    const auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
+    if(hr!=S_OK||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+    return read_advanced_property(store.Get(),{key.data(),id.size()},rate,out);
+}
+}

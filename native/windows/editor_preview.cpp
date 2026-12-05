@@ -774,7 +774,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         if(a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
             text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
-        }else text(dc,left,bottom+23,a.frozen_spectrum?L"FFT CONGELADA · EQ en directo":L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",a.frozen_spectrum?accent:muted);
+        }else if(a.frozen_spectrum||a.spectrum_display){
+            const COLORREF fft_color=RGB(108,158,220);
+            text(dc,right+3,top-7,L"0",fft_color);
+            text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
+            text(dc,right+3,bottom-7,L"-100",fft_color);
+            text(dc,left,bottom+23,a.frozen_spectrum?L"FFT CONGELADA · EQ en directo":L"EQ (dB) / FFT (dBFS, azul)",a.frozen_spectrum?accent:muted);
+        }else text(dc,left,bottom+23,a.reading.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",muted);
     }
     SelectObject(dc,oldfont);
 }

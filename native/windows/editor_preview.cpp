@@ -21,6 +21,7 @@
 #include <ljeq/equipment_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
 #include "stereo_dialog.hpp"
+#include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
 #include "route_dialog.hpp"
 #include <numbers>
@@ -35,7 +36,7 @@
 #include <algorithm>
 
 namespace {
-constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,band_id=200;
+constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,band_id=200;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43;
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
@@ -78,7 +79,7 @@ struct App {
     bool vector_rendered=false,curve_valid=false;
     std::array<double,601> cached_curve{},cached_phase{};
     bool show_phase=false;
-    HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
+    HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
@@ -137,7 +138,7 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
 void sync_fonts(HWND hwnd,App& a){
     const auto d=dpi(hwnd);auto body=font(d.px(14)),caption=font(d.px(12));
     if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
@@ -261,6 +262,7 @@ void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
     a.curve_valid=false;
     if(a.session.running())a.session_pending=true;
     if(a.live.active()&&!a.domain)a.live.update(a.model.draft());
+    set_text_if_changed(a.dynamic_button,advanced(a).dynamic_enabled()?L"Dynamic: Sí":L"Dynamic EQ");
     set_text_if_changed(a.domain_button,a.domain==LJEQ_EQ_LR?L"EQ: L/R":a.domain==LJEQ_EQ_MS?L"EQ: M/S":L"EQ: Stereo");
     set_text_if_changed(a.channel_button,a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):(a.active?L"Derecha":L"Izquierda"));
     EnableWindow(a.channel_button,a.domain!=0);EnableWindow(a.stereo,a.domain==0);EnableWindow(a.domain_button,!a.live.active());
@@ -329,15 +331,16 @@ bool create(HWND hwnd,App& a){
     a.phase=control(hwnd,L"BUTTON",L"Fase",BS_OWNERDRAW|WS_TABSTOP,phase_id);
     a.domain_button=control(hwnd,L"BUTTON",L"EQ: Stereo",BS_OWNERDRAW|WS_TABSTOP,domain_id);
     a.channel_button=control(hwnd,L"BUTTON",L"Izquierda",BS_OWNERDRAW|WS_TABSTOP,channel_id);
+    a.dynamic_button=control(hwnd,L"BUTTON",L"Dynamic EQ",BS_OWNERDRAW|WS_TABSTOP,dynamic_id);
     a.flat=control(hwnd,L"BUTTON",L"Restablecer",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.update=control(hwnd,L"BUTTON",L"Buscar actualizaciones",BS_OWNERDRAW|WS_TABSTOP,update_id);
     a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT);
     const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
     for(auto h:a.labels)if(!h)return false;
     for(auto h:a.cards)if(!h)return false;
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
@@ -369,7 +372,7 @@ void layout(HWND hwnd,App& a){
     place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
     place(a.edit_hint,x,y+224,240,19);
     for(unsigned i=0;i<a.model.draft().count;++i){const auto r=s.band(i,a.model.draft().count);place(a.cards[i],r.x,r.y,r.w,r.h);}
-    place(a.domain_button,244,s.height-210,116,25);place(a.channel_button,368,s.height-210,104,25);
+    place(a.dynamic_button,126,s.height-210,110,25);place(a.domain_button,244,s.height-210,116,25);place(a.channel_button,368,s.height-210,104,25);
     place(a.status,20,s.height-35,s.width-225,20);
     place(a.update,s.width-189,s.height-38,169,28);
     for(unsigned i=0;i<a.history_buttons.size();++i)place(a.history_buttons[i],s.width-20-4*78+static_cast<int>(i)*78,s.height-210,72,25);
@@ -730,7 +733,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
     }
-    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
+    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
     RECT r=d.rcItem;const auto dc=d.hDC;
@@ -754,7 +757,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool card=d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
+    if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
     if(card&&i>=s.count)return false;
@@ -1074,6 +1077,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
+        if(id==dynamic_id&&event==BN_CLICKED){
+            if(a->dragging)return 0;
+            auto candidate=a->dynamic;
+            if(studio_ui::edit_dynamic(hwnd,candidate,a->model.draft(),a->live_rate,a->selected)){
+                bool changed=false;for(unsigned i=0;i<candidate.size();++i)changed|=!ljeq::same_dynamic_band(candidate[i],a->dynamic[i]);
+                if(changed){a->history.record(snapshot(*a));a->dynamic=candidate;a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);}
+                SetWindowTextW(a->status,a->session.running()?L"Dynamic EQ | Actualización de prueba PCM":L"Dynamic EQ guardado | Solo prueba PCM; no afecta la salida habitual");
+            }return 0;
+        }
         if(id==domain_id&&event==BN_CLICKED){
             if(a->live.active()||a->dragging)return 0;
             const auto before=snapshot(*a);

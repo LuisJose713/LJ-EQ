@@ -4,8 +4,9 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+#include <source_location>
 using namespace ljeq;
-void check(bool b){if(!b)throw std::runtime_error("studio session regression");}
+void check(bool b,std::source_location loc=std::source_location::current()){if(!b)throw std::runtime_error("studio session regression at line "+std::to_string(loc.line()));}
 int main(){
     StudioSession session;ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
     check(!session.read().running&&session.submit(s)==LJEQ_INVALID);
@@ -25,14 +26,16 @@ int main(){
     r=session.read();check(r.meter.audio.audio.peak_l<.051&&r.meter.audio.audio.peak_l>.049);
     session.stop();session.stop();check(!session.read().running&&session.read().analysis.spectra==0&&session.process(x,y,4800).status==LJEQ_INVALID);
     check(session.start(48000,2,4800,s)==LJEQ_OK);r=session.read();check(r.running&&r.analysis.loudness_updates==0);session.stop();
-    AdvancedProfile p{};p.first=s;p.first.preamp_db=0;p.dynamic[0]=default_dynamic_band(997,4);
+    AdvancedProfile p{};p.first=s;p.first.preamp_db=0;p.dynamic[0]=default_dynamic_band(1000,4);
+    for(unsigned i=0;i<4800;++i)x[2*i]=x[2*i+1]=float(.1*std::sin(2*std::numbers::pi*1000*i/48000.));
     p.dynamic[0].enabled=1;p.dynamic[0].threshold_db=-40;p.dynamic[0].range_db=-12;
     check(session.start(48000,2,4800,p)==LJEQ_OK);
     for(unsigned i=0;i<20;++i)check(session.process(x,y,4800).status==LJEQ_OK);
-    check(session.read().meter.audio.audio.peak_l<.03);
+    double before=0,after=0;for(unsigned i=0;i<x.size();++i){before+=double(x[i])*x[i];after+=double(y[i])*y[i];}
+    check(std::abs(10*std::log10(after/before)+12)<.1);
     p.dynamic={};check(session.submit(p)==LJEQ_OK);
     for(unsigned i=0;i<10;++i)check(session.process(x,y,4800).status==LJEQ_OK);
-    check(session.read().meter.audio.audio.peak_l>.09);
+    check(x==y);
     session.stop();
     std::cout<<"OK: offline session, 192000 PCM frames, actual LUFS, live preamp, stop/restart\n";
 }

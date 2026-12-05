@@ -709,6 +709,15 @@ void clear_spectrum_hold(HWND hwnd,App& a){
     if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
     InvalidateRect(hwnd,nullptr,FALSE);
 }
+// The graph must identify the actual signal source rather than imply that
+// Windows loopback alone proves the native system effect is executing.
+const wchar_t* graph_source(const App& a){
+    if(a.live.active())return L"DSP nativo · WASAPI";
+    if(a.session.running())return L"Señal de prueba";
+    if(a.monitor.running())return L"Medición de Windows";
+    return L"Sin señal";
+}
+COLORREF graph_source_color(const App& a){return a.live.active()?accent:a.session.running()?RGB(205,159,245):muted;}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
@@ -723,12 +732,12 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+16,gpanel.y+14,L"RESPUESTA EN FRECUENCIA",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,gpanel.x+16,gpanel.y+46,a.live.active()?L"Audio WASAPI en directo":a.monitor.running()?L"Mezcla de la salida predeterminada de Windows":a.session.running()?L"Prueba interna sin sonido":L"Sin audio | Elige una ruta o prueba de señal",muted);
+    text(dc,gpanel.x+16,gpanel.y+46,graph_source(a),graph_source_color(a));
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?colors[a.selected]:muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
-    text(dc,20,l.height-207,L"BANDAS",muted);
+    text(dc,20,l.height-207,L"FILTROS PARAMÉTRICOS",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
@@ -801,14 +810,19 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
     c.label(L"RESPUESTA EN FRECUENCIA",gp.x+16,gp.y+8,240,32,fg);
-    if(gp.w>=690)c.label(a.live.active()?L"EN DIRECTO":a.monitor.running()?L"WINDOWS":a.session.running()?L"PRUEBA":L"SIN AUDIO",gp.x+245,gp.y+8,104,32,a.live.active()?accent:muted,F::caption,true);
+    if(gp.w>=690){
+        const auto source_color=graph_source_color(a);
+        c.surface(gp.x+257,gp.y+10,176,27,RGB(16,21,28),grid,5);
+        c.circle(gp.x+270,gp.y+23,3.5f,source_color,source_color,1.f);
+        c.label(graph_source(a),gp.x+281,gp.y+10,148,27,source_color,F::caption);
+    }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?colors[a.selected]:muted,F::value);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
     const int x=inspector.x+14,y=inspector.y+64;
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
-    c.label(L"BANDAS",20,l.height-212,l.width-40,27,muted,F::caption);
+    c.label(L"FILTROS PARAMÉTRICOS",20,l.height-212,250,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& r=a.reading;const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
@@ -1168,6 +1182,7 @@ void native_scan_tick(App& a,const std::wstring& current,bool refresh=false){
         if(a.native_scan.valid()){
             if(a.native_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
             a.native_report=a.native_scan.get();
+            if(a.native_report->code==5||a.native_report->endpoint!=current)a.native_report.reset();
         }
         if(current.empty())return;
         const auto now=GetTickCount64();
@@ -1183,7 +1198,7 @@ void native_scan_tick(App& a,const std::wstring& current,bool refresh=false){
 void native_status_dialog(HWND hwnd,App& a){
     const auto current=a.monitor.read().id;
     native_scan_tick(a,current);
-    if(a.native_report&&a.native_report->endpoint==current&&!current.empty()){
+    if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
         auto detail=std::wstring(L"Diagnóstico de solo lectura. El motor propio aún no se instala automáticamente.\r\n\r\n");
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");

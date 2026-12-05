@@ -461,6 +461,17 @@ bool system_test(GetFactory get){
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     advanced.peak_guard=true;advanced.bands[0].enabled=1;
+    // A valid advanced property alone must not revive processing when its
+    // accompanying static profile has been corrupted. Recover on next lock
+    // after restoring a valid static profile, without rewriting either store.
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_OK&&ok;
+    ok=store->SetValue(profile_key,corrupt.value)==S_OK&&store->Commit()==S_OK&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    m.sequence=9;
+    ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
     for(bool damaged:{false,true}){
         ok=store_advanced(damaged?primary_wire:std::u16string_view(u"foreign endpoint"),damaged)&&ok;
         ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==E_INVALIDARG&&ok;

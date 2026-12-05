@@ -46,6 +46,9 @@ public:
     }
     void unlock() noexcept {host.unlock();}
     int32_t reset() noexcept {return host.reset();}
+    // Quiescent only, after a successful lock and before the first PCM block.
+    int32_t configure_peak_guard(double ceiling,double release) noexcept {return host.configure_intersample(ceiling,release);}
+    int32_t latency_frames(uint32_t& frames) const noexcept {return host.latency_frames(frames);}
     int32_t enable_latest_control() noexcept {return host.enable_latest_control();}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {return host.submit(settings,revision);}
     int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return host.submit_split(domain,first,second,revision);}

@@ -7,7 +7,7 @@ import java.time.Duration;
 import java.util.prefs.Preferences;
 import java.util.regex.*;
 final class Updates {
-    static final String VERSION="0.4.4";
+    static final String VERSION="0.4.5";
     private static final String DEFAULT_REPO="LuisJose713/LJ-EQ";
     private static final String REPO_PATTERN="[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}";
     private static Preferences prefs(){return Preferences.userRoot().node("lj-audio/lj-eq");}

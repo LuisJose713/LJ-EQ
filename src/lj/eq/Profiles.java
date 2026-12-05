@@ -40,7 +40,7 @@ final class Profiles {
         Biquad[] filters = new Biquad[loaded.bandCount()];
         for (int i = 0; i < filters.length; i++) filters[i] = Biquad.from(loaded.bands[i], eq.sampleRate);
         eq.bands = loaded.bands; eq.filters = filters; eq.selected = loaded.selected;
-        eq.channelMode = loaded.channelMode; eq.preampDb = loaded.preampDb; eq.bypass = loaded.bypass; eq.preset = loaded.preset;
+        eq.balance = loaded.balance; eq.width = loaded.width; eq.channelMode = loaded.channelMode; eq.preampDb = loaded.preampDb; eq.bypass = loaded.bypass; eq.preset = loaded.preset;
         eq.changed.run();
     }
     private static JFileChooser chooser() {

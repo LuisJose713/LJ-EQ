@@ -34,6 +34,8 @@ final class Transport extends JPanel {
             item.addActionListener(e -> eq.setChannelMode(mode)); modes.add(item); channels.add(item);
         }
         channels.setToolTipText("Mono suma L/R al 50%; solo L o R duplica ese canal. Bypass desactiva EQ, no la ruta."); m.add(channels);
+        JMenuItem stereo = new JMenuItem("Balance y amplitud estéreo…");
+        stereo.addActionListener(e -> stereoDialog()); m.add(stereo);
         JMenuItem info=new JMenuItem("Información de señal y buffers");info.addActionListener(e->JOptionPane.showMessageDialog(this,player.diagnostics()+"\nCanales DSP: "+eq.channelMode.label,"Señal PCM · diagnóstico",JOptionPane.INFORMATION_MESSAGE));m.add(info);
         JMenuItem a=new JMenuItem("Entrada en vivo / consola / cable virtual");a.addActionListener(e->liveDialog());m.add(a);
         JMenuItem b=new JMenuItem("Salida WAV / DAC y profundidad");b.addActionListener(e->outputDialog());m.add(b);
@@ -41,6 +43,16 @@ final class Transport extends JPanel {
         JMenuItem p=new JMenuItem("Preamp / headroom ("+Equalizer.signed(eq.preampDb)+" dB)");p.addActionListener(e->{JSlider s=new JSlider(-24,0,(int)eq.preampDb);s.setMajorTickSpacing(6);s.setPaintTicks(true);s.setPaintLabels(true);if(JOptionPane.showConfirmDialog(this,s,"Preamp · atenuación antes de cuantizar (dB)",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)eq.setPreamp(s.getValue());});m.add(p);
         JMenuItem h=new JMenuItem("Calcular margen de seguridad (headroom)");h.addActionListener(e->{double db=eq.recommendedPreamp();if(db < -24){JOptionPane.showMessageDialog(this,"La curva requiere aproximadamente "+Equalizer.signed(db)+" dB de margen conservador. Reduce las ganancias positivas antes de continuar. No es un limitador ni garantiza ausencia de picos transitorios.");return;}if(JOptionPane.showConfirmDialog(this,"Aplicar preamp de "+Equalizer.signed(db)+" dB según la suma de ganancias positivas? No garantiza ausencia de picos transitorios.","Headroom",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)eq.setPreamp(db);});m.add(h);
         JMenuItem u=new JMenuItem("Actualizaciones de GitHub");u.addActionListener(e->Updates.configure(this));m.add(u);m.show(anchor,0,-m.getPreferredSize().height);
+    }
+    private void stereoDialog() {
+        JSlider balance = new JSlider(-100, 100, eq.balance), width = new JSlider(0, 150, eq.width);
+        balance.setMajorTickSpacing(50); balance.setPaintTicks(true); balance.setPaintLabels(true);
+        width.setMajorTickSpacing(50); width.setPaintTicks(true); width.setPaintLabels(true);
+        JPanel panel = new JPanel(new GridLayout(0,1,4,4));
+        panel.add(new JLabel("Balance: -100 izquierda · 0 centro · +100 derecha")); panel.add(balance);
+        panel.add(new JLabel("Amplitud: 0 mono · 100 original · 150 amplia")); panel.add(width);
+        panel.add(new JLabel("Sobre 100% se atenúa el centro para evitar ganancia adicional."));
+        if (JOptionPane.showConfirmDialog(this,panel,"Control estéreo",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION) eq.setStereoControls(balance.getValue(),width.getValue());
     }
     private static Mixer.Info[] devices(boolean input){return java.util.Arrays.stream(AudioSystem.getMixerInfo()).filter(i->{try{Mixer m=AudioSystem.getMixer(i);return java.util.Arrays.stream(input?m.getTargetLineInfo():m.getSourceLineInfo()).anyMatch(l->(input?TargetDataLine.class:SourceDataLine.class).isAssignableFrom(l.getLineClass()));}catch(Exception e){return false;}}).toArray(Mixer.Info[]::new);}
     private void liveDialog(){

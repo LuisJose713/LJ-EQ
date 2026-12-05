@@ -73,6 +73,7 @@ final class Equalizer {
     int selected = 2;
     boolean bypass;
     Channels channelMode = Channels.STEREO;
+    int balance = 0, width = 100;
     double preampDb;
     int sampleRate = SAMPLE_RATE;
     Preset preset;
@@ -163,6 +164,10 @@ final class Equalizer {
         return -Math.ceil((total + 1) * 10) / 10.0;
     }
     void setPreamp(double db) { if (Double.isFinite(db)) { preampDb = clamp(db, -24, 0); changed.run(); } }
+    void setStereoControls(int balance, int width) {
+        if (balance < -100 || balance > 100 || width < 0 || width > 150) throw new IllegalArgumentException("Controles estéreo fuera de rango");
+        if (this.balance != balance || this.width != width) { this.balance = balance; this.width = width; changed.run(); }
+    }
     void setChannelMode(Channels mode) { if (mode != null && channelMode != mode) { channelMode = mode; changed.run(); } }
     void setBypass(boolean value) { if (bypass != value) { bypass = value; changed.run(); } }
     void setEnabled(boolean value) { if (current().enabled != value) { current().enabled = value; edited(); } }

@@ -21,3 +21,8 @@ Optional standalone COM smoke test (no hardware access):
 Do not interpret a successful test as audible processing.
 Actual device-specific signed driver deployment, OEM coexistence,
 real-time validation and rollback are separate release gates.
+
+The preflight also attempts to trace the PnP parent chain and reports
+hardware IDs, driver INF, version and provider for a MEDIA-class ancestor.
+These are candidates for OEM review, not permission to install an extension.
+If no ancestor is resolved, do not guess from the friendly name.

@@ -8,6 +8,8 @@
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <audioclient.h>
+#include <cfgmgr32.h>
+#include <devpkey.h>
 #include <ljeq/wave_format.hpp>
 #include <ljeq/deployment_gate.hpp>
 using Microsoft::WRL::ComPtr;
@@ -50,6 +52,55 @@ bool inspect_format(IMMDevice* endpoint,bool& supported){
     supported=f.type==ljeq::SampleType::ieee_float&&(f.channels==1||f.channels==2)&&f.rate>=44100&&f.rate<=192000;
     return true;
 }
+// The PnP endpoint is a software device. Trace the actual parent chain
+// rather than guessing the Realtek model from the endpoint friendly name.
+// Report only a MEDIA-class ancestor, never select an unrelated adapter.
+bool print_device_property(DEVINST node,const DEVPROPKEY& key,const wchar_t* label,bool multi){
+    std::array<wchar_t,4096> data{};
+    ULONG bytes=sizeof(data);DEVPROPTYPE type=0;
+    const auto status=CM_Get_DevNode_PropertyW(node,&key,&type,reinterpret_cast<PBYTE>(data.data()),&bytes,0);
+    if(status!=CR_SUCCESS||type!=(multi?DEVPROP_TYPE_STRING_LIST:DEVPROP_TYPE_STRING)||
+       !bytes||bytes>sizeof(data)||bytes%sizeof(wchar_t))return false;
+    const auto n=bytes/sizeof(wchar_t);
+    if(data[n-1]!=0||(multi&&(n<2||data[n-2]!=0)))return false;
+    // Validate every terminator within the returned byte count.
+    std::size_t at=0;bool printed=false;
+    while(at<n&&data[at]){
+        auto end=at;while(end<n&&data[end])++end;
+        if(end==n||(!multi&&end!=n-1))return false;
+        std::wcout<<label<<L": "<<std::wstring_view(data.data()+at,end-at)<<L"\n";
+        printed=true;at=end+1;
+        if(!multi)break;
+    }
+    return printed;
+}
+void inspect_driver(std::wstring_view id){
+    if(id.empty()||id.size()>ljeq::wire::endpoint_limit)return;
+    // MMDevice render endpoint ID maps to SWD\\MMDEVAPI\\<ID>.
+    std::wstring instance=L"SWD\\MMDEVAPI\\";instance.append(id);
+    DEVINST node=0;
+    if(CM_Locate_DevNodeW(&node,instance.data(),CM_LOCATE_DEVNODE_NORMAL)!=CR_SUCCESS){
+        std::wcout<<L"PnP endpoint mapping unavailable; do not infer a hardware target.\n";return;
+    }
+    constexpr GUID media_class={0x4d36e96c,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
+    for(unsigned depth=0;depth<16;++depth){
+        GUID cls{};DEVPROPTYPE type=0;ULONG bytes=sizeof(cls);
+        if(CM_Get_DevNode_PropertyW(node,&DEVPKEY_Device_ClassGuid,&type,reinterpret_cast<PBYTE>(&cls),&bytes,0)==CR_SUCCESS&&
+           type==DEVPROP_TYPE_GUID&&bytes==sizeof(cls)&&cls==media_class){
+            std::wcout<<L"PnP MEDIA ancestor depth: "<<depth<<L" (candidate, not an installation target)\n";
+            const bool ids=print_device_property(node,DEVPKEY_Device_HardwareIds,L"Hardware ID",true);
+            const bool inf=print_device_property(node,DEVPKEY_Device_DriverInfPath,L"Driver INF",false);
+            (void)print_device_property(node,DEVPKEY_Device_DriverVersion,L"Driver version",false);
+            (void)print_device_property(node,DEVPKEY_Device_DriverProvider,L"Driver provider",false);
+            if(!ids||!inf)std::wcout<<L"Incomplete driver identity; do not generate an extension INF.\n";
+            return;
+        }
+        DEVINST parent=0;
+        if(CM_Get_Parent(&parent,node,0)!=CR_SUCCESS||parent==node)break;
+        node=parent;
+    }
+    std::wcout<<L"No MEDIA-class ancestor resolved; OEM topology review required.\n";
+}
 int inspect(){
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(L"COM",hr);return 2;}
     struct Apartment{~Apartment(){CoUninitialize();}} apartment;
@@ -68,6 +119,7 @@ int inspect(){
         ljeq::windows::PropertyValue value;
         if(SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName,&value.value))&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)std::wcout<<L"Name: "<<value.value.pwszVal<<L"\n";
     }
+    inspect_driver(id);
     const auto fx=inventory(id);
     std::wcout<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     bool supported=false;const bool format_known=inspect_format(endpoint.Get(),supported);

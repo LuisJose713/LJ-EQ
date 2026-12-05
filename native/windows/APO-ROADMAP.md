@@ -94,3 +94,6 @@ The system-only class now exposes IAudioSystemEffects2 and IAudioSystemEffects3,
 
 ## Standalone experimental engine artifact
 The system effect DLL now embeds the same C ABI DSP implementation used by Studio, without importing the adjacent ljeq_native.dll. The explicit-load smoke test rejects a sibling DLL dependency. The Windows CI stages a separate, unregistered lab artifact with the exact SHA, SHA-256 checksums, the read-only preflight and local smoke executable. No registration, INF, driver signing or activation is performed. This artifact is for compatibility testing only; it is not a driver installer or proof of real playback. The standard Studio package remains unchanged.
+
+## Device-specific driver identity
+Read-only preflight now attempts to map the selected MMDevice endpoint to its software PnP devnode and walk bounded parent links to a MEDIA-class ancestor. It reports hardware IDs and the installed INF, provider and version only for that ancestor. Failure remains unknown. Actual topology/pin association and OEM INF compatibility must be reviewed before creating any device-specific extension. No device instance IDs of ancestors are printed, no driver package or registry value is modified. Windows CI compiles the diagnostic; actual hardware mapping requires the user's machine.

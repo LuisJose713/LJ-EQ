@@ -428,6 +428,75 @@ bool system_test(GetFactory get){
     if(FAILED(discovery.As(&discovery_cfg))||discovery_cfg->LockForProcess(1,ins,1,outs)!=E_UNEXPECTED)return false;
     return ok;
 }
+// Exercise the actual COM callback, not merely the portable engine, at all
+// standard supported music rates. Block partition and buffer aliasing must
+// not change a settled 16-band response.
+bool format_matrix(GetFactory get){
+    constexpr unsigned total=4096;
+    unsigned cases=0;
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})for(unsigned channels:{1u,2u}){
+        ComPtr<IClassFactory> factory;ComPtr<IAudioProcessingObject> apo;
+        ComPtr<IAudioProcessingObjectRT> rt;ComPtr<IAudioProcessingObjectConfiguration> cfg;
+        ComPtr<ILjeqTrialControl> control;
+        if(FAILED(get(CLSID_LJEQ_Trial,IID_PPV_ARGS(factory.GetAddressOf())))||
+           FAILED(factory->CreateInstance(nullptr,IID_PPV_ARGS(apo.GetAddressOf())))||
+           FAILED(apo.As(&rt))||FAILED(apo.As(&cfg))||FAILED(apo.As(&control))||apo->Initialize(0,nullptr)!=S_OK)return false;
+        ComPtr<IAudioMediaType> fmt;fmt.Attach(new(std::nothrow) Media(rate,static_cast<WORD>(channels)));if(!fmt)return false;
+        std::array<float,total*2> source{},reference{},alias{};
+        for(unsigned i=0;i<total;++i){
+            source[i*channels]=float(.025*std::sin(2*std::numbers::pi*997*i/rate)+.015*std::cos(2*std::numbers::pi*47*i/rate));
+            if(channels==2)source[i*2+1]=0.f;
+        }
+        APO_CONNECTION_DESCRIPTOR a{},b{};
+        a.pBuffer=reinterpret_cast<UINT_PTR>(source.data());b.pBuffer=reinterpret_cast<UINT_PTR>(reference.data());
+        a.u32MaxFrameCount=b.u32MaxFrameCount=total;a.pFormat=b.pFormat=fmt.Get();
+        a.u32Signature=b.u32Signature=APO_CONNECTION_DESCRIPTOR_SIGNATURE;
+        APO_CONNECTION_DESCRIPTOR* ins[]={&a};APO_CONNECTION_DESCRIPTOR* outs[]={&b};
+        if(cfg->LockForProcess(1,ins,1,outs)!=S_OK)return false;
+        ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return false;
+        s.count=16;s.preamp_db=-3;
+        for(unsigned i=0;i<16;++i){
+            s.bands[i].hz=30*std::pow(600.,double(i)/15);
+            s.bands[i].gain_db=(i%2?2.:-2.);s.bands[i].q=1.;s.bands[i].slope=.85;
+            s.bands[i].kind=LJEQ_BELL;s.bands[i].enabled=1;
+        }
+        ljeq::wire::Bytes packet{};const auto size=static_cast<UINT32>(ljeq::wire::encode(s,1,packet));
+        if(!size||control->SubmitProfile(size,packet.data())!=S_OK||apo->Reset()!=S_OK)return false;
+        APO_CONNECTION_PROPERTY in{},out{};in.u32Signature=out.u32Signature=APO_CONNECTION_PROPERTY_SIGNATURE;
+        APO_CONNECTION_PROPERTY* inputs[]={&in};APO_CONNECTION_PROPERTY* outputs[]={&out};
+        const auto block=[&](float* x,float* y,unsigned frames){
+            in.pBuffer=reinterpret_cast<UINT_PTR>(x);out.pBuffer=reinterpret_cast<UINT_PTR>(y);
+            in.u32ValidFrameCount=frames;in.u32BufferFlags=BUFFER_VALID;
+            rt->APOProcess(1,inputs,1,outputs);
+            return out.u32BufferFlags==BUFFER_VALID&&out.u32ValidFrameCount==frames;
+        };
+        if(!block(source.data(),reference.data(),total))return false;
+        double energy=0,difference=0;
+        for(unsigned i=0;i<total;++i){
+            const auto v=reference[i*channels];if(!std::isfinite(v)||std::abs(v)>1.f)return false;
+            energy+=double(v)*v;const double d=v-source[i*channels];difference+=d*d;
+            if(channels==2&&reference[i*2+1]!=0.f)return false;
+        }
+        if(energy<=0||difference<=1e-8)return false;
+        for(unsigned stride:{64u,127u,256u,1024u,4096u}){
+            if(apo->Reset()!=S_OK)return false;
+            alias=source;
+            for(unsigned start=0;start<total;){
+                const auto frames=std::min(stride,total-start);
+                auto* data=alias.data()+start*channels;
+                if(!block(data,data,frames))return false;
+                start+=frames;
+            }
+            for(unsigned i=0;i<total*channels;++i)if(!std::isfinite(alias[i])||std::abs(alias[i]-reference[i])>2e-6f){
+                std::cerr<<"APO format matrix mismatch: "<<rate<<" Hz, "<<channels<<" ch, "<<stride<<" frames, sample "<<i<<"\n";return false;
+            }
+            ++cases;
+        }
+        if(cfg->UnlockForProcess()!=S_OK)return false;
+    }
+    std::cout<<"OK: "<<cases<<" COM APO format/alias/block partition cases with 16 active filters\n";
+    return true;
+}
 bool test(GetFactory get){
     ComPtr<IClassFactory> factory;ComPtr<IAudioProcessingObject> apo;
     ComPtr<IAudioProcessingObjectRT> rt;ComPtr<IAudioProcessingObjectConfiguration> cfg;
@@ -555,7 +624,7 @@ int wmain(int argc,wchar_t** argv){
     auto get=reinterpret_cast<GetFactory>(GetProcAddress(dll,"DllGetClassObject"));
     auto unload=reinterpret_cast<HRESULT(WINAPI*)()>(GetProcAddress(dll,"DllCanUnloadNow"));
     const auto apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-    const bool ok=SUCCEEDED(apartment)&&get&&unload&&test(get)&&system_test(get)&&unload()==S_OK;
+    const bool ok=SUCCEEDED(apartment)&&get&&unload&&test(get)&&system_test(get)&&format_matrix(get)&&unload()==S_OK;
     if(SUCCEEDED(apartment))CoUninitialize();
     FreeLibrary(dll);std::cout<<(ok?"OK":"FAIL")<<" SDK PCM and CAPX system-host fixture: discovery, live gain changes, foreign endpoint/replay rejection, reset and relock\n";return ok?0:1;
 }

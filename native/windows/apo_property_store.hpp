@@ -106,6 +106,46 @@ public:
         confirmed=candidate.sequence;return S_OK;
     }
 };
+// Endpoint-bound editor-side client. The caller must hold exclusive writer
+// ownership and have completed deployment authorization before using it.
+// This does not register or activate any effect. No fallback to registry writes.
+class EndpointProfilePublisher {
+    std::wstring expected;
+    ProfilePublisher publisher;
+    static std::u16string key(std::wstring_view value){
+        if(value.empty()||value.size()>wire::endpoint_limit)return {};
+        static_assert(sizeof(wchar_t)==sizeof(char16_t));
+        return std::u16string(value.begin(),value.end());
+    }
+public:
+    explicit EndpointProfilePublisher(std::wstring_view endpoint):
+        expected(endpoint.size()<=wire::endpoint_limit?endpoint:std::wstring_view{}),publisher(key(expected)){}
+    EndpointProfilePublisher(const EndpointProfilePublisher&)=delete;
+    EndpointProfilePublisher& operator=(const EndpointProfilePublisher&)=delete;
+    uint64_t confirmed_revision()const noexcept{return publisher.confirmed_revision();}
+    HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
+                    const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        if(!endpoint||expected.empty())return E_INVALIDARG;
+        LPWSTR raw=nullptr;auto hr=endpoint->GetId(&raw);
+        struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
+        // Use exact canonical ID: the wire codec binds the same code units.
+        if(FAILED(hr)||!raw)return FAILED(hr)?hr:E_UNEXPECTED;
+        if(expected!=raw)return E_INVALIDARG;
+        DWORD state=0;hr=endpoint->GetState(&state);
+        if(FAILED(hr))return hr;
+        if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+        Microsoft::WRL::ComPtr<IMMEndpoint> direction;
+        hr=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
+        if(FAILED(hr)||!direction)return FAILED(hr)?hr:E_UNEXPECTED;
+        EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
+        if(FAILED(hr))return hr;
+        if(flow!=eRender)return E_INVALIDARG;
+        Microsoft::WRL::ComPtr<IPropertyStore> store;
+        hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
+        if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+        return publisher.publish(store.Get(),rate,channels,domain,first,second);
+    }
+};
 // Startup/relock occurs off the realtime thread. Never activate a damaged or
 // wrong-endpoint property. A stereo-only profile cannot be silently applied
 // to mono. Leave the caller's candidate unchanged on rejection.

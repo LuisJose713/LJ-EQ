@@ -43,11 +43,12 @@ constexpr wchar_t primary_id[]=L"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCD
 constexpr wchar_t foreign_id[]=L"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF01}";
 constexpr std::u16string_view primary_wire=u"{0.0.0.00000000}.{11223344-5566-7788-99AA-BBCCDDEEFF00}";
 // Simulate the official CAPX activation boundary. The host fixture never
-// accesses a real driver, and refuses write/reset/registration calls.
+// accesses a real driver; writes are opt-in for the in-memory fixture only.
 class UserStore final:public IAudioSystemEffectsPropertyStore {
     std::atomic<ULONG> refs{1};
     ComPtr<IPropertyStore> store;
 public:
+    bool writable=false;
     explicit UserStore(IPropertyStore* p):store(p){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -61,7 +62,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OpenUserPropertyStore(DWORD access,IPropertyStore** out) override {
         if(!out)return E_POINTER;*out=nullptr;
-        if(access!=STGM_READ)return E_ACCESSDENIED;
+        if(access!=STGM_READ&&!(writable&&access==STGM_READWRITE))return E_ACCESSDENIED;
         return store?store.CopyTo(out):HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     }
     HRESULT STDMETHODCALLTYPE OpenVolatilePropertyStore(DWORD,IPropertyStore** out) override {
@@ -77,8 +78,10 @@ class Endpoint final:public IMMDevice,public IMMEndpoint {
     const wchar_t* id;
     EDataFlow direction;
     ComPtr<IAudioSystemEffectsPropertyStore> capx_store;
+    DWORD state=DEVICE_STATE_ACTIVE;
 public:
     void provision(IAudioSystemEffectsPropertyStore* store){capx_store=store;}
+    void set_state(DWORD next){state=next;}
     Endpoint(const wchar_t* id,EDataFlow flow=eRender):id(id),direction(flow){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -105,7 +108,7 @@ public:
         auto* copy=static_cast<wchar_t*>(CoTaskMemAlloc(size));if(!copy)return E_OUTOFMEMORY;
         std::memcpy(copy,id,size);*out=copy;return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE GetState(DWORD* state) override{if(!state)return E_POINTER;*state=DEVICE_STATE_ACTIVE;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetState(DWORD* out) override{if(!out)return E_POINTER;*out=state;return S_OK;}
     HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* flow) override{if(!flow)return E_POINTER;*flow=direction;return S_OK;}
 };
 class Collection final:public IMMDeviceCollection {
@@ -213,26 +216,41 @@ bool system_test(GetFactory get){
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     ComPtr<IAudioSystemEffectsPropertyStore> simulated_store;
-    simulated_store.Attach(new(std::nothrow) UserStore(store.Get()));
+    auto* user_store=new(std::nothrow) UserStore(store.Get());
+    simulated_store.Attach(user_store);
     if(!simulated_store)return false;
     primary->provision(simulated_store.Get());
-    // The native publisher resumes the persisted revision on the same
-    // endpoint. A real app's write permission is NOT tested here.
-    ProfilePublisher publisher(primary_wire);
+    // Exercise the endpoint-bound editor client through the same CAPX
+    // activation as a future authorized route, not a direct store injection.
+    EndpointProfilePublisher publisher(primary_id);
     m.first.preamp_db=-12;
-    ok=publisher.publish(store.Get(),48000,2,0,m.first,m.second)==S_OK&&ok;
+    ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==E_ACCESSDENIED&&ok;
+    ok=publisher.confirmed_revision()==0&&ok;
+    user_store->writable=true;
+    ok=publisher.publish(foreign.Get(),48000,2,0,m.first,m.second)==E_INVALIDARG&&ok;
+    ok=publisher.publish(capture.Get(),48000,2,0,m.first,m.second)==E_INVALIDARG&&ok;
+    primary->set_state(DEVICE_STATE_UNPLUGGED);
+    ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
+    primary->set_state(DEVICE_STATE_ACTIVE);
+    ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==S_OK&&publisher.confirmed_revision()==2&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(-12,-12)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     // Change the stored profile while unlocked: no notification needed.
     m.first.preamp_db=-6;m.second.preamp_db=-3;
-    ok=publisher.publish(store.Get(),48000,2,LJEQ_EQ_LR,m.first,m.second)==S_OK&&ok;
+    ok=publisher.publish(device.Get(),48000,2,LJEQ_EQ_LR,m.first,m.second)==S_OK&&publisher.confirmed_revision()==3&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(-6,-3)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Live editor-side write followed by a synthetic host notification.
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&ok;
+    m.first.preamp_db=-9;
+    ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==S_OK&&publisher.confirmed_revision()==4&&ok;
+    notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     // A corrupt persisted value may not mute the device or be overwritten.
     PropertyValue corrupt;
     ok=SUCCEEDED(InitPropVariantFromString(L"invalid snapshot",&corrupt.value))&&ok;
     ok=SUCCEEDED(store->SetValue(profile_key,corrupt.value))&&SUCCEEDED(store->Commit())&&ok;
-    ok=publisher.publish(store.Get(),48000,2,0,m.first,m.second)==E_INVALIDARG&&ok;
+    ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==E_INVALIDARG&&publisher.confirmed_revision()==4&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     primary->provision(nullptr);

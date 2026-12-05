@@ -277,9 +277,43 @@ bool system_test(GetFactory get){
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
     queue.cancel();
     ok=queue.pump(device.Get(),1210)==S_FALSE&&queue.stored_revision()==6&&ok;
-    ok=competing.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
+    // A permanent write failure has already released the lease.
+    // Test availability without changing the profile.
+    NativeWriterLease available;
+    ok=available.acquire()==S_OK&&ok;
+    available.release();
     queue.release_writer();
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // A competing queue retains only its newest edit through contention.
+    // Repeated edits do not reset the retry timer or attempt budget.
+    NativeWriterLease blocker;
+    ok=blocker.acquire()==S_OK&&ok;
+    ApoEditQueue waiting(primary_id);
+    m.first.preamp_db=-8;
+    ok=waiting.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=waiting.pump(device.Get(),2000)==HRESULT_FROM_WIN32(ERROR_BUSY)&&waiting.has_pending()&&ok;
+    m.first.preamp_db=-10;
+    ok=waiting.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=waiting.pump(device.Get(),2070)==S_FALSE&&waiting.has_pending()&&ok;
+    ok=waiting.pump(device.Get(),2250)==HRESULT_FROM_WIN32(ERROR_BUSY)&&waiting.has_pending()&&ok;
+    blocker.release();
+    m.first.preamp_db=-11;
+    ok=waiting.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=waiting.pump(device.Get(),2499)==S_FALSE&&waiting.has_pending()&&ok;
+    ok=waiting.pump(device.Get(),2500)==S_OK&&waiting.stored_ticket()==3&&waiting.stored_revision()==7&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(-11,-11)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    waiting.release_writer();
+    // Persistent contention stops after three attempts, even during dragging.
+    ok=blocker.acquire()==S_OK&&ok;
+    ApoEditQueue exhausted(primary_id);
+    for(unsigned attempt=0;attempt<3;++attempt){
+        ok=exhausted.enqueue(48000,2,0,m.first,m.second)&&ok;
+        ok=exhausted.pump(device.Get(),3000+250*attempt)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
+    }
+    ok=!exhausted.has_pending()&&exhausted.stored_revision()==0&&ok;
+    blocker.release();
+    ok=exhausted.pump(device.Get(),3750)==S_FALSE&&ok;
     // A corrupt persisted value may not mute the device or be overwritten.
     PropertyValue corrupt;
     ok=SUCCEEDED(InitPropVariantFromString(L"invalid snapshot",&corrupt.value))&&ok;

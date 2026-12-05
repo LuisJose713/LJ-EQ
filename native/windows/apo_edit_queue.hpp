@@ -41,7 +41,9 @@ public:
            !EditorModel::coefficients(first,rate,a)||(domain&&!EditorModel::coefficients(second,rate,b))||
            !wire::encode_stereo(domain,first,second,1,bytes))return false;
         pending=Edit{++requested,rate,channels,domain,first,second};
-        attempts=0;last=E_PENDING;return true;
+        // A new slider position must not bypass the active retry backoff.
+        // Preserve the attempt budget while replacing an in-flight edit.
+        last=E_PENDING;return true;
     }
     // Monotonic tick from the caller. Returns S_FALSE when no attempt is due.
     // S_OK only means stored/readback verified, never audible processing.
@@ -53,7 +55,7 @@ public:
         const auto& edit=*pending;
         last=publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second);
         if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
-        else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;}
+        else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;publisher.release_writer();}
         return last;
     }
     // Cancellation never attempts to restore/overwrite the persisted profile.

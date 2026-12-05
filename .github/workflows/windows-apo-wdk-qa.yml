@@ -7,6 +7,7 @@ on:
       - 'native/windows/*apo-package.ps1'
       - 'native/VERSION'
       - 'native/src/api.cpp'
+      - 'native/include/ljeq/direct_effect.hpp'
       - 'native/CMakeLists.txt'
   workflow_dispatch:
 permissions:
@@ -41,11 +42,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WDK restore failed.' }
           $root = Get-Item -LiteralPath 'wdk-tools/Microsoft.Windows.WDK.x64.10.0.26100.6584'
           function FindTool([string]$name) {
-            $matches = @(Get-ChildItem -LiteralPath $root.FullName -Recurse -File -Filter $name | Where-Object { $_.Directory.Name -in @('x64','x86') })
-            $tool = $matches | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
-            if (-not $tool) { $tool = $matches | Where-Object { $_.Directory.Name -eq 'x86' } | Select-Object -First 1 }
-            if (-not $tool) { throw "Pinned WDK missing $name." }
-            $tool.FullName
+            $roots = @($root.FullName)
+            $installed = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+            if (Test-Path -LiteralPath $installed) { $roots += $installed }
+            $matches = @(foreach ($dir in $roots) {
+              Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $name | Where-Object { $_.Directory.Name -in @('x64','x86') }
+            })
+            foreach ($tool in ($matches | Sort-Object @{Expression={if ($_.Directory.Name -eq 'x64') {0} else {1}}},FullName)) {
+              if ($tool.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+              $sig = Get-AuthenticodeSignature -LiteralPath $tool.FullName
+              Write-Host "$name candidate: $($tool.FullName) | $($sig.Status) | $($sig.SignerCertificate.Subject) | $($sig.StatusMessage)"
+              if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') { return $tool.FullName }
+            }
+            throw "No Authenticode-trusted Microsoft $name candidate found. Refusing to execute untrusted tools."
           }
           "LJEQ_INFVERIF=$(FindTool 'infverif.exe')" >> $env:GITHUB_ENV
           "LJEQ_INF2CAT=$(FindTool 'inf2cat.exe')" >> $env:GITHUB_ENV

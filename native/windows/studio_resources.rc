@@ -94,3 +94,21 @@ BEGIN
     CONTROL "Cancelar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 166, 210, 78, 19
     CONTROL "Aplicar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 250, 210, 80, 19
 END
+
+IDD_NATIVE_ADVANCED DIALOGEX 0, 0, 350, 172
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "LJ-EQ Studio - Motor APO avanzado"
+FONT 10, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "Configuración local para el futuro motor nativo", -1, 14, 10, 322, 16
+    LTEXT "No cambia el audio de Windows. Activación pendiente de validación del controlador.", -1, 14, 28, 322, 26
+    CONTROL "Protección de picos entre muestras 4x", IDC_NATIVE_GUARD, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 56, 322, 16
+    LTEXT "Techo (-12 a 0 dB)", -1, 14, 78, 150, 12
+    LTEXT "Liberación (10-1000 ms)", -1, 180, 78, 156, 12
+    EDITTEXT IDC_NATIVE_CEILING, 14, 92, 150, 17, ES_AUTOHSCROLL | WS_TABSTOP
+    EDITTEXT IDC_NATIVE_RELEASE, 180, 92, 156, 17, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "", IDC_NATIVE_SUMMARY, 14, 115, 322, 16
+    LTEXT "", IDC_NATIVE_ERROR, 14, 131, 322, 14
+    CONTROL "Cancelar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 158, 148, 80, 18
+    CONTROL "Guardar borrador", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 244, 148, 92, 18
+END

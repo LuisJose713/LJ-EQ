@@ -28,3 +28,9 @@ The generated unsigned setup is a preview; it installs only the application,
 DSP DLL and this readme. No audio drivers, Java or APO registration.
 Uninstall through Windows Apps; profiles in LocalAppData are not part of the package.
 Right-click the Studio title bar for Windows / TIDAL audio setup.
+
+Right-click the title bar for Undo/Redo, Store reference A and Compare A/B.
+Ctrl+Z / Ctrl+Y work outside numeric edit fields. A/B uses original levels,
+not loudness matching. History is session-only. Last applied EQ settings
+are autosaved locally and restored on startup; audio never auto-starts.
+For a build with automated tests before packaging, run Validar-native-windows.cmd.

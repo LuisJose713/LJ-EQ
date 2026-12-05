@@ -1,4 +1,4 @@
-// Native offline editor preview. No device activation, capture or playback.
+// Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
 #include <windows.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -8,6 +8,7 @@
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
+#include <ljeq/edit_history.hpp>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
 #include "stereo_dialog.hpp"
@@ -25,7 +26,9 @@
 
 namespace {
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,apply_id=110,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,band_id=200;
-constexpr UINT_PTR signal_timer=41;
+constexpr UINT_PTR signal_timer=41,autosave_timer=42;
+constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
+struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;};
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=RGB(12,15,20), panel=RGB(20,25,33), grid=RGB(43,52,65), fg=RGB(233,239,246), muted=RGB(145,160,177), accent=RGB(68,222,194);
 constexpr std::array<COLORREF,12> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131)};
@@ -36,6 +39,10 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
 }
 struct App {
     ljeq::EditorModel model;
+    ljeq::EditHistory<EditSnapshot> history;
+    std::optional<EditSnapshot> compare_slot;
+    bool drag_recorded=false,session_dirty=false,session_ready=false;
+    std::filesystem::path session_path;
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     unsigned live_rate=48000;
@@ -126,6 +133,25 @@ void fields(App& a){
     if(a.edit_bypass!=(s.bypass!=0)){a.edit_bypass=s.bypass!=0;InvalidateRect(a.bypass,nullptr,FALSE);}
     set_number(a.preamp,s.preamp_db);
 }
+EditSnapshot snapshot(const App& a){return {a.model.draft(),a.selected};}
+bool edit_recorded(App& a,const ljeq_settings_v1& settings){
+    const auto before=snapshot(a);
+    if(!a.model.edit(settings))return false;
+    a.history.record(before);return true;
+}
+bool save_session(App& a){
+    if(!a.session_dirty)return true;
+    if(a.session_path.empty())return false;
+    try{
+        if(!studio_ui::save_profile(a.session_path,ljeq::ProfileCodec::encode(a.model.draft(),a.selected,a.live_rate)))return false;
+        a.session_dirty=false;return true;
+    }catch(...){return false;}
+}
+void queue_session(HWND hwnd,App& a){
+    if(!a.session_ready||a.session_path.empty())return;
+    a.session_dirty=true;
+    if(!SetTimer(hwnd,autosave_timer,900,nullptr))save_session(a);
+}
 void layout(HWND hwnd,App& a);
 void refresh(HWND hwnd,App& a,bool dragging=false){
     if(a.session.running())a.session_pending=true;
@@ -149,12 +175,20 @@ void refresh(HWND hwnd,App& a,bool dragging=false){
         set_text_if_changed(a.cards[i],label);
         InvalidateRect(a.cards[i],nullptr,FALSE);
     }
-    fields(a);InvalidateRect(hwnd,nullptr,FALSE);
+    fields(a);InvalidateRect(hwnd,nullptr,FALSE);queue_session(hwnd,a);
 }
 bool create(HWND hwnd,App& a){
     if(!a.background||!a.field_background)return false;
     ljeq_settings_v1 initial{};
     if(ljeq_defaults(&initial,sizeof(initial))!=LJEQ_OK||!a.model.bind(48000,initial))return false;
+    try{
+        const auto dir=studio_ui::profiles_directory();
+        if(!dir.empty()){
+            a.session_path=dir.parent_path()/L"LastSession.ljeq";
+            ljeq_settings_v1 restored{};unsigned selected=0;
+            if(studio_ui::load_profile(a.session_path,48000,restored,selected)&&a.model.bind(48000,restored))a.selected=selected;
+        }
+    }catch(...){a.session_path.clear();}
     a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,count_id);
     a.preset=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,preset_id);
     a.save=control(hwnd,L"BUTTON",L"Save",BS_OWNERDRAW|WS_TABSTOP,save_id);
@@ -185,7 +219,7 @@ bool create(HWND hwnd,App& a){
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bands";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
-    sync_fonts(hwnd,a);refresh(hwnd,a);return true;
+    sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;return true;
 }
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
 void layout(HWND hwnd,App& a){
@@ -445,7 +479,7 @@ void apply(HWND hwnd,App& a){
     }
     b.kind=static_cast<uint32_t>(k);b.enabled=a.edit_enabled;
     s.bypass=a.edit_bypass;
-    if(!a.model.edit(s)){SetWindowTextW(a.status,L"Out of range: Hz 20-20000 | gain +/-12 | Q .25-10 | slope .1-1 | preamp -24..0");return;}
+    if(!edit_recorded(a,s)){SetWindowTextW(a.status,L"Out of range: Hz 20-20000 | gain +/-12 | Q .25-10 | slope .1-1 | preamp -24..0");return;}
     a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom EQ settings updated");
 }
 void begin_drag(HWND hwnd,App& a,double x,double y){
@@ -458,7 +492,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y){
     if(hit==s.count)return;
     a.selected=hit;a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
     fields(a);for(auto h:a.cards)InvalidateRect(h,nullptr,FALSE);
-    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;
+    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Drag to change frequency and gain | Unapplied text edits discarded");
 }
 void drag(HWND hwnd,App& a,double x,double y){
@@ -468,7 +502,11 @@ void drag(HWND hwnd,App& a,double x,double y){
     const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
     if(std::abs(hz-b.hz)<1e-8&&std::abs(gain-b.gain_db)<1e-8)return;
     b.hz=hz;b.gain_db=gain;
-    if(a.model.edit(s)){a.active_preset=0;a.saved_name.clear();refresh(hwnd,a,true);set_text_if_changed(a.status,L"Custom EQ settings updated");}
+    const auto before=snapshot(a);
+    if(a.model.edit(s)){
+        if(!a.drag_recorded){a.history.record(before);a.drag_recorded=true;}
+        a.active_preset=0;a.saved_name.clear();refresh(hwnd,a,true);set_text_if_changed(a.status,L"Custom EQ settings updated");
+    }
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(d.CtlID>=band_id&&d.CtlID<band_id+12){
@@ -571,7 +609,7 @@ void profile_file(HWND hwnd,App& a,bool save){
             ljeq_settings_v1 s{};unsigned selected=0;
             if(!studio_ui::load_profile(path,a.live_rate,s,selected)){SetWindowTextW(a.status,L"Invalid or inaccessible profile | Current settings unchanged");return;}
             if(MessageBoxW(hwnd,L"Load this profile and replace the current EQ? Unapplied edits will be discarded.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
-            if(!a.model.edit(s))return;a.selected=selected;
+            if(!edit_recorded(a,s))return;a.selected=selected;
         }
         a.active_preset=0;a.saved_name=path.stem().wstring();
         refresh(hwnd,a);const auto message=(save?std::wstring(L"Saved: "):std::wstring(L"Loaded: "))+a.saved_name+L" | Offline";
@@ -713,8 +751,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CAPTURECHANGED:a->dragging=false;return 0;
     case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
-    case WM_TIMER:if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}break;
-    case WM_SYSCOMMAND:if((wp&0xfff0)==0x1f20){
+    case WM_TIMER:
+        if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}
+        if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a))SetWindowTextW(a->status,L"Session autosave failed | Save a named profile manually");return 0;}
+        break;
+    case WM_SYSCOMMAND:if((wp&0xfff0)>=0x1f30&&(wp&0xfff0)<=0x1f60){
+        const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
+        SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
+    }else if((wp&0xfff0)==0x1f20){
         MessageBoxW(hwnd,L"1. Install VB-CABLE from its official publisher if needed.\n2. Select CABLE Input in TIDAL (shared mode; exclusive off).\n3. In Windows Sound, set CABLE Output and your physical DAC/speakers to the same supported sample rate and channel count. Disable Listen to this device.\n4. Lower physical volume. Click Audio route, choose CABLE Output and the physical output, then start.\n5. Play music and check signal meters; stop audio and restore your original output when finished.\n\nThis is shared PCM with adaptive resampling, not bit-perfect or an installed APO.",L"LJ-EQ | Windows and TIDAL setup",MB_OK|MB_ICONINFORMATION);return 0;
     }else if((wp&0xfff0)==0x1f10){
         const auto result=ShellExecuteW(hwnd,L"open",L"https://github.com/LuisJose713/LJ-EQ/releases",nullptr,nullptr,SW_SHOWNORMAL);
@@ -722,22 +766,38 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
+        if(id>=undo_cmd&&id<=store_a_cmd&&lp==0){
+            if(a->dragging)return 0;
+            const auto before=snapshot(*a);
+            if(id==store_a_cmd){a->compare_slot=before;SetWindowTextW(a->status,L"Reference A stored | Edit EQ, then use Compare A/B");return 0;}
+            std::optional<EditSnapshot> next;
+            if(id==undo_cmd)next=a->history.undo(before);
+            else if(id==redo_cmd)next=a->history.redo(before);
+            else next=a->compare_slot;
+            if(!next){SetWindowTextW(a->status,id==compare_cmd?L"Store reference A first":L"No further history");return 0;}
+            if(a->model.edit(next->settings)){
+                if(id==compare_cmd){a->history.record(before);a->compare_slot=before;}
+                a->selected=next->selected;a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
+                SetWindowTextW(a->status,id==undo_cmd?L"Undo applied":id==redo_cmd?L"Redo applied":L"A/B switched | Original levels, not loudness matched");
+            }return 0;
+        }
         if(id>=band_id&&id<band_id+a->model.draft().count&&event==BN_CLICKED){
             a->selected=id-band_id;fields(*a);for(auto h:a->cards)InvalidateRect(h,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a->status,L"Band selected | Apply field edits before switching bands");
         }else if((id==enable_id||id==bypass_id)&&event==BN_CLICKED){
             auto settings=a->model.draft();
             if(id==enable_id)settings.bands[a->selected].enabled=!settings.bands[a->selected].enabled;
             else settings.bypass=!settings.bypass;
-            if(a->model.edit(settings)){
+            if(edit_recorded(*a,settings)){
                 if(id==enable_id){a->active_preset=0;a->saved_name.clear();}
                 refresh(hwnd,*a);
                 SetWindowTextW(a->status,id==enable_id?L"Band state updated":settings.bypass?L"EQ bypass ON (stereo and limiter remain active)":L"EQ bypass OFF");
             }
         }else if(id==preset_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
+            const auto before=snapshot(*a);
             if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Custom profile | Current EQ retained");}
             else if(index>0&&static_cast<unsigned>(index)<=total_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
-                a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
+                a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
                 std::wstring message=preset_name(a->active_preset);
                 message+=L" | Preset selected | Preamp adjusted";
                 if(a->model.draft().bypass)message+=L" | EQ bypass ON";
@@ -749,7 +809,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
         }else if(id==stereo_id&&event==BN_CLICKED){
             auto s=a->model.draft();
-            if(studio_ui::edit_stereo(hwnd,s)&&a->model.edit(s)){
+            if(studio_ui::edit_stereo(hwnd,s)&&edit_recorded(*a,s)){
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
                 SetWindowTextW(a->status,L"Stereo routing updated");
             }
@@ -759,12 +819,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         else if((id==count_id&&event==CBN_SELCHANGE)||(id==flat_id&&event==BN_CLICKED)){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
             if(index>=0&&index<8&&MessageBoxW(hwnd,L"Replace all bands with a flat layout? Unapplied field edits will be discarded.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
-                a->model.new_flat_layout(static_cast<unsigned>(index)+5);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Listening profile adapted to new band count":L"Flat bands created | Preamp and bypass retained");
+                const auto before=snapshot(*a);
+                if(!a->model.new_flat_layout(static_cast<unsigned>(index)+5)){set_combo_if_changed(a->count,a->model.draft().count-5);return 0;}
+                a->history.record(before);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Listening profile adapted to new band count":L"Flat bands created | Preamp and bypass retained");
             }else SendMessageW(a->count,CB_SETCURSEL,a->model.draft().count-5,0);
         }else if(id==apply_id&&event==BN_CLICKED)apply(hwnd,*a);
         return 0;
     }
-    case WM_DESTROY:KillTimer(hwnd,signal_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
+    case WM_CLOSE:
+        if(!save_session(*a)&&MessageBoxW(hwnd,L"Last session could not be saved. Close anyway? Save a named profile to preserve your settings.",L"LJ-EQ Studio",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
+        DestroyWindow(hwnd);return 0;
+    case WM_DESTROY:KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -782,8 +847,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | HiDPI Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Windows / TIDAL audio setup...");AppendMenuW(menu,MF_STRING,0x1f10,L"Official releases...");}
+    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Undo EQ change");AppendMenuW(menu,MF_STRING,0x1f40,L"Redo EQ change");AppendMenuW(menu,MF_STRING,0x1f50,L"Store reference A");AppendMenuW(menu,MF_STRING,0x1f60,L"Compare A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Windows / TIDAL audio setup...");AppendMenuW(menu,MF_STRING,0x1f10,L"Official releases...");}
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
-    while((result=GetMessageW(&msg,nullptr,0,0))>0){if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}}
+    while((result=GetMessageW(&msg,nullptr,0,0))>0){
+        if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)){
+            wchar_t cls[32]{};GetClassNameW(GetFocus(),cls,32);
+            if(std::wcscmp(cls,L"Edit")!=0&&(msg.wParam=='Z'||msg.wParam=='Y')){
+                SendMessageW(hwnd,WM_COMMAND,msg.wParam=='Z'?undo_cmd:redo_cmd,0);continue;
+            }
+        }
+        if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    }
     return result<0?3:static_cast<int>(msg.wParam);
 }

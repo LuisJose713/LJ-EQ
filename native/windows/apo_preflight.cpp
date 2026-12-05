@@ -1,5 +1,5 @@
 // Read-only compatibility diagnostic. No registration, registry writes,
-// elevation, playback, property changes or service restarts.
+// elevation, audible playback, property changes or service restarts.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "apo_property_store.hpp"
@@ -42,6 +42,29 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
     }
     return result;
 }
+// A non-persistent shared render client, initialized but NEVER started.
+// This is advisory: Windows may not expose effect discovery, or an exclusive
+// application may be using the endpoint. Do not retry in the audio callback.
+void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFORMATEX* format){
+    const auto hr=client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_NOPERSIST,1000000,0,format,nullptr);
+    if(FAILED(hr)){report(out,L"Shared stream effect discovery unavailable",hr);return;}
+    ComPtr<IAudioEffectsManager> manager;
+    auto status=client->GetService(IID_PPV_ARGS(manager.GetAddressOf()));
+    if(FAILED(status)||!manager){report(out,L"Windows audio effects service unavailable",FAILED(status)?status:E_UNEXPECTED);return;}
+    AUDIO_EFFECT* raw=nullptr;UINT32 count=0;
+    status=manager->GetAudioEffects(&raw,&count);
+    struct Free{AUDIO_EFFECT* p;~Free(){CoTaskMemFree(p);}} owner{raw};
+    if(FAILED(status)){report(out,L"Stream effect discovery",status);return;}
+    if(count>1024||(count&&!raw)){out<<L"Stream effect inventory invalid or exceeds bound.\n";return;}
+    out<<L"Shared stream reported effect types: "<<count<<L"\n";
+    for(UINT32 i=0;i<count;++i){
+        std::array<wchar_t,40> id{};
+        if(!StringFromGUID2(raw[i].id,id.data(),static_cast<int>(id.size()))){out<<L"  Unknown effect type\n";continue;}
+        const auto state=raw[i].state==AUDIO_EFFECT_STATE_ON?L"on":raw[i].state==AUDIO_EFFECT_STATE_OFF?L"off":L"unknown";
+        out<<L"  Effect type "<<id.data()<<L"; state: "<<state<<L"; controllable: "<<(raw[i].canSetState?L"yes":L"no")<<L"\n";
+    }
+    out<<L"Effect type GUIDs are not APO CLSIDs. This session does not establish another app's effect chain, processing order, or audible EQ.\n";
+}
 bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported){
     ComPtr<IAudioClient> client;
     auto hr=endpoint->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()));
@@ -53,6 +76,7 @@ bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported){
     if(raw->cbSize>4096||!ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw),18u+raw->cbSize},f)){supported=false;return true;}
     out<<L"Mix: "<<f.rate<<L" Hz, "<<f.channels<<L" channels, "<<f.container_bits<<L" bits\n";
     supported=f.type==ljeq::SampleType::ieee_float&&(f.channels==1||f.channels==2)&&f.rate>=44100&&f.rate<=192000;
+    if(supported)inspect_stream_effects(out,client.Get(),raw);
     return true;
 }
 // The PnP endpoint is a software device. Trace the actual parent chain

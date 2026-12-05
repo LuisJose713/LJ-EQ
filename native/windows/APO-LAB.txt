@@ -33,3 +33,8 @@ the deployment review remains incomplete; no device ID is guessed.
 If the endpoint instance property is unavailable, the diagnostic now
 checks the exact software endpoint in the live PnP tree and validates
 its identity before inspecting its parent. No friendly-name guesses.
+
+The diagnostic can also initialize a non-persistent shared audio client
+without starting playback, to read the effect types Windows reports for
+that session. This may be unavailable on older Windows or busy devices.
+No effect states, volumes, driver settings or system defaults are changed.

@@ -4,6 +4,7 @@
 #include "apo_trial_id.hpp"
 #include "apo_system_context.hpp"
 #include "apo_property_store.hpp"
+#include "apo_advanced_property.hpp"
 #include "apo_trial_control.hpp"
 #include <ljeq/stereo_wire.hpp>
 #include <atomic>
@@ -202,12 +203,20 @@ public:
         }
         const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
         if(FAILED(hr))return hr;
-        if(!system_host&&peak_guard){
-            const auto rc=adapter.configure_peak_guard(guard_ceiling,guard_release);
+        // Advanced settings are latched at format lock. No change to delay
+        // or dynamic topology is attempted from a live property notification.
+        ljeq::windows::AdvancedProfile advanced{};
+        if(system_host&&context.capx){
+            ljeq::windows::AdvancedProfile candidate{};
+            if(ljeq::windows::startup_advanced(context.endpoint.Get(),context.endpoint_id,a.format.rate,candidate)==S_OK)advanced=candidate;
+        }
+        if(system_host?advanced.peak_guard:peak_guard){
+            const auto rc=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
             if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
         }
-        if(!system_host)for(unsigned i=0;i<dynamic_bands.size();++i)if(dynamic_bands[i].struct_size){
-            const auto rc=adapter.configure_dynamic(i,dynamic_bands[i]);
+        const auto& configured_bands=system_host?advanced.bands:dynamic_bands;
+        for(unsigned i=0;i<configured_bands.size();++i)if(configured_bands[i].struct_size){
+            const auto rc=adapter.configure_dynamic(i,configured_bands[i]);
             if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
         }
         if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}

@@ -32,14 +32,17 @@ public:
     uint64_t stored_revision()const noexcept{return publisher.confirmed_revision();}
     HRESULT last_status()const noexcept{return last;}
     bool has_pending()const noexcept{return pending.has_value();}
+    static bool valid_edit(unsigned rate,unsigned channels,uint32_t domain,
+                           const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        Prepared a{},b{};wire::StereoBytes bytes{};
+        return (channels==1||channels==2)&&(!domain||channels==2)&&
+           EditorModel::coefficients(first,rate,a)&&(!domain||EditorModel::coefficients(second,rate,b))&&
+           wire::encode_stereo(domain,first,second,1,bytes)!=0;
+    }
     // Validate before replacing the last valid pending profile.
     bool enqueue(unsigned rate,unsigned channels,uint32_t domain,
                  const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
-        Prepared a{},b{};wire::StereoBytes bytes{};
-        if(requested==std::numeric_limits<uint64_t>::max()||
-           (channels!=1&&channels!=2)||(domain&&channels!=2)||
-           !EditorModel::coefficients(first,rate,a)||(domain&&!EditorModel::coefficients(second,rate,b))||
-           !wire::encode_stereo(domain,first,second,1,bytes))return false;
+        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second))return false;
         pending=Edit{++requested,rate,channels,domain,first,second};
         // A new slider position must not bypass the active retry backoff.
         // Preserve the attempt budget while replacing an in-flight edit.
@@ -47,10 +50,11 @@ public:
     }
     // Monotonic tick from the caller. Returns S_FALSE when no attempt is due.
     // S_OK only means stored/readback verified, never audible processing.
+    bool due(uint64_t now)const noexcept {
+        return pending&&(!attempted||(now>=last_attempt&&now-last_attempt>=(attempts?retry_ms:interval_ms)));
+    }
     HRESULT pump(IMMDevice* device,uint64_t now) noexcept {
-        if(!pending)return S_FALSE;
-        const auto delay=attempts?retry_ms:interval_ms;
-        if(attempted&&(now<last_attempt||now-last_attempt<delay))return S_FALSE;
+        if(!due(now))return S_FALSE;
         attempted=true;last_attempt=now;++attempts;
         const auto& edit=*pending;
         last=publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second);

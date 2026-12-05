@@ -10,6 +10,7 @@
 #include "apo_trial_control.hpp"
 #include "apo_property_store.hpp"
 #include "apo_edit_queue.hpp"
+#include "apo_control_worker.hpp"
 #include <string>
 #include <ljeq/stereo_wire.hpp>
 #include <cmath>
@@ -130,6 +131,41 @@ public:
         return device.CopyTo(out);
     }
 };
+// Worker owns its synthetic endpoint and memory store in its own COM apartment.
+// No actual device resolution or writes to system configuration.
+bool worker_test(){
+    using namespace ljeq::windows;
+    ApoControlWorker worker(primary_id);
+    auto resolver=[](ComPtr<IMMDevice>& device)->HRESULT{
+        if(device)return S_OK;
+        ComPtr<IPropertyStore> store;
+        auto hr=PSCreateMemoryPropertyStore(IID_PPV_ARGS(store.GetAddressOf()));
+        if(FAILED(hr))return hr;
+        auto* endpoint=new(std::nothrow) Endpoint(primary_id);
+        if(!endpoint)return E_OUTOFMEMORY;
+        device.Attach(endpoint);
+        auto* user=new(std::nothrow) UserStore(store.Get());
+        if(!user)return E_OUTOFMEMORY;
+        user->writable=true;endpoint->provision(user);user->Release();
+        return S_OK;
+    };
+    if(!worker.start(resolver))return false;
+    ljeq_settings_v1 first{},second{};
+    if(ljeq_defaults(&first,sizeof(first))!=LJEQ_OK)return false;
+    second=first;
+    for(unsigned i=0;i<500;++i){first.preamp_db=-double(i%24);if(!worker.submit(48000,2,0,first,second))return false;}
+    auto bad=first;bad.preamp_db=3;
+    if(worker.submit(48000,2,0,bad,second))return false;
+    const auto deadline=GetTickCount64()+5000;
+    auto state=worker.snapshot();
+    while(state.stored!=500&&state.running&&GetTickCount64()<deadline){
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));state=worker.snapshot();
+    }
+    worker.request_stop();worker.join();
+    const auto final=worker.snapshot();
+    if(worker.submit(48000,2,0,first,second))return false;
+    return !final.running&&final.requested==500&&final.stored==500&&final.revision>0&&final.revision<=500&&final.status==S_OK;
+}
 bool system_test(GetFactory get){
     using namespace ljeq::windows;
     ComPtr<IMMDevice> device,foreign,capture;
@@ -322,6 +358,8 @@ bool system_test(GetFactory get){
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     primary->provision(nullptr);
+    publisher.release_writer();
+    ok=worker_test()&&ok;
     // Discovery-only initialization may enumerate but must never lock audio.
     ComPtr<IAudioProcessingObject> discovery;
     if(FAILED(f->CreateInstance(nullptr,IID_PPV_ARGS(discovery.GetAddressOf()))))return false;

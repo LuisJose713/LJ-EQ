@@ -303,7 +303,7 @@ bool install_main_menu(HWND hwnd,App& a){
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0),spectrum_hold_cmd,L"Congelar espectro")&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,update_id,L"Buscar actualizaciones");
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    if(ok)ok=item(audio,native_advanced_cmd,L"Motor APO avanzado · Preparar");
+    if(ok)ok=item(audio,native_advanced_cmd,L"APO propio · Configuración de laboratorio");
 #endif
     if(ok){
         auto speed=group(config,L"Velocidad del espectro");ok=speed!=nullptr;
@@ -1284,13 +1284,13 @@ void monitor_tick(HWND hwnd,App& a){
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
-    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · APO no vinculado (revisa permisos en Audio)":L" · Solo medición · Falta instalar el motor de Windows (Audio)";
+    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · APO no vinculado (revisa permisos en Audio)":L" · Solo medición · APO externo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
     else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
     else if(m.effect==studio_ui::EndpointEffect::absent)status+=L" · APO no registrado en esta salida";
     else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
-    else status+=a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · Filtros pre-mix guardados (audición no verificada)":L" · Filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
+    else status+=a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
     if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.end())>0.5)status+=L" · Riesgo de saturación: baja Preamp";
     if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}

@@ -148,10 +148,10 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                     SendMessageW(h,CB_SETITEMHEIGHT,0,height);
                 }
                 const auto name=route->default_name.empty()?std::wstring(L"Windows está detectando la salida."):route->default_name;
-                const auto hint=route->apo_linked?L"Modo automático. Perfil vinculado; el efecto debe estar habilitado en esta salida.":
-                    L"Modo automático. Solo medición hasta que el motor APO esté instalado y habilitado en esta salida.";
+                const auto hint=route->apo_linked?L"Equalizer APO externo vinculado. Requiere mejoras activas en esta salida.":
+                    L"Solo medición. Vincula Equalizer APO externo para escuchar los filtros.";
                 SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,(name+L"\r\n"+hint).c_str());
-                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_installed?L"Configurar motor":L"Instalar motor APO");
+                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_installed?L"Configurar APO externo":L"Instalar APO externo");
             }
             set_endpoints(dlg,IDC_ROUTE_INPUT,route->inputs,live_detail::endpoints(eCapture));
             set_endpoints(dlg,IDC_ROUTE_OUTPUT,route->outputs,live_detail::endpoints(eRender));

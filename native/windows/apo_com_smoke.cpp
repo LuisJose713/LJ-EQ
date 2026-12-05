@@ -8,9 +8,41 @@
 #include "apo_trial_control.hpp"
 #include "apo_system_context.hpp"
 #include <iostream>
+#include <fstream>
+#include <filesystem>
+#include <string>
+#include <algorithm>
+#include <cstdio>
+#include <cwctype>
 using Microsoft::WRL::ComPtr;
+// Compare the actual COM registration properties with the INF shipped by
+// this checkout. Test only; do not register or install a driver.
+bool matches_inf(const APO_REG_PROPERTIES& p,const wchar_t* path){
+    std::ifstream input{std::filesystem::path(path)};
+    if(!input)return false;
+    std::string content((std::istreambuf_iterator<char>(input)),{});
+    content.erase(std::remove(content.begin(),content.end(),'\r'),content.end());
+    const auto contains_line=[&](const std::string& line){return ("\n"+content+"\n").find("\n"+line+"\n")!=std::string::npos;};
+    const std::string prefix="HKR,AudioEngine\\AudioProcessingObjects\\%SystemCLSID%,";
+    const auto number=[&](const char* key,UINT32 value){
+        return contains_line(prefix+key+",0x00010001,"+std::to_string(value));
+    };
+    char flags[16]{};std::snprintf(flags,sizeof(flags),"0x%08x",static_cast<unsigned>(p.Flags));
+    wchar_t guid[40]{},clsid[40]{};
+    if(!StringFromGUID2(p.iidAPOInterfaceList[0],guid,40)||!StringFromGUID2(p.clsid,clsid,40))return false;
+    std::wstring class_id(clsid);
+    for(auto& ch:class_id)ch=static_cast<wchar_t>(std::towlower(ch));
+    return p.u32NumAPOInterfaces==1&&contains_line(prefix+"Flags,0x00010001,"+flags)&&
+        number("MajorVersion",p.u32MajorVersion)&&number("MinorVersion",p.u32MinorVersion)&&
+        number("MinInputConnections",p.u32MinInputConnections)&&number("MaxInputConnections",p.u32MaxInputConnections)&&
+        number("MinOutputConnections",p.u32MinOutputConnections)&&number("MaxOutputConnections",p.u32MaxOutputConnections)&&
+        number("MaxInstances",p.u32MaxInstances)&&number("NumAPOInterfaces",p.u32NumAPOInterfaces)&&
+        contains_line(prefix+"APOInterface0,,\""+std::string(guid,guid+std::wcslen(guid))+"\"")&&
+        contains_line("SystemCLSID=\""+std::string(class_id.begin(),class_id.end())+"\"")&&
+        contains_line("%ComponentName%=LJEQ_Install,APO\\VEN_LJEQ&CID_LAB_APO");
+}
 int wmain(int argc,wchar_t** argv){
-    if(argc!=2)return 2;
+    if(argc!=2&&argc!=3)return 2;
     if(GetModuleHandleW(L"ljeq_native.dll"))return 1;
     HMODULE dll=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!dll)return 1;
@@ -60,6 +92,8 @@ int wmain(int argc,wchar_t** argv){
             if(system->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_INVALIDARG)code=1;
             APO_REG_PROPERTIES* props=nullptr;
             if(FAILED(system->GetRegistrationProperties(&props))||!props||props->clsid!=CLSID_LJEQ_System)code=1;
+            else if(argc==3&&!matches_inf(*props,argv[2])){std::cerr<<"FAIL: INF and SDK registration properties differ\n";code=1;}
+            else if(argc==3)std::cout<<"OK: INF registration matches SDK COM properties\n";
             CoTaskMemFree(props);
         }
         notifications.Reset();private_control.Reset();effects3.Reset();effects2.Reset();effects.Reset();system.Reset();f.Reset();

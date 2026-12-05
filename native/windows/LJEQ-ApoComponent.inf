@@ -15,7 +15,7 @@ PnpLockDown=1
 %Provider%=LJEQ_Models,NTamd64.10.0...22621
 
 [LJEQ_Models.NTamd64.10.0...22621]
-%ComponentName%=LJEQ_Install,SWC\VEN_LJEQ&CID_LAB_APO
+%ComponentName%=LJEQ_Install,APO\VEN_LJEQ&CID_LAB_APO
 
 [LJEQ_Install]
 CopyFiles=LJEQ_Copy

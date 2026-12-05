@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/api.h>
 #include <span>
+#include <array>
 #include <cstring>
 #include <algorithm>
 #include <cstddef>
@@ -17,6 +18,7 @@ class DirectEffect {
     uint32_t last_domain=0;
     uint64_t last_revision=0;
     uint32_t peak_enabled=0,spectrum_size=0,loudness_enabled=0;
+    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
     bool intersample=false;
     uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100,lookahead_ms=0;
 public:
@@ -38,7 +40,7 @@ public:
         if(rc==LJEQ_OK){rate=fs;channels=2;maximum=max_frames;last=first;last_second=second;last_domain=domain;last_revision=0;}
         return rc;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;}
+    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;dynamic_bands={};}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {
         const auto result=ljeq_submit_revision(engine,&settings,revision);
         if(result==LJEQ_OK){last=settings;last_revision=revision;last_domain=0;}return result;
@@ -50,6 +52,10 @@ public:
     }
     int32_t processed_revision(uint64_t& revision) const noexcept{return ljeq_processed_revision(engine,&revision);}
     // Configure only with processing and control threads quiescent.
+    int32_t configure_dynamic_band(uint32_t slot,const ljeq_dynamic_band_v1& band) noexcept {
+        const auto rc=ljeq_configure_dynamic_band(engine,slot,&band);
+        if(rc==LJEQ_OK)dynamic_bands[slot]=band;return rc;
+    }
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {
         const auto rc=ljeq_configure_limiter(engine,enabled,ceiling,release);
         if(rc==LJEQ_OK){limiter_enabled=enabled;limiter_ceiling=ceiling;limiter_release=release;lookahead_ms=0;intersample=false;}return rc;
@@ -84,6 +90,10 @@ public:
         if(result!=LJEQ_OK)return result;
         const auto rc=intersample?ljeq_configure_intersample(replacement,limiter_ceiling,limiter_release):lookahead_ms>0?ljeq_configure_lookahead(replacement,limiter_ceiling,limiter_release,lookahead_ms):ljeq_configure_limiter(replacement,limiter_enabled,limiter_ceiling,limiter_release);
         if(rc!=LJEQ_OK){ljeq_destroy(replacement);return rc;}
+        for(uint32_t i=0;i<dynamic_bands.size();++i)if(dynamic_bands[i].struct_size){
+            const auto dyn=ljeq_configure_dynamic_band(replacement,i,&dynamic_bands[i]);
+            if(dyn!=LJEQ_OK){ljeq_destroy(replacement);return dyn;}
+        }
         const auto peak_rc=ljeq_configure_peak_meter(replacement,peak_enabled);
         if(peak_rc!=LJEQ_OK){ljeq_destroy(replacement);return peak_rc;}
         const auto spectrum_rc=ljeq_configure_spectrum(replacement,spectrum_size);

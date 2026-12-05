@@ -35,6 +35,7 @@ public:
     }
     void unlock() noexcept {effect.unlock();channels=input_max=output_max=0;}
     int32_t reset() noexcept {return effect.reset();}
+    int32_t configure_dynamic_band(uint32_t slot,const ljeq_dynamic_band_v1& band) noexcept {return effect.configure_dynamic_band(slot,band);}
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {return effect.configure_limiter(enabled,ceiling,release);}
     int32_t configure_lookahead(double ceiling,double release,double delay) noexcept {return effect.configure_lookahead(ceiling,release,delay);}
     int32_t configure_intersample(double ceiling,double release) noexcept {return effect.configure_intersample(ceiling,release);}

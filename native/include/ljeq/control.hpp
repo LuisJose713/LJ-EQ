@@ -40,6 +40,7 @@ public:
         Prepared unused{};while(queue.pop(unused)){}has_pending=false;
         current_revision=p.revision;transition_revision=0;processed_revision.store(0,std::memory_order_relaxed);return true;
     }
+    bool configure_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band) noexcept {return engine.configure_dynamic(slot,band);}
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return engine.configure_limiter(enabled,ceiling_db,release_ms);}
     bool configure_lookahead(double ceiling,double release,double delay) noexcept {return engine.configure_lookahead(ceiling,release,delay);}
     bool configure_intersample(double ceiling,double release) noexcept {return engine.configure_intersample(ceiling,release);}

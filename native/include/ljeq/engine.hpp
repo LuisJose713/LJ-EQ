@@ -9,6 +9,7 @@
 #include <ljeq/peak_limiter.hpp>
 #include <ljeq/lookahead_limiter.hpp>
 #include <ljeq/intersample_guard.hpp>
+#include <ljeq/dynamic_eq.hpp>
 
 namespace ljeq {
 constexpr std::size_t max_bands=16, max_channels=2;
@@ -87,6 +88,7 @@ class Engine {
             }
         }
     };
+    DynamicEq dynamic;
     PeakLimiter limiter;
     LookaheadLimiter lookahead;
     IntersampleGuard guard;
@@ -101,9 +103,10 @@ class Engine {
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
+        dynamic.reset();limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
     }
     // Mode changes only with processing/control quiescent; discard delayed audio.
+    bool configure_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band) noexcept {return channels&&dynamic.configure(current.p.rate,slot,band);}
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {
         if(!channels||!limiter.configure(current.p.rate,enabled,ceiling_db,release_ms))return false;
         use_lookahead=use_guard=false;block_min_gain=1;return true;
@@ -151,6 +154,9 @@ public:
             if(fading)next.pair(l,r,channels,new_l,new_r);
             double routed[2]{};
             for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
+            if(channels==1)routed[1]=routed[0];
+            dynamic.process(routed[0],routed[1]);
+            if(channels==1)routed[1]=0;
             if(use_guard)guard.process(routed[0],routed[1]);
             else if(use_lookahead)lookahead.process(routed[0],routed[1]);
             else limiter.process(routed[0],routed[1]);

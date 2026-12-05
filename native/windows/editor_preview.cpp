@@ -8,6 +8,8 @@
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
 #include <ljeq/music_presets.hpp>
+#include <ljeq/equipment_presets.hpp>
+#include "stereo_dialog.hpp"
 #include <ljeq/studio_session.hpp>
 #include "live_route.hpp"
 #include <numbers>
@@ -21,7 +23,7 @@
 #include <algorithm>
 
 namespace {
-constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,apply_id=110,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,band_id=200;
+constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,apply_id=110,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,band_id=200;
 constexpr UINT_PTR signal_timer=41;
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=RGB(12,15,20), panel=RGB(20,25,33), grid=RGB(43,52,65), fg=RGB(233,239,246), muted=RGB(145,160,177), accent=RGB(68,222,194);
@@ -43,7 +45,7 @@ struct App {
     bool session_pending=false;
     studio_ui::Canvas main_canvas,control_canvas;
     bool vector_rendered=false;
-    HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},apply{},flat{},status{},preset{},save{},load{},test{},route{};
+    HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},apply{},flat{},status{},preset{},save{},load{},test{},route{},stereo{};
     std::wstring saved_name,custom_label=L"Custom";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
@@ -73,7 +75,7 @@ void place(HWND h,int x,int y,int w,int height){
 void sync_fonts(HWND hwnd,App& a){
     const auto d=dpi(hwnd);auto body=font(d.px(14)),caption=font(d.px(12));
     if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
@@ -89,6 +91,16 @@ bool number(HWND h,double& value){
     while(*end&&std::iswspace(*end))++end;
     if(*end)return false;
     value=x;return true;
+}
+constexpr unsigned music_count=static_cast<unsigned>(ljeq::music_presets.size());
+constexpr unsigned total_presets=music_count+static_cast<unsigned>(ljeq::equipment_presets.size());
+bool apply_named_preset(ljeq::EditorModel& m,unsigned index){
+    if(index==0||index>total_presets)return false;
+    return index<=music_count?ljeq::apply_music_preset(m,index-1):ljeq::apply_equipment_preset(m,index-1-music_count);
+}
+const wchar_t* preset_name(unsigned index){
+    if(index==0||index>total_presets)return L"Custom";
+    return index<=music_count?ljeq::music_presets[index-1].name:ljeq::equipment_presets[index-1-music_count].name;
 }
 const wchar_t* zone_name(double hz){
     return hz<60?L"Subgraves":hz<200?L"Graves":hz<500?L"Cuerpo":hz<2200?L"Medios":hz<6000?L"Presencia":hz<10000?L"Brillo":L"Aire";
@@ -129,9 +141,11 @@ bool create(HWND hwnd,App& a){
     a.load=control(hwnd,L"BUTTON",L"My profiles",BS_OWNERDRAW|WS_TABSTOP,load_id);
     a.test=control(hwnd,L"BUTTON",L"Signal test",BS_OWNERDRAW|WS_TABSTOP,test_id);
     a.route=control(hwnd,L"BUTTON",L"Audio route",BS_OWNERDRAW|WS_TABSTOP,route_id);
-    if(!a.preset||!a.save||!a.load||!a.test||!a.route)return false;
+    a.stereo=control(hwnd,L"BUTTON",L"Stereo",BS_OWNERDRAW|WS_TABSTOP,stereo_id);
+    if(!a.preset||!a.save||!a.load||!a.test||!a.route||!a.stereo)return false;
     SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Custom"));
     for(const auto& preset:ljeq::music_presets)SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(preset.name));
+    for(const auto& preset:ljeq::equipment_presets){const auto name=std::wstring(L"Device: ")+preset.name;SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));}
     for(unsigned i=0;i<12;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Band",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
     a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id);};
@@ -143,10 +157,10 @@ bool create(HWND hwnd,App& a){
     a.status=control(hwnd,L"STATIC",L"Offline preview | No audio device active",SS_LEFT);
     const wchar_t* names[]={L"Filter type",L"Frequency (Hz)",L"Gain (dB)",L"Q",L"Shelf slope",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route})if(!h)return false;
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(!h)return false;
     for(auto h:a.labels)if(!h)return false;
     for(auto h:a.cards)if(!h)return false;
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bands";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
@@ -161,6 +175,7 @@ void layout(HWND hwnd,App& a){
     place(a.preset,s.width-530,23,172,360);
     place(a.save,s.width-346,23,66,29);
     place(a.load,s.width-272,23,108,29);
+    place(a.stereo,s.width-614,23,76,29);
     const auto gp=s.graph_panel();place(a.test,gp.x+gp.w-140,gp.y+8,124,30);place(a.route,gp.x+gp.w-270,gp.y+8,124,30);
     HWND editors[]={a.kind,a.hz,a.gain,a.q,a.slope,a.preamp};
     for(int i=0;i<6;++i){
@@ -296,7 +311,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
     c.label(L"FREQUENCY RESPONSE",gp.x+16,gp.y+8,240,32,fg);
-    c.label(a.live.active()?L"LIVE":a.session.running()?L"MUTED TEST":L"OFFLINE",gp.x+166,gp.y+8,104,32,a.live.active()?accent:muted,F::caption,true);
+    if(gp.w>=690)c.label(a.live.active()?L"LIVE":a.session.running()?L"MUTED TEST":L"OFFLINE",gp.x+245,gp.y+8,104,32,a.live.active()?accent:muted,F::caption,true);
     wchar_t band_title[32]{};swprintf_s(band_title,L"%ls",zone_name(a.model.draft().bands[a.selected].hz));
     c.label(band_title,inspector.x+14,inspector.y+7,240,31,colors[a.selected],F::value);
     c.label(kind_name(a.model.draft().bands[a.selected].kind),inspector.x+14,inspector.y+38,240,18,muted,F::caption);
@@ -402,7 +417,7 @@ void apply(HWND hwnd,App& a){
     b.kind=static_cast<uint32_t>(k);b.enabled=a.edit_enabled;
     s.bypass=a.edit_bypass;
     if(!a.model.edit(s)){SetWindowTextW(a.status,L"Out of range: Hz 20-20000 | gain +/-12 | Q .25-10 | slope .1-1 | preamp -24..0");return;}
-    a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom profile | Audio output remains disconnected");
+    a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom EQ settings updated");
 }
 void begin_drag(HWND hwnd,App& a,double x,double y){
     const auto g=geometry(hwnd);if(!g.valid())return;
@@ -424,7 +439,7 @@ void drag(HWND hwnd,App& a,double x,double y){
     const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
     if(std::abs(hz-b.hz)<1e-8&&std::abs(gain-b.gain_db)<1e-8)return;
     b.hz=hz;b.gain_db=gain;
-    if(a.model.edit(s)){a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom profile | No audio device active");}
+    if(a.model.edit(s)){a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom EQ settings updated");}
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(d.CtlID>=band_id&&d.CtlID<band_id+12){
@@ -440,7 +455,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
     }
-    if(d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
+    if(d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
     RECT r=d.rcItem;const auto dc=d.hDC;
@@ -464,7 +479,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool card=d.CtlID>=band_id&&d.CtlID<band_id+12,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!card&&!toggle&&d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id)return false;
+    if(!card&&!toggle&&d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id)return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
     if(card&&i>=s.count)return false;
@@ -650,9 +665,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }else if(id==preset_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
             if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Custom profile | Current EQ retained");}
-            else if(index>0&&static_cast<unsigned>(index)<=ljeq::music_presets.size()&&ljeq::apply_music_preset(a->model,static_cast<unsigned>(index-1))){
+            else if(index>0&&static_cast<unsigned>(index)<=total_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
                 a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
-                std::wstring message=ljeq::music_presets[a->active_preset-1].name;
+                std::wstring message=preset_name(a->active_preset);
                 message+=L" | Preset selected | Preamp adjusted";
                 if(a->model.draft().bypass)message+=L" | EQ bypass ON";
                 message+=a->live.active()?L" | Live update requested":a->session.running()?L" | Signal test":L" | Offline";
@@ -661,13 +676,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 SendMessageW(a->preset,CB_SETCURSEL,a->active_preset,0);
                 SetWindowTextW(a->status,L"Preset unavailable for current settings | EQ unchanged");
             }
+        }else if(id==stereo_id&&event==BN_CLICKED){
+            auto s=a->model.draft();
+            if(studio_ui::edit_stereo(hwnd,s)&&a->model.edit(s)){
+                a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
+                SetWindowTextW(a->status,L"Stereo routing updated");
+            }
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
         else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
         else if((id==count_id&&event==CBN_SELCHANGE)||(id==flat_id&&event==BN_CLICKED)){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
             if(index>=0&&index<8&&MessageBoxW(hwnd,L"Replace all bands with a flat layout? Unapplied field edits will be discarded.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
-                a->model.new_flat_layout(static_cast<unsigned>(index)+5);if(id==count_id&&a->active_preset>0)ljeq::apply_music_preset(a->model,a->active_preset-1);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Listening profile adapted to new band count":L"Flat bands created | Preamp and bypass retained");
+                a->model.new_flat_layout(static_cast<unsigned>(index)+5);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Listening profile adapted to new band count":L"Flat bands created | Preamp and bypass retained");
             }else SendMessageW(a->count,CB_SETCURSEL,a->model.draft().count-5,0);
         }else if(id==apply_id&&event==BN_CLICKED)apply(hwnd,*a);
         return 0;

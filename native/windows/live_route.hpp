@@ -213,13 +213,14 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
     if(watchdog.status()!=ljeq::StreamFault::none){fault.store(static_cast<unsigned>(watchdog.status()));return E_FAIL;}
     return S_OK;
 }
-    HRESULT run(std::stop_token stop,const std::wstring& in,const std::wstring& out,ljeq_settings_v1 initial){
+    HRESULT run(std::stop_token stop,const std::wstring& in,const std::wstring& out,ljeq_settings_v1 initial,unsigned rate,unsigned channels){
         Apartment apartment;if(FAILED(apartment.hr))return apartment.hr;
         ComPtr<IMMDeviceEnumerator> en;
         auto hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(en.GetAddressOf()));if(FAILED(hr))return hr;
         Stream a,b;hr=inspect(en.Get(),in.c_str(),eCapture,a);if(SUCCEEDED(hr))hr=inspect(en.Get(),out.c_str(),eRender,b);
         if(FAILED(hr))return hr;
         if(!known_virtual(a.info.name)||known_virtual(b.info.name)||ljeq::validate_route(a.info,b.info,true,true)!=ljeq::RouteError::ok)return E_INVALIDARG;
+        if(a.info.mix->rate!=rate||a.info.mix->channels!=channels)return E_INVALIDARG;
         if(stop.stop_requested())return S_OK;
         return a.info.mix->channels==2?stream<2>(a,b,stop,initial):stream<1>(a,b,stop,initial);
     }
@@ -240,8 +241,8 @@ public:
         dropped.store(0);missing.store(0);gaps.store(0);fault.store(0);error.store(S_OK);
         state.store(State::starting,std::memory_order_release);
         try{
-            worker=std::jthread([this,in_id=in.id,out_id=out.id,s](std::stop_token token){
-                HRESULT hr=E_FAIL;try{hr=run(token,in_id,out_id,s);}catch(...){hr=E_FAIL;}
+            worker=std::jthread([this,in_id=in.id,out_id=out.id,s,rate=in.mix->rate,channels=in.mix->channels](std::stop_token token){
+                HRESULT hr=E_FAIL;try{hr=run(token,in_id,out_id,s,rate,channels);}catch(...){hr=E_FAIL;}
                 error.store(hr);state.store(SUCCEEDED(hr)?State::stopped:State::failed,std::memory_order_release);
             });
         }catch(...){state.store(State::failed);error.store(E_OUTOFMEMORY);return false;}
@@ -249,6 +250,6 @@ public:
     }
     void update(const ljeq_settings_v1& s){std::lock_guard lock(control_mutex);requested=s;++revision;}
     ljeq::StudioSession::Reading read(){std::lock_guard lock(reading_mutex);auto r=latest;r.running=status()==State::playing;return r;}
-    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}}
+    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}state.store(State::idle,std::memory_order_release);}
 };
 }

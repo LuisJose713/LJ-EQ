@@ -74,6 +74,19 @@ jobs:
             $shell = New-Object -ComObject WScript.Shell
             $target = $shell.CreateShortcut($links[0].FullName).TargetPath
             if ($target -ine (Join-Path $root 'ljeq_editor_preview.exe')) { throw "Incorrect Start menu target: $target" }
+            # Same-version repair exercises the existing-install path before a
+            # separately versioned upgrade is tested. Verify byte identity of
+            # the application payload and retain user preferences.
+            $payloadHash = (Get-FileHash -LiteralPath (Join-Path $root 'ljeq_editor_preview.exe') -Algorithm SHA256).Hash
+            $dllHash = (Get-FileHash -LiteralPath (Join-Path $root 'ljeq_native.dll') -Algorithm SHA256).Hash
+            $p = Start-Process -FilePath $packages[0].FullName -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Repair install failed: $($p.ExitCode)" }
+            if ((Get-FileHash -LiteralPath (Join-Path $root 'ljeq_editor_preview.exe') -Algorithm SHA256).Hash -ne $payloadHash -or
+                (Get-FileHash -LiteralPath (Join-Path $root 'ljeq_native.dll') -Algorithm SHA256).Hash -ne $dllHash) { throw 'Repair changed payload unexpectedly.' }
+            AssertProfile
+            $repairEntries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LJ-EQ Studio*' })
+            if ($repairEntries.Count -ne 1) { throw 'Repair produced duplicate or missing registration.' }
+            Write-Output 'Same-version repair and profile preservation passed.'
             $p = Start-Process -FilePath (Join-Path $root 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
             foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt')) {

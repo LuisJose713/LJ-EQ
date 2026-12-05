@@ -174,9 +174,27 @@ bool worker_test(){
         auto st=guarded.snapshot();
         while(st.running&&GetTickCount64()<until){std::this_thread::sleep_for(std::chrono::milliseconds(10));st=guarded.snapshot();}
         guarded.request_stop();guarded.join();
-        return !st.running&&st.status==expected&&st.stored==0&&st.revision==0&&!guarded.submit(48000,2,0,first,second);
+        if(st.running||st.status!=expected||st.stored!=0||st.revision!=0||
+           guarded.submit(48000,2,0,first,second))return false;
+        // Recovery must require a new explicit lifecycle, not a stale edit.
+        // Restart the same worker with a fresh synthetic authorized resolver.
+        if(!guarded.start(resolver))return false;
+        const auto fresh=guarded.snapshot();
+        if(!fresh.running||fresh.requested||fresh.stored||fresh.revision||fresh.status!=E_PENDING)return false;
+        if(!guarded.submit(48000,2,0,first,second))return false;
+        const auto recovery_deadline=GetTickCount64()+5000;
+        auto recovered=guarded.snapshot();
+        while(recovered.running&&recovered.stored!=1&&GetTickCount64()<recovery_deadline){
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));recovered=guarded.snapshot();
+        }
+        guarded.request_stop();guarded.join();
+        const auto recovered_final=guarded.snapshot();
+        return !recovered_final.running&&recovered_final.requested==1&&recovered_final.stored==1&&
+            recovered_final.revision==1&&recovered_final.status==S_OK;
     };
     return fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return E_ACCESSDENIED;},E_ACCESSDENIED)&&
+        fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return S_OK;},E_UNEXPECTED)&&
+        fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return S_FALSE;},E_UNEXPECTED)&&
         fail_closed([](ComPtr<IMMDevice>& out)->HRESULT{
             out.Attach(new(std::nothrow) Endpoint(foreign_id));return out?S_OK:E_OUTOFMEMORY;
         },E_INVALIDARG);

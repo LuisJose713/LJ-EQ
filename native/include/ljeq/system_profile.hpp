@@ -1,5 +1,5 @@
 #pragma once
-#include <ljeq/editor_model.hpp>
+#include <ljeq/advanced_profile.hpp>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -45,5 +45,31 @@ inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate
         out<<"\r\nEndIf:\r\n";
     }
     return out.str();
+}
+inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid){
+    if(!profile.domain)return system_profile(profile.first,rate,channels,guid);
+    Prepared a{},b{};
+    if(!endpoint_guid(guid)||channels!=2||(profile.domain!=LJEQ_EQ_LR&&profile.domain!=LJEQ_EQ_MS)||
+       !AdvancedProfileCodec::neutral(profile.first)||!AdvancedProfileCodec::neutral(profile.second)||
+       !EditorModel::coefficients(profile.first,rate,a)||!EditorModel::coefficients(profile.second,rate,b))return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\n"
+       <<"If: inputChannelCount == 2 and outputChannelCount == 2\r\nChannel: all\r\n";
+    if(profile.domain==LJEQ_EQ_MS)out<<"Copy: L=0.5*L+0.5*R R=0.5*L+-0.5*R\r\n";
+    const auto emit=[&](const ljeq_settings_v1& settings,const char* channel){
+        out<<"Channel: "<<channel<<"\r\n";
+        if(settings.bypass)return;
+        if(settings.preamp_db!=0)out<<"Preamp: "<<settings.preamp_db<<" dB\r\n";
+        for(unsigned i=0;i<settings.count;++i){
+            const auto& band=settings.bands[i];if(!band.enabled||band.gain_db==0)continue;
+            out<<"If: sampleRate > "<<2*band.hz<<"\r\nFilter: ON "
+               <<(band.kind==LJEQ_BELL?"PK":band.kind==LJEQ_LOW?"LSC":"HSC")
+               <<" Fc "<<band.hz<<" Hz Gain "<<band.gain_db<<" dB Q "<<apo_band_q(band)<<"\r\nEndIf:\r\n";
+        }
+    };
+    emit(profile.first,"L");emit(profile.second,"R");
+    out<<"Channel: all\r\n";
+    if(profile.domain==LJEQ_EQ_MS)out<<"Copy: L=L+R R=L+-1.0*R\r\n";
+    out<<"EndIf:\r\n";return out.str();
 }
 }

@@ -1,14 +1,53 @@
 #pragma once
 #include "live_route.hpp"
 #include <ljeq/system_profile.hpp>
+#include <filesystem>
 
 namespace studio_ui {
+enum class EndpointEffect { unknown, absent, disabled, pre_mix, post_mix };
+inline EndpointEffect endpoint_effect(const std::string& guid){
+    if(!ljeq::endpoint_guid(guid))return EndpointEffect::unknown;
+    const std::wstring key=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\"+
+        std::wstring(guid.begin(),guid.end())+L"\\FxProperties";
+    HKEY raw=nullptr;
+    const auto opened=RegOpenKeyExW(HKEY_LOCAL_MACHINE,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&raw);
+    if(opened!=ERROR_SUCCESS)return opened==ERROR_FILE_NOT_FOUND?EndpointEffect::absent:EndpointEffect::unknown;
+    struct Close { HKEY h;~Close(){RegCloseKey(h);} } close{raw};
+    DWORD disabled=0,bytes=sizeof(disabled);
+    const auto flag=RegGetValueW(raw,nullptr,L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",RRF_RT_REG_DWORD,nullptr,&disabled,&bytes);
+    if(flag==ERROR_SUCCESS&&disabled)return EndpointEffect::disabled;
+    bool pre=false,post=false,uncertain=flag!=ERROR_SUCCESS&&flag!=ERROR_FILE_NOT_FOUND;
+    for(int id:{1,2,5,6,7}){
+        const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(id);
+        wchar_t clsid[64]{};bytes=sizeof(clsid);
+        const auto status=RegGetValueW(raw,nullptr,property.c_str(),RRF_RT_REG_SZ,nullptr,clsid,&bytes);
+        if(status==ERROR_FILE_NOT_FOUND)continue;
+        if(status!=ERROR_SUCCESS){uncertain=true;continue;}
+        GUID parsed{};
+        if(FAILED(CLSIDFromString(clsid,&parsed)))continue;
+        const auto server=std::wstring(L"CLSID\\")+clsid+L"\\InprocServer32";
+        wchar_t dll[2048]{};bytes=sizeof(dll);
+        if(RegGetValueW(HKEY_CLASSES_ROOT,server.c_str(),nullptr,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,dll,&bytes)!=ERROR_SUCCESS){uncertain=true;continue;}
+        const std::filesystem::path path(dll);
+        auto name=path.filename().wstring();
+        for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
+        if(name!=L"equalizerapo.dll")continue;
+        if(id==1||id==5)pre=true;else post=true;
+    }
+    // Modern multi-effect registration is not interpreted as proof of absence.
+    for(int id:{13,14,15}){
+        const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(id);
+        if(RegQueryValueExW(raw,property.c_str(),nullptr,nullptr,nullptr,nullptr)==ERROR_SUCCESS)uncertain=true;
+    }
+    return post?EndpointEffect::post_mix:pre&&!uncertain?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
+}
 struct DefaultReading {
     std::wstring id,name;
     std::string guid;
     unsigned rate=0,channels=0;
     HRESULT status=E_PENDING;
     bool cable=false;
+    EndpointEffect effect=EndpointEffect::unknown;
     ljeq::StudioSession::Reading audio{};
 };
 inline HRESULT default_render_id(IMMDeviceEnumerator* enumerator,std::wstring& id){
@@ -37,6 +76,7 @@ class DefaultOutput {
     std::mutex mutex;
     DefaultReading latest;
     std::jthread worker;
+    std::atomic<bool> active{false};
     void publish(const DefaultReading& value){std::lock_guard lock(mutex);latest=value;}
     HRESULT capture(IMMDeviceEnumerator* enumerator,DefaultReading& info,std::stop_token token){
         using namespace live_detail;
@@ -46,9 +86,12 @@ class DefaultOutput {
         if(!stream.device)return hr;
         info.guid=playback_guid(stream.device.Get());
         info.cable=known_virtual(info.name);
+        info.effect=endpoint_effect(info.guid);
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;
         const auto format=*stream.info.mix;
         info.rate=format.rate;info.channels=format.channels;
+        info.status=E_PENDING;publish(info);
+        if(!stream.ready.value)return E_FAIL;
         hr=stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK,0,0,stream.format.get(),nullptr);
         if(FAILED(hr))return hr;
         hr=stream.client->SetEventHandle(stream.ready.value);if(FAILED(hr))return hr;
@@ -60,7 +103,7 @@ class DefaultOutput {
         std::vector<float> pcm(std::size_t(LJEQ_MAX_BLOCK_FRAMES)*format.channels);
         hr=stream.start();if(FAILED(hr))return hr;
         info.status=S_OK;publish(info);
-        auto last_check=GetTickCount64(),last_packet=last_check,last_publish=last_check;
+        auto last_check=GetTickCount64(),last_packet=last_check,last_publish=last_check,last_effect=last_check;
         bool gap=false,received_audio=false;
         while(!token.stop_requested()){
             const auto event=WaitForSingleObject(stream.ready.value,100);
@@ -71,7 +114,11 @@ class DefaultOutput {
                 if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
                 last_check=now;
             }
+            if(now-last_effect>=3000){info.effect=endpoint_effect(info.guid);last_effect=now;}
             if(event==WAIT_OBJECT_0)for(unsigned packet=0;packet<16;++packet){
+                UINT32 available=0;hr=client->GetNextPacketSize(&available);
+                if(FAILED(hr))return hr;
+                if(!available)break;
                 BYTE* data=nullptr;UINT32 frames=0;DWORD flags=0;
                 hr=client->GetBuffer(&data,&frames,&flags,nullptr,nullptr);
                 if(hr==AUDCLNT_S_BUFFER_EMPTY)break;
@@ -109,6 +156,7 @@ class DefaultOutput {
             auto hr=default_render_id(enumerator.Get(),current.id);
             if(SUCCEEDED(hr))hr=capture(enumerator.Get(),current,token);
             if(token.stop_requested())break;
+            if(hr==S_FALSE)current={};
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);
             if(hr!=S_FALSE)for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -117,13 +165,15 @@ class DefaultOutput {
 public:
     ~DefaultOutput(){stop();}
     bool start(){
-        if(worker.joinable())return true;
-        try{worker=std::jthread([this](std::stop_token t){try{run(t);}catch(...){DefaultReading failed;failed.status=E_FAIL;publish(failed);}});}
-        catch(const std::system_error&){return false;}
+        if(active.load(std::memory_order_acquire))return true;
+        if(worker.joinable())worker.join();
+        active.store(true,std::memory_order_release);
+        try{worker=std::jthread([this](std::stop_token t){try{run(t);}catch(...){DefaultReading failed;failed.status=E_FAIL;publish(failed);}active.store(false,std::memory_order_release);});}
+        catch(const std::system_error&){active.store(false,std::memory_order_release);return false;}
         return true;
     }
     void stop(){if(worker.joinable()){worker.request_stop();worker.join();}publish({});}
-    bool running()const noexcept{return worker.joinable();}
+    bool running()const noexcept{return active.load(std::memory_order_acquire);}
     DefaultReading read(){std::lock_guard lock(mutex);return latest;}
 };
 }

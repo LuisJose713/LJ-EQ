@@ -1,4 +1,4 @@
-LJ-EQ Studio 0.6.0 para Windows x64
+LJ-EQ Studio 0.6.2 para Windows x64
 
 Extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja ljeq_native.dll en
 la misma carpeta. Los perfiles están en %LOCALAPPDATA%\LJ-EQ\Profiles.
@@ -13,13 +13,15 @@ Escuchar por la salida predeterminada de Windows
    Obtener Equalizer APO. En el Selector de dispositivos de Equalizer APO
    selecciona la salida física que utilizas y sigue las indicaciones de
    reinicio. En Windows, activa las mejoras de audio para esa salida.
-3. Vuelve a Ruta de audio y pulsa Vincular Equalizer APO. Studio agrega una
+3. Studio intenta vincular el motor automáticamente. Agrega una
    referencia a LJ-EQ-Studio.txt en la configuración existente. Si aparece
    un error de escritura, revisa el permiso para modificar la carpeta config
    de Equalizer APO. Habilita también en el Selector cualquier otra salida
    a la que quieras cambiar mientras escuchas.
+   Si el estado indica APO no registrado, solo pre-mix o mejoras desactivadas,
+   corrige esa salida en el Selector de dispositivos de Equalizer APO.
 4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.
-   Mueve una banda mientras suena la música. Studio envía la curva completa,
+   Mueve una banda mientras suena la música. Studio envía filtros paramétricos independientes,
    el preamplificador y los controles estéreo durante el arrastre. «Solo
    medición» significa que los medidores están activos y falta vincular el EQ.
 

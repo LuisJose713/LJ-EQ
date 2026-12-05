@@ -59,7 +59,7 @@ struct App {
     std::string output_guid;
     std::wstring output_id;
     unsigned output_channels=0;
-    ULONGLONG next_profile_retry=0,next_update_check=0,next_apo_discovery=0;
+    ULONGLONG next_profile_retry=0,next_update_check=0,next_apo_discovery=0,next_monitor_retry=0;
     unsigned live_rate=48000;
     std::wstring live_format;
     ljeq::StudioSession::Reading reading{};
@@ -771,17 +771,28 @@ bool pause_default(HWND hwnd,App& a){
     a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
 }
 void monitor_tick(HWND hwnd,App& a){
-    if(!a.monitor.running())return;
+    if(a.live.active()||a.session.running()||!a.background_services)return;
     const auto now=GetTickCount64();
-    if(!a.apo.linked()&&now>=a.next_apo_discovery){
-        a.next_apo_discovery=now+15000;
-        // Link an existing APO configuration only; never install a driver or change Windows routing.
-        if(a.apo.connect_existing()){a.system_dirty=true;a.next_profile_retry=0;}
+    if(!a.monitor.running()){
+        if(now<a.next_monitor_retry)return;
+        a.next_monitor_retry=now+2000;start_default(a);
+        if(!a.monitor.running()){set_text_if_changed(a.status,L"No se pudo iniciar el monitor de Windows; reintentando");return;}
+    }
+    if(now>=a.next_apo_discovery){
+        a.next_apo_discovery=now+5000;
+        // Re-read the root configuration even when previously linked.
+        const bool linked=a.apo.linked();
+        if(a.apo.connect_existing()&&!linked){a.system_dirty=true;a.next_profile_retry=0;}
+        // Also recover a previously published profile after external changes.
+        if(a.apo.linked())a.system_dirty=true;
     }
     const auto m=a.monitor.read();
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
-    const unsigned rate=ready?m.rate:48000;
-    const auto guid=ready&&!m.cable?m.guid:std::string{};
+    // Loopback is a meter, not the playback effect. A transient capture failure
+    // must not remove a valid profile from the still-present playback endpoint.
+    const bool identified=!m.id.empty()&&m.rate>=44100&&m.rate<=192000&&(m.channels==1||m.channels==2);
+    const unsigned rate=identified?m.rate:48000;
+    const auto guid=identified&&!m.cable?m.guid:std::string{};
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||m.channels!=a.output_channels){
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=m.channels;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
@@ -793,12 +804,17 @@ void monitor_tick(HWND hwnd,App& a){
     a.reading=m.audio;
     std::wstring status=L"Salida de Windows";
     if(!m.name.empty())status+=L" · "+m.name;
-    if(!ready)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
+    if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · APO no vinculado (revisa permisos en Audio)":L" · Solo medición · Falta instalar el motor de Windows (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
     else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
-    else status+=a.apo.state()==WriteState::applied?L" · Filtros guardados (salida audible no verificada)":L" · Actualizando perfil";
+    else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
+    else if(m.effect==studio_ui::EndpointEffect::absent)status+=L" · APO no registrado en esta salida";
+    else if(m.effect==studio_ui::EndpointEffect::pre_mix)status+=L" · APO solo pre-mix; habilita post-mix en su selector";
+    else status+=a.apo.state()==WriteState::applied?L" · Filtros guardados (audición no verificada)":L" · Actualizando perfil";
+    if(identified&&!ready)status+=L" · Medidor no disponible";
+    if(a.model.draft().bypass)status+=L" · BYPASS";
     set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
 }
 void update_tick(App& a){

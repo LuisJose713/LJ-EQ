@@ -109,7 +109,6 @@ private:
             try{writer=std::thread([this]{write_changes();});}
             catch(const std::system_error&){result=WriteState::failed;return;}
         }
-        if(!priority&&!writing&&pending.empty()&&data==published){result=WriteState::applied;return;}
         pending=std::move(data);urgent=priority;result=WriteState::pending;
         changed.notify_one();
     }
@@ -125,7 +124,11 @@ public:
         if(directory.empty())directory=config_directory();
         if(directory.empty())return;
         const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
-        if(file==INVALID_HANDLE_VALUE)return;
+        if(file==INVALID_HANDLE_VALUE){
+            const auto error=GetLastError();
+            if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)linked_=false;
+            return;
+        }
         std::string text;const bool ok=read_handle(file,text);CloseHandle(file);
         if(ok)linked_=includes_profile(text)&&owned();
     }
@@ -144,6 +147,7 @@ public:
         const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         if(file==INVALID_HANDLE_VALUE)return false;
         std::string text;bool ok=read_handle(file,text);
+        if(ok&&!includes_profile(text)&&text.size()+hook.size()>max_config)ok=false;
         if(ok&&!includes_profile(text)){
             LARGE_INTEGER original{};original.QuadPart=text.size();DWORD n=0;
             ok=WriteFile(file,hook.data(),static_cast<DWORD>(hook.size()),&n,nullptr)&&n==hook.size()&&FlushFileBuffers(file);

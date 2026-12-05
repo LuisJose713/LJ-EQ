@@ -43,6 +43,14 @@ int main(){
     check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header+"# priority final edit","final edit delivered and read back");
     link.publish(header+"# next edit");
     check(link.neutral()&&read(profile)==header,"neutral wins before a route switch");
+    write(root,original);
+    link.discover();check(!link.linked(),"detect removed configuration include");
+    check(link.connect_existing()&&read(root)==hooked,"restore removed hook once");
+    write(profile,header+"# external edit");
+    link.publish(header);
+    const auto restore_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+    while(link.state()==studio_ui::ApoLink::WriteState::pending&&std::chrono::steady_clock::now()<restore_deadline)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header,"recover externally changed managed profile");
     write(profile,"other user's file");
     studio_ui::ApoLink conflict(config.path);
     check(!conflict.connect_existing()&&read(profile)=="other user's file"&&read(root)==hooked,"leave unrelated file intact");

@@ -203,6 +203,29 @@ void surface(HDC dc,ljeq::StudioRect r,COLORREF color,COLORREF edge){
     if(b&&p){auto ob=SelectObject(dc,b),op=SelectObject(dc,p);RoundRect(dc,r.x,r.y,r.x+r.w,r.y+r.h,12,12);SelectObject(dc,op);SelectObject(dc,ob);}
     if(b)DeleteObject(b);if(p)DeleteObject(p);
 }
+// Color the combined response by its nearest band on the logarithmic axis.
+// Runs share an endpoint so the total response stays continuous; this is UI only.
+template<class Draw>
+void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,unsigned samples,Draw draw){
+    if(samples<2)return;
+    if(s.bypass||!s.count){draw(0u,samples-1,muted);return;}
+    std::array<double,12> centres{};
+    for(unsigned i=0;i<s.count;++i)centres[i]=g.x(s.bands[i].hz);
+    const auto band_at=[&](unsigned segment){
+        const double x=g.left+(g.right-g.left)*(segment+.5)/(samples-1);
+        unsigned best=0;
+        for(unsigned i=1;i<s.count;++i)
+            if(std::abs(x-centres[i])<std::abs(x-centres[best]))best=i;
+        return best;
+    };
+    const auto color_at=[&](unsigned band){return s.bands[band].enabled?colors[band]:muted;};
+    unsigned first=0,band=band_at(0);
+    for(unsigned segment=1;segment<samples-1;++segment){
+        const unsigned next=band_at(segment);
+        if(next!=band){draw(first,segment,color_at(band));first=segment;band=next;}
+    }
+    draw(first,samples-1,color_at(band));
+}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
@@ -240,12 +263,15 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             if(clip){IntersectClipRect(dc,left,top,right+1,bottom+1);
                 std::array<POINT,603> area{};std::copy(points.begin(),points.end(),area.begin());
                 area[601]={right,py(0)};area[602]={left,py(0)};
-                auto shade=CreateSolidBrush(tint(accent,RGB(16,21,28),12));
+                auto shade=CreateSolidBrush(tint(muted,RGB(16,21,28),10));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
+                response_color_runs(g,a.model.draft(),static_cast<unsigned>(points.size()),[&](unsigned first,unsigned last,COLORREF color){
+                    auto pen=CreatePen(PS_SOLID,2,color);
+                    if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data()+first,static_cast<int>(last-first+1));SelectObject(dc,old);DeleteObject(pen);}
+                });
                 RestoreDC(dc,clip);
             }
-            auto pen=CreatePen(PS_SOLID,2,accent);if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data(),static_cast<int>(points.size()));SelectObject(dc,old);DeleteObject(pen);}
-            const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,grid);
+            const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,tint(colors[a.selected],grid,38));
             for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false);
             node(dc,g,b,a.selected,true);
         }
@@ -323,8 +349,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             }
             c.path(spectrum,RGB(108,158,220),false,1.35f,.8f);
         }
-        c.path(points,accent,true,1.f,.13f);c.path(std::span<const D2D1_POINT_2F>(points.data(),601),accent,false,2.f);
+        c.path(points,muted,true,1.f,.10f);
         const auto& s=a.model.draft();
+        response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
+            c.path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,false,2.4f);
+        });
         c.line(px(s.bands[a.selected].hz),top,px(s.bands[a.selected].hz),bottom,tint(colors[a.selected],grid,38),1.f);c.pop_clip();
         const auto draw_node=[&](unsigned i){
             const auto& b=s.bands[i];const bool selected=i==a.selected;
@@ -620,10 +649,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }else if(id==bypass_id&&event==BN_CLICKED){a->edit_bypass=!a->edit_bypass;InvalidateRect(a->bypass,nullptr,FALSE);SetWindowTextW(a->status,L"Pending bypass change | Apply to preview");
         }else if(id==preset_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
-            if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Custom profile | Offline");}
-            else if(index>0&&static_cast<unsigned>(index)<=ljeq::music_presets.size()&&MessageBoxW(hwnd,L"Apply this listening curve? It replaces the bands and sets preamp headroom.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES&&ljeq::apply_music_preset(a->model,static_cast<unsigned>(index-1))){
-                a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);SetWindowTextW(a->status,L"Listening profile applied | Preamp adjusted | Offline");
-            }else SendMessageW(a->preset,CB_SETCURSEL,a->active_preset,0);
+            if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Custom profile | Current EQ retained");}
+            else if(index>0&&static_cast<unsigned>(index)<=ljeq::music_presets.size()&&ljeq::apply_music_preset(a->model,static_cast<unsigned>(index-1))){
+                a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
+                std::wstring message=ljeq::music_presets[a->active_preset-1].name;
+                message+=L" | Preset selected | Preamp adjusted";
+                if(a->model.draft().bypass)message+=L" | EQ bypass ON";
+                message+=a->live.active()?L" | Live update requested":a->session.running()?L" | Signal test":L" | Offline";
+                SetWindowTextW(a->status,message.c_str());
+            }else{
+                SendMessageW(a->preset,CB_SETCURSEL,a->active_preset,0);
+                SetWindowTextW(a->status,L"Preset unavailable for current settings | EQ unchanged");
+            }
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
         else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);

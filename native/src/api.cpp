@@ -46,6 +46,9 @@ int32_t ljeq_configure_limiter(ljeq_engine* e,uint32_t enabled,double ceiling_db
 int32_t ljeq_configure_lookahead(ljeq_engine* e,double ceiling_db,double release_ms,double delay_ms){
     return e&&e->control.configure_lookahead(ceiling_db,release_ms,delay_ms)?LJEQ_OK:LJEQ_INVALID;
 }
+int32_t ljeq_configure_intersample(ljeq_engine* e,double ceiling_db,double release_ms){
+    return e&&e->control.configure_intersample(ceiling_db,release_ms)?LJEQ_OK:LJEQ_INVALID;
+}
 int32_t ljeq_latency_frames(ljeq_engine* e,uint32_t* frames){
     if(!e||!frames)return LJEQ_INVALID;
     *frames=static_cast<uint32_t>(e->control.latency_frames());return LJEQ_OK;

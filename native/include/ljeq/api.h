@@ -98,6 +98,10 @@ LJEQ_API int32_t ljeq_configure_limiter(ljeq_engine* engine, uint32_t enabled, d
    Quiescent only: mode change discards delayed audio. configure_limiter selects
    the previous zero-delay mode. Invalid configuration leaves mode unchanged. */
 LJEQ_API int32_t ljeq_configure_lookahead(ljeq_engine* engine, double ceiling_db, double release_ms, double delay_ms);
+/* Optional conservative 4x finite-kernel intersample guard; not a certified
+   true-peak limiter. Quiescent configuration only; 31 frames of delay.
+   Ceiling -12..0 dB, release 10..1000 ms. Mutually exclusive limiter modes. */
+LJEQ_API int32_t ljeq_configure_intersample(ljeq_engine* engine, double ceiling_db, double release_ms);
 /* Algorithmic audio delay only; call while configuration is stable. */
 LJEQ_API int32_t ljeq_latency_frames(ljeq_engine* engine, uint32_t* frames);
 /* One control producer. BUSY means retry later on control thread; no settings were queued. */

@@ -42,6 +42,7 @@ public:
     }
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return engine.configure_limiter(enabled,ceiling_db,release_ms);}
     bool configure_lookahead(double ceiling,double release,double delay) noexcept {return engine.configure_lookahead(ceiling,release,delay);}
+    bool configure_intersample(double ceiling,double release) noexcept {return engine.configure_intersample(ceiling,release);}
     std::size_t latency_frames() const noexcept {return engine.latency_frames();}
     double min_gain() const noexcept {return engine.min_gain();}
     double end_gain() const noexcept {return engine.end_gain();}

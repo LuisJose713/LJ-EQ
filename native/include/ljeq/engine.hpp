@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <ljeq/peak_limiter.hpp>
 #include <ljeq/lookahead_limiter.hpp>
+#include <ljeq/intersample_guard.hpp>
 
 namespace ljeq {
 constexpr std::size_t max_bands=16, max_channels=2;
@@ -64,7 +65,8 @@ class Engine {
     };
     PeakLimiter limiter;
     LookaheadLimiter lookahead;
-    bool use_lookahead=false;
+    IntersampleGuard guard;
+    bool use_lookahead=false,use_guard=false;
     double block_min_gain=1;
     Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false;
     static constexpr std::size_t max_history=192000/25;
@@ -75,20 +77,24 @@ class Engine {
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        limiter=PeakLimiter{};lookahead.reset();use_lookahead=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
+        limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
     }
     // Mode changes only with processing/control quiescent; discard delayed audio.
     bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {
         if(!channels||!limiter.configure(current.p.rate,enabled,ceiling_db,release_ms))return false;
-        use_lookahead=false;block_min_gain=1;return true;
+        use_lookahead=use_guard=false;block_min_gain=1;return true;
     }
     bool configure_lookahead(double ceiling_db,double release_ms,double delay_ms) noexcept {
         if(!channels||!lookahead.configure(current.p.rate,true,ceiling_db,release_ms,delay_ms))return false;
-        use_lookahead=true;block_min_gain=1;return true;
+        use_lookahead=true;use_guard=false;block_min_gain=1;return true;
     }
-    std::size_t latency_frames() const noexcept {return use_lookahead?lookahead.delay_frames():0;}
+    bool configure_intersample(double ceiling,double release) noexcept {
+        if(!channels||!guard.configure(current.p.rate,ceiling,release))return false;
+        use_guard=true;use_lookahead=false;block_min_gain=1;return true;
+    }
+    std::size_t latency_frames() const noexcept {return use_guard?IntersampleGuard::delay_frames:use_lookahead?lookahead.delay_frames():0;}
     double min_gain() const noexcept {return block_min_gain;}
-    double end_gain() const noexcept {return use_lookahead?lookahead.current_gain():limiter.current_gain();}
+    double end_gain() const noexcept {return use_guard?guard.current_gain():use_lookahead?lookahead.current_gain():limiter.current_gain();}
     bool transitioning() const noexcept {return changing;}
     // Returns false during warmup or fade; caller coalesces pending changes.
     // No bulk history replay here: at most four historical frames per live frame.
@@ -119,7 +125,8 @@ public:
             const double new_l=fading?next.sample(l,0):0,new_r=fading?(channels==2?next.sample(r,1):new_l):0;
             double routed[2]{};
             for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
-            if(use_lookahead)lookahead.process(routed[0],routed[1]);
+            if(use_guard)guard.process(routed[0],routed[1]);
+            else if(use_lookahead)lookahead.process(routed[0],routed[1]);
             else limiter.process(routed[0],routed[1]);
             block_min_gain=std::min(block_min_gain,end_gain());
             for(std::size_t ch=0;ch<channels;++ch){const double y=routed[ch];over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}

@@ -54,7 +54,7 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;
 }
-class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects3,public IAudioProcessingObjectNotifications {
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public ILjeqTrialAdvanced,public IAudioSystemEffects3,public IAudioProcessingObjectNotifications {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
     ljeq_settings_v1 settings{},second{};
@@ -66,6 +66,8 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
     UINT32 channels=0;
     uint64_t startup_sequence=0;
     unsigned processing_rate=0;
+    bool peak_guard=false;
+    double guard_ceiling=-1.,guard_release=100.;
     // Only non-RT lifecycle and control callbacks take this mutex.
     std::mutex control_gate;
 public:
@@ -77,6 +79,7 @@ public:
         else if(iid==__uuidof(IAudioProcessingObjectRT))*out=static_cast<IAudioProcessingObjectRT*>(this);
         else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
         else if(!system_host&&iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
+        else if(!system_host&&iid==__uuidof(ILjeqTrialAdvanced))*out=static_cast<ILjeqTrialAdvanced*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects))*out=static_cast<IAudioSystemEffects*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects2))*out=static_cast<IAudioSystemEffects2*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects3))*out=static_cast<IAudioSystemEffects3*>(this);
@@ -122,8 +125,20 @@ public:
         if(!initialized)return E_UNEXPECTED;
         return locked?result(adapter.reset()):S_OK;
     }
+    HRESULT STDMETHODCALLTYPE ConfigurePeakGuard(UINT32 enabled,double ceiling,double release) override {
+        std::lock_guard guard(control_gate);
+        if(!initialized||locked||system_host)return E_UNEXPECTED;
+        if(enabled>1||!std::isfinite(ceiling)||ceiling< -12.||ceiling>0.||!std::isfinite(release)||release<10.||release>1000.)return E_INVALIDARG;
+        peak_guard=enabled!=0;guard_ceiling=ceiling;guard_release=release;return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetLatency(HNSTIME* time) override {
-        if(!time)return E_POINTER;*time=0;return S_OK; // No algorithmic lookahead, not a latency measurement.
+        if(!time)return E_POINTER;*time=0;
+        std::lock_guard guard(control_gate);
+        if(!locked)return S_OK; // Before format lock no sample rate is established.
+        uint32_t frames=0;
+        const auto rc=adapter.latency_frames(frames);if(rc!=LJEQ_OK)return result(rc);
+        *time=static_cast<HNSTIME>((uint64_t(frames)*10000000u+processing_rate-1)/processing_rate);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetRegistrationProperties(APO_REG_PROPERTIES** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -173,6 +188,10 @@ public:
         }
         const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
         if(FAILED(hr))return hr;
+        if(!system_host&&peak_guard){
+            const auto rc=adapter.configure_peak_guard(guard_ceiling,guard_release);
+            if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
+        }
         if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}
         const auto sequence=system_host?startup_sequence:control.accepted_sequence();
         if(sequence){

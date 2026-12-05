@@ -246,6 +246,16 @@ bool system_test(GetFactory get){
     APO_CONNECTION_DESCRIPTOR a{},b{};a.pBuffer=reinterpret_cast<UINT_PTR>(x.data());b.pBuffer=reinterpret_cast<UINT_PTR>(y.data());
     a.u32MaxFrameCount=b.u32MaxFrameCount=480;a.pFormat=b.pFormat=fmt.Get();a.u32Signature=b.u32Signature=APO_CONNECTION_DESCRIPTOR_SIGNATURE;
     APO_CONNECTION_DESCRIPTOR* ins[]={&a};APO_CONNECTION_DESCRIPTOR* outs[]={&b};
+    // Invalid output descriptors must fail before startup/profile work, and
+    // must not poison a later valid host lock.
+    b.u32MaxFrameCount=479;
+    if(cfg->LockForProcess(1,ins,1,outs)!=E_INVALIDARG)return false;
+    b.u32MaxFrameCount=480;
+    ComPtr<IAudioMediaType> wrong_rate;wrong_rate.Attach(new(std::nothrow) Media(44100,2));if(!wrong_rate)return false;
+    b.pFormat=wrong_rate.Get();
+    if(cfg->LockForProcess(1,ins,1,outs)!=E_INVALIDARG)return false;
+    b.pFormat=fmt.Get();
+    if(cfg->LockForProcess(1,ins,0,nullptr)!=E_INVALIDARG)return false;
     if(cfg->LockForProcess(1,ins,1,outs)!=S_OK)return false;
     APO_CONNECTION_PROPERTY in{},out{};
     in.pBuffer=a.pBuffer;out.pBuffer=b.pBuffer;in.u32Signature=out.u32Signature=APO_CONNECTION_PROPERTY_SIGNATURE;

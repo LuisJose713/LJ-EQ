@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$ApoDll,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$InfVerif,
-    [Parameter(Mandatory)][string]$Inf2Cat
+    [string]$Inf2Cat,
+    [switch]$ValidateInfOnly
 )
 $ErrorActionPreference = 'Stop'
 function RequireTool([string]$path,[string]$name) {
@@ -19,7 +20,7 @@ function RequireTool([string]$path,[string]$name) {
     $item.FullName
 }
 $verify = RequireTool $InfVerif 'infverif.exe'
-$catalog = RequireTool $Inf2Cat 'inf2cat.exe'
+if (-not $ValidateInfOnly -and [string]::IsNullOrWhiteSpace($Inf2Cat)) { throw 'Inf2Cat is required for full package generation.' }
 $dll = Get-Item -LiteralPath $ApoDll
 if ($dll.PSIsContainer -or $dll.Name -ine 'ljeq_apo_com_trial.dll' -or
     ($dll.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $dll.Length -lt 512 -or $dll.Length -gt 50MB) {
@@ -46,6 +47,11 @@ $rendered = $template -replace '(?m)^DriverVer=[^\r\n]+', "DriverVer=$date,$vers
 [IO.File]::WriteAllBytes((Join-Path $root.FullName $dll.Name),$bytes)
 & $verify /w $inf
 if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE. Not a deployment candidate." }
+if ($ValidateInfOnly) {
+    Write-Output 'INF syntax validation passed. No catalog generated; not an installable package.'
+    return
+}
+$catalog = RequireTool $Inf2Cat 'inf2cat.exe'
 & $catalog "/driver:$($root.FullName)" '/os:10_NI_X64'
 if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed: $LASTEXITCODE." }
 $cat = Join-Path $root.FullName 'LJEQ-ApoComponent.cat'

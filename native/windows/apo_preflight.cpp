@@ -46,7 +46,7 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
             *endpoint_status=SlotRead::present;
             if(slot.id==15)endpoint_chain.assign(values.begin(),values.end());
         }
-        ljeq::effects::for_each(values,slot.composite,[&](std::wstring_view id){out<<L"FX slot "<<slot.id<<L": "<<id<<L"\n";});
+        ljeq::effects::for_each(values,slot.composite,[&](std::wstring_view id){out<<L"FX slot "<<slot.id<<L": "<<id<<(Inventory::is_native(id)?L" (LJ-EQ)":Inventory::is_external_eq(id)?L" (Equalizer APO class ID)":L" (unclassified effect)")<<L"\n";});
     }
     unsigned own_in_endpoint=0;
     if(composite_endpoint==SlotRead::present)ljeq::effects::for_each(endpoint_chain,true,[&](std::wstring_view id){if(Inventory::is_native(id))++own_in_endpoint;});
@@ -63,6 +63,10 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
         out<<L"\n";
     }
     out<<L"LJ-EQ registered CLSID occurrences in inspected slots: "<<result.native_count<<L"\n";
+    out<<L"Equalizer APO class ID occurrences: "<<result.external_eq_count<<L"\n";
+    if(result.external_eq_count)out<<L"Existing equalizer route detected; preserve until verified native handoff. Do not disable OEM effects.\n";
+    else out<<L"No known Equalizer APO class ID in inspected slots; other equalizers may still be present.\n";
+    out<<L"Preferred native engine handoff is not authorized by detection alone.\n";
     return result;
 }
 // A non-persistent shared render client, initialized but NEVER started.

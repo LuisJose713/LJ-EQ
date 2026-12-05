@@ -38,5 +38,22 @@ int main(){
     check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,repeated).status==ChainStatus::ambiguous);
     check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,std::span(oem).first(std::size(oem)-1)).status==ChainStatus::malformed);
     check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,empty).status==ChainStatus::candidate_only);
+    constexpr wchar_t external[]=L"{EC1CC9CE-FAED-4822-828A-82A81A6F018F}";
+    constexpr wchar_t external_pre[]=L"{eacd2258-fcac-4ff4-b36d-419e924a6d79}";
+    Inventory existing;existing.record(SlotRead::present,external);existing.record(SlotRead::present,external_pre);
+    check(existing.external_eq_count==2&&existing.foreign&&!existing.native);
+    HandoffEvidence evidence{true,true,true,true,true,true,true};
+    check(preferred_engine(existing,evidence)==Preference::preserve_current);
+    existing.record(SlotRead::present,own);
+    check(preferred_engine(existing,evidence)==Preference::review_conflict);
+    Inventory verified;verified.record(SlotRead::present,own);verified.record(SlotRead::present,other);
+    check(verified.external_eq_count==0&&preferred_engine(verified,evidence)==Preference::ready_to_select_native);
+    evidence.competing_eq_neutralized=false;check(preferred_engine(verified,evidence)==Preference::review_conflict);
+    evidence.competing_eq_neutralized=true;
+    for(auto member:{&HandoffEvidence::endpoint_verified,&HandoffEvidence::format_supported,&HandoffEvidence::signed_package,
+        &HandoffEvidence::oem_preserved,&HandoffEvidence::rollback_verified,&HandoffEvidence::native_processing_verified}){
+        evidence.*member=false;check(preferred_engine(verified,evidence)==Preference::preserve_current);evidence.*member=true;
+    }
+    verified.record(SlotRead::unknown);check(preferred_engine(verified,evidence)==Preference::preserve_current);
     std::cout<<"OK: existing effects preserved, unknown values block, no implicit installation authorization\n";
 }

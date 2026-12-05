@@ -10,7 +10,7 @@ enum class SlotRead { absent, present, unknown };
 enum class Decision { inspect_failed, unsupported_format, existing_effects, unprovisioned, candidate_only };
 struct Inventory {
     bool complete=true,native=false,foreign=false;
-    unsigned effects=0,native_count=0;
+    unsigned effects=0,native_count=0,external_eq_count=0;
     static constexpr std::wstring_view system_clsid=L"{4e3b829f-02fa-4b9d-b8e3-546623f1f96c}";
     static constexpr wchar_t lower(wchar_t c) noexcept{return c>=L'A'&&c<=L'F'?c+L'a'-L'A':c;}
     static bool is_native(std::wstring_view id) noexcept {
@@ -18,10 +18,22 @@ struct Inventory {
         for(std::size_t i=0;i<id.size();++i)if(lower(id[i])!=system_clsid[i])return false;
         return true;
     }
+    // Known Equalizer APO class IDs; identification is not proof that the
+    // DLL is installed, trusted or actually executing.
+    static bool is_external_eq(std::wstring_view id) noexcept {
+        constexpr std::wstring_view known[]={L"{eacd2258-fcac-4ff4-b36d-419e924a6d79}",L"{ec1cc9ce-faed-4822-828a-82a81a6f018f}"};
+        for(auto candidate:known){
+            if(id.size()!=candidate.size())continue;
+            bool match=true;
+            for(std::size_t i=0;i<id.size();++i)if(lower(id[i])!=candidate[i]){match=false;break;}
+            if(match)return true;
+        }
+        return false;
+    }
     void record(SlotRead status,std::span<const wchar_t> data={},bool composite=false) noexcept {
         if(status==SlotRead::absent)return;
         if(status==SlotRead::unknown||!ljeq::effects::for_each(data,composite,[&](std::wstring_view id){
-            ++effects;if(is_native(id)){native=true;++native_count;}else foreign=true;
+            ++effects;if(is_native(id)){native=true;++native_count;}else {foreign=true;if(is_external_eq(id))++external_eq_count;}
         }))complete=false;
     }
     Decision assess(bool format_known,bool supported,bool store_readable)const noexcept {
@@ -75,5 +87,26 @@ inline bool can_restore_chain(const ChainPlan& plan,std::span<const std::wstring
     return plan.status==ChainStatus::candidate_only&&current.size()==plan.proposed.size()&&
         std::equal(current.begin(),current.end(),plan.proposed.begin(),
                    [](const auto& a,const auto& b){return same_id(a,b);});
+}
+}
+
+// Installer handoff policy, intentionally separate from registry planning.
+// "Preferred" is LJ-EQ's route choice, not a Windows global default setting.
+namespace ljeq::deployment {
+enum class Preference { preserve_current, review_conflict, ready_to_select_native };
+struct HandoffEvidence {
+    bool endpoint_verified=false,format_supported=false,signed_package=false;
+    bool oem_preserved=false,rollback_verified=false,native_processing_verified=false;
+    bool competing_eq_neutralized=false;
+};
+inline Preference preferred_engine(const Inventory& i,const HandoffEvidence& e) noexcept {
+    if(!i.complete||i.native_count!=1||!e.endpoint_verified||!e.format_supported||
+       !e.signed_package||!e.oem_preserved||!e.rollback_verified||!e.native_processing_verified)
+        return Preference::preserve_current;
+    // An unclassified effect is not permission to disable it. A confirmed
+    // competing EQ must be neutralized using its supported controls, with
+    // authorization and backup; preserving mandatory OEM stages is required.
+    if(i.external_eq_count||!e.competing_eq_neutralized)return Preference::review_conflict;
+    return Preference::ready_to_select_native;
 }
 }

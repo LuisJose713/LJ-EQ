@@ -16,3 +16,20 @@ https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-i
 https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat
 
 Stage 3A portable stream bridge: bounded capture → decode → FIFO → native DSP → render encoding. Linux Release 8/8 CTest passed, including live -6 dB at 8 kHz, 24-bit integer to float, six integer output container/valid-bit combinations and silence on underrun. No resampler, clock drift compensation, dither or Windows audio execution. Engine must be created with the same rate/channel count as both formats and outlive the bridge. The bridge is tested independently of the Windows SDK.
+
+## Stage 3B — experimental shared-mode audio trial
+
+SDK-specific code is present but NOT compiled or run on Windows. Build explicitly with MSVC and the Windows SDK:
+
+    cmake -S native -B native-win -A x64 -DLJEQ_WINDOWS_PROBE=ON -DLJEQ_WINDOWS_STREAM_TRIAL=ON
+    cmake --build native-win --config Release
+    ctest --test-dir native-win -C Release --output-on-failure
+    native-win\Release\ljeq_endpoint_probe.exe
+
+After manually installing a compatible VB-CABLE and routing the test application's sound to it, use the two endpoint IDs from the probe:
+
+    native-win\Release\ljeq_stream_trial.exe "<capture-id>" "<physical-render-id>"
+
+No default device changes, no driver install, no loopback, no microphone by default, no audio recording. The tool explicitly checks the direction and active status, recognizes VB-CABLE names heuristically, rejects named virtual outputs, requires typed START confirmation, checks matching rate/channel count, and initializes event-driven shared capture/render. Start with low physical volume. The trial stops after 30 seconds or Esc; -/+ changes 8 kHz cut within -12..0 dB, 0 resets that band, preamp stays -6 dB. It reports missing/dropped frames, discontinuities and DSP counters. It does not compensate independent clock drift, guarantee topology from names, support exclusive mode, provide an APO, own virtual device, or provide production safety. A disconnect/error terminates the trial rather than automatically switching devices. Restore the physical Windows output manually when done.
+
+No Windows SDK build, actual endpoint playback, or measured latency yet. Portable bridge tests remain 8/8 on Linux. Do not merge or package this experimental target before a real SDK build and low-volume hardware validation. References: https://learn.microsoft.com/en-us/windows/win32/coreaudio/capturing-a-stream and https://learn.microsoft.com/en-us/windows/win32/coreaudio/rendering-a-stream

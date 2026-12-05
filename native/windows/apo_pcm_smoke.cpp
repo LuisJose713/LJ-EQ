@@ -9,6 +9,7 @@
 #include "apo_trial_id.hpp"
 #include "apo_trial_control.hpp"
 #include "apo_property_store.hpp"
+#include "apo_advanced_property.hpp"
 #include "apo_edit_queue.hpp"
 #include "apo_control_worker.hpp"
 #include <string>
@@ -416,6 +417,39 @@ bool system_test(GetFactory get){
     ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==E_INVALIDARG&&publisher.confirmed_revision()==4&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Advanced startup settings are a separate endpoint-bound property.
+    // Use a flat static profile so the measured attenuation is dynamic only.
+    m.sequence=8;m.domain=0;m.first.preamp_db=0;
+    ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    AdvancedProfile advanced{};advanced.peak_guard=true;
+    advanced.bands[0]={sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-40.,-9.,5.,100.};
+    AdvancedBytes encoded{};
+    const auto store_advanced=[&](std::u16string_view id,bool damage){
+        const auto size=encode_advanced(id,advanced,encoded);
+        if(!size)return false;
+        if(damage)encoded[size-1]^=1;
+        std::array<wchar_t,advanced_max*2+1> chars{};constexpr wchar_t hex[]=L"0123456789abcdef";
+        for(std::size_t i=0;i<size;++i){chars[2*i]=hex[encoded[i]>>4];chars[2*i+1]=hex[encoded[i]&15];}
+        PropertyValue value;
+        return InitPropVariantFromString(chars.data(),&value.value)==S_OK&&store->SetValue(advanced_key,value.value)==S_OK&&store->Commit()==S_OK;
+    };
+    HNSTIME latency=0;
+    ok=store_advanced(primary_wire,false)&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    // A changed advanced property cannot change an active stream's delay.
+    advanced.peak_guard=false;advanced.bands[0].enabled=0;
+    ok=store_advanced(primary_wire,false)&&ok;
+    p.propertyKey=advanced_key;notify->HandleNotification(&n);p.propertyKey=profile_key;
+    ok=apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    advanced.peak_guard=true;advanced.bands[0].enabled=1;
+    for(bool damaged:{false,true}){
+        ok=store_advanced(damaged?primary_wire:std::u16string_view(u"foreign endpoint"),damaged)&&ok;
+        ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+        ok=cfg->UnlockForProcess()==S_OK&&ok;
+    }
     primary->provision(nullptr);
     publisher.release_writer();
     ok=worker_test()&&ok;

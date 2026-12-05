@@ -106,12 +106,37 @@ public:
         confirmed=candidate.sequence;return S_OK;
     }
 };
-// Endpoint-bound editor-side client. The caller must hold exclusive writer
-// ownership and have completed deployment authorization before using it.
+// Cooperative machine-wide lease for LJ-EQ writers. Conservative: only
+// one authorized native editor writer at a time, even across endpoints.
+// The named object's existence is the lease; no thread-owned mutex,
+// recursive acquisition, blocking wait, or privileged ACL change.
+// Foreign processes can deny availability, not gain CAPX write permission.
+class NativeWriterLease {
+    HANDLE handle=nullptr;
+public:
+    NativeWriterLease()=default;
+    ~NativeWriterLease(){release();}
+    NativeWriterLease(const NativeWriterLease&)=delete;
+    NativeWriterLease& operator=(const NativeWriterLease&)=delete;
+    HRESULT acquire() noexcept {
+        if(handle)return S_OK;
+        SetLastError(ERROR_SUCCESS);
+        HANDLE candidate=CreateMutexExW(nullptr,L"Global\\LJ-EQ-CAPX-Writer-v1",0,SYNCHRONIZE);
+        const DWORD error=GetLastError();
+        if(!candidate)return HRESULT_FROM_WIN32(error?error:ERROR_GEN_FAILURE);
+        if(error==ERROR_ALREADY_EXISTS){CloseHandle(candidate);return HRESULT_FROM_WIN32(ERROR_BUSY);}
+        handle=candidate;return S_OK;
+    }
+    void release() noexcept {if(handle){CloseHandle(handle);handle=nullptr;}}
+};
+// Endpoint-bound editor-side client. The caller must complete deployment
+// authorization before using it. The lease only coordinates LJ-EQ clients;
+// OS permissions still govern access and other writers are not controlled.
 // This does not register or activate any effect. No fallback to registry writes.
 class EndpointProfilePublisher {
     std::wstring expected;
     ProfilePublisher publisher;
+    NativeWriterLease lease;
     static std::u16string key(std::wstring_view value){
         if(value.empty()||value.size()>wire::endpoint_limit)return {};
         static_assert(sizeof(wchar_t)==sizeof(char16_t));
@@ -123,6 +148,7 @@ public:
     EndpointProfilePublisher(const EndpointProfilePublisher&)=delete;
     EndpointProfilePublisher& operator=(const EndpointProfilePublisher&)=delete;
     uint64_t confirmed_revision()const noexcept{return publisher.confirmed_revision();}
+    void release_writer()noexcept{lease.release();}
     HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
                     const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
         if(!endpoint||expected.empty())return E_INVALIDARG;
@@ -140,6 +166,7 @@ public:
         EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
         if(FAILED(hr))return hr;
         if(flow!=eRender)return E_INVALIDARG;
+        hr=lease.acquire();if(hr!=S_OK)return hr;
         Microsoft::WRL::ComPtr<IPropertyStore> store;
         hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
         if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;

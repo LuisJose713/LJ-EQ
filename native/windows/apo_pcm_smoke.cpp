@@ -250,6 +250,10 @@ bool system_test(GetFactory get){
     // Exercise the actual coalescing control pump with a burst of slider edits.
     // Synthetic time keeps the test deterministic; no real-time wait or writes
     // to a real device. Only the newest of 500 pending edits is committed.
+    // A second cooperating client cannot publish while the first owns the lease.
+    EndpointProfilePublisher competing(primary_id);
+    ok=competing.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_BUSY)&&competing.confirmed_revision()==0&&ok;
+    publisher.release_writer();
     ApoEditQueue queue(primary_id);
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&ok;
     for(unsigned i=0;i<500;++i){
@@ -273,6 +277,8 @@ bool system_test(GetFactory get){
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
     queue.cancel();
     ok=queue.pump(device.Get(),1210)==S_FALSE&&queue.stored_revision()==6&&ok;
+    ok=competing.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
+    queue.release_writer();
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     // A corrupt persisted value may not mute the device or be overwritten.
     PropertyValue corrupt;

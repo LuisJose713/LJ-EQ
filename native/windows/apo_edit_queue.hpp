@@ -4,7 +4,7 @@
 // Single-owner, non-RT control pump. Endpoint identity is immutable for the
 // lifetime of a pump; discard the pump on endpoint/authorization changes.
 // No UI or APOProcess call should perform a store write. The eventual worker
-// owns this object, COM apartment and exclusive writer lease.
+// owns this object and COM apartment; the publisher holds its writer lease.
 namespace ljeq::windows {
 class ApoEditQueue {
     struct Edit {
@@ -59,5 +59,6 @@ public:
     // Cancellation never attempts to restore/overwrite the persisted profile.
     // Any authorized handoff or rollback is a separate operation.
     void cancel()noexcept{pending.reset();attempts=0;last=HRESULT_FROM_WIN32(ERROR_CANCELLED);}
+    void release_writer()noexcept{cancel();publisher.release_writer();}
 };
 }

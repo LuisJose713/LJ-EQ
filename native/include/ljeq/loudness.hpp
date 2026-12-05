@@ -6,6 +6,7 @@
 #include <limits>
 #include <numbers>
 #include <span>
+#include <ljeq/loudness_range.hpp>
 namespace ljeq {
 // Worker-only exact two-pass gate over complete 400 ms windows. Bounded session
 // storage: never silently discard old windows or claim a full result on overflow.
@@ -55,6 +56,7 @@ class Loudness {
     unsigned rate=0,channels=0,hop=0,pos=0,filled=0,count=0;
     double energy=0;
     IntegratedGate integrated;
+    LoudnessRange range;
     static double level(double mean) noexcept {return mean>0?-.691+10*std::log10(mean):-std::numeric_limits<double>::infinity();}
     double mean(unsigned n) const noexcept {
         double sum=0;for(unsigned i=0;i<n;++i)sum+=blocks[(pos+30-1-i)%30];return sum/n;
@@ -74,16 +76,17 @@ public:
         highpass={1,-2,1,2*(t*t-1)/b,(1-t/r+t*t)/b};
         rate=fs;channels=ch;hop=fs/10;reset();return true;
     }
-    void reset() noexcept {state={};blocks={};pos=filled=count=0;energy=0;integrated.reset();}
+    void reset() noexcept {state={};blocks={};pos=filled=count=0;energy=0;integrated.reset();range.reset();}
     bool push(std::span<const float> pcm) noexcept {
         if(!rate||pcm.size()%channels)return false;
         for(std::size_t i=0;i<pcm.size();i+=channels){
             for(unsigned c=0;c<channels;++c){double x=pcm[i+c];if(!std::isfinite(x))x=0;
                 const double y=state[c][1].run(state[c][0].run(x,shelf),highpass);energy+=y*y;}
-            if(++count==hop){blocks[pos]=energy/hop;pos=(pos+1)%30;if(filled<30)++filled;count=0;energy=0;if(filled>=4)integrated.push(mean(4));}
+            if(++count==hop){blocks[pos]=energy/hop;pos=(pos+1)%30;if(filled<30)++filled;count=0;energy=0;if(filled>=4)integrated.push(mean(4));if(filled==30)range.push(mean(30));}
         }
         return true;
     }
+    LoudnessRange::Reading read_range() noexcept {return range.read();}
     IntegratedGate::Reading read_integrated() const noexcept {return integrated.read();}
     Reading read() const noexcept {
         Reading r{};if(filled>=4){r.momentary_ready=true;r.momentary=level(mean(4));}

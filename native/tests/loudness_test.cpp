@@ -3,12 +3,13 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+#include <memory>
 using namespace ljeq;
 void check(bool b){if(!b)throw std::runtime_error("loudness regression");}
 int main(){
     unsigned cases=0;
     for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})for(unsigned channels:{1u,2u}){
-        Loudness l,split;check(l.configure(rate,channels)&&split.configure(rate,channels));
+        auto a=std::make_unique<Loudness>(),b=std::make_unique<Loudness>();auto& l=*a;auto& split=*b;check(l.configure(rate,channels)&&split.configure(rate,channels));
         std::vector<float> x(rate*4*channels);
         for(unsigned i=0;i<rate*4;++i)for(unsigned c=0;c<channels;++c)x[i*channels+c]=.1f*std::sin(2*std::numbers::pi*997*i/rate);
         check(l.push(std::span(x).first((rate*4/10-1)*channels))&&!l.read().momentary_ready);
@@ -23,6 +24,6 @@ int main(){
         std::fill(x.begin(),x.end(),0);x[0]=std::numeric_limits<float>::quiet_NaN();check(l.push(x));s=l.read();check(s.short_ready&&std::isinf(s.short_term)&&s.short_term<0&&std::isinf(s.momentary));
         std::cout<<rate<<" Hz / "<<channels<<" ch: M "<<m.momentary<<" S "<<m.short_term<<" LUFS\n";++cases;
     }
-    Loudness l;check(!l.configure(48001,2)&&!l.push({}));
+    auto ptr=std::make_unique<Loudness>();auto& l=*ptr;check(!l.configure(48001,2)&&!l.push({}));
     std::cout<<"OK: "<<cases<<" K-weighted loudness configurations, windows, channel sum, partition invariance and silence\n";
 }

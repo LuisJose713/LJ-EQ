@@ -6,6 +6,8 @@ on:
       - 'native/windows/*ApoComponent.inf'
       - 'native/windows/*apo-package.ps1'
       - 'native/VERSION'
+      - 'native/src/api.cpp'
+      - 'native/CMakeLists.txt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,3 +69,23 @@ jobs:
             apo-evidence/
           if-no-files-found: error
           retention-days: 7
+  resident-dsp:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Build alternate locked-memory APO
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S native -B resident-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Resident configuration failed.' }
+          cmake --build resident-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Resident build failed.' }
+          ctest --test-dir resident-build -C Release -R '^windows_apo_(com|pcm)_smoke$' --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'Resident engine smoke test failed.' }
+          Write-Output 'Locked DSP engine allocation exercised. Does not establish callback code residency or physical host compliance.'

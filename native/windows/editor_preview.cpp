@@ -19,6 +19,7 @@
 #include <ljeq/edit_history.hpp>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
+#include <ljeq/vocal_presets.hpp>
 #include "stereo_dialog.hpp"
 #include <ljeq/studio_session.hpp>
 #include "route_dialog.hpp"
@@ -37,7 +38,7 @@ namespace {
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,band_id=200;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43;
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
-struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;};
+struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=RGB(12,15,20), panel=RGB(20,25,33), grid=RGB(43,52,65), fg=RGB(233,239,246), muted=RGB(145,160,177), accent=RGB(68,222,194);
 constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
@@ -50,6 +51,7 @@ struct App {
     ljeq::EditorModel model;
     ljeq_settings_v1 other{};
     unsigned other_selected=0,domain=0,active=0;
+    ljeq::DynamicBands dynamic{};
     ljeq::EditHistory<EditSnapshot> history;
     std::optional<EditSnapshot> compare_slot;
     bool drag_recorded=false,session_dirty=false,session_ready=false;
@@ -166,16 +168,19 @@ bool number(HWND h,double& value){
     value=x;return true;
 }
 constexpr unsigned music_count=static_cast<unsigned>(ljeq::music_presets.size());
-constexpr unsigned total_presets=music_count+static_cast<unsigned>(ljeq::equipment_presets.size());
+constexpr unsigned normal_presets=music_count+static_cast<unsigned>(ljeq::equipment_presets.size());
+constexpr unsigned total_presets=normal_presets+2;
 bool apply_named_preset(ljeq::EditorModel& m,unsigned index){
-    if(index==0||index>total_presets)return false;
+    if(index==0||index>normal_presets)return false;
     return index<=music_count?ljeq::apply_music_preset(m,index-1):ljeq::apply_equipment_preset(m,index-1-music_count);
 }
 const wchar_t* preset_name(unsigned index){
     if(index==0||index>total_presets)return L"Personalizado";
+    if(index==normal_presets+1)return L"Atenuar voz (centro)";
+    if(index==normal_presets+2)return L"Enfocar voz (centro)";
     constexpr const wchar_t* music_es[]={L"Plano",L"Rock",L"Metal",L"Salsa",L"Hip-Hop",L"Jazz",L"Clásica",L"Electrónica",L"Reguetón",L"Blues",L"Voces / acústico",L"Contorno suave",L"Detalle de guitarra"};
     constexpr const wchar_t* equipment_es[]={L"Portátil / PC pequeño",L"Altavoces de escritorio",L"Audífonos Hi-Fi",L"Sistema 2.1 (solo EQ)",L"Exterior / PA",L"Referencia Hi-Fi"};
-    static_assert(std::size(music_es)==music_count&&std::size(equipment_es)==total_presets-music_count);
+    static_assert(std::size(music_es)==music_count&&std::size(equipment_es)==normal_presets-music_count);
     return index<=music_count?music_es[index-1]:equipment_es[index-1-music_count];
 }
 const wchar_t* zone_name(double hz){
@@ -203,16 +208,16 @@ void fields(App& a,HWND typing=nullptr){
     set_text_if_changed(a.edit_hint,edit_hint(a));
     a.syncing_fields=false;
 }
-EditSnapshot snapshot(const App& a){return {a.model.draft(),a.selected,a.other,a.other_selected,a.domain,a.active};}
+EditSnapshot snapshot(const App& a){return {a.model.draft(),a.selected,a.other,a.other_selected,a.domain,a.active,a.dynamic};}
 ljeq::AdvancedProfile advanced(const App& a){
     ljeq::AdvancedProfile p{};p.domain=a.domain;p.active=a.active;
     p.first=a.active?a.other:a.model.draft();p.second=a.active?a.model.draft():a.other;
-    p.first_selected=a.active?a.other_selected:a.selected;p.second_selected=a.active?a.selected:a.other_selected;
+    p.first_selected=a.active?a.other_selected:a.selected;p.second_selected=a.active?a.selected:a.other_selected;p.dynamic=a.dynamic;
     return p;
 }
 bool restore(App& a,const EditSnapshot& s){
     if(!a.model.edit(s.settings))return false;
-    a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;return true;
+    a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;a.dynamic=s.dynamic;return true;
 }
 bool edit_recorded(App& a,const ljeq_settings_v1& settings){
     const auto before=snapshot(a);
@@ -290,7 +295,7 @@ bool create(HWND hwnd,App& a){
             a.session_recovery=studio_ui::recover_advanced_profile(a.session_path,48000,restored);
             if(a.session_recovery==studio_ui::Recovery::primary||a.session_recovery==studio_ui::Recovery::backup){
                 EditSnapshot next{restored.active?restored.second:restored.first,restored.active?restored.second_selected:restored.first_selected,
-                    restored.active?restored.first:restored.second,restored.active?restored.first_selected:restored.second_selected,restored.domain,restored.active};
+                    restored.active?restored.first:restored.second,restored.active?restored.first_selected:restored.second_selected,restored.domain,restored.active,restored.dynamic};
                 if(!restore(a,next)){a.session_recovery=studio_ui::Recovery::unavailable;a.session_path.clear();}
             }else if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear();
         }
@@ -310,7 +315,7 @@ bool create(HWND hwnd,App& a){
     if(!a.preset||!a.save||!a.load||!a.test||!a.route||!a.stereo)return false;
     SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Personalizado"));
     for(unsigned i=1;i<=total_presets;++i){
-        const auto name=(i<=music_count?std::wstring{}:std::wstring(L"Equipo: "))+preset_name(i);
+        const auto name=(i<=music_count||i>normal_presets?std::wstring{}:std::wstring(L"Equipo: "))+preset_name(i);
         SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
     }
     for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Banda",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
@@ -819,7 +824,7 @@ void profile_file(HWND hwnd,App& a,bool save){
             if(recovered&&studio_ui::message(hwnd,L"Recuperar perfil",L"El original no se puede leer. ¿Cargar la última copia válida?",L"Cargar copia",L"Cancelar",true)!=IDYES)return;
             if(a.session_dirty&&!save_session(a)){SetWindowTextW(a.status,L"No se pudo guardar la sesión actual");return;}
             const auto before=snapshot(a);
-            EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active};
+            EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
             if(!restore(a,next))return;a.history.record(before);
         }
         a.active_preset=0;a.saved_name=path.stem().wstring();
@@ -888,6 +893,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(identified&&!ready)status+=L" · Medidor no disponible";
     if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.end())>0.5)status+=L" · Riesgo de saturación: baja Preamp";
     if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}
+    if(advanced(a).dynamic_enabled())status+=L" · Dynamic EQ no disponible en APO externo";
     if(a.model.draft().bypass)status+=a.domain?L" · BYPASS canal editado":L" · BYPASS";
     set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -1147,7 +1153,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
             const auto before=snapshot(*a);
             if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Perfil personalizado | EQ conservado");}
-            else if(index>0&&static_cast<unsigned>(index)<=total_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
+            else if(index==normal_presets+1||index==normal_presets+2){
+                ljeq::AdvancedProfile p{};
+                const auto mode=index==normal_presets+1?ljeq::VocalFocus::reduce_center:ljeq::VocalFocus::focus_center;
+                if(a->live.active()||!ljeq::vocal_preset(a->model.draft(),a->live_rate,a->selected,mode,p)){
+                    set_combo_if_changed(a->preset,a->active_preset);SetWindowTextW(a->status,L"Perfil vocal no disponible en esta ruta");return 0;
+                }
+                EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
+                if(!restore(*a,next)){set_combo_if_changed(a->preset,a->active_preset);return 0;}
+                a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
+                SetWindowTextW(a->status,L"Perfil vocal aproximado M/S | Centro o laterales -24 dB | EQ libre | No separa instrumentos | Ctrl+Z");return 0;
+            }
+            else if(index>0&&static_cast<unsigned>(index)<=normal_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
                 a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
                 std::wstring message=preset_name(a->active_preset);
                 message+=L" | Perfil aplicado | Preamp ajustado";

@@ -17,6 +17,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [ ] Dynamic EQ: optional 16-slot stereo-linked dynamic bell attenuation, fixed-filter blend, quiescent configuration and reset retention in native DSP/host; bounded SPSC live parameter submission with per-slot crossfades implemented; versioned dynamic profile persistence and internal StudioSession integration implemented; CI, editor and Windows route pending
 - [ ] Independent L/R and Mid/Side: additive DSP API with live transitions and PCM tests implemented; direct split startup and reset in the host/SDK adapter implemented; versioned split-profile codec with CRC and legacy migration implemented; protected disk read/write and backup recovery for split documents implemented; atomic versioned stereo packets and local COM control implemented; editor mode/channel controls, advanced session restore and provisional Equalizer APO export implemented; CI and audible validation pending; authenticated native system-host transport and Windows output integration still pending
 - [x] Static IIR phase response overlay (wrapped degrees, not hardware measurement; CI pending)
+- [ ] Editable genre-independent vocal focus / reduction presets: M/S center or side attenuation -24 dB; not source separation; pending CI/listening. True vocal/instrument stem isolation requires separate source-separation engine.
 - [ ] Pre/post spectrum, band solo and level-matched A/B
 - [ ] Performance and listening regression tests
 

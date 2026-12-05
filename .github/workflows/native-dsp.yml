@@ -16,8 +16,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
-      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release -DLJEQ_WINDOWS_EDITOR_PREVIEW=${{ runner.os == 'Windows' && 'ON' || 'OFF' }}
       - run: cmake --build native-build --config Release
       - run: ctest --test-dir native-build -C Release --output-on-failure
+      - if: runner.os == 'Windows'
+        run: cpack --config native-build/CPackConfig.cmake -C Release -G ZIP -B native-packages
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LJ-EQ-Studio-Windows-x64
+          path: native-packages/*.zip
+          if-no-files-found: error

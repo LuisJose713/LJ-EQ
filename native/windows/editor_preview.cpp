@@ -15,7 +15,7 @@
 #include <ljeq/equipment_presets.hpp>
 #include "stereo_dialog.hpp"
 #include <ljeq/studio_session.hpp>
-#include "live_route.hpp"
+#include "route_dialog.hpp"
 #include <numbers>
 #include <limits>
 #include "profile_dialog.hpp"
@@ -690,45 +690,22 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
     SetWindowTextW(a.route,L"Ruta de audio");EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);
 }
-std::optional<ljeq::Endpoint> pick_endpoint(HWND hwnd,EDataFlow flow){
-    auto endpoints=studio_ui::live_detail::endpoints(flow);
-    if(endpoints.empty()){
-        if(flow==eCapture){
-            if(MessageBoxW(hwnd,L"No se encontró una entrada VB-CABLE compatible. ¿Abrir la página oficial de VB-Audio? Instala el cable, configura el sonido de Windows y vuelve a intentar.",L"LJ-EQ | Configuración de audio",MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2)==IDYES)
-                ShellExecuteW(hwnd,L"open",L"https://vb-audio.com/Cable/",nullptr,nullptr,SW_SHOWNORMAL);
-        }else MessageBoxW(hwnd,L"No se encontró una salida física compatible. Conecta tus altavoces o DAC y revisa el sonido de Windows.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
-        return std::nullopt;
-    }
-    HMENU menu=CreatePopupMenu();if(!menu)return std::nullopt;
-    for(unsigned i=0;i<endpoints.size();++i){
-        auto name=endpoints[i].name+L" | "+std::to_wstring(endpoints[i].mix->rate)+L" Hz";
-        // Escape accelerator marker in untrusted device names.
-        std::wstring escaped;for(auto ch:name){escaped+=ch;if(ch==L'&')escaped+=L'&';}
-        AppendMenuW(menu,MF_STRING,i+1,escaped.c_str());
-    }
-    POINT point{};GetCursorPos(&point);const auto id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,nullptr);
-    DestroyMenu(menu);if(id<=0||static_cast<unsigned>(id)>endpoints.size())return std::nullopt;
-    return endpoints[static_cast<unsigned>(id)-1];
-}
 void toggle_route(HWND hwnd,App& a){
     using LR=studio_ui::live_detail::LiveRoute;
     if(a.live.active()){finish_route(hwnd,a,L"Audio detenido | Restaura la salida original de Windows si es necesario");return;}
     if(a.session.running())stop_signal(hwnd,a,L"Prueba de señal detenida");
     try{
-        MessageBoxW(hwnd,L"Selecciona la entrada de grabación VB-CABLE (CABLE Output) y después tus altavoces o DAC. La aplicación no modifica los dispositivos predeterminados.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
-        const auto input=pick_endpoint(hwnd,eCapture);if(!input)return;
-        const auto output=pick_endpoint(hwnd,eRender);if(!output)return;
-        if(ljeq::validate_route(*input,*output,true,true)!=ljeq::RouteError::ok){
-            MessageBoxW(hwnd,L"Los dispositivos deben tener la misma frecuencia de muestreo y número de canales compatibles. Configura primero los formatos avanzados en Windows.",L"LJ-EQ Studio",MB_OK|MB_ICONWARNING);return;
+        studio_ui::RouteDialog route;
+        const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
+        if(result!=IDOK){
+            SetWindowTextW(a.status,result==IDCANCEL?L"Ruta de audio sin iniciar":L"No se pudo abrir la selección de dispositivos");
+            return;
         }
-        const auto prompt=L"Entrada: "+input->name+L"\nSalida: "+output->name+
-            L"\n\nConfirma que la entrada sea virtual y la salida física. Desactiva Escuchar este dispositivo y baja el volumen físico. TIDAL debe usar CABLE Input en modo compartido. ¿Iniciar audio?";
-        if(MessageBoxW(hwnd,prompt.c_str(),L"Iniciar audio en directo",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
-        const auto settings=a.model.draft();a.live_rate=input->mix->rate;
-        if(!a.model.bind(a.live_rate,settings)||!a.live.start(*input,*output,settings)){
+        const auto settings=a.model.draft();a.live_rate=route.input.mix->rate;
+        if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,settings)){
             finish_route(hwnd,a,L"No se pudo iniciar la ruta");return;
         }
-        const auto& fmt=*output->mix;
+        const auto& fmt=*route.output.mix;
         a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
         if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
         SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
@@ -746,7 +723,7 @@ void signal_tick(HWND hwnd,App& a){
             const auto& meter=a.reading.meter.audio.audio;
             const bool measured=a.reading.meter_status==LJEQ_OK&&meter.frames>0;
             const bool signal=measured&&std::max(meter.peak_l,meter.peak_r)>0.00001f;
-            const auto text=L"WASAPI compartido | "+a.live_format+(measured?(signal?L" | Señal":L" | Salida silenciosa"):L" | Esperando mediciones")+
+            const auto text=L"WASAPI compartido | "+a.live_format+(measured?(signal?L" | Salida con señal":L" | Salida silenciosa"):L" | Esperando mediciones")+
                 L" | faltan "+std::to_wstring(a.live.missing_frames())+L" / perdidos "+std::to_wstring(a.live.dropped_frames())+L" / cortes "+std::to_wstring(a.live.discontinuities());
             // Meter reports processed output, not the original streaming codec.
             set_text_if_changed(a.status,text.c_str());
@@ -811,7 +788,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        MessageBoxW(hwnd,L"1. Instala VB-CABLE desde su sitio oficial si lo necesitas.\n2. Selecciona CABLE Input en TIDAL (modo compartido, exclusivo desactivado).\n3. En Sonido de Windows, configura CABLE Output y el DAC o altavoces con la misma frecuencia y canales. Desactiva Escuchar este dispositivo.\n4. Baja el volumen físico. Pulsa Ruta de audio, elige CABLE Output y la salida física.\n5. Reproduce música y revisa los medidores; detén el audio y restaura tu salida original al terminar.\n\nPCM compartido con remuestreo adaptativo; no es bit-perfect ni un APO instalado.",L"LJ-EQ | Configuración de Windows y TIDAL",MB_OK|MB_ICONINFORMATION);return 0;
+        MessageBoxW(hwnd,L"1. Abre Ruta de audio. En Entrada elige CABLE Output y en Salida elige tus audífonos o altavoces.\n2. Configura ambos con la misma frecuencia y número de canales. Puedes comenzar con estéreo a 48 000 Hz. Desactiva Escuchar este dispositivo en CABLE Output.\n3. Baja el volumen físico y pulsa Iniciar audio.\n4. Selecciona CABLE Input como salida de Windows. En TIDAL, usa la salida del sistema y desactiva el modo exclusivo.\n5. Reproduce música y mira el medidor de salida. Para terminar, selecciona de nuevo tus audífonos en Windows y detén la ruta.",L"LJ-EQ | Configuración de Windows y TIDAL",MB_OK|MB_ICONINFORMATION);return 0;
     }else if((wp&0xfff0)==0x1f10){
         const auto result=ShellExecuteW(hwnd,L"open",L"https://github.com/LuisJose713/LJ-EQ/releases",nullptr,nullptr,SW_SHOWNORMAL);
         if(reinterpret_cast<INT_PTR>(result)<=32)SetWindowTextW(a->status,L"No se pudo abrir la página de versiones");return 0;

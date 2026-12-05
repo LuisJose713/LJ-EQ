@@ -3,16 +3,21 @@ EXPERIMENTAL WINDOWS PREVIEW - not a signed production release
 
 Keep ljeq_editor_preview.exe and ljeq_native.dll together.
 Open the executable. No Java runtime required.
-For the muted signal test, click Signal test.
-For live audio:
-1. Install VB-CABLE from https://vb-audio.com/Cable/ if needed.
-2. Disable Windows "Listen to this device" for CABLE Output.
-3. Set CABLE Output recording and physical playback device to the same
-   supported format rate/channel count (start with stereo 48 kHz).
-4. Select CABLE Input as TIDAL's output in shared mode.
-5. Lower the physical output volume. Click Audio route, select CABLE Output
-   and a separate physical output, and confirm.
-6. Click Stop audio to stop; restore your original playback device manually.
+Ruta de audio en Windows:
+1. Abre Ruta de audio. En Entrada elige CABLE Output (VB-Audio Virtual Cable).
+   Si falta, revisa que Windows lo tenga activo en Sonido > Entrada. El sitio
+   oficial del controlador es https://vb-audio.com/Cable/.
+2. En Salida elige tus audífonos, altavoces o DAC. Para probar, configura ambos
+   dispositivos en estéreo a 48 000 Hz y pulsa Actualizar lista.
+3. Baja el volumen físico, desactiva Escuchar este dispositivo en CABLE Output
+   y pulsa Iniciar audio.
+4. En la salida de Windows elige CABLE Input (VB-Audio Virtual Cable). Para
+   esta ruta estéreo usa la opción llamada CABLE Input. En TIDAL elige la
+   salida predeterminada del sistema y desactiva el modo exclusivo.
+5. Reproduce música. Para comprobar la ruta, pulsa Detener audio: si la música
+   continúa en tus audífonos, hay otra ruta de reproducción. Para volver a
+   escuchar directamente, selecciona tus audífonos como salida de Windows.
+La opción Prueba señal genera una señal interna sin reproducción.
 
 The app does not install drivers or change the default playback device.
 Do not use this preview for live events until long-run hardware testing passes.

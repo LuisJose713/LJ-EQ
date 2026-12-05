@@ -14,6 +14,7 @@
 #include <mutex>
 #include <thread>
 #include <chrono>
+#include <utility>
 #include <ljeq/route_policy.hpp>
 #include <ljeq/stream_bridge.hpp>
 #include <ljeq/stream_watchdog.hpp>
@@ -21,7 +22,8 @@
 namespace studio_ui::live_detail {
 using Microsoft::WRL::ComPtr;
 struct Apartment {
-    HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    HRESULT hr;
+    explicit Apartment(DWORD model=COINIT_MULTITHREADED):hr(CoInitializeEx(nullptr,model)){}
     ~Apartment(){if(SUCCEEDED(hr))CoUninitialize();}
 };
 struct TaskFree {void operator()(void* p)const noexcept{CoTaskMemFree(p);}};
@@ -78,21 +80,33 @@ inline HRESULT initialize(Stream& s){
     return s.capacity>0&&s.capacity<=LJEQ_MAX_BLOCK_FRAMES?S_OK:E_INVALIDARG;
 }
 
-// Discovery only: does not initialize or start streams.
-inline std::vector<ljeq::Endpoint> endpoints(EDataFlow flow){
-    Apartment apartment;if(FAILED(apartment.hr))return {};
+struct EndpointList {
+    std::vector<ljeq::Endpoint> devices;
+    HRESULT status=S_OK;
+};
+// The UI may already own a COM apartment. Discovery works in either model.
+inline EndpointList endpoints(EDataFlow flow){
+    EndpointList result;
+    Apartment apartment(COINIT_APARTMENTTHREADED);
+    if(FAILED(apartment.hr)&&apartment.hr!=RPC_E_CHANGED_MODE){result.status=apartment.hr;return result;}
     ComPtr<IMMDeviceEnumerator> en;ComPtr<IMMDeviceCollection> list;
-    if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(en.GetAddressOf())))||
-       FAILED(en->EnumAudioEndpoints(flow,DEVICE_STATE_ACTIVE,list.GetAddressOf())))return {};
-    UINT count=0;if(FAILED(list->GetCount(&count)))return {};
-    std::vector<ljeq::Endpoint> result;
-    for(UINT i=0;i<count&&result.size()<64;++i){
+    result.status=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(en.GetAddressOf()));
+    if(FAILED(result.status))return result;
+    result.status=en->EnumAudioEndpoints(flow,DEVICE_STATE_ACTIVE,list.GetAddressOf());
+    if(FAILED(result.status))return result;
+    UINT count=0;
+    result.status=list->GetCount(&count);
+    if(FAILED(result.status))return result;
+    for(UINT i=0;i<count;++i){
         ComPtr<IMMDevice> dev;LPWSTR id=nullptr;
         if(FAILED(list->Item(i,dev.GetAddressOf()))||FAILED(dev->GetId(&id))||!id)continue;
         std::unique_ptr<wchar_t,TaskFree> owned(id);Stream stream;
-        if(FAILED(inspect(en.Get(),id,flow,stream)))continue;
+        // Keep a named endpoint visible when Windows cannot offer a supported mix.
+        // validate_route and the worker still require a valid format before opening it.
+        inspect(en.Get(),id,flow,stream);
+        if(stream.info.name.empty())continue;
         const bool cable=known_virtual(stream.info.name);
-        if((flow==eCapture&&cable)||(flow==eRender&&!cable))result.push_back(stream.info);
+        if((flow==eCapture&&cable)||(flow==eRender&&!cable))result.devices.push_back(std::move(stream.info));
     }
     return result;
 }

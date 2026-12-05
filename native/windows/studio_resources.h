@@ -44,3 +44,5 @@
 #define IDC_DYN_CLEAR 590
 
 #define IDC_SYSTEM_DIAG 550
+
+#define IDC_NATIVE_STATUS 551

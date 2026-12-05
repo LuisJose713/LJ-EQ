@@ -12,6 +12,11 @@
 #include "studio_resources.h"
 #include "studio_message.hpp"
 #include "editor_window.hpp"
+#ifdef LJEQ_NATIVE_PREFLIGHT
+#include "native_preflight.hpp"
+#include <future>
+#include <thread>
+#endif
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
@@ -63,6 +68,12 @@ struct App {
     studio_ui::DefaultOutput monitor;
     studio_ui::ApoLink apo;
     studio_ui::UpdateCheck updates;
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    std::future<ljeq::windows::NativePreflightReport> native_scan;
+    std::optional<ljeq::windows::NativePreflightReport> native_report;
+    std::wstring native_requested;
+    ULONGLONG native_retry=0;
+#endif
     bool background_services=true,system_dirty=true;
     std::string output_guid;
     std::wstring output_id;
@@ -863,6 +874,38 @@ bool pause_default(HWND hwnd,App& a){
     }
     a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
 }
+#ifdef LJEQ_NATIVE_PREFLIGHT
+// One bounded outstanding scan, with no HWND or App pointer in the worker.
+// The future from packaged_task never blocks the GUI on destruction.
+void native_scan_tick(App& a,const std::wstring& current,bool refresh=false){
+    try{
+        if(a.native_scan.valid()){
+            if(a.native_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+            a.native_report=a.native_scan.get();
+        }
+        if(current.empty())return;
+        const auto now=GetTickCount64();
+        if(!refresh&&current==a.native_requested&&
+           (a.native_report&&a.native_report->endpoint==current||now<a.native_retry))return;
+        a.native_requested=current;a.native_report.reset();a.native_retry=now+10000;
+        std::packaged_task<ljeq::windows::NativePreflightReport()> task([]{return ljeq::windows::inspect_native_audio();});
+        auto future=task.get_future();
+        std::thread worker(std::move(task));worker.detach();
+        a.native_scan=std::move(future);
+    }catch(...){a.native_report.reset();a.native_retry=GetTickCount64()+10000;}
+}
+void native_status_dialog(HWND hwnd,App& a){
+    const auto current=a.monitor.read().id;
+    native_scan_tick(a,current);
+    if(a.native_report&&a.native_report->endpoint==current&&!current.empty()){
+        auto detail=std::wstring(L"Diagnóstico de solo lectura. El motor propio aún no se instala automáticamente.\r\n\r\n");
+        for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
+        const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
+        if(choice==IDYES)native_scan_tick(a,a.monitor.read().id,true);
+    }else studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",
+        L"Analizando la salida de Windows en segundo plano. Vuelve a abrir este diagnóstico cuando esté disponible. No se han modificado los controladores.",L"Entendido");
+}
+#endif
 void monitor_tick(HWND hwnd,App& a){
     if(a.live.active()||a.session.running()||!a.background_services||!IsWindowEnabled(a.test))return;
     const auto now=GetTickCount64();
@@ -883,6 +926,9 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.apo.linked())a.system_dirty=true;
     }
     const auto m=a.monitor.read();
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    native_scan_tick(a,m.id);
+#endif
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
     // Loopback is a meter, not the playback effect. A transient capture failure
     // must not remove a valid profile from the still-present playback endpoint.
@@ -1007,6 +1053,9 @@ void toggle_route(HWND hwnd,App& a){
         a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();route.apo_selector=a.apo.selector_path().wstring();
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
         if(result==IDC_SYSTEM_DIAG){audio_diagnostic(hwnd,a);return;}
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        if(result==IDC_NATIVE_STATUS){native_status_dialog(hwnd,a);return;}
+#endif
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
             if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
                 studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");

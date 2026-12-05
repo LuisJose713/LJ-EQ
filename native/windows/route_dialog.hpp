@@ -139,6 +139,9 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_INITDIALOG||(msg==WM_COMMAND&&LOWORD(wp)==IDC_ROUTE_REFRESH)){
             if(msg==WM_INITDIALOG){
                 BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+#ifndef LJEQ_NATIVE_PREFLIGHT
+                ShowWindow(GetDlgItem(dlg,IDC_NATIVE_STATUS),SW_HIDE);
+#endif
                 for(int id:{IDC_ROUTE_INPUT,IDC_ROUTE_OUTPUT}){
                     auto h=GetDlgItem(dlg,id);const int height=MulDiv(24,GetDpiForWindow(dlg),96);
                     SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),height);
@@ -166,6 +169,9 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             return TRUE;
         case IDC_SYSTEM_USE:EndDialog(dlg,IDC_SYSTEM_USE);return TRUE;
         case IDC_SYSTEM_DIAG:EndDialog(dlg,IDC_SYSTEM_DIAG);return TRUE;
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        case IDC_NATIVE_STATUS:EndDialog(dlg,IDC_NATIVE_STATUS);return TRUE;
+#endif
         case IDC_SYSTEM_LINK:{
             if(route->apo_installed&&!route->apo_selector.empty()){
                 if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",route->apo_selector.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32){

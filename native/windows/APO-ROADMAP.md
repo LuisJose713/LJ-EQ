@@ -113,3 +113,6 @@ Extend the system-host fixture with a simulated IAudioSystemEffectsPropertyStore
 
 ## Automatic hardware discovery: missing instance property
 Physical diagnostic showed PKEY_Device_InstanceId absent on a normal Realtek endpoint; PnP enumeration confirmed its exact SWD/MMDEVAPI child belongs to the MEDIA device. The preflight now checks that exact live software devnode, round-trips its instance ID, rejects conflicting properties, and walks verified ancestry. No user-specific hardware IDs or OEM INF contents are embedded. Existing composite effects still block automatic activation. Latest previous SHA 988d01fc passed native packages, DSP and memory-safety workflows. New change awaits CI and physical rerun.
+
+## In-app automatic read-only preflight
+The same diagnostic implementation is now a static library used by the command-line tool and MSVC x64 Studio. The editor schedules one scan in the background when a default endpoint is discovered or changes, and exposes its matching endpoint report through Audio > Motor nativo · Estado. Refresh is explicit or triggered by a new endpoint; stale reports are not displayed. No installation, driver mutation, network upload, or new audio stream. Existing external APO playback remains unchanged. The scanner is not proof of deployability; signed packaging and OEM coexistence remain separate gates. New CI pending.

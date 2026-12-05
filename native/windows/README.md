@@ -57,3 +57,7 @@ Portable EffectHost negotiates matching float32 mono/stereo formats, one input a
 ## Stage 3H — local control wire protocol
 
 Explicit little-endian versioned settings messages (256–536 bytes, 5–12 bands), CRC32 corruption check, finite/range validation, monotonic sequence per session and retry on DSP queue BUSY without consuming the sequence. Linux Release CTest 14/14 passed (2.60 s); all 8 message sizes, 3168 single-bit mutations at distinct byte offsets and 3168 truncations rejected, semantic invalid data with recomputed CRC rejected, actual DirectEffect queue backpressure and replay checks verified. CRC is not authentication: authorized Windows transport and ACLs still need implementation. Decode/accept must run on control thread, not RT callback. No COM DLL, registration, driver or Windows hardware test. Actions unchanged.
+
+## Stage 3I — control acknowledgement contract
+
+32-byte versioned reply bound to request sequence, distinguishes accepted/queued, busy, invalid and no-memory. Corruption/truncation and mismatched sequence rejected. Local Linux Release CTest 15/15 passed (2.76 s), including 128 byte corruption cases, 128 truncations and actual DSP queue busy/retry/replay responses. AuthorizedControl requires peer authorization from the transport before use; its name is not an authentication mechanism. A successful reply means queued, not audible. No Windows transport, COM DLL or hardware claims. Actions unchanged.

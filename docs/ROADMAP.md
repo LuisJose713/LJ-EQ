@@ -61,3 +61,5 @@ Development/windows-audio stage 3F: direct single-clock float effect adapter for
 Development/windows-audio stage 3G: portable APO host negotiation/packet contract with 13/13 Linux Release CTest; SDK-facing descriptor/property adapter and opt-in compile-check target written, not compiled on Windows. No COM class, class factory, registration, driver or activation. Next: real Windows SDK compile, COM lifecycle and authenticated local parameter transport; verify V2 and real-time requirements before deployment. Actions unchanged.
 
 Development/windows-audio stage 3H: bounded versioned local settings protocol, corruption/range/replay validation and real DSP queue backpressure; Linux Release 14/14 CTest passed. Transport authentication/ACL, COM APO implementation, Windows build and physical validation pending. CRC does not authenticate. No Actions or desktop version changes.
+
+Development/windows-audio stage 3I: versioned control acknowledgements bound to sequence; actual DSP queue backpressure tested; Linux Release 15/15 CTest passed. Peer authentication and Windows IPC transport remain separate, as do COM APO and Windows validation. No Actions/version changes.

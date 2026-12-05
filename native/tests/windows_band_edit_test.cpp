@@ -77,6 +77,15 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const ljeq::StudioLayout layout{dpi.extent(client.right),dpi.extent(client.bottom)};
         const auto graph=layout.graph();
         const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
+        const auto initial_hz=value(hz),initial_gain=value(gain);
+        const auto click=point(630,-6.5);
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);
+        SendMessageW(window,WM_LBUTTONUP,0,click);
+        check(value(hz)==initial_hz&&value(gain)==initial_gain,"node selection never edits settings");
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_SHIFT,click);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(2000,-6.5));
+        SendMessageW(window,WM_LBUTTONUP,0,point(2000,-6.5));
+        check(value(hz)==initial_hz&&value(gain)==initial_gain,"movement along locked axis never starts edit");
         const auto end=point(1100,5);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,point(630,-6.5));
         check(GetCapture()==window,"band captures mouse");

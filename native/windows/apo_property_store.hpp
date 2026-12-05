@@ -1,0 +1,68 @@
+#pragma once
+// Windows 11 CAPX settings bridge. All operations are non-real-time.
+// No direct registry access, new worker thread, registration or elevation.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <mmdeviceapi.h>
+#include <propsys.h>
+#include <propvarutil.h>
+#include <wrl/client.h>
+#include <ljeq/endpoint_control.hpp>
+namespace ljeq::windows {
+inline constexpr GUID profile_context={0x8d633d62,0x6d09,0x4f5e,{0x95,0x7a,0x5e,0x8c,0x4f,0xab,0x70,0x31}};
+inline constexpr PROPERTYKEY profile_key={profile_context,2};
+inline constexpr std::size_t property_chars=2*wire::endpoint_bytes;
+struct PropertyValue {
+    PROPVARIANT value{};
+    PropertyValue(){PropVariantInit(&value);}
+    ~PropertyValue(){PropVariantClear(&value);}
+    PropertyValue(const PropertyValue&)=delete;
+    PropertyValue& operator=(const PropertyValue&)=delete;
+};
+// OS mediates permissions to the user FX store identified by this context.
+// Missing provisioned context or access denied is a failure, never a reason
+// to write to private registry keys or to weaken the endpoint ACL.
+inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropertyStore** out) noexcept {
+    if(!out)return E_POINTER;*out=nullptr;
+    if(!endpoint||(access!=STGM_READ&&access!=STGM_READWRITE))return E_INVALIDARG;
+    PropertyValue param;
+    auto hr=InitPropVariantFromCLSID(profile_context,&param.value);if(FAILED(hr))return hr;
+    Microsoft::WRL::ComPtr<IAudioSystemEffectsPropertyStore> store;
+    hr=endpoint->Activate(__uuidof(IAudioSystemEffectsPropertyStore),CLSCTX_INPROC_SERVER,&param.value,reinterpret_cast<void**>(store.GetAddressOf()));
+    if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+    return store->OpenUserPropertyStore(access,out);
+}
+// A single bounded text property carries the whole versioned snapshot.
+// Endpoint identity and CRC are rechecked by the receiver. This is not
+// cryptographic authentication; trust comes from Windows' store permissions.
+inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::StereoMessage& m) noexcept {
+    if(!store)return E_POINTER;
+    wire::StereoBytes body{};wire::EndpointBytes packet{};
+    const auto n=wire::encode_stereo(m.domain,m.first,m.second,m.sequence,body);
+    if(!n)return E_INVALIDARG;
+    const auto size=wire::encode_endpoint(endpoint,std::span(body).first(n),packet);
+    if(!size)return E_INVALIDARG;
+    std::array<wchar_t,property_chars+1> chars{};constexpr wchar_t hex[]=L"0123456789abcdef";
+    for(std::size_t i=0;i<size;++i){chars[2*i]=hex[packet[i]>>4];chars[2*i+1]=hex[packet[i]&15];}
+    PropertyValue value;auto hr=InitPropVariantFromString(chars.data(),&value.value);
+    if(FAILED(hr))return hr;
+    hr=store->SetValue(profile_key,value.value);return FAILED(hr)?hr:store->Commit();
+}
+inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::StereoMessage& out) noexcept {
+    if(!store)return E_POINTER;
+    PropertyValue value;auto hr=store->GetValue(profile_key,&value.value);if(FAILED(hr))return hr;
+    if(value.value.vt==VT_EMPTY)return S_FALSE;
+    if(value.value.vt!=VT_LPWSTR||!value.value.pwszVal)return E_INVALIDARG;
+    const auto* chars=value.value.pwszVal;
+    std::size_t n=0;while(n<=property_chars&&chars[n])++n;
+    if(!n||n>property_chars||n%2)return E_INVALIDARG;
+    auto hex=[](wchar_t c)->int{return c>=L'0'&&c<=L'9'?c-L'0':c>=L'a'&&c<=L'f'?c-L'a'+10:-1;};
+    wire::EndpointBytes packet{};
+    for(std::size_t i=0;i<n/2;++i){const int a=hex(chars[2*i]),b=hex(chars[2*i+1]);if(a<0||b<0)return E_INVALIDARG;packet[i]=static_cast<uint8_t>((a<<4)|b);}
+    std::span<const uint8_t> payload;wire::StereoMessage next{};
+    if(!wire::decode_endpoint(std::span(packet).first(n/2),endpoint,payload)||!wire::decode_stereo(payload,next))return E_INVALIDARG;
+    out=next;return S_OK;
+}
+}

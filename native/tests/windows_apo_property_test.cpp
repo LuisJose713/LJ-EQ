@@ -1,0 +1,34 @@
+#include "../windows/apo_property_store.hpp"
+#include <ljeq/direct_effect.hpp>
+#include <iostream>
+#include <cmath>
+#include <stdexcept>
+using namespace ljeq;
+using namespace ljeq::windows;
+void check(bool ok){if(!ok)throw std::runtime_error("CAPX property regression");}
+int main(){
+    check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)));
+    struct Apartment {~Apartment(){CoUninitialize();}} apartment;
+    Microsoft::WRL::ComPtr<IPropertyStore> store;
+    check(SUCCEEDED(PSCreateMemoryPropertyStore(IID_PPV_ARGS(store.GetAddressOf()))));
+    constexpr std::u16string_view endpoint=u"{0.0.0.00000000}.{99887766-5544-3322-1100-AABBCCDDEEFF}";
+    wire::StereoMessage m{},out{};m.sequence=9;
+    check(ljeq_defaults(&m.first,sizeof(m.first))==LJEQ_OK);m.second=m.first;
+    check(read_profile_property(store.Get(),endpoint,out)==S_FALSE);
+    m.first.bands[3].hz=m.second.bands[3].hz=1000;
+    m.first.bands[3].gain_db=-9;m.second.bands[3].gain_db=6;m.domain=LJEQ_EQ_LR;
+    check(write_profile_property(store.Get(),endpoint,m)==S_OK&&read_profile_property(store.Get(),endpoint,out)==S_OK);
+    check(out.sequence==9&&out.domain==LJEQ_EQ_LR&&out.first.bands[3].gain_db==-9&&out.second.bands[3].gain_db==6);
+    check(read_profile_property(store.Get(),u"another device",out)==E_INVALIDARG&&out.sequence==9);
+    DirectEffect effect;check(effect.lock_split(48000,480,out.domain,out.first,out.second)==LJEQ_OK);
+    float x[960]{},y[960]{};
+    for(unsigned i=0;i<480;++i)x[2*i]=x[2*i+1]=float(.1*std::sin(2*std::numbers::pi*i/48.));
+    for(unsigned i=0;i<60;++i)check(effect.process(x,y,480).status==LJEQ_OK);
+    double in=0,l=0,r=0;for(unsigned i=0;i<480;++i){in+=double(x[2*i])*x[2*i];l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
+    check(std::abs(10*std::log10(l/in)+9)<.02&&std::abs(10*std::log10(r/in)-6)<.02);
+    PropertyValue corrupt;check(SUCCEEDED(InitPropVariantFromString(L"not a profile",&corrupt.value)));
+    check(SUCCEEDED(store->SetValue(profile_key,corrupt.value))&&SUCCEEDED(store->Commit()));
+    check(read_profile_property(store.Get(),endpoint,out)==E_INVALIDARG&&out.sequence==9);
+    check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
+    std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
+}

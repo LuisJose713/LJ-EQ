@@ -66,3 +66,7 @@ and physical audio validation.
 
 ## Endpoint-bound Windows IPC verification
 The same-logon pipe trial now transports full endpoint-bound linked/split snapshots and checks accepted versus completed DSP revisions on the client side, before and after PCM processing. The final PCM response is -9 dB left / +6 dB right. The endpoint is a synthetic fixture, not a registered hardware endpoint. This still does not establish cross-session service authorization or install an APO.
+
+## Windows 11 CAPX settings bridge
+Prepare supported IAudioSystemEffectsPropertyStore user-context activation and a bounded, endpoint-bound single-property snapshot codec. The system context parser now recognizes APOInitSystemEffects3 and retains the endpoint reference. The new test uses an in-memory IPropertyStore and validates the decoded PCM response; it does not provision a real FX property store. Do not expose IAudioSystemEffects3 until notification subscription, lifecycle synchronization, effect discovery and actual store provisioning are implemented. No registry/driver changes, and the current audible route remains untouched.
+Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/windows-11-apis-for-audio-processing-objects

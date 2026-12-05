@@ -22,13 +22,22 @@ private:
     std::array<double,capacity> energies{};
     unsigned used=0;
     bool overflow=false;
+    mutable bool dirty=true;
+    mutable Reading cached{};
 public:
-    void reset() noexcept {used=0;overflow=false;}
+    void reset() noexcept {used=0;overflow=false;dirty=true;}
     void push(double energy) noexcept {
+        if(overflow)return;
+        dirty=true;
         if(used==capacity){overflow=true;return;}
         energies[used++]=std::isfinite(energy)&&energy>0?energy:0.;
     }
     Reading read() const noexcept {
+        if(dirty){cached=compute();dirty=false;}
+        return cached;
+    }
+private:
+    Reading compute() const noexcept {
         Reading r{};r.windows=used;r.overflow=overflow;if(overflow)return r;
         const double absolute=std::pow(10.,(-70.+.691)/10.);
         double sum=0;unsigned count=0;

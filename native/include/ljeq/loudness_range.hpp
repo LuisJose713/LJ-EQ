@@ -18,17 +18,26 @@ private:
     std::array<double,capacity> energies{},scratch{};
     unsigned used=0;
     bool overflow=false;
+    bool dirty=true;
+    Reading cached{};
     double percentile(unsigned n,double fraction) const noexcept {
         const double i=(n-1)*fraction;const auto lo=static_cast<unsigned>(i);
         const auto hi=std::min(lo+1,n-1);return scratch[lo]+(i-lo)*(scratch[hi]-scratch[lo]);
     }
 public:
-    void reset() noexcept {used=0;overflow=false;}
+    void reset() noexcept {used=0;overflow=false;dirty=true;}
     void push(double e) noexcept {
+        if(overflow)return;
+        dirty=true;
         if(used==capacity){overflow=true;return;}
         energies[used++]=std::isfinite(e)&&e>0?e:0.;
     }
     Reading read() noexcept {
+        if(dirty){cached=compute();dirty=false;}
+        return cached;
+    }
+private:
+    Reading compute() noexcept {
         Reading r{};r.windows=used;r.overflow=overflow;if(overflow)return r;
         const double absolute=std::pow(10.,(-70.+.691)/10.);
         double sum=0;unsigned n=0;

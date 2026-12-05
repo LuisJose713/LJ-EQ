@@ -18,5 +18,25 @@ int main(){
     Inventory j;j.record(SlotRead::present,mixed,true);check(j.complete&&j.native&&j.foreign&&j.effects==2);
     Inventory k;k.record(SlotRead::present,std::span(own).first(38));check(!k.complete&&!k.native&&k.assess(true,true,true)==Decision::inspect_failed);
     j.record(SlotRead::unknown);check(j.assess(true,true,true)==Decision::inspect_failed);
+    Inventory dup;dup.record(SlotRead::present,own);dup.record(SlotRead::present,own);
+    check(dup.native_count==2&&dup.assess(true,true,true)==Decision::inspect_failed);
+    constexpr wchar_t oem[]=L"{00000000-1111-2222-3333-444444444444}\0{11111111-2222-3333-4444-555555555555}\0";
+    constexpr wchar_t repeated[]=L"{00000000-1111-2222-3333-444444444444}\0{00000000-1111-2222-3333-444444444444}\0";
+    constexpr wchar_t empty[]={0,0};
+    auto plan=plan_endpoint_chain(SlotRead::absent,SlotRead::present,oem);
+    check(plan.status==ChainStatus::candidate_only&&plan.original.size()==2&&plan.proposed.size()==3);
+    check(plan.proposed[0]==plan.original[0]&&plan.proposed[1]==plan.original[1]&&Inventory::is_native(plan.proposed[2]));
+    check(can_restore_chain(plan,plan.proposed));
+    auto changed=plan.proposed;std::swap(changed[0],changed[1]);check(!can_restore_chain(plan,changed));
+    changed=plan.proposed;changed.pop_back();check(!can_restore_chain(plan,changed));
+    changed=plan.proposed;changed.emplace_back(other);check(!can_restore_chain(plan,changed));
+    check(plan_endpoint_chain(SlotRead::present,SlotRead::present,oem).status==ChainStatus::ambiguous);
+    check(plan_endpoint_chain(SlotRead::unknown,SlotRead::present,oem).status==ChainStatus::unknown);
+    check(plan_endpoint_chain(SlotRead::absent,SlotRead::absent,{}).status==ChainStatus::unknown);
+    check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,oem,1).status==ChainStatus::ambiguous);
+    check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,mixed).status==ChainStatus::already_present);
+    check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,repeated).status==ChainStatus::ambiguous);
+    check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,std::span(oem).first(std::size(oem)-1)).status==ChainStatus::malformed);
+    check(plan_endpoint_chain(SlotRead::absent,SlotRead::present,empty).status==ChainStatus::candidate_only);
     std::cout<<"OK: existing effects preserved, unknown values block, no implicit installation authorization\n";
 }

@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include "apo_property_store.hpp"
 #include "native_preflight.hpp"
+#include "apo_trial_id.hpp"
 #include <sstream>
 #include <iostream>
 #include <iomanip>
@@ -28,18 +29,40 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
     // A missing legacy key is not proof that a CAPX driver has no effects.
     if(status!=ERROR_SUCCESS){result.complete=false;return result;}
     struct Close{HKEY h;~Close(){RegCloseKey(h);}} close{raw};
+    SlotRead legacy_endpoint=SlotRead::unknown,composite_endpoint=SlotRead::unknown;
+    std::vector<wchar_t> endpoint_chain;
     for(auto slot:ljeq::effects::slots){
         const auto name=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(slot.id);
         std::array<wchar_t,4096> data{};DWORD bytes=sizeof(data),type=0;
         const auto rc=RegQueryValueExW(raw,name.c_str(),nullptr,&type,reinterpret_cast<BYTE*>(data.data()),&bytes);
-        if(rc==ERROR_FILE_NOT_FOUND){result.record(SlotRead::absent);continue;}
+        auto* endpoint_status=slot.id==7?&legacy_endpoint:slot.id==15?&composite_endpoint:nullptr;
+        if(rc==ERROR_FILE_NOT_FOUND){if(endpoint_status)*endpoint_status=SlotRead::absent;result.record(SlotRead::absent);continue;}
         if(rc!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(data)||bytes%sizeof(wchar_t)){
             result.record(SlotRead::unknown);continue;
         }
         const auto values=std::span(data).first(bytes/sizeof(wchar_t));
         result.record(SlotRead::present,values,slot.composite);
+        if(endpoint_status&&ljeq::effects::valid_list(values,slot.composite)){
+            *endpoint_status=SlotRead::present;
+            if(slot.id==15)endpoint_chain.assign(values.begin(),values.end());
+        }
         ljeq::effects::for_each(values,slot.composite,[&](std::wstring_view id){out<<L"FX slot "<<slot.id<<L": "<<id<<L"\n";});
     }
+    unsigned own_in_endpoint=0;
+    if(composite_endpoint==SlotRead::present)ljeq::effects::for_each(endpoint_chain,true,[&](std::wstring_view id){if(Inventory::is_native(id))++own_in_endpoint;});
+    if(result.complete){
+        const auto plan=plan_endpoint_chain(legacy_endpoint,composite_endpoint,endpoint_chain,result.native_count-own_in_endpoint);
+        out<<L"Composite endpoint chain review (simulation): ";
+        switch(plan.status){
+            case ChainStatus::candidate_only:out<<L"ordered append model only; "<<plan.original.size()<<L" existing entries preserved";break;
+            case ChainStatus::already_present:out<<L"LJ-EQ CLSID already in list";break;
+            case ChainStatus::ambiguous:out<<L"legacy overlap, duplicate or other native stage; no append proposed";break;
+            case ChainStatus::malformed:out<<L"malformed or oversized list";break;
+            case ChainStatus::unknown:out<<L"insufficient explicit composite chain";break;
+        }
+        out<<L"\n";
+    }
+    out<<L"LJ-EQ registered CLSID occurrences in inspected slots: "<<result.native_count<<L"\n";
     return result;
 }
 // A non-persistent shared render client, initialized but NEVER started.
@@ -61,7 +84,7 @@ void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFO
         std::array<wchar_t,40> id{};
         if(!StringFromGUID2(raw[i].id,id.data(),static_cast<int>(id.size()))){out<<L"  Unknown effect type\n";continue;}
         const auto state=raw[i].state==AUDIO_EFFECT_STATE_ON?L"on":raw[i].state==AUDIO_EFFECT_STATE_OFF?L"off":L"unknown";
-        out<<L"  Effect type "<<id.data()<<L"; state: "<<state<<L"; controllable: "<<(raw[i].canSetState?L"yes":L"no")<<L"\n";
+        out<<L"  Effect type "<<id.data()<<(raw[i].id==LJEQ_EQUALIZER_EFFECT?L" (equalizer type; provider unknown)":L"")<<L"; state: "<<state<<L"; controllable: "<<(raw[i].canSetState?L"yes":L"no")<<L"\n";
     }
     out<<L"Effect type GUIDs are not APO CLSIDs. This session does not establish another app's effect chain, processing order, or audible EQ.\n";
 }

@@ -51,6 +51,50 @@ Levels measure(ljeq_engine* engine){
     for(unsigned k=0;k<tones.size();++k)result[k]=20*std::log10(2*std::abs(amplitude[k])/(blocks*frames*.03));
     return result;
 }
+void all_bands_pcm(){
+    for(unsigned fs:{44100u,48000u,96000u,192000u}){
+        ljeq_settings_v1 initial{};
+        check(ljeq_defaults(&initial,sizeof(initial))==LJEQ_OK,"sixteen defaults");
+        ljeq::EditorModel model;
+        check(model.bind(fs,initial)&&model.new_flat_layout(16),"sixteen layout");
+        const auto flat=model.draft();
+        ljeq_engine* raw=nullptr;
+        check(ljeq_create(fs,2,&flat,&raw)==LJEQ_OK,"sixteen engine");
+        std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> engine(raw,ljeq_destroy);
+        for(unsigned band=0;band<flat.count;++band){
+            const auto& centre=flat.bands[band];
+            const double hz=band==0?20.:band==15?20000.:5.*std::round(centre.hz/5.);
+            for(double gain:{-9.,6.}){
+                auto edit=flat;edit.bands[band].gain_db=gain;
+                check(model.edit(edit)&&model.flush(engine.get())==LJEQ_OK,"submit isolated band while streaming");
+                ljeq::Prepared expected{};
+                check(ljeq::EditorModel::coefficients(edit,fs,expected),"expected biquad");
+                const auto& c=expected.stages[band];
+                const auto z=std::polar(1.,-2*std::numbers::pi*hz/fs);
+                const double target=20*std::log10(std::abs((c.b0+c.b1*z+c.b2*z*z)/(1.+c.a1*z+c.a2*z*z)));
+                std::complex<double> amplitude{};
+                const unsigned settle=fs/2,measure_frames=fs/5,end=settle+measure_frames;
+                std::array<float,512> pcm{};
+                for(unsigned start=0;start<end;){
+                    const auto n=std::min(256u,end-start);
+                    for(unsigned i=0;i<n;++i){
+                        pcm[2*i]=float(.03*std::sin(2*std::numbers::pi*hz*(start+i)/fs));
+                        pcm[2*i+1]=-.5f*pcm[2*i];
+                    }
+                    check(ljeq_process(engine.get(),pcm.data(),n)==LJEQ_OK,"stream manual band edit");
+                    for(unsigned i=0;i<n;++i)if(start+i>=settle){
+                        check(std::abs(pcm[2*i+1]+.5f*pcm[2*i])<1e-6,"stereo parity");
+                        amplitude+=double(pcm[2*i])*std::polar(1.,-2*std::numbers::pi*hz*(start+i)/fs);
+                    }
+                    start+=n;
+                }
+                const auto measured=20*std::log10(2*std::abs(amplitude)/(measure_frames*.03));
+                check(std::abs(measured-target)<.04&&std::abs(measured)>1.,"manual gain changes actual PCM");
+            }
+        }
+        std::cout<<"All sixteen bands: measured boosts and cuts at "<<fs<<" Hz.\n";
+    }
+}
 }
 
 int main(){
@@ -95,4 +139,5 @@ int main(){
     std::cout<<"1 kHz bell: "<<isolated[1]<<" dB. Rapid manual edits vs loaded settings at 100 Hz, 1 kHz, 8 kHz (dB):";
     for(unsigned k=0;k<tones.size();++k)std::cout<<' '<<after[k]-loaded[k];
     std::cout<<'\n';
+    all_bands_pcm();
 }

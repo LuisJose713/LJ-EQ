@@ -771,7 +771,7 @@ bool pause_default(HWND hwnd,App& a){
     a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
 }
 void monitor_tick(HWND hwnd,App& a){
-    if(a.live.active()||a.session.running()||!a.background_services)return;
+    if(a.live.active()||a.session.running()||!a.background_services||!IsWindowEnabled(a.test))return;
     const auto now=GetTickCount64();
     if(!a.monitor.running()){
         if(now<a.next_monitor_retry)return;

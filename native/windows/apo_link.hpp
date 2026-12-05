@@ -90,13 +90,16 @@ private:
             if(closing)break;
             std::string data;
             data.swap(pending);
-            urgent=false;writing=true;
+            const bool priority=urgent;urgent=false;writing=true;
             const bool same=data==published;
             lock.unlock();
-            bool ok=false;
-            try{ok=(same&&verify_profile(data))||(owned()&&save_profile(directory/filename,data)&&verify_profile(data));}catch(...){ok=false;}
+            bool ok=false,rewritten=false;
+            try{
+                ok=same&&verify_profile(data);
+                if(!ok){rewritten=true;ok=owned()&&save_profile(directory/filename,data)&&verify_profile(data);}
+            }catch(...){ok=false;}
             lock.lock();
-            if(ok){published=std::move(data);notify_again=true;}else published.clear();
+            if(ok){published=std::move(data);notify_again=notify_again||rewritten||priority;}else published.clear();
             writing=false;
             if(pending.empty())result=ok?WriteState::applied:WriteState::failed;
             next_write=Clock::now()+std::chrono::milliseconds(70);

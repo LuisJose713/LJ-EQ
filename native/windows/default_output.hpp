@@ -37,7 +37,8 @@ inline EndpointEffect endpoint_effect(const std::string& guid){
     // Modern multi-effect registration is not interpreted as proof of absence.
     for(int id:{13,14,15}){
         const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(id);
-        if(RegQueryValueExW(raw,property.c_str(),nullptr,nullptr,nullptr,nullptr)==ERROR_SUCCESS)uncertain=true;
+        DWORD size=0;
+        if(RegQueryValueExW(raw,property.c_str(),nullptr,nullptr,nullptr,&size)==ERROR_SUCCESS)uncertain=true;
     }
     return post?EndpointEffect::post_mix:pre&&!uncertain?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
 }

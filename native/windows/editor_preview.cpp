@@ -1332,6 +1332,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
         if(id==help_cmd){SendMessageW(hwnd,WM_SYSCOMMAND,0x1f20,0);return 0;}
+        // A menu or shortcut must respect the same disabled-state gate as
+        // the corresponding button, notably while the audio route is changing.
+        if(!lp&&event==0){const auto button=GetDlgItem(hwnd,id);if(button&&!IsWindowEnabled(button))return 0;}
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
         if(id==solo_id&&event==BN_CLICKED){
             cancel_audio_probe(*a);
@@ -1361,7 +1364,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!a->model.edit(first))return 0;
             a->other=second;a->selected=p.first_selected;a->other_selected=a->domain?p.second_selected:p.first_selected;
             a->domain=next;a->active=0;a->history.record(before);a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
-            SetWindowTextW(a->status,next?L"Modo independiente | Selecciona canal | Ctrl+Z para deshacer":L"EQ estéreo enlazado | Ctrl+Z para deshacer");return 0;
+            SetWindowTextW(a->status,next?L"Modo independiente | Selecciona canal | Deshacer en Herramientas":L"EQ estéreo enlazado | Deshacer en Herramientas");return 0;
         }
         if(id==channel_id&&event==BN_CLICKED){
             if(!a->domain||a->dragging)return 0;
@@ -1440,7 +1443,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
                 if(!restore(*a,next)){set_combo_if_changed(a->preset,a->active_preset);return 0;}
                 a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
-                SetWindowTextW(a->status,L"Perfil vocal aproximado M/S | Centro o laterales -24 dB | EQ libre | No separa instrumentos | Ctrl+Z");return 0;
+                SetWindowTextW(a->status,L"Perfil vocal aproximado M/S | Centro o laterales -24 dB | EQ libre | No separa instrumentos | Deshacer en Herramientas");return 0;
             }
             else if(index>0&&static_cast<unsigned>(index)<=normal_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
                 a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
@@ -1471,7 +1474,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(a->model.resize_bands(count)){
                     a->history.record(before);a->selected=std::min(a->selected,count-1);
                     a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
-                    const auto message=std::to_wstring(count)+L" bandas activas | Ctrl+Z para deshacer";
+                    const auto message=std::to_wstring(count)+L" bandas activas | Deshacer en Herramientas";
                     SetWindowTextW(a->status,message.c_str());return 0;
                 }
             }
@@ -1481,7 +1484,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             for(unsigned i=0;i<settings.count;++i)settings.bands[i].gain_db=0;
             if(edit_recorded(*a,settings)){
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
-                SetWindowTextW(a->status,L"Ganancias a 0 dB | Frecuencias y preamp conservados | Ctrl+Z");
+                SetWindowTextW(a->status,L"Ganancias a 0 dB | Frecuencias y preamp conservados | Deshacer en Herramientas");
             }
         }
         return 0;

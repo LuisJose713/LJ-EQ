@@ -61,6 +61,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,6000+27+('Q'-'A'),0);
         GetMenuStringW(GetSubMenu(GetMenu(window),2),401,shortcut_label,128,MF_BYCOMMAND);
         check(std::wstring_view(shortcut_label).find(L"Ctrl+Y")!=std::wstring_view::npos,"duplicate shortcut rejected");
+        // User preferences are separate from shortcuts and EQ state.
+        SendMessageW(window,WM_COMMAND,6311,0); // 10 FPS display
+        SendMessageW(window,WM_COMMAND,6313,0); // automatic update checks off
+        auto config=GetSubMenu(GetMenu(window),3);
+        check((GetMenuState(config,6313,MF_BYCOMMAND)&MF_CHECKED)==0,"automatic updates can be disabled");
+        auto speed=GetSubMenu(config,3);
+        check(speed&&(GetMenuState(speed,6311,MF_BYCOMMAND)&MF_CHECKED)!=0,"selected spectrum speed is checked");
         select(window,113,2); // Rock
         SendMessageW(GetDlgItem(window,203),BM_CLICK,0,0);
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103),card=GetDlgItem(window,203);
@@ -183,12 +190,15 @@ int main(){
     wchar_t dir[MAX_PATH]{},file[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
     DeleteFileW(file);
-    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());auto keys=std::filesystem::path(file);keys+=L".shortcuts";DeleteFileW(keys.c_str());}} cleanup{file};
+    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());auto keys=std::filesystem::path(file);keys+=L".shortcuts";DeleteFileW(keys.c_str());auto prefs=std::filesystem::path(file);prefs+=L".preferences";DeleteFileW(prefs.c_str());}} cleanup{file};
     if(!SetTimer(nullptr,0,100,exercise))return 1;
     if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file,false)!=0||!exercised)return 1;
     auto keys=std::filesystem::path(file);keys+=L".shortcuts";
     std::string saved_keys;
     check(studio_ui::read_profile_bytes(keys,saved_keys)&&saved_keys=="LJEQ-KEYS-1\nQYSLBARP","custom shortcuts persist independently");
+    auto prefs=std::filesystem::path(file);prefs+=L".preferences";
+    std::string saved_prefs;
+    check(studio_ui::read_profile_bytes(prefs,saved_prefs)&&saved_prefs=="LJEQ-PREFS-1\n100\n0\n","analyzer and update preferences persist independently");
     ljeq_settings_v1 result{},defaults{};
     unsigned selected=0;
     check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");

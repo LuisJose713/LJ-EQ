@@ -7,6 +7,7 @@ on:
       - 'native/windows/*apo-package.ps1'
       - 'native/VERSION'
       - 'native/src/api.cpp'
+      - 'native/windows/apo_pcm_smoke.cpp'
       - 'native/include/ljeq/direct_effect.hpp'
       - 'native/CMakeLists.txt'
   workflow_dispatch:
@@ -38,9 +39,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          nuget install Microsoft.Windows.WDK.x64 -Version 10.0.26100.6584 -Source https://api.nuget.org/v3/index.json -OutputDirectory wdk-tools -NonInteractive -DirectDownload
+          # Official newer release; retain the strict Authenticode gate.
+          nuget install Microsoft.Windows.WDK.x64 -Version 10.0.28000.2526 -Source https://api.nuget.org/v3/index.json -OutputDirectory wdk-tools -NonInteractive -DirectDownload
           if ($LASTEXITCODE -ne 0) { throw 'WDK restore failed.' }
-          $root = Get-Item -LiteralPath 'wdk-tools/Microsoft.Windows.WDK.x64.10.0.26100.6584'
+          $root = Get-Item -LiteralPath 'wdk-tools/Microsoft.Windows.WDK.x64.10.0.28000.2526'
           function FindTool([string]$name) {
             $roots = @($root.FullName)
             $installed = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
@@ -95,6 +97,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Resident configuration failed.' }
           cmake --build resident-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
           if ($LASTEXITCODE -ne 0) { throw 'Resident build failed.' }
-          ctest --test-dir resident-build -C Release -R '^windows_apo_(com|pcm)_smoke$' --output-on-failure --no-tests=error
-          if ($LASTEXITCODE -ne 0) { throw 'Resident engine smoke test failed.' }
+          ctest --test-dir resident-build -C Release -R '^windows_apo_com_smoke
+          Write-Output 'Locked DSP engine allocation exercised. Does not establish callback code residency or physical host compliance.'
+ --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'Resident COM smoke test failed.' }
+          $dll = (Resolve-Path resident-build/Release/ljeq_apo_com_trial.dll).Path
+          & resident-build/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Resident engine PCM test failed.' }
           Write-Output 'Locked DSP engine allocation exercised. Does not establish callback code residency or physical host compliance.'

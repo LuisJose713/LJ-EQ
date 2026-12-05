@@ -3,6 +3,8 @@
 #include <ljeq/audio_fifo.hpp>
 #include <ljeq/wave_format.hpp>
 #include <limits>
+#include <type_traits>
+#include <ljeq/drift_resampler.hpp>
 
 namespace ljeq {
 // Render converter: saturate to the destination format, valid bits left aligned.
@@ -23,31 +25,39 @@ inline bool encode_wave_pcm(const WaveFormat& f,std::span<const float> input,std
     }
     return true;
 }
-// Single capture producer and single render consumer. Engine must outlive this bridge.
-// Capture and render formats have the same sample rate and channel count; no resampler.
+// Fixed-clock mode: one capture producer and one render consumer.
+// Adaptive mode: one worker owns both push and pull; do not call concurrently.
+// Engine must outlive this bridge. Both formats use the same nominal rate and channels.
 // All storage is reserved at construction; call with bounded packet lengths.
-template<std::size_t Channels>
+template<std::size_t Channels, bool Adaptive=false>
 class StreamBridge {
     static_assert(Channels==1||Channels==2);
-    AudioFifo<16384,Channels> fifo;
+    std::conditional_t<Adaptive,DriftResampler<Channels>,AudioFifo<16384,Channels>> fifo;
     std::array<float,LJEQ_MAX_BLOCK_FRAMES*Channels> capture{},render{};
     ljeq_engine* engine;
     WaveFormat in,out;
     bool valid;
+    static bool compatible(ljeq_engine* e,const WaveFormat& in,const WaveFormat& out) noexcept {
+        return e&&in.channels==Channels&&out.channels==Channels&&in.rate==out.rate&&decode_wave_pcm(in,{}, {},0)&&decode_wave_pcm(out,{}, {},0);
+    }
 public:
-    StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output) noexcept:engine(e),in(input),out(output),valid(e&&in.channels==Channels&&out.channels==Channels&&in.rate==out.rate&&decode_wave_pcm(in,{}, {},0)&&decode_wave_pcm(out,{}, {},0)){}
+    StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output) noexcept requires (!Adaptive):engine(e),in(input),out(output),valid(compatible(e,in,out)){}
+    StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output,std::size_t target) requires Adaptive:fifo(target),engine(e),in(input),out(output),valid(compatible(e,in,out)){}
     bool ready() const noexcept {return valid;}
     // Silent WASAPI packets may have a null data pointer; do not read it.
     bool push(std::span<const std::uint8_t> bytes,std::size_t frames,bool silent=false) noexcept {
         if(!valid||frames>LJEQ_MAX_BLOCK_FRAMES)return false;
         if(silent)std::fill_n(capture.data(),frames*Channels,0.f);
         else if(!decode_wave_pcm(in,bytes,capture,frames))return false;
-        return fifo.push(capture.data(),frames)==frames;
+        if constexpr(Adaptive)return fifo.push(capture,frames)==frames;
+        else return fifo.push(capture.data(),frames)==frames;
     }
     // A shortage leaves the missing output frames exactly zero, not filter history.
     int32_t pull(std::span<std::uint8_t> bytes,std::size_t frames) noexcept {
         if(!valid||frames>LJEQ_MAX_BLOCK_FRAMES||frames>bytes.size()/out.frame_bytes)return LJEQ_INVALID;
-        const auto received=fifo.render(render.data(),frames);
+        std::size_t received;
+        if constexpr(Adaptive)received=fifo.render(render,frames);
+        else received=fifo.render(render.data(),frames);
         const auto status=received?ljeq_process(engine,render.data(),static_cast<uint32_t>(received)):LJEQ_OK;
         if(status<0){std::fill_n(render.data(),frames*Channels,0.f);}
         if(!encode_wave_pcm(out,render,bytes,frames))return LJEQ_INVALID;

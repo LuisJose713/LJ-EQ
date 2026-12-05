@@ -74,7 +74,9 @@ HRESULT trial(Stream& input,Stream& output){
     ljeq_engine* raw=nullptr;
     if(ljeq_create(input.info.mix->rate,Channels,&settings,&raw)!=LJEQ_OK)return E_FAIL;
     std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> engine(raw,ljeq_destroy);
-    auto bridge=std::make_unique<ljeq::StreamBridge<Channels>>(engine.get(),*input.info.mix,*output.info.mix);
+    // Single event worker owns both capture and render; use adaptive mode only for this two-endpoint route.
+    const auto target=std::clamp<std::size_t>(input.info.mix->rate/50,128,4096);
+    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine.get(),*input.info.mix,*output.info.mix,target);
     if(!bridge->ready())return E_INVALIDARG;
     HRESULT hr=initialize(input);if(FAILED(hr))return hr;
     hr=initialize(output);if(FAILED(hr))return hr;
@@ -132,6 +134,7 @@ HRESULT trial(Stream& input,Stream& output){
     hr=input.client->Stop();if(SUCCEEDED(hr))input.started=false;else return hr;
     const auto stats=bridge->stats();ljeq_meter_v1 meter{};const auto measured=ljeq_meter_read(engine.get(),&meter,sizeof(meter));
     std::wcout<<L"Trial stopped. Dropped frames: "<<stats.dropped_frames<<L"; missing frames: "<<stats.missing_frames<<L"; discontinuities: "<<discontinuities<<L"\n";
+    std::wcout<<L"Final clock correction: "<<stats.correction_ppm<<L" ppm; queued frames: "<<stats.queued_frames<<L"\n";
     if(measured==LJEQ_OK)std::wcout<<L"DSP frames: "<<meter.frames<<L"; clipped/invalid blocks: "<<meter.clip_blocks<<L"\n";
     if(stop){std::wcerr<<L"Stopped early: excessive underruns.\n";return E_FAIL;}
     return S_OK;

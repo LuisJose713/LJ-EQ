@@ -185,3 +185,7 @@ Replace legacy band list with selectable owner-drawn band cards, color-linked dr
 ## Stage 4L — per-monitor HiDPI
 
 Request Per-Monitor V2 DPI awareness before creating the window, map logical layout/mouse coordinates to physical pixels, scale native fonts and margins, honor WM_DPICHANGED suggested bounds, and render the existing GDI preview into a physical-size bitmap. Targeted portable geometry regression passed 88 signed round trips at eight DPI settings; CTest registered. Windows compilation and visual verification pending; Direct2D migration is separate. Minimum workspace remains 900 x 610 DIPs, so compact display layouts are not yet solved. No audio or Actions changes.
+
+## Stage 4M — Direct2D / DirectWrite preview
+
+Use Direct2D DC render targets and DirectWrite for the workspace, response geometry, band handles, cards and owner-drawn buttons/combo items. Logical DIPs from 4L, native-pixel rendering, per-primitive antialiasing, grayscale text antialiasing, cached factories/formats, recreate render target after failed EndDraw. Existing GDI rendering retained as fallback; native text editors, labels, combo arrow and nonclient chrome remain native Win32. DC interop uses an internal bitmap, not guaranteed GPU acceleration. Windows SDK libraries d2d1 and dwrite only; no external dependency. Source review only for 4M (no Windows SDK compiler here); 4L portable test passed, Windows build and screenshot verification still required. No audio activation, Actions or release changes.

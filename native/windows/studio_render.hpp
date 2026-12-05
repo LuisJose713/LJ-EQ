@@ -1,0 +1,84 @@
+#pragma once
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+#include <array>
+#include <cwchar>
+#include <span>
+
+// UI-thread-only DC interop renderer. Native child controls remain Win32.
+// D2D rasterizes at the physical size of the target; no GPU guarantee.
+namespace studio_ui {
+using Microsoft::WRL::ComPtr;
+class Canvas {
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<IDWriteFactory> writer;
+    ComPtr<ID2D1DCRenderTarget> target;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    std::array<ComPtr<IDWriteTextFormat>,4> formats;
+    bool active=false;
+    static D2D1_COLOR_F rgba(COLORREF c,float a=1.f) noexcept {
+        return D2D1::ColorF(GetRValue(c)/255.f,GetGValue(c)/255.f,GetBValue(c)/255.f,a);
+    }
+    bool initialize(){
+        if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.ReleaseAndGetAddressOf())))return false;
+        if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
+        constexpr float sizes[]={13.f,15.f,21.f,28.f};
+        for(unsigned i=0;i<formats.size();++i){
+            if(formats[i])continue;
+            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,i>=2?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[i],L"en-US",formats[i].ReleaseAndGetAddressOf())))return false;
+            formats[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        if(!target){
+            const auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
+            if(FAILED(factory->CreateDCRenderTarget(&props,target.ReleaseAndGetAddressOf())))return false;
+        }
+        if(!brush&&FAILED(target->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White),brush.ReleaseAndGetAddressOf())))return false;
+        return true;
+    }
+    ID2D1SolidColorBrush* color(COLORREF c,float a=1.f){brush->SetColor(rgba(c,a));return brush.Get();}
+    static D2D1_RECT_F rect(float x,float y,float w,float h){return D2D1::RectF(x,y,x+w,y+h);}
+public:
+    enum Text { caption, body, value, title };
+    bool begin(HDC dc,const RECT& pixels,unsigned dpi){
+        if(active||pixels.right<=pixels.left||pixels.bottom<=pixels.top||!initialize())return false;
+        if(FAILED(target->BindDC(dc,&pixels)))return false;
+        const float d=static_cast<float>(dpi?dpi:96);target->SetDpi(d,d);target->SetTransform(D2D1::Matrix3x2F::Identity());
+        target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        target->BeginDraw();active=true;return true;
+    }
+    bool end(){
+        if(!active)return false;active=false;
+        if(FAILED(target->EndDraw())){brush.Reset();target.Reset();return false;}return true;
+    }
+    void clear(COLORREF c){target->Clear(rgba(c));}
+    void box(float x,float y,float w,float h,COLORREF c){target->FillRectangle(rect(x,y,w,h),color(c));}
+    void surface(float x,float y,float w,float h,COLORREF fill,COLORREF edge,float radius=7.f){
+        if(w<=1||h<=1)return;
+        const auto r=D2D1::RoundedRect(rect(x+.5f,y+.5f,w-1,h-1),radius,radius);
+        target->FillRoundedRectangle(r,color(fill));target->DrawRoundedRectangle(r,color(edge),1.f);
+    }
+    void line(float x,float y,float xx,float yy,COLORREF c,float width=1.f){target->DrawLine(D2D1::Point2F(x,y),D2D1::Point2F(xx,yy),color(c),width);}
+    void circle(float x,float y,float radius,COLORREF fill,COLORREF edge,float width){
+        const auto e=D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius);target->FillEllipse(e,color(fill));target->DrawEllipse(e,color(edge),width);
+    }
+    void label(const wchar_t* str,float x,float y,float w,float h,COLORREF c,Text font=body,bool center=false){
+        if(w<=0||h<=0)return;
+        auto* f=formats[font].Get();f->SetTextAlignment(center?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_LEADING);
+        f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        target->DrawText(str,static_cast<UINT32>(std::wcslen(str)),f,rect(x,y,w,h),color(c),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    void path(std::span<const D2D1_POINT_2F> points,COLORREF c,bool fill,float width=2.f,float alpha=1.f){
+        if(points.size()<2)return;
+        ComPtr<ID2D1PathGeometry> shape;ComPtr<ID2D1GeometrySink> sink;
+        if(FAILED(factory->CreatePathGeometry(shape.GetAddressOf()))||FAILED(shape->Open(sink.GetAddressOf())))return;
+        sink->BeginFigure(points.front(),fill?D2D1_FIGURE_BEGIN_FILLED:D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLines(points.data()+1,static_cast<UINT32>(points.size()-1));sink->EndFigure(fill?D2D1_FIGURE_END_CLOSED:D2D1_FIGURE_END_OPEN);
+        if(FAILED(sink->Close()))return;
+        if(fill)target->FillGeometry(shape.Get(),color(c,alpha));else target->DrawGeometry(shape.Get(),color(c,alpha),width);
+    }
+    void push_clip(float x,float y,float w,float h){target->PushAxisAlignedClip(rect(x,y,w,h),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);}
+    void pop_clip(){target->PopAxisAlignedClip();}
+};
+}

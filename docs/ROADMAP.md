@@ -121,3 +121,5 @@ Development/windows-audio stage 4J: 4I preview opened on user's Windows machine;
 Development/windows-audio stage 4K: native Studio workspace redesign (band cards, inspector, colored nodes, filled graph, double-buffer painting and dark title bar request). Targeted portable layout test passed 128 combinations. User confirmed 4J drag works on Windows; 4K needs Windows build and visual verification. No live audio or Actions changes.
 
 Stage 4L: per-monitor HiDPI geometry, physical-size rendering and native fonts. Targeted 88 round-trip checks passed; Windows build pending. Next Direct2D/DirectWrite; no audio or Actions changes.
+
+Stage 4M: Direct2D/DirectWrite render paths for graph/workspace and owner-drawn cards/buttons with GDI fallback. Native edit controls retained, Windows SDK compile and visual checks pending. No GPU acceleration claim; no audio or Actions changes.

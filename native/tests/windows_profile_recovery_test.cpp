@@ -33,5 +33,28 @@ int main(){
     check(save_profile(path,"bad")&&save_profile(profile_backup(path),"unknown format"));
     check(recover_profile(path,48000,out,selected)==Recovery::unavailable);
     check(!save_profile_protected(path,first,48000)&&read_profile_bytes(path,raw)&&raw=="bad");
-    std::cout<<"OK: previous version, recovery, damaged-file preservation, failed writes and unknown formats\n";
+    // A split primary must not be downgraded to a legacy backup by old UI.
+    const auto stereo_path=dir/L"stereo.ljeq";
+    ljeq::AdvancedProfile p{};p.domain=LJEQ_EQ_LR;p.first=a;p.second=b;p.active=1;p.second_selected=3;
+    const auto stereo1=ljeq::AdvancedProfileCodec::encode(p,48000);
+    check(!stereo1.empty()&&save_profile_protected(stereo_path,first,48000));
+    check(save_profile_protected(stereo_path,stereo1,48000));
+    const auto prior=out;const auto prior_selected=selected;
+    check(recover_profile(stereo_path,48000,out,selected)==Recovery::incompatible);
+    check(out.count==prior.count&&out.bands[3].gain_db==prior.bands[3].gain_db&&selected==prior_selected);
+    check(!save_profile_protected(stereo_path,first,48000));
+    p.domain=LJEQ_EQ_MS;p.second.preamp_db=-8;
+    const auto stereo2=ljeq::AdvancedProfileCodec::encode(p,48000);
+    check(save_profile_protected(stereo_path,stereo2,48000));
+    ljeq::AdvancedProfile restored{};
+    check(recover_advanced_profile(stereo_path,48000,restored)==Recovery::primary&&restored.domain==LJEQ_EQ_MS);
+    check(restored.second.preamp_db==-8&&restored.second.bands[3].gain_db==24);
+    check(save_profile(stereo_path,"truncated"));
+    check(recover_advanced_profile(stereo_path,48000,restored)==Recovery::backup&&restored.domain==LJEQ_EQ_LR);
+    check(recover_profile(stereo_path,48000,out,selected)==Recovery::incompatible);
+    check(!save_profile_protected(stereo_path,first,48000));
+    check(save_profile_protected(stereo_path,stereo2,48000));
+    check(read_profile_bytes(profile_backup(stereo_path),raw)&&raw==stereo1);
+    check(read_profile_bytes(stereo_path,raw)&&raw==stereo2);
+    std::cout<<"OK: legacy and stereo recovery, downgrade prevention, damaged-file preservation, failed writes and unknown formats\n";
 }

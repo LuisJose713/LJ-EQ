@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <ljeq/profile_codec.hpp>
+#include <ljeq/advanced_profile.hpp>
 namespace studio_ui {
 inline std::filesystem::path profiles_directory(){
     PWSTR path=nullptr;if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&path)))return {};
@@ -24,7 +24,7 @@ inline std::filesystem::path choose_profile(HWND owner,bool save){
     return std::filesystem::path(name.data());
 }
 inline bool save_profile(const std::filesystem::path& path,std::string_view raw){
-    if(path.empty()||raw.empty()||raw.size()>ljeq::ProfileCodec::max_bytes)return false;
+    if(path.empty()||raw.empty()||raw.size()>ljeq::AdvancedProfileCodec::max_bytes)return false;
     // Same-directory temporary file; do not truncate the previous profile.
     wchar_t temp[MAX_PATH]{};const auto dir=path.parent_path();
     if(dir.empty()||!GetTempFileNameW(dir.c_str(),L"LJQ",0,temp))return false;
@@ -36,34 +36,49 @@ inline bool save_profile(const std::filesystem::path& path,std::string_view raw)
 inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw){
     std::error_code ec;if(!std::filesystem::is_regular_file(path,ec)||ec)return false;
     std::ifstream in(path,std::ios::binary);if(!in)return false;
-    std::array<char,ljeq::ProfileCodec::max_bytes+1> bytes{};in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
-    if(in.bad()||in.gcount()<=0||in.gcount()>static_cast<std::streamsize>(ljeq::ProfileCodec::max_bytes))return false;
+    std::array<char,ljeq::AdvancedProfileCodec::max_bytes+1> bytes{};in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    if(in.bad()||in.gcount()<=0||in.gcount()>static_cast<std::streamsize>(ljeq::AdvancedProfileCodec::max_bytes))return false;
     raw.assign(bytes.data(),static_cast<std::size_t>(in.gcount()));return true;
 }
+inline bool load_advanced_profile(const std::filesystem::path& path,unsigned rate,ljeq::AdvancedProfile& profile){
+    std::string raw;return read_profile_bytes(path,raw)&&ljeq::AdvancedProfileCodec::decode(raw,rate,profile);
+}
+// Legacy callers must never silently reduce a valid split file to one domain.
 inline bool load_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
     std::string raw;return read_profile_bytes(path,raw)&&ljeq::ProfileCodec::decode(raw,rate,settings,selected);
 }
 inline std::filesystem::path profile_backup(std::filesystem::path p){p+=L".bak";return p;}
-enum class Recovery { primary, backup, missing, unavailable };
-inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
-    if(load_profile(path,rate,settings,selected))return Recovery::primary;
+enum class Recovery { primary, backup, missing, unavailable, incompatible };
+inline Recovery recover_advanced_profile(const std::filesystem::path& path,unsigned rate,ljeq::AdvancedProfile& profile){
+    if(load_advanced_profile(path,rate,profile))return Recovery::primary;
     const auto backup=profile_backup(path);
-    if(load_profile(backup,rate,settings,selected))return Recovery::backup;
+    if(load_advanced_profile(backup,rate,profile))return Recovery::backup;
     auto missing=[](const std::filesystem::path& p){
         if(GetFileAttributesW(p.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
         const auto e=GetLastError();return e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND;
     };
     return missing(path)&&missing(backup)?Recovery::missing:Recovery::unavailable;
 }
+inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
+    ljeq::AdvancedProfile p{};
+    const auto result=recover_advanced_profile(path,rate,p);
+    if(result==Recovery::primary||result==Recovery::backup){
+        if(p.domain)return Recovery::incompatible;
+        settings=p.first;selected=p.first_selected;
+    }
+    return result;
+}
 // All Studio writes go through this validated, single-writer save. The previous
 // good version is atomically copied before replacing the primary. Never promote
 // corrupt data into the recovery copy or silently destroy an unknown format.
 inline bool save_profile_protected(const std::filesystem::path& path,std::string_view raw,unsigned rate){
-    ljeq_settings_v1 settings{};unsigned selected=0;
-    if(path.empty()||!ljeq::ProfileCodec::decode(raw,rate,settings,selected))return false;
+    ljeq::AdvancedProfile incoming{},previous_profile{};
+    if(path.empty()||!ljeq::AdvancedProfileCodec::decode(raw,rate,incoming))return false;
     const auto backup=profile_backup(path);
     std::string previous;
-    if(read_profile_bytes(path,previous)&&ljeq::ProfileCodec::decode(previous,rate,settings,selected)){
+    if(!incoming.domain&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.domain)return false;
+    if(read_profile_bytes(path,previous)&&ljeq::AdvancedProfileCodec::decode(previous,rate,previous_profile)){
+        if(previous_profile.domain&&!incoming.domain)return false; // prevent legacy downgrade
         if(!save_profile(backup,previous))return false;
     }else{
         const auto attributes=GetFileAttributesW(path.c_str());
@@ -77,7 +92,9 @@ inline bool save_profile_protected(const std::filesystem::path& path,std::string
             const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
         }
         // Keep an existing valid backup untouched during recovery.
-        if(!load_profile(backup,rate,settings,selected)){
+        if(load_advanced_profile(backup,rate,previous_profile)){
+            if(previous_profile.domain&&!incoming.domain)return false;
+        }else{
             const auto attr=GetFileAttributesW(backup.c_str());
             if(attr!=INVALID_FILE_ATTRIBUTES)return false; // preserve unknown backup
             const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;

@@ -10,6 +10,7 @@
 #include <new>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 
 namespace {
 std::atomic<unsigned long> objects{0},server_locks{0};
@@ -29,7 +30,7 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;
 }
-class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects {
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public IAudioSystemEffects,public IAudioProcessingObjectNotifications {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
     ljeq_settings_v1 settings{},second{};
@@ -40,6 +41,9 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
     ljeq::windows::SystemContext context;
     UINT32 channels=0;
     uint64_t startup_sequence=0;
+    unsigned processing_rate=0;
+    // Only non-RT lifecycle and control callbacks take this mutex.
+    std::mutex control_gate;
 public:
     explicit Trial(bool system):system_host(system){++objects;}
     ~Trial(){--objects;}
@@ -50,12 +54,14 @@ public:
         else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
         else if(!system_host&&iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects))*out=static_cast<IAudioSystemEffects*>(this);
+        else if(system_host&&iid==__uuidof(IAudioProcessingObjectNotifications))*out=static_cast<IAudioProcessingObjectNotifications*>(this);
         else return E_NOINTERFACE;
         AddRef();return S_OK;
     }
     ULONG STDMETHODCALLTYPE AddRef() override {return ++refs;}
     ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE Initialize(UINT32 size,BYTE* data) override {
+        std::lock_guard guard(control_gate);
         if(initialized)return APOERR_ALREADY_INITIALIZED;
         if(system_host){const auto hr=ljeq::windows::system_context(size,data,context);if(FAILED(hr))return hr;}
         else if(size||data)return E_INVALIDARG;
@@ -63,6 +69,7 @@ public:
         second=settings;initialized=true;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SubmitProfile(UINT32 size,const BYTE* packet) override {
+        std::lock_guard guard(control_gate);
         if(!initialized||!locked||system_host)return E_UNEXPECTED;
         if(!packet||!size||size>ljeq::wire::stereo_max_bytes)return E_INVALIDARG;
         const auto rc=control.accept({packet,size},[&](const ljeq::wire::StereoMessage& next){
@@ -73,15 +80,18 @@ public:
         return rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):result(rc);
     }
     HRESULT STDMETHODCALLTYPE GetAcceptedSequence(UINT64* sequence) override {
+        std::lock_guard guard(control_gate);
         if(!sequence)return E_POINTER;
         *sequence=control.accepted_sequence();return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetProcessedSequence(UINT64* sequence) override {
+        std::lock_guard guard(control_gate);
         if(!sequence)return E_POINTER;
         if(!locked)return E_UNEXPECTED;
         return result(adapter.processed_revision(*sequence));
     }
     HRESULT STDMETHODCALLTYPE Reset() override {
+        std::lock_guard guard(control_gate);
         // Non-RT and quiescent host contract; never call from APOProcess.
         if(!initialized)return E_UNEXPECTED;
         return locked?result(adapter.reset()):S_OK;
@@ -108,9 +118,11 @@ public:
         return negotiate(opposite,requested,supported);
     }
     HRESULT STDMETHODCALLTYPE GetInputChannelCount(UINT32* count) override {
+        std::lock_guard guard(control_gate);
         if(!count)return E_POINTER;if(!locked)return E_UNEXPECTED;*count=channels;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE LockForProcess(UINT32 ni,APO_CONNECTION_DESCRIPTOR** in,UINT32 no,APO_CONNECTION_DESCRIPTOR** out) override {
+        std::lock_guard guard(control_gate);
         if(!initialized||locked||(system_host&&context.discovery_only))return E_UNEXPECTED;
         ljeq::HostConnection a{};
         if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
@@ -135,10 +147,45 @@ public:
             const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);
             if(tagged!=LJEQ_OK){adapter.unlock();return result(tagged);}
         }
-        locked=true;channels=a.format.channels;return S_OK;
+        locked=true;channels=a.format.channels;processing_rate=a.format.rate;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE UnlockForProcess() override {
-        if(!locked)return E_UNEXPECTED;adapter.unlock();locked=false;channels=0;return S_OK;
+        std::lock_guard guard(control_gate);
+        if(!locked)return E_UNEXPECTED;adapter.unlock();locked=false;channels=0;processing_rate=0;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetApoNotificationRegistrationInfo(APO_NOTIFICATION_DESCRIPTOR** out,DWORD* count) override {
+        if(!out||!count)return E_POINTER;
+        *out=nullptr;*count=0;
+        std::lock_guard guard(control_gate);
+        if(!system_host||!initialized||!context.capx||context.discovery_only||!context.endpoint)return S_OK;
+        auto* d=static_cast<APO_NOTIFICATION_DESCRIPTOR*>(CoTaskMemAlloc(sizeof(APO_NOTIFICATION_DESCRIPTOR)));
+        if(!d)return E_OUTOFMEMORY;
+        std::memset(d,0,sizeof(*d));
+        d->type=APO_NOTIFICATION_TYPE_AUDIO_SYSTEM_EFFECTS_PROPERTY_CHANGE;
+        d->audioSystemEffectsPropertyChange.device=context.endpoint.Get();
+        d->audioSystemEffectsPropertyChange.device->AddRef();
+        d->audioSystemEffectsPropertyChange.propertyStoreContext=ljeq::windows::profile_context;
+        *out=d;*count=1;return S_OK;
+    }
+    void STDMETHODCALLTYPE HandleNotification(APO_NOTIFICATION* notification) override {
+        if(!ljeq::windows::profile_notification(notification))return;
+        std::lock_guard guard(control_gate);
+        if(!system_host||!locked||!context.capx||context.discovery_only)return;
+        const auto& p=notification->audioSystemEffectsPropertyChange;
+        LPWSTR raw=nullptr;
+        const auto hr=p.endpoint->GetId(&raw);
+        struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} free_id{raw};
+        if(FAILED(hr)||!raw||CompareStringOrdinal(raw,-1,context.endpoint_id.c_str(),-1,TRUE)!=CSTR_EQUAL)return;
+        const auto size=context.endpoint_id.size();
+        if(!size||size>ljeq::wire::endpoint_limit)return;
+        std::array<char16_t,ljeq::wire::endpoint_limit> id{};
+        for(std::size_t i=0;i<size;++i)id[i]=static_cast<char16_t>(context.endpoint_id[i]);
+        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::StereoMessage& candidate){
+            const auto rc=candidate.domain?adapter.submit_split(candidate.domain,candidate.first,candidate.second,candidate.sequence):
+                adapter.submit(candidate.first,candidate.sequence);
+            if(rc==LJEQ_OK){settings=candidate.first;second=candidate.second;domain=candidate.domain;}
+            return rc;
+        });
     }
     void STDMETHODCALLTYPE APOProcess(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) override {
         // Adapter returns invalid/zero output for an unlocked host with valid v1 descriptors.

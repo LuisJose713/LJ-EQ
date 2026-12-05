@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <audioengineextensionapo.h>
 #include <mmdeviceapi.h>
 #include <propsys.h>
 #include <propvarutil.h>
@@ -88,6 +89,26 @@ inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id
     auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
     if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
     return startup_profile(store.Get(),{key.data(),id.size()},rate,channels,candidate);
+}
+
+// Validate and submit on the serialized, non-RT control path. Busy leaves
+// the last accepted revision intact; a later notification or relock can retry.
+template<class Submit> HRESULT refresh_profile(IPropertyStore* store,std::u16string_view endpoint,unsigned rate,unsigned channels,uint64_t& accepted,Submit&& submit){
+    wire::StereoMessage candidate{};
+    const auto hr=startup_profile(store,endpoint,rate,channels,candidate);
+    if(hr!=S_OK)return hr;
+    if(candidate.sequence<=accepted)return S_FALSE;
+    const auto rc=submit(candidate);
+    if(rc==LJEQ_OK){accepted=candidate.sequence;return S_OK;}
+    if(rc==LJEQ_BUSY)return HRESULT_FROM_WIN32(ERROR_BUSY);
+    return rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:E_INVALIDARG;
+}
+inline bool profile_notification(const APO_NOTIFICATION* n) noexcept {
+    if(!n||n->type!=APO_NOTIFICATION_TYPE_AUDIO_SYSTEM_EFFECTS_PROPERTY_CHANGE)return false;
+    const auto& p=n->audioSystemEffectsPropertyChange;
+    return p.endpoint&&p.propertyStore&&p.propertyStoreContext==profile_context&&
+        p.propertyStoreType==AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_USER&&
+        p.propertyKey.fmtid==profile_key.fmtid&&p.propertyKey.pid==profile_key.pid;
 }
 
 }

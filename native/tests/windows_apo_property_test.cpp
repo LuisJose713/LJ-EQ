@@ -2,6 +2,7 @@
 #include <ljeq/direct_effect.hpp>
 #include <iostream>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 using namespace ljeq;
 using namespace ljeq::windows;
@@ -33,10 +34,22 @@ int main(){
     m.sequence=10;m.first.bands[3].gain_db=-6;m.second.bands[3].gain_db=3;
     check(write_profile_property(store.Get(),endpoint,m)==S_OK);
     check(startup_profile(store.Get(),endpoint,96000,2,startup)==S_OK&&startup.sequence==10&&startup.first.bands[3].gain_db==-6&&startup.second.bands[3].gain_db==3);
+    uint64_t accepted=9;unsigned submitted=0;
+    auto submit=[&](const wire::StereoMessage& next){++submitted;return effect.submit_split(next.domain,next.first,next.second,next.sequence);};
+    check(refresh_profile(store.Get(),endpoint,48000,2,accepted,[](const auto&){return LJEQ_BUSY;})==HRESULT_FROM_WIN32(ERROR_BUSY)&&accepted==9);
+    check(refresh_profile(store.Get(),endpoint,48000,2,accepted,submit)==S_OK&&accepted==10&&submitted==1);
+    check(refresh_profile(store.Get(),endpoint,48000,2,accepted,submit)==S_FALSE&&submitted==1);
+    for(unsigned i=0;i<60;++i)check(effect.process(x,y,480).status==LJEQ_OK);
+    l=r=0;for(unsigned i=0;i<480;++i){l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
+    uint64_t revision=0;check(effect.processed_revision(revision)==LJEQ_OK&&revision==10);
+    check(std::abs(10*std::log10(l/in)+6)<.02&&std::abs(10*std::log10(r/in)-3)<.02);
+    check(!profile_notification(nullptr));
+    APO_NOTIFICATION notification{};check(!profile_notification(&notification));
     PropertyValue corrupt;check(SUCCEEDED(InitPropVariantFromString(L"not a profile",&corrupt.value)));
     check(SUCCEEDED(store->SetValue(profile_key,corrupt.value))&&SUCCEEDED(store->Commit()));
     check(read_profile_property(store.Get(),endpoint,out)==E_INVALIDARG&&out.sequence==9);
     check(startup_profile(store.Get(),endpoint,48000,2,startup)==E_INVALIDARG&&startup.sequence==10);
+    check(refresh_profile(store.Get(),endpoint,48000,2,accepted,submit)==E_INVALIDARG&&accepted==10&&submitted==1);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

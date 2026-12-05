@@ -17,6 +17,20 @@ final class Equalizer {
         final String label;
         Kind(String label) { this.label = label; }
     }
+    enum Channels {
+        STEREO("Estéreo"), MONO("Mono (L+R)"), LEFT("Solo izquierdo"), RIGHT("Solo derecho"), SWAP("Intercambiar L/R");
+        final String label;
+        Channels(String label) { this.label = label; }
+        double route(int channel, double left, double right) {
+            return switch (this) {
+                case STEREO -> channel == 0 ? left : right;
+                case MONO -> (left + right) * .5;
+                case LEFT -> left;
+                case RIGHT -> right;
+                case SWAP -> channel == 0 ? right : left;
+            };
+        }
+    }
     enum Param { FREQUENCY, GAIN, SHAPE }
     enum Preset {
         FLAT("Plana", new double[]{0, 0, 0, 0, 0}),
@@ -58,6 +72,7 @@ final class Equalizer {
     Biquad[] filters;
     int selected = 2;
     boolean bypass;
+    Channels channelMode = Channels.STEREO;
     double preampDb;
     int sampleRate = SAMPLE_RATE;
     Preset preset;
@@ -148,6 +163,7 @@ final class Equalizer {
         return -Math.ceil((total + 1) * 10) / 10.0;
     }
     void setPreamp(double db) { if (Double.isFinite(db)) { preampDb = clamp(db, -24, 0); changed.run(); } }
+    void setChannelMode(Channels mode) { if (mode != null && channelMode != mode) { channelMode = mode; changed.run(); } }
     void setBypass(boolean value) { if (bypass != value) { bypass = value; changed.run(); } }
     void setEnabled(boolean value) { if (current().enabled != value) { current().enabled = value; edited(); } }
     void setKind(Kind k) { if (current().kind != k) { current().kind = k; edited(); } }

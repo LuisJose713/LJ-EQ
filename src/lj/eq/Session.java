@@ -17,7 +17,7 @@ final class Session {
     }
     static String encode(Equalizer eq) {
         StringJoiner rows = new StringJoiner(";");
-        rows.add("2," + eq.selected + "," + eq.bypass + "," + (eq.preset == null ? "CUSTOM" : eq.preset.name()) + "," + eq.preampDb);
+        rows.add((eq.channelMode == Equalizer.Channels.STEREO ? "2," : "3,") + eq.selected + "," + eq.bypass + "," + (eq.preset == null ? "CUSTOM" : eq.preset.name()) + "," + eq.preampDb + (eq.channelMode == Equalizer.Channels.STEREO ? "" : "," + eq.channelMode.name()));
         for (Equalizer.Band b : eq.bands) rows.add(b.kind.name() + "," + b.enabled + "," + b.hz + "," + b.gain + "," + b.q + "," + b.slope);
         return rows.toString();
     }
@@ -36,7 +36,7 @@ final class Session {
         if (text.isEmpty() || text.length() > 4096) return result;
         try {
             String[] rows = text.split(";", -1); int n=rows.length-1; if (n < 5 || n > Equalizer.MAX_BANDS) return result;
-            String[] head = rows[0].split(",", -1); if (!(head.length == 4 && head[0].equals("1")) && !(head.length == 5 && head[0].equals("2"))) return result;
+            String[] head = rows[0].split(",", -1); if (!(head.length == 4 && head[0].equals("1")) && !(head.length == 5 && head[0].equals("2")) && !(head.length == 6 && head[0].equals("3"))) return result;
             int selected = Integer.parseInt(head[1]); if (selected < 0 || selected >= n) return result;
             boolean bypass = bool(head[2]); Equalizer.Preset preset = head[3].equals("CUSTOM") ? null : Equalizer.Preset.valueOf(head[3]);
             Equalizer.Band[] loaded = new Equalizer.Band[n];
@@ -45,8 +45,9 @@ final class Session {
                 Equalizer.Band b = new Equalizer.Band(Equalizer.Kind.valueOf(a[0]), number(a[2], Equalizer.FREQ_MIN, Equalizer.FREQ_MAX), number(a[3], -Equalizer.GAIN_MAX, Equalizer.GAIN_MAX));
                 b.enabled = bool(a[1]); b.q = number(a[4], Equalizer.Q_MIN, Equalizer.Q_MAX); b.slope = number(a[5], Equalizer.SLOPE_MIN, Equalizer.SLOPE_MAX); loaded[i] = b;
             }
-            double preamp = head.length == 5 ? number(head[4], -24, 0) : 0;
-            result = new Equalizer(n); result.preampDb = preamp; result.selected = selected; result.preset = preset; result.bypass = bypass;
+            double preamp = head.length >= 5 ? number(head[4], -24, 0) : 0;
+            Equalizer.Channels mode = head.length == 6 ? Equalizer.Channels.valueOf(head[5]) : Equalizer.Channels.STEREO;
+            result = new Equalizer(n); result.channelMode = mode; result.preampDb = preamp; result.selected = selected; result.preset = preset; result.bypass = bypass;
             for (int i = 0; i < loaded.length; i++) { result.bands[i] = loaded[i]; result.filters[i] = Biquad.from(loaded[i], Equalizer.SAMPLE_RATE); }
             return result;
         } catch (IllegalArgumentException invalidSnapshot) { return new Equalizer(); }

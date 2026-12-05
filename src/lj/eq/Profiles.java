@@ -40,7 +40,7 @@ final class Profiles {
         Biquad[] filters = new Biquad[loaded.bandCount()];
         for (int i = 0; i < filters.length; i++) filters[i] = Biquad.from(loaded.bands[i], eq.sampleRate);
         eq.bands = loaded.bands; eq.filters = filters; eq.selected = loaded.selected;
-        eq.preampDb = loaded.preampDb; eq.bypass = loaded.bypass; eq.preset = loaded.preset;
+        eq.channelMode = loaded.channelMode; eq.preampDb = loaded.preampDb; eq.bypass = loaded.bypass; eq.preset = loaded.preset;
         eq.changed.run();
     }
     private static JFileChooser chooser() {
@@ -64,7 +64,7 @@ final class Profiles {
         if (c.showOpenDialog(parent) != JFileChooser.APPROVE_OPTION) return;
         try {
             Equalizer loaded = read(c.getSelectedFile().toPath());
-            String message = "Cargar "+loaded.bandCount()+" bandas · preamp "+Equalizer.signed(loaded.preampDb)+" dB.\nSe detendrá el audio. Baja el volumen antes de reanudar.";
+            String message = "Cargar "+loaded.bandCount()+" bandas · "+loaded.channelMode.label+" · preamp "+Equalizer.signed(loaded.preampDb)+" dB.\nSe detendrá el audio. Baja el volumen antes de reanudar.";
             if (JOptionPane.showConfirmDialog(parent,message,"Cargar perfil",JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
             stop.run(); apply(eq, loaded);
         } catch (IOException | SecurityException e) { JOptionPane.showMessageDialog(parent,"Perfil inválido o inaccesible. La curva actual no cambió.","Perfil",JOptionPane.ERROR_MESSAGE); }

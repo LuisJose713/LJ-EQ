@@ -10,8 +10,8 @@ mkdir -p "$DEST/classes" "$DEST/test-audio" "$DEST/input"
 "$JDK/bin/jar" --create --file "$DEST/input/LJ-EQ.jar" --main-class lj.eq.Main -C "$DEST/classes" lj
 "$JDK/bin/java" tools/GenerateDemo.java "$DEST/test-audio/Prueba-de-cuerdas.wav"
 "$JDK/bin/javac" --release 17 -encoding UTF-8 -cp "$DEST/classes" -d "$DEST/classes" tests/lj/eq/*.java
-for test in EditorTest StudioTest ProTest SignalProfileTest BandVerificationTest ProfileFileTest ProcessingStatsTest RmsTest ChannelModeTest StereoTest ReleaseLookupTest NavigationTest SessionAutosaveTest EquipmentProfileTest; do "$JDK/bin/java" -Djava.awt.headless=true -cp "$DEST/classes" "lj.eq.$test"; done
+for test in EditorTest StudioTest ProTest SignalProfileTest BandVerificationTest ProfileFileTest ProcessingStatsTest RmsTest ChannelModeTest StereoTest ReleaseLookupTest NavigationTest SessionAutosaveTest EquipmentProfileTest GlobalAudioFormatsTest; do "$JDK/bin/java" -Djava.awt.headless=true -cp "$DEST/classes" "lj.eq.$test"; done
 "$JDK/bin/java" -Djava.awt.headless=true -cp "$DEST/classes" lj.eq.AudioTest "$DEST/test-audio/Prueba-de-cuerdas.wav"
-"$JDK/bin/jpackage" --type app-image --name LJ-EQ --app-version 0.4.10 --input "$DEST/input" --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest "$DEST" --add-modules java.desktop,java.prefs,java.net.http
+"$JDK/bin/jpackage" --type app-image --name LJ-EQ --app-version 0.4.11 --input "$DEST/input" --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest "$DEST" --add-modules java.desktop,java.prefs,java.net.http
 [[ -x "$DEST/LJ-EQ/bin/LJ-EQ" ]]
 echo "Aplicacion autonoma: $DEST/LJ-EQ/bin/LJ-EQ"

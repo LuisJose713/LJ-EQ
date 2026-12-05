@@ -44,7 +44,7 @@ final class StudioNavigation {
         JPanel bar=new JPanel(new BorderLayout(10,0));bar.setBackground(HEADER);
         bar.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,0,1,0,LINE),BorderFactory.createEmptyBorder(7,14,7,14)));
         JPanel actions=clear(new FlowLayout(FlowLayout.LEFT,6,0));
-        add(actions,"Guardar",this::save);add(actions,"Cargar",this::load);add(actions,"Canales",editor.transport::channelDialog);add(actions,"Equipo",()->EquipmentProfiles.choose(editor,editor.eq));add(actions,"Signal Lab",editor.transport::showMeters);add(actions,"Diagnóstico",editor.transport::showDiagnostics);
+        add(actions,"Guardar",this::save);add(actions,"Cargar",this::load);add(actions,"Canales",editor.transport::channelDialog);add(actions,"Equipo",()->EquipmentProfiles.choose(editor,editor.eq));add(actions,"Signal Lab",editor.transport::showMeters);add(actions,"Audio global",editor.transport::systemAudioDialog);
         bar.add(actions,BorderLayout.WEST);
         JButton stop=new JButton("Detener audio");stop.setForeground(BANDS[0]);stop.setToolTipText("Detiene el reproductor y la ruta de entrada de LJ-EQ; no silencia otras aplicaciones.");stop.addActionListener(e->editor.transport.player.stop());
         JPanel right=clear(new FlowLayout(FlowLayout.RIGHT,8,0));right.add(label("STUDIO  "+Updates.VERSION,mono(11),MUTED));right.add(stop);bar.add(right,BorderLayout.EAST);

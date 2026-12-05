@@ -36,7 +36,7 @@ try {
         $tests = @(Get-ChildItem -LiteralPath (Join-Path $root 'tests\lj\eq') -Filter '*.java' | ForEach-Object FullName)
         & (Join-Path $jdk 'bin\javac.exe') --release 17 -encoding UTF-8 -cp $build -d $build @tests
         if ($LASTEXITCODE -ne 0) { throw 'Error compilando pruebas' }
-        foreach ($test in @('EditorTest','StudioTest','ProTest','SignalProfileTest','BandVerificationTest','ProfileFileTest','ProcessingStatsTest','RmsTest','ChannelModeTest','StereoTest','ReleaseLookupTest','NavigationTest','SessionAutosaveTest','EquipmentProfileTest')) {
+        foreach ($test in @('EditorTest','StudioTest','ProTest','SignalProfileTest','BandVerificationTest','ProfileFileTest','ProcessingStatsTest','RmsTest','ChannelModeTest','StereoTest','ReleaseLookupTest','NavigationTest','SessionAutosaveTest','EquipmentProfileTest','GlobalAudioFormatsTest')) {
             & (Join-Path $jdk 'bin\java.exe') '-Djava.awt.headless=true' -cp $build "lj.eq.$test"
             if ($LASTEXITCODE -ne 0) { throw "Prueba fallida: $test" }
         }
@@ -46,7 +46,7 @@ try {
     $package = Join-Path $jdk 'bin\jpackage.exe'
     $runtimeModules = 'java.desktop,java.prefs,java.net.http'
     Write-Host "JDK utilizado: $jdk"
-    & $package --type app-image --name LJ-EQ --app-version 0.4.10 --input $inputDir --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest $output --add-modules $runtimeModules
+    & $package --type app-image --name LJ-EQ --app-version 0.4.11 --input $inputDir --main-jar LJ-EQ.jar --main-class lj.eq.Main --dest $output --add-modules $runtimeModules
     if ($LASTEXITCODE -ne 0) { throw "jpackage fallo: $LASTEXITCODE" }
     $app = Join-Path $output 'LJ-EQ'
     foreach ($required in @('LJ-EQ.exe','runtime\bin\server\jvm.dll','app\LJ-EQ.jar')) {

@@ -159,6 +159,8 @@ bool worker_test(){
     ljeq_settings_v1 first{},second{};
     if(ljeq_defaults(&first,sizeof(first))!=LJEQ_OK)return false;
     second=first;
+    AdvancedProfile advanced{};
+    if(worker.submit_advanced(48000,2,advanced))return false;
     for(unsigned i=0;i<500;++i){first.preamp_db=-double(i%24);if(!worker.submit(48000,2,0,first,second))return false;}
     auto bad=first;bad.preamp_db=3;
     if(worker.submit(48000,2,0,bad,second))return false;
@@ -166,6 +168,21 @@ bool worker_test(){
     auto state=worker.snapshot();
     while(state.stored!=500&&state.running&&GetTickCount64()<deadline){
         std::this_thread::sleep_for(std::chrono::milliseconds(10));state=worker.snapshot();
+    }
+    if(!state.running||state.stored!=500||state.status!=S_OK)return false;
+    advanced.peak_guard=true;
+    advanced.bands[0]={sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-40.,-9.,5.,100.};
+    auto invalid=advanced;invalid.ceiling=1;
+    if(worker.submit_advanced(48000,2,invalid))return false;
+    for(uint64_t ticket=1;ticket<=2;++ticket){
+        if(!worker.submit_advanced(48000,2,advanced))return false;
+        const auto until=GetTickCount64()+5000;
+        auto applied=worker.snapshot();
+        while(applied.running&&applied.advanced_stored!=ticket&&GetTickCount64()<until){
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));applied=worker.snapshot();
+        }
+        if(!applied.running||applied.advanced_requested!=ticket||applied.advanced_stored!=ticket||
+           applied.advanced_status!=(ticket==1?S_OK:S_FALSE)||applied.stored!=500)return false;
     }
     worker.request_stop();worker.join();
     const auto final=worker.snapshot();

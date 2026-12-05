@@ -29,6 +29,27 @@ public:
         Prepared p{};if(!rate||!coefficients(s,rate,p))return false;
         desired=s;pending=true;return true;
     }
+    // Resize without resetting existing bands or global controls.
+    // Removed bands are recoverable through the caller's edit history.
+    // New bands are neutral, placed in the largest logarithmic frequency gaps.
+    bool resize_bands(unsigned count) noexcept {
+        if(!rate||count<5||count>LJEQ_MAX_BANDS)return false;
+        if(count==desired.count)return true;
+        auto s=desired;
+        while(s.count<count){
+            std::array<double,LJEQ_MAX_BANDS+2> hz{};
+            hz[0]=20;hz[s.count+1]=20000;
+            for(unsigned i=0;i<s.count;++i)hz[i+1]=s.bands[i].hz;
+            std::sort(hz.begin(),hz.begin()+s.count+2);
+            double gap=0,center=1000;
+            for(unsigned i=0;i<=s.count;++i){
+                const auto ratio=hz[i+1]/hz[i];
+                if(ratio>gap){gap=ratio;center=std::sqrt(hz[i]*hz[i+1]);}
+            }
+            s.bands[s.count++]={center,0,1,.85,LJEQ_BELL,1};
+        }
+        s.count=count;return edit(s);
+    }
     // Explicit destructive layout action: keep global settings, replace bands.
     bool new_flat_layout(unsigned count) noexcept {
         if(!rate||count<5||count>LJEQ_MAX_BANDS)return false;

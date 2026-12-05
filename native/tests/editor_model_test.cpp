@@ -10,6 +10,12 @@ int main(){
         EditorModel m;std::array<double,301> db{};check(!m.curve(db)&&m.bind(rate,s));
         ljeq_engine* e=nullptr;check(ljeq_create(rate,2,&s,&e)==LJEQ_OK);
         for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){check(m.new_flat_layout(n)&&m.draft().count==n&&m.curve(db));for(double d:db)check(std::abs(d)<1e-12);for(unsigned j=1;j<n;++j)check(m.draft().bands[j].hz>m.draft().bands[j-1].hz);}
+        auto resized=m.draft();resized.bands[2].gain_db=7;resized.bands[2].q=2;resized.preamp_db=-5;
+        check(m.edit(resized)&&m.resize_bands(12)&&m.draft().count==12);
+        check(m.draft().bands[2].gain_db==7&&m.draft().bands[2].q==2&&m.draft().preamp_db==-5);
+        check(m.resize_bands(16)&&m.draft().count==16);
+        for(unsigned i=12;i<16;++i)check(m.draft().bands[i].gain_db==0&&m.draft().bands[i].hz>=20&&m.draft().bands[i].hz<=20000);
+        check(!m.resize_bands(4)&&!m.resize_bands(17)&&m.new_flat_layout(16));
         check(!m.new_flat_layout(LJEQ_MAX_BANDS+1));auto v=m.draft();v.bands[3].kind=LJEQ_BELL;v.bands[3].hz=2000;v.bands[3].gain_db=6;v.preamp_db=-3;
         check(m.edit(v)&&m.curve(db)&&std::abs(db[200]-3)<1e-8);
         auto bad=v;bad.bands[3].q=std::numeric_limits<double>::quiet_NaN();check(!m.edit(bad)&&m.draft().bands[3].gain_db==6);

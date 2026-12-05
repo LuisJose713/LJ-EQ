@@ -87,6 +87,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==L"630"&&value(gain)==L"-6.5","drag is one undo step");
         SendMessageW(window,WM_COMMAND,401,0);
+        const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
+        select(window,100,11); // 16 bands, no modal
+        select(window,100,7); // 12 bands, no modal
+        check(std::abs(std::stod(value(gain))-dragged_gain)<.0001,"resize preserves existing band");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==11,"undo resize");
+        if(original_count!=11)SendMessageW(window,WM_COMMAND,400,0);
+        check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==original_count,"restore original layout");
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);

@@ -10,6 +10,7 @@
 #include "apo_link.hpp"
 #include "update_check.hpp"
 #include "studio_resources.h"
+#include "studio_message.hpp"
 #include "editor_window.hpp"
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
@@ -762,7 +763,7 @@ void profile_file(HWND hwnd,App& a,bool save){
             const auto recovery=studio_ui::recover_profile(path,a.live_rate,s,selected);
             recovered=recovery==studio_ui::Recovery::backup;
             if(recovery!=studio_ui::Recovery::primary&&!recovered){SetWindowTextW(a.status,L"Perfil inválido o inaccesible | Ajustes conservados");return;}
-            if(MessageBoxW(hwnd,recovered?L"El perfil original no se puede leer. ¿Cargar la última copia válida?":L"¿Cargar este perfil y reemplazar el EQ actual?",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
+            if(recovered&&studio_ui::message(hwnd,L"Recuperar perfil",L"El original no se puede leer. ¿Cargar la última copia válida?",L"Cargar copia",L"Cancelar",true)!=IDYES)return;
             if(!edit_recorded(a,s))return;a.selected=selected;
         }
         a.active_preset=0;a.saved_name=path.stem().wstring();
@@ -851,9 +852,9 @@ void update_clicked(HWND hwnd,App& a){
     if(const auto* release=a.updates.available()){
         const auto url=studio_ui::download_url(*release);
         const auto message=L"LJ-EQ Studio "+studio_ui::utf8_text(release->version)+L"\r\n\r\n"+studio_ui::utf8_text(release->notes)+L"\r\n\r\n¿Descargar el ZIP para Windows?";
-        if(MessageBoxW(hwnd,message.c_str(),L"Actualización disponible",MB_YESNO|MB_ICONINFORMATION)==IDYES&&
+        if(studio_ui::message(hwnd,L"Actualización disponible",message.c_str(),L"Abrir descarga",L"Más tarde")==IDYES&&
             reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
-            MessageBoxW(hwnd,L"No se pudo abrir la descarga en el navegador.",L"LJ-EQ Studio",MB_OK);
+            studio_ui::message(hwnd,L"No se abrió la descarga",L"Intenta abrir el enlace nuevamente desde el actualizador.",L"Entendido");
     }else{a.updates.start();a.next_update_check=GetTickCount64()+6ULL*60*60*1000;update_tick(a);}
 }
 void stop_signal(HWND hwnd,App& a,const wchar_t* message){
@@ -890,7 +891,7 @@ void toggle_route(HWND hwnd,App& a){
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
             if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
-                MessageBoxW(hwnd,L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Equalizer APO",MB_OK|MB_ICONINFORMATION);
+                studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
                 return;
             }
             start_default(a);a.system_dirty=true;return;
@@ -1002,7 +1003,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        MessageBoxW(hwnd,L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular Equalizer APO» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Si usas VB-CABLE, elige CABLE Input en Windows e inicia la ruta con cable desde LJ-EQ.",L"LJ-EQ | Audio de Windows y TIDAL",MB_OK|MB_ICONINFORMATION);return 0;
+        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows y TIDAL",L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular Equalizer APO» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Si usas VB-CABLE, elige CABLE Input en Windows e inicia la ruta con cable desde LJ-EQ.",L"Entendido");return 0;
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;
@@ -1022,7 +1023,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             wchar_t message[160]{};
             swprintf_s(message,L"Auto Preamp: %+.1f dB | Pico EQ estimado: %+.1f dB",result.preamp_db,result.peak_db);
             SetWindowTextW(a->status,message);
-            if(result.limited)MessageBoxW(hwnd,L"Los realces combinados superan la atenuación disponible. Reduce las ganancias de las bandas y el volumen. Auto Preamp no es un limitador True Peak.",L"LJ-EQ | Margen insuficiente",MB_OK|MB_ICONWARNING);
+            if(result.limited)SetWindowTextW(a->status,L"Margen insuficiente | Reduce los realces y el volumen");
             return 0;
         }
         if(id>=undo_cmd&&id<=store_a_cmd&&(lp==0||event==BN_CLICKED)){
@@ -1088,19 +1089,33 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
         else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
-        else if((id==count_id&&event==CBN_SELCHANGE)||(id==flat_id&&event==BN_CLICKED)){
+        else if(id==count_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
-            if(index>=0&&index<static_cast<LRESULT>(LJEQ_MAX_BANDS-4)&&MessageBoxW(hwnd,L"¿Reemplazar los ajustes actuales de las bandas?",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
-                const auto before=snapshot(*a);
-                if(!a->model.new_flat_layout(static_cast<unsigned>(index)+5)){set_combo_if_changed(a->count,a->model.draft().count-5);return 0;}
-                a->history.record(before);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Perfil adaptado al nuevo número de bandas":L"Bandas planas | Preamp y omisión conservados");
-            }else SendMessageW(a->count,CB_SETCURSEL,a->model.draft().count-5,0);
+            const auto before=snapshot(*a);
+            if(index>=0&&index<static_cast<LRESULT>(LJEQ_MAX_BANDS-4)){
+                const auto count=static_cast<unsigned>(index)+5;
+                if(count==before.settings.count)return 0;
+                if(a->model.resize_bands(count)){
+                    a->history.record(before);a->selected=std::min(a->selected,count-1);
+                    a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
+                    const auto message=std::to_wstring(count)+L" bandas activas | Ctrl+Z para deshacer";
+                    SetWindowTextW(a->status,message.c_str());return 0;
+                }
+            }
+            set_combo_if_changed(a->count,before.settings.count-5);
+        }else if(id==flat_id&&event==BN_CLICKED){
+            auto settings=a->model.draft();
+            for(unsigned i=0;i<settings.count;++i)settings.bands[i].gain_db=0;
+            if(edit_recorded(*a,settings)){
+                a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
+                SetWindowTextW(a->status,L"Ganancias a 0 dB | Frecuencias y preamp conservados | Ctrl+Z");
+            }
         }
         return 0;
     }
     case WM_ENDSESSION:if(wp){save_session(*a);a->apo.neutral();}return 0;
     case WM_CLOSE:
-        if(!save_session(*a)&&MessageBoxW(hwnd,L"No se pudo guardar la última sesión. ¿Cerrar de todos modos? Guarda un perfil para conservar los ajustes.",L"LJ-EQ Studio",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
+        if(!save_session(*a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
     case WM_DESTROY:KillTimer(hwnd,system_timer);a->monitor.stop();a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
@@ -1137,14 +1152,14 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)&&!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){
-        if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){MessageBoxW(nullptr,L"No está disponible la escala DPI por monitor.",L"LJ-EQ Studio",MB_OK|MB_ICONERROR);return 4;}
+        if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){studio_ui::message(nullptr,L"LJ-EQ Studio",L"No está disponible la escala DPI por monitor.",L"Entendido");return 4;}
     }
     // One Studio per interactive Windows session avoids conflicting autosave and audio routes.
     struct InstanceHandle {HANDLE value;~InstanceHandle(){if(value)CloseHandle(value);}};
     InstanceHandle instance_guard{CreateMutexW(nullptr,FALSE,L"Local\\LJ-EQ-Studio-Native-Session")};
     const DWORD instance_error=GetLastError();
     if(!instance_guard.value||instance_error==ERROR_ALREADY_EXISTS){
-        MessageBoxW(nullptr,L"LJ-EQ Studio ya está abierto o no se pudo crear el bloqueo de sesión.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);return 5;
+        studio_ui::message(nullptr,L"LJ-EQ Studio",L"LJ-EQ Studio ya está abierto o no se pudo crear el bloqueo de sesión.",L"Entendido");return 5;
     }
     std::filesystem::path session_path;
     try{

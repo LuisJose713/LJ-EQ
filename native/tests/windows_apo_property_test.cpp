@@ -50,6 +50,24 @@ int main(){
     check(read_profile_property(store.Get(),endpoint,out)==E_INVALIDARG&&out.sequence==9);
     check(startup_profile(store.Get(),endpoint,48000,2,startup)==E_INVALIDARG&&startup.sequence==10);
     check(refresh_profile(store.Get(),endpoint,48000,2,accepted,submit)==E_INVALIDARG&&accepted==10&&submitted==1);
+    ProfilePublisher damaged(endpoint);
+    check(damaged.publish(store.Get(),48000,2,m.domain,m.first,m.second)==E_INVALIDARG&&damaged.confirmed_revision()==0);
+    // Restore fixture explicitly (publisher must not repair a corrupt property).
+    check(write_profile_property(store.Get(),endpoint,m)==S_OK);
+    ProfilePublisher publisher(endpoint);
+    check(publisher.publish(store.Get(),48000,1,m.domain,m.first,m.second)==E_INVALIDARG);
+    check(publisher.publish(store.Get(),48000,2,m.domain,m.first,m.second)==S_OK&&publisher.confirmed_revision()==11);
+    ProfilePublisher restarted(endpoint);
+    auto next=m.first;next.bands[3].gain_db=-12;
+    check(restarted.publish(store.Get(),48000,2,0,next,next)==S_OK&&restarted.confirmed_revision()==12);
+    ProfilePublisher foreign(u"another endpoint");
+    check(foreign.publish(store.Get(),48000,2,0,next,next)==E_INVALIDARG);
+    check(read_profile_property(store.Get(),endpoint,out)==S_OK&&out.sequence==12&&out.domain==0);
+    check(refresh_profile(store.Get(),endpoint,48000,2,accepted,[&](const auto& p){return effect.submit(p.first,p.sequence);})==S_OK&&accepted==12);
+    for(unsigned i=0;i<60;++i)check(effect.process(x,y,480).status==LJEQ_OK);
+    l=r=0;for(unsigned i=0;i<480;++i){l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
+    check(effect.processed_revision(revision)==LJEQ_OK&&revision==12);
+    check(std::abs(10*std::log10(l/in)+12)<.02&&std::abs(10*std::log10(r/in)+12)<.02);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

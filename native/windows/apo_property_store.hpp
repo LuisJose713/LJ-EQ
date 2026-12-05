@@ -67,6 +67,45 @@ inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view e
     if(!wire::decode_endpoint(std::span(packet).first(n/2),endpoint,payload)||!wire::decode_stereo(payload,next))return E_INVALIDARG;
     out=next;return S_OK;
 }
+// Non-RT publisher, scoped to one endpoint and one exclusively owned writer.
+// Read the persisted revision before each commit so reopening the editor does
+// not restart its sequence. Reserve attempted revisions even on ambiguous
+// Commit failures. Do not overwrite damaged or foreign properties. This is
+// not an interprocess compare-and-swap; caller must enforce a single writer.
+class ProfilePublisher {
+    std::array<char16_t,wire::endpoint_limit> id{};
+    std::size_t length=0;
+    uint64_t attempted=0,confirmed=0;
+public:
+    explicit ProfilePublisher(std::u16string_view endpoint) noexcept {
+        if(wire::valid_endpoint(endpoint)){length=endpoint.size();std::copy(endpoint.begin(),endpoint.end(),id.begin());}
+    }
+    uint64_t confirmed_revision()const noexcept{return confirmed;}
+    HRESULT publish(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
+                    const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        if(!store||!length)return E_INVALIDARG;
+        const std::u16string_view endpoint{id.data(),length};
+        Prepared a{},b{};
+        if((channels!=1&&channels!=2)||(domain&&channels!=2)||
+           !EditorModel::coefficients(first,rate,a)||(domain&&!EditorModel::coefficients(second,rate,b)))return E_INVALIDARG;
+        wire::StereoMessage previous{};
+        auto hr=read_profile_property(store,endpoint,previous);
+        if(hr!=S_OK&&hr!=S_FALSE)return hr;
+        const auto floor=std::max<uint64_t>(attempted,hr==S_OK?previous.sequence:0);
+        if(floor==std::numeric_limits<uint64_t>::max())return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+        const wire::StereoMessage candidate{floor+1,domain,first,second};
+        wire::StereoBytes expected{},actual{};
+        const auto n=wire::encode_stereo(domain,first,second,candidate.sequence,expected);
+        if(!n)return E_INVALIDARG;
+        attempted=candidate.sequence;
+        hr=write_profile_property(store,endpoint,candidate);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+        wire::StereoMessage readback{};
+        hr=read_profile_property(store,endpoint,readback);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+        const auto m=wire::encode_stereo(readback.domain,readback.first,readback.second,readback.sequence,actual);
+        if(n!=m||!std::equal(expected.begin(),expected.begin()+n,actual.begin()))return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+        confirmed=candidate.sequence;return S_OK;
+    }
+};
 // Startup/relock occurs off the realtime thread. Never activate a damaged or
 // wrong-endpoint property. A stereo-only profile cannot be silently applied
 // to mono. Leave the caller's candidate unchanged on rejection.

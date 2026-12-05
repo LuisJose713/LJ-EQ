@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/advanced_profile.hpp>
+#include <ljeq/band_audition.hpp>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -21,6 +22,16 @@ inline double apo_band_q(const ljeq_band_v1& b) noexcept {
     if(b.kind==LJEQ_BELL)return b.q;
     const double a=std::pow(10.,b.gain_db/40.);
     return 1./std::sqrt((a+1./a)*(1./b.slope-1.)+2.);
+}
+inline std::string audition_profile(const ljeq_band_v1& band,unsigned rate,unsigned channels,std::string_view guid){
+    Prepared p{};
+    if(!endpoint_guid(guid)||(channels!=1&&channels!=2)||!prepare_audition(band,rate,p))return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\nChannel: all\r\n"
+       <<"Preamp: -12 dB\r\nIf: sampleRate > "<<2*band.hz<<"\r\nFilter: ON "
+       <<(band.kind==LJEQ_BELL?"BP":band.kind==LJEQ_LOW?"LP":"HP")<<" Fc "<<band.hz<<" Hz";
+    if(band.kind==LJEQ_BELL)out<<" Q "<<band.q;
+    out<<"\r\nEndIf:\r\n";return out.str();
 }
 inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate,unsigned channels,std::string_view guid){
     Prepared p{};

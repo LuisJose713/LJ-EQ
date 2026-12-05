@@ -18,7 +18,8 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [ ] Independent L/R and Mid/Side: additive DSP API with live transitions and PCM tests implemented; direct split startup and reset in the host/SDK adapter implemented; versioned split-profile codec with CRC and legacy migration implemented; protected disk read/write and backup recovery for split documents implemented; atomic versioned stereo packets and local COM control implemented; editor mode/channel controls, advanced session restore and provisional Equalizer APO export implemented; CI and audible validation pending; authenticated native system-host transport and Windows output integration still pending
 - [x] Static IIR phase response overlay (wrapped degrees, not hardware measurement; CI pending)
 - [ ] Editable genre-independent vocal focus / reduction presets: M/S center or side attenuation -24 dB; not source separation; pending CI/listening. True vocal/instrument stem isolation requires separate source-separation engine.
-- [ ] Pre/post spectrum, band solo and level-matched A/B
+- [ ] Band solo: transient filtered audition with -12 dB headroom, 30-second timeout, provisional APO route in linked stereo; native coefficient and export tests added; physical validation pending.
+- [ ] Pre/post spectrum and level-matched A/B
 - [ ] Performance and listening regression tests
 
 ## 0.9 Intelligent Audio

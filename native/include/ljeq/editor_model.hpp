@@ -1,0 +1,63 @@
+#pragma once
+#include <ljeq/api.h>
+#include <ljeq/engine.hpp>
+#include <complex>
+#include <span>
+namespace ljeq {
+// UI-thread only. OK means queued, not necessarily audible.
+class EditorModel {
+    ljeq_settings_v1 desired{},accepted{};
+    unsigned rate=0;
+    bool pending=false;
+    static bool coefficients(const ljeq_settings_v1& s,unsigned fs,Prepared& p) noexcept {
+        if(s.abi_version!=LJEQ_ABI_VERSION||s.struct_size!=sizeof(s)||s.reserved||s.count<5||s.count>12||s.mode>LJEQ_SWAP||s.width>150||s.balance< -100||s.balance>100||s.bypass>1)return false;
+        Settings v{};v.count=s.count;v.preamp=s.preamp_db;v.bypass=s.bypass!=0;
+        v.stereo={static_cast<Channels>(s.mode),s.balance,static_cast<int>(s.width)};
+        for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1)return false;v.bands[i]={static_cast<Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
+        return prepare(v,fs,p);
+    }
+public:
+    // Initial settings must match the host's initial settings.
+    bool bind(unsigned fs,const ljeq_settings_v1& initial) noexcept {
+        Prepared p{};if(!coefficients(initial,fs,p))return false;
+        rate=fs;desired=accepted=initial;pending=false;return true;
+    }
+    const ljeq_settings_v1& draft() const noexcept {return desired;}
+    const ljeq_settings_v1& queued() const noexcept {return accepted;}
+    bool dirty() const noexcept {return pending;}
+    bool edit(const ljeq_settings_v1& s) noexcept {
+        Prepared p{};if(!rate||!coefficients(s,rate,p))return false;
+        desired=s;pending=true;return true;
+    }
+    // Explicit destructive layout action: keep global settings, replace bands.
+    bool new_flat_layout(unsigned count) noexcept {
+        if(!rate||count<5||count>12)return false;
+        auto s=desired;s.count=count;
+        for(unsigned i=0;i<12;++i)s.bands[i]={1000,0,1,.85,LJEQ_BELL,1};
+        for(unsigned i=0;i<count;++i)s.bands[i]={40*std::pow(400.,double(i)/(count-1)),0,1,.85,i==0?LJEQ_LOW:i==count-1?LJEQ_HIGH:LJEQ_BELL,1};
+        return edit(s);
+    }
+    void discard() noexcept {desired=accepted;pending=false;}
+    int32_t flush(ljeq_engine* engine) noexcept {
+        if(!rate||!engine)return LJEQ_INVALID;
+        if(!pending)return LJEQ_OK;
+        const auto rc=ljeq_submit(engine,&desired);
+        if(rc==LJEQ_OK){accepted=desired;pending=false;}
+        return rc;
+    }
+    // Static EQ + preamp response, not measured output or limiter gain.
+    // Logarithmic samples from 20 Hz to 20 kHz. UI thread only.
+    bool curve(std::span<double> db) const noexcept {
+        if(db.size()<2||db.size()>4096)return false;
+        Prepared p{};if(!rate||!coefficients(desired,rate,p))return false;
+        for(std::size_t i=0;i<db.size();++i){
+            const double hz=20*std::pow(1000.,double(i)/(db.size()-1));
+            const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate),z2=z*z;
+            double gain=20*std::log10(p.gain);
+            for(unsigned j=0;j<p.count;++j){const auto& c=p.stages[j];gain+=20*std::log10(std::abs((c.b0+c.b1*z+c.b2*z2)/(1.+c.a1*z+c.a2*z2)));}
+            db[i]=gain;
+        }
+        return true;
+    }
+};
+}

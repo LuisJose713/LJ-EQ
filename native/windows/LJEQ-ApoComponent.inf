@@ -1,0 +1,72 @@
+; LJ-EQ Windows 11 x64 APO component candidate.
+; Lab only. No extension INF, matching OEM hardware ID, or deployment.
+; This registers only the system-host class on an LJ-EQ lab component.
+; DriverVer is stamped from native/VERSION by the staging script.
+[Version]
+Signature="$WINDOWS NT$"
+Class=AudioProcessingObject
+ClassGuid={5989fce8-9cd0-467d-8a6a-5419e31529d4}
+Provider=%Provider%
+DriverVer=12/05/2026,0.6.5.0
+CatalogFile=LJEQ-ApoComponent.cat
+PnpLockDown=1
+
+[Manufacturer]
+%Provider%=LJEQ_Models,NTamd64.10.0...22621
+
+[LJEQ_Models.NTamd64.10.0...22621]
+%ComponentName%=LJEQ_Install,SWC\VEN_LJEQ&CID_LAB_APO
+
+[LJEQ_Install]
+CopyFiles=LJEQ_Copy
+AddReg=LJEQ_Register
+
+[LJEQ_Install.HW]
+AddReg=LJEQ_Name
+
+[LJEQ_Name]
+HKR,,FriendlyName,,%ComponentName%
+
+[LJEQ_Install.Services]
+AddService=,2
+
+[LJEQ_Copy]
+ljeq_apo_com_trial.dll
+
+[DestinationDirs]
+LJEQ_Copy=13
+
+[SourceDisksNames]
+1=%DiskName%
+
+[SourceDisksFiles]
+ljeq_apo_com_trial.dll=1
+
+[LJEQ_Register]
+HKR,Classes\CLSID\%SystemCLSID%,,,%EngineName%
+HKR,Classes\CLSID\%SystemCLSID%\InProcServer32,,0x00020000,%13%\ljeq_apo_com_trial.dll
+HKR,Classes\CLSID\%SystemCLSID%\InProcServer32,ThreadingModel,,Both
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,FriendlyName,,%EngineName%
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MajorVersion,0x00010001,0
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MinorVersion,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,Flags,0x00010001,0x0000000f
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MinInputConnections,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MaxInputConnections,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MinOutputConnections,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MaxOutputConnections,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,MaxInstances,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,NumAPOInterfaces,0x00010001,1
+HKR,AudioEngine\AudioProcessingObjects\%SystemCLSID%,APOInterface0,,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
+
+[SignatureAttributes]
+ljeq_apo_com_trial.dll=SignatureAttributes.PETrust
+
+[SignatureAttributes.PETrust]
+PETrust=true
+
+[Strings]
+Provider="LJ-EQ"
+ComponentName="LJ-EQ Native APO (Lab)"
+EngineName="LJ-EQ Native Audio Engine"
+DiskName="LJ-EQ APO lab component"
+SystemCLSID="{4e3b829f-02fa-4b9d-b8e3-546623f1f96c}"

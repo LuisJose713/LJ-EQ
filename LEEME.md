@@ -1,4 +1,4 @@
-# LJ-EQ Studio 0.4.1
+# LJ-EQ Studio 0.4.2
 
 Ecualizador paramétrico estéreo Java/Swing, DSP de doble precisión y empaquetado autónomo mediante JDK 21. Consulta INICIO.md para instrucciones y límites.
 

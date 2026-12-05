@@ -1,4 +1,4 @@
-# LJ-EQ Studio 0.4.1 · inicio rápido
+# LJ-EQ Studio 0.4.2 · inicio rápido
 
 **Preview técnica, no homologada para eventos en vivo.**
 

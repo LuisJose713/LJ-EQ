@@ -11,3 +11,5 @@
 Security: no login, telemetry or remote audio upload. Preferences local. Update notifications via HTTPS, response limited to 256 KiB, no redirects or automatic execution/download. Future: signed artifacts, dependency review and checksums; security is not guaranteed by these controls alone.
 
 Genre profiles are adjustable starting points, not genre detection, calibration or universal mastering settings. Conservative headroom is not a true peak limiter. Displayed PCM kbps = negotiated sample rate × sample bits × channels / 1000, not original streaming codec bitrate. Buffer duration is not end-to-end latency.
+
+0.4.2: portable EQ profiles, safe loading with explicit audio stop, and five-platform CI packaging. Hardware validation remains a separate gate. Before a public event: test the full signal path at low volume, keep a physical mixer bypass/alternate playback path, rehearse device reconnection and verify amplifier/speaker limits. The app is not a speaker protection limiter.

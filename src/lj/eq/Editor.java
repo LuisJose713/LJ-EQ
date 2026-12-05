@@ -47,7 +47,13 @@ final class Editor extends JPanel {
     }
     JPopupMenu presetMenu() {
         Equalizer.Preset[] presets = Equalizer.Preset.values();
-        return menu(Arrays.stream(presets).map(p -> p.label).toArray(String[]::new), eq.preset == null ? -1 : eq.preset.ordinal(), i -> eq.applyListeningPreset(presets[i]));
+        JPopupMenu popup = menu(Arrays.stream(presets).map(p -> p.label).toArray(String[]::new), eq.preset == null ? -1 : eq.preset.ordinal(), i -> eq.applyListeningPreset(presets[i]));
+        popup.addSeparator();
+        JMenuItem save = new JMenuItem("Guardar mi configuración…");
+        save.addActionListener(e -> Profiles.exportDialog(this, eq)); popup.add(save);
+        JMenuItem load = new JMenuItem("Cargar mi configuración…");
+        load.addActionListener(e -> Profiles.importDialog(this, eq, transport.player::stop)); popup.add(load);
+        return popup;
     }
     JPopupMenu filterMenu() {
         Equalizer.Kind[] kinds = Equalizer.Kind.values();

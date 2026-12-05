@@ -67,15 +67,20 @@ private:
                     }
                     if(resolved==S_OK&&device)result=queue.pump(device.Get(),GetTickCount64());
                     else {queue.release_writer();if(SUCCEEDED(resolved))result=E_UNEXPECTED;}
+                    // Close admission atomically with publication of terminal status.
+                    // A newer UI ticket cannot hide a route failure or be accepted
+                    // after that failure has been published. COM cleanup remains
+                    // outside the mailbox mutex.
+                    const bool fatal=FAILED(result)&&!queue.has_pending();
                     {
                         std::lock_guard lock(mutex);
                         if(result==S_OK){latest.stored=active_ticket;latest.revision=queue.stored_revision();}
-                        if(latest.requested==active_ticket&&result!=S_FALSE)latest.status=result;
+                        if(fatal){
+                            terminal=result;stopping=true;mailbox.reset();latest.status=result;
+                        }else if(latest.requested==active_ticket&&result!=S_FALSE)latest.status=result;
                     }
-                    // A terminal error (including exhausted retries or a different
-                    // endpoint) invalidates this generation. Discard queued edits.
                     // Never resume an old authorization simply because a device returns.
-                    if(FAILED(result)&&!queue.has_pending()){terminal=result;break;}
+                    if(fatal)break;
                 }
                 queue.release_writer();
             }catch(...){terminal=E_FAIL;}

@@ -159,3 +159,49 @@ Before the definitive 1.0 installer release, include a Spanish PDF user manual f
 3. Only after UI acceptance, build the final Windows x64 EXE installer. Install application binaries under Program Files, use a stable product identity, Start menu shortcut, Apps & features uninstall entry, version metadata and optional desktop shortcut. Keep user profiles/settings in per-user LocalAppData; preserve them on upgrade and by default on uninstall. Require explicit consent for removing personal settings. No runtime writes into Program Files. Elevate only installer operations as needed; normal Studio should run without elevation. Handle existing installations, updates, interrupted install, rollback and clean uninstall; never silently remove unrelated audio effects. Do not package or register the experimental APO before its separate signed driver gate passes.
 4. Require a trusted publisher signature and integrity verification for released installer/update artifacts, independent of a mutable download manifest. Test on a clean supported Windows VM and a physical audio device, including install/upgrade/uninstall, preserved settings, restart, and recovery. ZIP preview remains a test distribution, not the final installer. Signatures and physical tests require actual credentials/hardware; do not claim completion without evidence.
 5. Deliver the Spanish beginner-to-pro PDF for the final validated UI and features, and publish only the exact tested release artifacts.
+
+
+## Professional release acceptance criteria
+
+Owner requirement: professional quality across the complete product, not just
+a visually advanced editor. Prefer measured quality, reliability and reversible
+increments over feature counts. The following are acceptance targets, not claims
+of completed measurements or certification.
+
+- **Signal integrity:** float32 host PCM, double-precision filter coefficients
+  and states, no unnecessary conversion or resampling. Verify flat response,
+  headroom, channel isolation, frequency response against a double-precision
+  reference, finite output, impulse/tail behavior, and smooth live edits across
+  supported rates and block sizes. Treat hard clipping and safety processing
+  as explicit design decisions; do not claim bit-perfect EQ or lossless
+  processing when the signal is altered. Expand format support only after
+  negotiation, numerical accuracy and deadline tests pass.
+- **Advanced effects:** expose dynamic EQ, true-peak protection and any
+  lookahead processing through the system APO only after versioned control,
+  bypass behavior, gain accuracy, reset/relock and latency reporting are
+  verified. Never silently turn a new effect on for existing profiles.
+- **Realtime safety:** no locks, heap allocation, COM calls, disk/network I/O
+  or unbounded work inside APOProcess; verify code/data residency under the
+  Windows APO contract. Preserve host floating-point state. Report P50/P95/P99
+  and worst observed callback duration against each block deadline, including
+  rapid edits, silent tails and all 16 active bands. Zero observed deadline
+  misses is a test target, not proof of universal glitch-free operation.
+- **Device reliability:** signed device-specific integration, OEM coexistence,
+  endpoint identity checks, explicit exclusive/raw limitations, recovery after
+  default-device changes, unplug/replug, sleep/resume and audio service restart.
+  Keep the existing working playback route until native activation and
+  rollback are verified on real hardware.
+- **Studio quality:** native vector rendering and per-monitor DPI; verify
+  1080p, 1440p and 2160p at supported client sizes, keyboard navigation,
+  accessibility, analyzer responsiveness and accurate provenance/status.
+  Never label loopback measurement as evidence of native APO execution.
+- **Release integrity:** reproducible exact-commit test evidence, signed
+  installer and driver packages, verified update provenance, profile migration
+  and preservation, rollback/uninstall, secure defaults, and documented known
+  limits. Deliver the Spanish beginner-to-advanced manual after the final
+  feature set is verified. No stable release based only on successful compile.
+- **Change policy:** repair verified defects before expanding features; prefer
+  isolated commits with regression tests and rollback paths. Do not overwrite
+  OEM effects, weaken Windows security, or remove a working backend to meet
+  a release date. Report hardware/signing blockers rather than treating them
+  as passed.

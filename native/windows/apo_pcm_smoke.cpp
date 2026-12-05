@@ -19,6 +19,9 @@
 #include <atomic>
 #include <iostream>
 #include <new>
+#if defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 using Microsoft::WRL::ComPtr;
 namespace {
 class Media final:public IAudioMediaType {
@@ -262,6 +265,19 @@ bool system_test(GetFactory get){
     in.u32ValidFrameCount=480;in.u32BufferFlags=BUFFER_VALID;
     APO_CONNECTION_PROPERTY* inputs[]={&in};APO_CONNECTION_PROPERTY* outputs[]={&out};
     auto measure=[&](double left,double right){
+#if defined(_M_X64)
+        // The audio engine owns the FP environment. Verify both FTZ/DAZ
+        // states survive the real COM callback, including its status bits.
+        const unsigned original=_mm_getcsr();
+        for(unsigned mode:{0u,0x8040u}){
+            const unsigned expected=(original&~0x8040u)|mode;
+            _mm_setcsr(expected);
+            rt->APOProcess(1,inputs,1,outputs);
+            const bool restored=_mm_getcsr()==expected;
+            _mm_setcsr(original);
+            if(!restored)return false;
+        }
+#endif
         for(unsigned block=0;block<60;++block)rt->APOProcess(1,inputs,1,outputs);
         if(out.u32BufferFlags!=BUFFER_VALID||out.u32ValidFrameCount!=480)return false;
         double before=0,l=0,r=0;

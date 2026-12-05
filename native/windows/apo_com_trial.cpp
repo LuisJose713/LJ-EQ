@@ -3,6 +3,7 @@
 #include "apo_adapter.hpp"
 #include "apo_trial_id.hpp"
 #include "apo_system_context.hpp"
+#include "apo_property_store.hpp"
 #include "apo_trial_control.hpp"
 #include <ljeq/stereo_wire.hpp>
 #include <atomic>
@@ -38,6 +39,7 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
     const bool system_host;
     ljeq::windows::SystemContext context;
     UINT32 channels=0;
+    uint64_t startup_sequence=0;
 public:
     explicit Trial(bool system):system_host(system){++objects;}
     ~Trial(){--objects;}
@@ -112,9 +114,23 @@ public:
         if(!initialized||locked||(system_host&&context.discovery_only))return E_UNEXPECTED;
         ljeq::HostConnection a{};
         if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
+
+        if(system_host){
+            // Re-read at every quiescent lock. An unavailable, unprovisioned,
+            // malformed or format-incompatible store must not prevent normal
+            // playback. Missing profiles intentionally start flat.
+            ljeq_settings_v1 flat{};if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK)return E_FAIL;
+            settings=second=flat;domain=0;startup_sequence=0;
+            if(context.capx){
+                ljeq::wire::StereoMessage candidate{};
+                if(ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,a.format.rate,a.format.channels,candidate)==S_OK){
+                    settings=candidate.first;second=candidate.second;domain=candidate.domain;startup_sequence=candidate.sequence;
+                }
+            }
+        }
         const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
         if(FAILED(hr))return hr;
-        const auto sequence=control.accepted_sequence();
+        const auto sequence=system_host?startup_sequence:control.accepted_sequence();
         if(sequence){
             const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);
             if(tagged!=LJEQ_OK){adapter.unlock();return result(tagged);}

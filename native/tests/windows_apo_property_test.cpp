@@ -20,15 +20,23 @@ int main(){
     check(write_profile_property(store.Get(),endpoint,m)==S_OK&&read_profile_property(store.Get(),endpoint,out)==S_OK);
     check(out.sequence==9&&out.domain==LJEQ_EQ_LR&&out.first.bands[3].gain_db==-9&&out.second.bands[3].gain_db==6);
     check(read_profile_property(store.Get(),u"another device",out)==E_INVALIDARG&&out.sequence==9);
-    DirectEffect effect;check(effect.lock_split(48000,480,out.domain,out.first,out.second)==LJEQ_OK);
+    wire::StereoMessage startup{};
+    check(startup_profile(store.Get(),endpoint,48000,2,startup)==S_OK&&startup.sequence==9);
+    check(startup_profile(store.Get(),endpoint,48000,1,startup)==E_INVALIDARG&&startup.sequence==9);
+    DirectEffect effect;check(effect.lock_split(48000,480,startup.domain,startup.first,startup.second)==LJEQ_OK);
     float x[960]{},y[960]{};
     for(unsigned i=0;i<480;++i)x[2*i]=x[2*i+1]=float(.1*std::sin(2*std::numbers::pi*i/48.));
     for(unsigned i=0;i<60;++i)check(effect.process(x,y,480).status==LJEQ_OK);
     double in=0,l=0,r=0;for(unsigned i=0;i<480;++i){in+=double(x[2*i])*x[2*i];l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
     check(std::abs(10*std::log10(l/in)+9)<.02&&std::abs(10*std::log10(r/in)-6)<.02);
+    // A replacement is read on a new lock; a bad value cannot overwrite it.
+    m.sequence=10;m.first.bands[3].gain_db=-6;m.second.bands[3].gain_db=3;
+    check(write_profile_property(store.Get(),endpoint,m)==S_OK);
+    check(startup_profile(store.Get(),endpoint,96000,2,startup)==S_OK&&startup.sequence==10&&startup.first.bands[3].gain_db==-6&&startup.second.bands[3].gain_db==3);
     PropertyValue corrupt;check(SUCCEEDED(InitPropVariantFromString(L"not a profile",&corrupt.value)));
     check(SUCCEEDED(store->SetValue(profile_key,corrupt.value))&&SUCCEEDED(store->Commit()));
     check(read_profile_property(store.Get(),endpoint,out)==E_INVALIDARG&&out.sequence==9);
+    check(startup_profile(store.Get(),endpoint,48000,2,startup)==E_INVALIDARG&&startup.sequence==10);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

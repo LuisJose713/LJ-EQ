@@ -10,6 +10,7 @@
 #include <propvarutil.h>
 #include <wrl/client.h>
 #include <ljeq/endpoint_control.hpp>
+#include <ljeq/editor_model.hpp>
 namespace ljeq::windows {
 inline constexpr GUID profile_context={0x8d633d62,0x6d09,0x4f5e,{0x95,0x7a,0x5e,0x8c,0x4f,0xab,0x70,0x31}};
 inline constexpr PROPERTYKEY profile_key={profile_context,2};
@@ -65,4 +66,28 @@ inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view e
     if(!wire::decode_endpoint(std::span(packet).first(n/2),endpoint,payload)||!wire::decode_stereo(payload,next))return E_INVALIDARG;
     out=next;return S_OK;
 }
+// Startup/relock occurs off the realtime thread. Never activate a damaged or
+// wrong-endpoint property. A stereo-only profile cannot be silently applied
+// to mono. Leave the caller's candidate unchanged on rejection.
+inline HRESULT startup_profile(IPropertyStore* store,std::u16string_view endpoint,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
+    wire::StereoMessage next{};
+    auto hr=read_profile_property(store,endpoint,next);if(hr!=S_OK)return hr;
+    Prepared a{},b{};
+    if((channels!=1&&channels!=2)||(next.domain&&channels!=2)||
+       !EditorModel::coefficients(next.first,rate,a)||
+       (next.domain&&!EditorModel::coefficients(next.second,rate,b)))return E_INVALIDARG;
+    candidate=next;return S_OK;
+}
+inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
+    if(id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
+    // Windows wchar_t is UTF-16; copy code units without aliasing or allocation.
+    static_assert(sizeof(wchar_t)==sizeof(char16_t));
+    std::array<char16_t,wire::endpoint_limit> key{};
+    for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
+    Microsoft::WRL::ComPtr<IPropertyStore> store;
+    auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
+    if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+    return startup_profile(store.Get(),{key.data(),id.size()},rate,channels,candidate);
+}
+
 }

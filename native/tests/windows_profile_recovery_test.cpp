@@ -16,6 +16,11 @@ int main(){
     check(save_profile_protected(path,first,48000));
     check(save_profile_protected(path,second,48000));
     check(recover_profile(path,48000,out,selected)==Recovery::primary&&selected==3&&out.bands[3].gain_db==24);
+    // A repeated save of identical settings must keep the prior distinct
+    // version, otherwise a damaged primary would recover the same revision.
+    for(unsigned i=0;i<3;++i)check(save_profile_protected(path,second,48000));
+    std::string unchanged_backup;
+    check(read_profile_bytes(profile_backup(path),unchanged_backup)&&unchanged_backup==first);
     check(!save_profile_protected(path,"invalid",48000));
     check(save_profile(path,"truncated"));
     check(recover_profile(path,48000,out,selected)==Recovery::backup&&selected==0&&out.bands[3].gain_db==0);

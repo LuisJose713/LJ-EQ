@@ -107,6 +107,7 @@ struct App {
     HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0;
     bool dragging=false;
+    ULONGLONG next_drag_visual=0;
     double offset_x=0,offset_y=0;
     ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
     App()=default;
@@ -712,7 +713,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y){
     SetFocus(hwnd);
     a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
     fields(a);for(auto h:a.cards)InvalidateRect(h,nullptr,FALSE);
-    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;
+    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual=0;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Arrastra arriba o abajo para ajustar ganancia y a los lados para cambiar frecuencia");
 }
 void reset_node(HWND hwnd,App& a,double x,double y){
@@ -734,14 +735,34 @@ bool graph_key(HWND hwnd,App& a,WPARAM key){
     if(b.hz!=old.hz||b.gain_db!=old.gain_db){b.enabled=1;commit_band_edit(hwnd,a,s,true);}
     return true;
 }
+// WM_TIMER and WM_PAINT have low queue priority and can be delayed by a
+// sustained stream of mouse messages. Pull only the already published audio
+// snapshot at a bounded cadence; never run FFT, route discovery or restart
+// the audio stream from a mouse handler.
+void drag_visual_tick(HWND hwnd,App& a){
+    const auto now=GetTickCount64();
+    if(now<a.next_drag_visual)return;
+    a.next_drag_visual=now+50;
+    if(a.live.active())a.reading=a.live.read();
+    else if(a.monitor.running()&&!a.session.running()){
+        const auto current=a.monitor.read();
+        // Do not show old-device samples against a different endpoint curve.
+        a.reading=current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate?
+            current.audio:ljeq::StudioSession::Reading{};
+    }
+    InvalidateRect(hwnd,nullptr,FALSE);
+    UpdateWindow(hwnd);
+}
 void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
     const auto g=geometry(hwnd);if(!g.valid())return;
     auto s=a.model.draft();auto& b=s.bands[a.selected];
     const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
-    if(std::abs(hz-b.hz)<1e-8&&std::abs(gain-b.gain_db)<1e-8)return;
-    b.hz=hz;b.gain_db=gain;b.enabled=1;
-    if(commit_band_edit(hwnd,a,s,!a.drag_recorded))a.drag_recorded=true;
+    if(std::abs(hz-b.hz)>=1e-8||std::abs(gain-b.gain_db)>=1e-8){
+        b.hz=hz;b.gain_db=gain;b.enabled=1;
+        if(commit_band_edit(hwnd,a,s,!a.drag_recorded))a.drag_recorded=true;
+    }
+    drag_visual_tick(hwnd,a);
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS){

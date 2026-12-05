@@ -23,6 +23,28 @@ jobs:
       - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release -DLJEQ_WINDOWS_EDITOR_PREVIEW=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_APO_COM_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }}
       - run: cmake --build native-build --config Release
       - run: ctest --test-dir native-build -C Release --output-on-failure
+      - name: Reject unsigned and mismatched release artifacts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gate = Join-Path $env:GITHUB_WORKSPACE 'native/windows/verify-studio-release.ps1'
+          $candidate = Join-Path $env:GITHUB_WORKSPACE 'native-build/Release/ljeq_editor_preview.exe'
+          $hash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+          $pin = '0' * 64
+          function AssertRejected([string]$expected, [string]$artifactHash) {
+            $failure = $null
+            try {
+              & $gate -Installer $candidate -PublisherCertificateSha256 $pin -InstallerSha256 $artifactHash | Out-Null
+            } catch { $failure = $_.Exception.Message }
+            if (-not $failure -or -not $failure.StartsWith($expected)) {
+              throw "Expected rejection '$expected', got '$failure'"
+            }
+            Write-Output "Confirmed rejection: $failure"
+          }
+          AssertRejected 'Installer SHA-256 does not match' ('0' * 64)
+          # CI preview executable is deliberately unsigned. Do not execute it.
+          AssertRejected 'Authenticode verification failed' $hash
       - name: Report measured DSP timing
         if: always()
         shell: pwsh

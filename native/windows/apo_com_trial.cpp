@@ -11,8 +11,32 @@
 #include <cstring>
 #include <cwchar>
 #include <mutex>
+#if defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 
 namespace {
+// Subnormal filter tails can cause severe CPU spikes on some x64 CPUs.
+// Enable FTZ/DAZ only for this callback and restore the host's exact MXCSR
+// on return. The threshold is far below any representable audible signal.
+class ScopedRealtimeFloatMode {
+#if defined(_M_X64)
+    const unsigned previous=_mm_getcsr();
+#endif
+public:
+    ScopedRealtimeFloatMode() noexcept {
+#if defined(_M_X64)
+        _mm_setcsr(previous|0x8040u);
+#endif
+    }
+    ~ScopedRealtimeFloatMode() noexcept {
+#if defined(_M_X64)
+        _mm_setcsr(previous);
+#endif
+    }
+    ScopedRealtimeFloatMode(const ScopedRealtimeFloatMode&)=delete;
+    ScopedRealtimeFloatMode& operator=(const ScopedRealtimeFloatMode&)=delete;
+};
 std::atomic<unsigned long> objects{0},server_locks{0};
 HRESULT result(int32_t rc) noexcept {
     return rc==LJEQ_OK?S_OK:rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:E_INVALIDARG;
@@ -225,6 +249,7 @@ public:
     }
     void STDMETHODCALLTYPE APOProcess(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) override {
         // Adapter returns invalid/zero output for an unlocked host with valid v1 descriptors.
+        const ScopedRealtimeFloatMode float_mode;
         adapter.process(ni,in,no,out);
     }
     UINT32 STDMETHODCALLTYPE CalcInputFrames(UINT32 output) override {return output;}

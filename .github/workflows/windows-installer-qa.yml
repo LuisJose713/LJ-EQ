@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/windows-installer-qa.yml'
       - 'native/VERSION'
+      - 'native/windows/native_advanced_dialog.hpp'
+      - 'native/windows/studio_resources.*'
+      - 'native/CMakeLists.txt'
   workflow_dispatch:
 permissions:
   contents: read

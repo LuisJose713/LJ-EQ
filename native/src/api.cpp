@@ -34,6 +34,9 @@ int32_t ljeq_create(uint32_t rate,uint32_t channels,const ljeq_settings_v1* s,lj
     *out=e;return LJEQ_OK;
 }
 void ljeq_destroy(ljeq_engine* e){delete e;}
+int32_t ljeq_configure_limiter(ljeq_engine* e,uint32_t enabled,double ceiling_db,double release_ms){
+    return e&&enabled<=1&&e->control.configure_limiter(enabled!=0,ceiling_db,release_ms)?LJEQ_OK:LJEQ_INVALID;
+}
 int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
     ljeq::Prepared p{};if(!e||!convert(s,e->rate,p))return LJEQ_INVALID;
     return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;

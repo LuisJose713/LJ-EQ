@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <numbers>
 #include <algorithm>
+#include <ljeq/peak_limiter.hpp>
 
 namespace ljeq {
 constexpr std::size_t max_bands=12, max_channels=2;
@@ -58,6 +59,7 @@ class Engine {
             return x*p.gain;
         }
     };
+    PeakLimiter limiter;
     Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false;
     static constexpr std::size_t max_history=192000/25;
     std::array<std::array<double,max_history>,max_channels> history{};
@@ -67,8 +69,9 @@ class Engine {
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
+        limiter=PeakLimiter{};current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
     }
+    bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return channels&&limiter.configure(current.p.rate,enabled,ceiling_db,release_ms);}
     bool transitioning() const noexcept {return changing;}
     // Returns false during warmup or fade; caller coalesces pending changes.
     // No bulk history replay here: at most four historical frames per live frame.
@@ -97,7 +100,10 @@ public:
             history[0][head]=l;if(channels==2)history[1][head]=r;
             const double old_l=current.sample(l,0),old_r=channels==2?current.sample(r,1):old_l;
             const double new_l=fading?next.sample(l,0):0,new_r=fading?(channels==2?next.sample(r,1):new_l):0;
-            for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
+            double routed[2]{};
+            for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
+            limiter.process(routed[0],routed[1]);
+            for(std::size_t ch=0;ch<channels;++ch){const double y=routed[ch];over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
             advance(head);if(filled<history_size)++filled;
             if(changing&&!fading)++replay_pending; // live frame joins the history backlog
             if(fading&&++fade==fade_total){current=next;changing=false;}

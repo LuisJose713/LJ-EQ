@@ -36,6 +36,7 @@ public:
         if(!engine.reset(p,channels))return false;
         Prepared unused{};while(queue.pop(unused)){}has_pending=false;return true;
     }
+    bool configure_limiter(bool enabled,double ceiling_db,double release_ms) noexcept {return engine.configure_limiter(enabled,ceiling_db,release_ms);}
     bool submit(const Prepared& p) noexcept {return queue.push(p);}
     bool process(float* samples,std::size_t frames) noexcept {
         Prepared value{};

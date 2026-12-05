@@ -273,7 +273,14 @@ bool create(HWND hwnd,App& a){
             ljeq_settings_v1 restored{};unsigned selected=0;
             a.session_recovery=studio_ui::recover_profile(a.session_path,48000,restored,selected);
             if((a.session_recovery==studio_ui::Recovery::primary||a.session_recovery==studio_ui::Recovery::backup)&&a.model.bind(48000,restored))a.selected=selected;
-            if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear(); // preserve originals
+            if(a.session_recovery==studio_ui::Recovery::incompatible){
+                // Keep the advanced session and its backup untouched. A temporary
+                // linked session must not use the same autosave destination.
+                a.session_path=a.session_path.parent_path()/L"LastSession-Linked.ljeq";
+                const auto alternate=studio_ui::recover_profile(a.session_path,48000,restored,selected);
+                if(alternate==studio_ui::Recovery::primary||alternate==studio_ui::Recovery::backup){if(a.model.bind(48000,restored))a.selected=selected;}
+                else if(alternate!=studio_ui::Recovery::missing)a.session_path.clear();
+            }else if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear(); // preserve originals
         }
     }catch(...){a.session_path.clear();}
     a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,count_id);
@@ -320,6 +327,7 @@ bool create(HWND hwnd,App& a){
     sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;
     if(a.session_recovery==studio_ui::Recovery::backup){SetWindowTextW(a.status,L"Sesión recuperada desde copia de seguridad");queue_session(hwnd,a);}
     if(a.session_recovery==studio_ui::Recovery::unavailable)SetWindowTextW(a.status,L"Sesión no recuperable | Archivos conservados; guarda un perfil manual");
+    if(a.session_recovery==studio_ui::Recovery::incompatible)SetWindowTextW(a.status,L"Perfil estéreo avanzado conservado | Sesión enlazada separada");
     return true;
 }
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
@@ -790,6 +798,7 @@ void profile_file(HWND hwnd,App& a,bool save){
         }else{
             ljeq_settings_v1 s{};unsigned selected=0;
             const auto recovery=studio_ui::recover_profile(path,a.live_rate,s,selected);
+            if(recovery==studio_ui::Recovery::incompatible){SetWindowTextW(a.status,L"Perfil L/R o Mid/Side conservado | Requiere el editor estéreo avanzado");return;}
             recovered=recovery==studio_ui::Recovery::backup;
             if(recovery!=studio_ui::Recovery::primary&&!recovered){SetWindowTextW(a.status,L"Perfil inválido o inaccesible | Ajustes conservados");return;}
             if(recovered&&studio_ui::message(hwnd,L"Recuperar perfil",L"El original no se puede leer. ¿Cargar la última copia válida?",L"Cargar copia",L"Cancelar",true)!=IDYES)return;

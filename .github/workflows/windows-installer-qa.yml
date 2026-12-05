@@ -1,0 +1,90 @@
+name: Windows installer isolated QA
+on:
+  push:
+    paths:
+      - '.github/workflows/windows-installer-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer-qa:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Locate NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if (-not $nsis) {
+            $dir = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+            if (-not (Test-Path -LiteralPath (Join-Path $dir 'makensis.exe') -PathType Leaf)) {
+              throw 'NSIS is not available in the runner image.'
+            }
+            $dir >> $env:GITHUB_PATH
+          }
+      - name: Configure isolated installer candidate
+        run: cmake -S native -B installer-build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=OFF -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=OFF
+      - run: cmake --build installer-build --config Release --target ljeq_editor_preview
+      - run: cpack --config installer-build/CPackConfig.cmake -C Release -G NSIS -B installer-qa
+      - name: Test install and removal without touching audio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem -LiteralPath installer-qa -File -Filter '*-UNSIGNED-QA.exe')
+          if ($packages.Count -ne 1) { throw 'Expected exactly one QA installer.' }
+          $id = [Guid]::NewGuid().ToString('N')
+          $root = Join-Path $env:RUNNER_TEMP "LJEQ-QA-$id"
+          $profiles = Join-Path $env:LOCALAPPDATA 'LJ-EQ\Profiles'
+          New-Item -ItemType Directory -Path $profiles -Force | Out-Null
+          $sentinel = Join-Path $profiles "QA-$id.txt"
+          Set-Content -LiteralPath $sentinel -Value $id -Encoding ascii
+          $hash = (Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash
+          function AssertProfile {
+            if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ne $hash) {
+              throw 'Personal profile fixture was lost or modified.'
+            }
+          }
+          try {
+            # Dedicated disposable runner and random destination. No effect
+            # registration, audio device changes, or application launch.
+            $p = Start-Process -FilePath $packages[0].FullName -ArgumentList "/S /D=$root" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
+            foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Leaf)) {
+                throw "Missing installed file: $name"
+              }
+            }
+            $unexpected = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object Name -notin @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe'))
+            if ($unexpected.Count) { throw 'Unexpected installed payload, including possible lab components.' }
+            AssertProfile
+            $p = Start-Process -FilePath (Join-Path $root 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
+            foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt')) {
+              if (Test-Path -LiteralPath (Join-Path $root $name)) { throw "Uninstall left payload: $name" }
+            }
+            AssertProfile
+            Write-Output 'Isolated install/uninstall and personal-profile preservation passed.'
+            Set-Content -LiteralPath 'installer-qa/SOURCE-SHA.txt' -Value $env:GITHUB_SHA -Encoding ascii
+            Get-FileHash -LiteralPath $packages[0].FullName -Algorithm SHA256 |
+              ForEach-Object { "$($_.Hash)  $($packages[0].Name)" } |
+              Set-Content -LiteralPath 'installer-qa/SHA256SUMS.txt' -Encoding ascii
+          } finally {
+            if (Test-Path -LiteralPath $sentinel -PathType Leaf) { Remove-Item -LiteralPath $sentinel -Force }
+          }
+      - name: Retain unsigned candidate for isolated QA only
+        uses: actions/upload-artifact@v4
+        with:
+          name: LJ-EQ-Installer-UNSIGNED-QA
+          path: |
+            installer-qa/*-UNSIGNED-QA.exe
+            installer-qa/SOURCE-SHA.txt
+            installer-qa/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

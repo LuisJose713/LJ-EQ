@@ -58,6 +58,14 @@ typedef struct ljeq_meter_v3 {
     uint32_t peak_flags, delay_frames;
     float reconstructed_l, reconstructed_r;
 } ljeq_meter_v3;
+#define LJEQ_SPECTRUM_MAX_BINS 4097u
+/* Worker-owned spectrum. end_frame is exclusive, relative to enabling/reset.
+   dropped_frames is a cumulative observation, not a synchronized audio counter. */
+typedef struct ljeq_spectrum_v1 {
+    uint32_t fft_size, rate, bins, reserved;
+    uint64_t end_frame, dropped_frames, gaps;
+    float left[LJEQ_SPECTRUM_MAX_BINS], right[LJEQ_SPECTRUM_MAX_BINS];
+} ljeq_spectrum_v1;
 typedef struct ljeq_engine ljeq_engine;
 LJEQ_API uint32_t ljeq_abi_version(void);
 /* Initialize caller-owned settings, with a flat 8-band response. */
@@ -84,6 +92,10 @@ LJEQ_API int32_t ljeq_meter_read_v2(ljeq_engine* engine, ljeq_meter_v2* out, uin
 /* Off by default; configure only with processing and control quiescent. */
 LJEQ_API int32_t ljeq_configure_peak_meter(ljeq_engine* engine, uint32_t enabled);
 LJEQ_API int32_t ljeq_meter_read_v3(ljeq_engine* engine, ljeq_meter_v3* out, uint32_t bytes);
+/* 0 disables; 1024/2048/4096/8192 enables. Configure only with audio/control/analysis quiescent. */
+LJEQ_API int32_t ljeq_configure_spectrum(ljeq_engine* engine, uint32_t fft_size);
+/* Single analysis worker, never the audio callback. BUSY leaves output unchanged. */
+LJEQ_API int32_t ljeq_spectrum_poll(ljeq_engine* engine, ljeq_spectrum_v1* out, uint32_t bytes);
 #ifdef __cplusplus
 }
 #endif

@@ -14,7 +14,7 @@ class DirectEffect {
     ljeq_engine* engine=nullptr;
     std::uint32_t rate=0,channels=0,maximum=0;
     ljeq_settings_v1 last{};
-    uint32_t peak_enabled=0;
+    uint32_t peak_enabled=0,spectrum_size=0;
     uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100,lookahead_ms=0;
 public:
     DirectEffect()=default;
@@ -28,7 +28,7 @@ public:
         if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;}
         return result;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;}
+    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;}
     int32_t submit(const ljeq_settings_v1& settings) noexcept {
         const auto result=ljeq_submit(engine,&settings);if(result==LJEQ_OK)last=settings;return result;
     }
@@ -45,6 +45,11 @@ public:
     int32_t configure_peak_meter(uint32_t enabled) noexcept {
         const auto rc=ljeq_configure_peak_meter(engine,enabled);if(rc==LJEQ_OK)peak_enabled=enabled;return rc;
     }
+    // Quiesce the analysis worker too before changing configuration or resetting.
+    int32_t configure_spectrum(uint32_t size) noexcept {
+        const auto rc=ljeq_configure_spectrum(engine,size);if(rc==LJEQ_OK)spectrum_size=size;return rc;
+    }
+    int32_t spectrum_poll(ljeq_spectrum_v1& out) noexcept {return ljeq_spectrum_poll(engine,&out,sizeof(out));}
     // Non-RT only, with both threads quiescent. Preserve latest accepted settings,
     // replace the engine transactionally and clear filter history, meters and queue.
     int32_t reset() noexcept {
@@ -56,6 +61,8 @@ public:
         if(rc!=LJEQ_OK){ljeq_destroy(replacement);return rc;}
         const auto peak_rc=ljeq_configure_peak_meter(replacement,peak_enabled);
         if(peak_rc!=LJEQ_OK){ljeq_destroy(replacement);return peak_rc;}
+        const auto spectrum_rc=ljeq_configure_spectrum(replacement,spectrum_size);
+        if(spectrum_rc!=LJEQ_OK){ljeq_destroy(replacement);return spectrum_rc;}
         ljeq_destroy(engine);engine=replacement;return LJEQ_OK;
     }
     int32_t meter(ljeq_meter_v1& out) noexcept {return ljeq_meter_read(engine,&out,sizeof(out));}

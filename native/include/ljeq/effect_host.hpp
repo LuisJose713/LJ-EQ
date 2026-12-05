@@ -34,6 +34,8 @@ public:
     int32_t meter(ljeq_meter_v2& out) noexcept {return effect.meter(out);}
     int32_t configure_peak_meter(uint32_t enabled) noexcept {return effect.configure_peak_meter(enabled);}
     int32_t meter(ljeq_meter_v3& out) noexcept {return effect.meter(out);}
+    int32_t configure_spectrum(uint32_t size) noexcept {return effect.configure_spectrum(size);}
+    int32_t spectrum_poll(ljeq_spectrum_v1& out) noexcept {return effect.spectrum_poll(out);}
     int32_t submit(const ljeq_settings_v1& s) noexcept {return effect.submit(s);}
     // Input/output property objects may be the same. Snapshot before writing.
     // Invalid or oversized input yields invalid output with zero valid frames.

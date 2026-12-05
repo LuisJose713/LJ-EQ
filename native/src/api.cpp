@@ -1,11 +1,14 @@
 #include <ljeq/api.h>
 #include <ljeq/control.hpp>
 #include <new>
+#include <memory>
+#include <ljeq/spectrum_tap.hpp>
 #include <ljeq/meter.hpp>
 
 struct ljeq_engine {
     ljeq::RealtimeControl control;
     ljeq::Meter meter;
+    std::unique_ptr<ljeq::SpectrumTap> spectrum;
     uint32_t rate,channels;
 };
 namespace {
@@ -52,6 +55,7 @@ int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     if(!e||!samples||frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
     const bool clipped=e->control.process(samples,frames);
     e->meter.publish(samples,frames,e->channels,clipped,static_cast<float>(e->control.min_gain()),static_cast<float>(e->control.end_gain()));
+    if(e->spectrum)e->spectrum->push({samples,std::size_t(frames)*e->channels},frames);
     return clipped?LJEQ_CLIPPED:LJEQ_OK;
 }
 int32_t ljeq_meter_read(ljeq_engine* e,ljeq_meter_v1* out,uint32_t bytes){
@@ -72,4 +76,20 @@ int32_t ljeq_meter_read_v3(ljeq_engine* e,ljeq_meter_v3* out,uint32_t bytes){
     if(!e||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
     ljeq::Meter::Snapshot s{};if(!e->meter.snapshot(s))return LJEQ_BUSY;
     *out={{{s.peak_l,s.peak_r,s.rms_l,s.rms_r,s.correlation,0,s.frames,s.clip_blocks},s.min_gain,s.end_gain},s.peak_flags,(s.peak_flags&1u)?ljeq::OversampledPeak::delay_frames:0u,s.reconstructed_l,s.reconstructed_r};return LJEQ_OK;
+}
+int32_t ljeq_configure_spectrum(ljeq_engine* e,uint32_t size){
+    if(!e)return LJEQ_INVALID;
+    if(!size){e->spectrum.reset();return LJEQ_OK;}
+    if(size<1024||size>8192||(size&(size-1)))return LJEQ_INVALID;
+    std::unique_ptr<ljeq::SpectrumTap> next(new(std::nothrow) ljeq::SpectrumTap{});
+    if(!next)return LJEQ_NO_MEMORY;
+    if(!next->configure(e->rate,size,e->channels))return LJEQ_INVALID;
+    e->spectrum=std::move(next);return LJEQ_OK;
+}
+int32_t ljeq_spectrum_poll(ljeq_engine* e,ljeq_spectrum_v1* out,uint32_t bytes){
+    if(!e||!e->spectrum||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
+    ljeq::SpectrumTap::Result s{};if(!e->spectrum->poll(s))return LJEQ_BUSY;
+    out->fft_size=s.spectrum.size;out->rate=s.spectrum.rate;out->bins=s.spectrum.bins;out->reserved=0;
+    out->end_frame=s.end_frame;out->dropped_frames=s.dropped;out->gaps=s.gaps;
+    std::copy(s.spectrum.left.begin(),s.spectrum.left.end(),out->left);std::copy(s.spectrum.right.begin(),s.spectrum.right.end(),out->right);return LJEQ_OK;
 }

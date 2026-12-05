@@ -1,4 +1,5 @@
-LJ-EQ Studio 0.6.2 para Windows x64
+LJ-EQ Studio para Windows x64
+La versión exacta aparece en Studio y en el nombre del paquete.
 
 Extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja ljeq_native.dll en
 la misma carpeta. Los perfiles están en %LOCALAPPDATA%\LJ-EQ\Profiles.
@@ -10,7 +11,7 @@ Escuchar por la salida predeterminada de Windows
    cambias, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
    compartida mono o estéreo entre 44,1 y 192 kHz.
 2. Para oír el ecualizador en esa misma salida, si aún no tienes el motor,
-   abre Audio e instala Equalizer APO. En el Selector de dispositivos de Equalizer APO
+   abre Audio y configura el motor externo Equalizer APO. En el Selector de dispositivos de Equalizer APO
    selecciona la salida física que utilizas y sigue las indicaciones de
    reinicio. En Windows, activa las mejoras de audio para esa salida.
 3. Studio intenta vincular el motor automáticamente. Agrega una
@@ -37,6 +38,13 @@ Ruta con VB-CABLE y el motor nativo de Studio
 3. Esta ruta usa el limitador del motor de Studio. Al detenerla, vuelve a
    seleccionar tus audífonos como salida de Windows. Al usar la ruta directa,
    los filtros se ejecutan en Equalizer APO.
+
+Motor propio (laboratorio)
+
+El diagnóstico nativo es de solo lectura. Guardar un borrador de efectos
+avanzados no modifica el audio de Windows. El APO propio no se instala con
+el EXE de Studio; requiere paquete firmado, integración OEM y pruebas reales.
+No desactives el motor externo que ya funciona ni las protecciones de Windows.
 
 Edición y actualizaciones
 

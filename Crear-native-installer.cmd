@@ -3,14 +3,17 @@ setlocal
 cd /d "%~dp0"
 where cmake >nul 2>&1 || (echo Open Developer PowerShell for Visual Studio first. & exit /b 1)
 where cpack >nul 2>&1 || (echo CPack is required. & exit /b 1)
-cmake -S native -B native-portable-build -A x64 -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DBUILD_TESTING=OFF
+where ctest >nul 2>&1 || (echo CTest is required. & exit /b 1)
+cmake -S native -B native-installer-build -A x64 -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON
 if errorlevel 1 exit /b 1
-cmake --build native-portable-build --config Release --target ljeq_editor_preview
+cmake --build native-installer-build --config Release --parallel
 if errorlevel 1 exit /b 1
-cpack --config native-portable-build\CPackConfig.cmake -C Release -G NSIS -B "%CD%\native-packages"
+ctest --test-dir native-installer-build -C Release --output-on-failure --no-tests=error
+if errorlevel 1 exit /b 1
+cpack --config native-installer-build\CPackConfig.cmake -C Release -G NSIS -B "%CD%\native-packages"
 if errorlevel 1 (
   echo Installer creation failed. Install NSIS from its official project and retry.
   exit /b 1
 )
-echo Unsigned native preview installer created in native-packages.
-echo Verify install, uninstall, profiles and audio on a clean PC before distribution.
+echo Unsigned QA Studio installer created in native-packages.
+echo No APO driver included. Verify profiles and audio on a real PC before release.

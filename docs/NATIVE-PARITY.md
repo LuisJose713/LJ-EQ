@@ -1,6 +1,6 @@
 # Native product requirements and parity gates
 
-Decision: Windows first (C++20 DSP, Windows native audio, Qt/C++ UI candidate subject to license review). After Windows native integration and parity acceptance, macOS Swift/SwiftUI application, sharing the exact C++ DSP through a narrow versioned C ABI or a verified Swift C++ bridge. Core Audio integration and virtual device may require C/C++/Objective-C++ rather than pure Swift. Target Apple Silicon and Intel where supported. Linux remains on the roadmap. Keep existing Java edition buildable until verified replacement; no forced migration or lost settings.
+Decision: Windows first (C++20 DSP, Windows native audio, Qt/C++ UI candidate subject to license review). After Windows native integration and parity acceptance, macOS Swift/SwiftUI application, sharing the exact C++ DSP through a narrow versioned C ABI or a verified Swift C++ bridge. Core Audio integration and virtual device may require C/C++/Objective-C++ rather than pure Swift. Target Apple Silicon and Intel where supported. Linux remains on the roadmap. Java source and build instructions are preserved on archive/java-0.4.11, not main. The existing native audio fallback and user profiles remain intact. No forced migration or lost settings.
 
 ## Existing 0.4.11 feature baseline — all required in both native editions
 

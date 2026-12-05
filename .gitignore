@@ -5,3 +5,11 @@ portable/
 build-app/
 input/
 audio/*.wav
+
+native-*-build/
+native-build/
+native-packages/
+installer-build/
+installer-qa/
+apo-build/
+apo-inf-qa/

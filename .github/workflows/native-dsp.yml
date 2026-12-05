@@ -23,6 +23,36 @@ jobs:
       - run: cmake -S native -B native-build -DCMAKE_BUILD_TYPE=Release -DLJEQ_WINDOWS_EDITOR_PREVIEW=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_APO_COM_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }} -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=${{ runner.os == 'Windows' && 'ON' || 'OFF' }}
       - run: cmake --build native-build --config Release
       - run: ctest --test-dir native-build -C Release --output-on-failure
+      - name: Report measured DSP timing
+        if: always()
+        shell: pwsh
+        run: |
+          $log = 'native-build/Testing/Temporary/LastTest.log'
+          if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+            Write-Warning 'No CTest measurements available.'
+            exit 0
+          }
+          $rows = @(Select-String -LiteralPath $log -Pattern 'Hz / .*frames: budget .*p99 .*misses')
+          if ($rows.Count -eq 0) {
+            Write-Warning 'No DSP timing rows available.'
+            exit 0
+          }
+          "### DSP timing (informational; not a physical-device guarantee)" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "Source: $env:GITHUB_SHA / $env:RUNNER_OS" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($row in $rows) {
+            Write-Output $row.Line
+            "- $($row.Line)" >> $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Preserve CTest evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DSP-test-evidence-${{ matrix.os }}
+          path: native-build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 7
       - if: runner.os == 'Windows'
         name: Stage standalone native effect lab
         shell: pwsh

@@ -154,6 +154,24 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH background){
     RestoreDC(dc,saved);if(f)DeleteObject(f);
     return true;
 }
+// Owner-drawn menus need explicit mnemonic handling. Only use item data
+// belonging to this Studio instance; leave the system menu to Windows.
+std::optional<LRESULT> menu_mnemonic(HMENU menu,wchar_t key,const MenuPaintItems& owned){
+    for(int i=0;i<GetMenuItemCount(menu);++i){
+        MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_DATA|MIIM_STATE|MIIM_FTYPE;
+        if(!GetMenuItemInfoW(menu,i,TRUE,&mi)||!(mi.fType&MFT_OWNERDRAW)||(mi.fState&(MFS_DISABLED|MFS_GRAYED)))continue;
+        const auto match=std::find_if(owned.begin(),owned.end(),[&](const auto& p){return reinterpret_cast<ULONG_PTR>(p.get())==mi.dwItemData;});
+        if(match==owned.end())continue;
+        const auto& label=(*match)->label;
+        for(size_t k=0;k+1<label.size();++k){
+            if(label[k]!=L'&')continue;
+            if(label[k+1]==L'&'){++k;continue;}
+            if(std::towupper(label[k+1])==std::towupper(key))return MAKELRESULT(i,MNC_EXECUTE);
+            break;
+        }
+    }
+    return {};
+}
 struct App {
     ljeq::EditorModel model;
     ljeq_settings_v1 other{};
@@ -1371,6 +1389,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
     case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m&&measure_menu(hwnd,*m))return TRUE;if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
+    case WM_MENUCHAR:
+        if(const auto result=menu_mnemonic(reinterpret_cast<HMENU>(lp),static_cast<wchar_t>(LOWORD(wp)),a->menu_paint_items))return *result;
+        break;
     case WM_DRAWITEM:if(lp&&draw_menu(hwnd,*reinterpret_cast<DRAWITEMSTRUCT*>(lp),a->field_background))return TRUE;if(lp&&draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
     case WM_SETCURSOR:
         if(LOWORD(lp)==HTCLIENT&&reinterpret_cast<HWND>(wp)==hwnd){

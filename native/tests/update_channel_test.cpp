@@ -17,6 +17,14 @@ int main(){
     check(check_release(*release,"0.10.0",probe)==UpdateStatus::current&&probes==1,"already installed");
     check(check_release(*release,"1.0.0",probe)==UpdateStatus::current&&probes==1,"no downgrade");
     check(check_release(*release,"invalid",probe)==UpdateStatus::unavailable&&probes==1,"unknown installed version");
+    auto malformed=*release;
+    malformed.version="../unexpected";
+    check(check_release(malformed,"0.9.9",probe)==UpdateStatus::unavailable&&probes==1,"invalid remote path never probed");
+    malformed.version="0.9.9";
+    check(check_release(malformed,"0.9.9",probe)==UpdateStatus::unavailable&&probes==1,"inconsistent remote version never probed");
+    malformed=*release;
+    malformed.number={0,9,0};
+    check(check_release(malformed,"0.9.9",probe)==UpdateStatus::unavailable&&probes==1,"inconsistent numeric version rejected");
     check(check_release(*release,"0.6.0",[](const auto&){return false;})==UpdateStatus::unavailable,"missing archive");
     for(auto bad:{"0.06.0","-1.0.0","v1.0.0","1.0","1.0.0.1","1.0.100000","https://example.org","1.0.0/elsewhere"})
         check(!parse_channel(std::string(header)+bad+"\nNotes\n"),"invalid version");

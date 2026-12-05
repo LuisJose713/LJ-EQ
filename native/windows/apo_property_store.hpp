@@ -149,8 +149,11 @@ public:
     EndpointProfilePublisher& operator=(const EndpointProfilePublisher&)=delete;
     uint64_t confirmed_revision()const noexcept{return publisher.confirmed_revision();}
     void release_writer()noexcept{lease.release();}
-    HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
-                    const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+    // Share the same endpoint validation and cooperative lease across all
+    // CAPX writes. Call only on the single-owner non-RT control thread.
+    // The callback is synchronous and must not retain the property store.
+    template<class Action>
+    HRESULT with_user_store(IMMDevice* endpoint,Action&& action) noexcept {
         if(!endpoint||expected.empty())return E_INVALIDARG;
         LPWSTR raw=nullptr;auto hr=endpoint->GetId(&raw);
         struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
@@ -169,8 +172,16 @@ public:
         hr=lease.acquire();if(hr!=S_OK)return hr;
         Microsoft::WRL::ComPtr<IPropertyStore> store;
         hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
-        if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
-        return publisher.publish(store.Get(),rate,channels,domain,first,second);
+        if(hr!=S_OK||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+        std::array<char16_t,wire::endpoint_limit> id{};
+        for(std::size_t i=0;i<expected.size();++i)id[i]=static_cast<char16_t>(expected[i]);
+        return action(store.Get(),std::u16string_view(id.data(),expected.size()));
+    }
+    HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
+                    const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        return with_user_store(endpoint,[&](IPropertyStore* store,std::u16string_view) noexcept {
+            return publisher.publish(store,rate,channels,domain,first,second);
+        });
     }
 };
 // Startup/relock occurs off the realtime thread. Never activate a damaged or

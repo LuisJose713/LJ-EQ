@@ -28,7 +28,8 @@ private:
         return BufferState::invalid;
     }
     static bool property(const APO_CONNECTION_PROPERTY* p) noexcept {
-        return p&&p->u32Signature==APO_CONNECTION_PROPERTY_SIGNATURE;
+        return p&&(p->u32Signature==APO_CONNECTION_PROPERTY_SIGNATURE||
+                   p->u32Signature==APO_CONNECTION_PROPERTY_V2_SIGNATURE);
     }
 public:
     // Call only from the non-real-time lock/format negotiation path.
@@ -56,8 +57,8 @@ public:
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {return host.submit(settings,revision);}
     int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return host.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return host.processed_revision(revision);}
-    // Called by future IAudioProcessingObjectRT::APOProcess. No COM calls,
-    // heap allocation or I/O here. Only v1 property layout currently supported.
+    // V2 embeds the V1 property. This render EQ only reads and updates the
+    // common PCM fields, leaving the host's QPC timestamps intact.
     void process(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) noexcept {
         if(no!=1||!out||!property(out[0]))return;
         auto* destination=out[0];

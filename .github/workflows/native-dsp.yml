@@ -54,18 +54,23 @@ jobs:
             Write-Warning 'No CTest measurements available.'
             exit 0
           }
-          $rows = @(Select-String -LiteralPath $log -Pattern 'Hz / .*frames: budget .*p99 .*misses')
-          if ($rows.Count -eq 0) {
-            Write-Warning 'No DSP timing rows available.'
-            exit 0
-          }
           "### DSP timing (informational; not a physical-device guarantee)" >> $env:GITHUB_STEP_SUMMARY
           "" >> $env:GITHUB_STEP_SUMMARY
           "Source: $env:GITHUB_SHA / $env:RUNNER_OS" >> $env:GITHUB_STEP_SUMMARY
           "" >> $env:GITHUB_STEP_SUMMARY
-          foreach ($row in $rows) {
-            Write-Output $row.Line
-            "- $($row.Line)" >> $env:GITHUB_STEP_SUMMARY
+          $suite = ''
+          $reported = @{}
+          foreach ($line in Get-Content -LiteralPath $log) {
+            if ($line -match '^\d+/\d+ Testing: (.+)$') {
+              $suite = $Matches[1]
+            } elseif ($line -match '^\d+ Hz / \d+ frames: (?:blocks \d+, )?budget .*p99 .*misses ') {
+              $reported[$suite] = $true
+              Write-Output "$suite | $line"
+              "- **$suite** | $line" >> $env:GITHUB_STEP_SUMMARY
+            }
+          }
+          foreach ($name in 'native_realtime_budget','native_full_dsp_budget','native_live_analysis_budget') {
+            if (-not $reported.ContainsKey($name)) { Write-Warning "No DSP timing rows for $name." }
           }
       - name: Preserve CTest evidence
         if: always()

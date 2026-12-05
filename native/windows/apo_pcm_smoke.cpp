@@ -16,6 +16,7 @@
 #include <ljeq/stereo_wire.hpp>
 #include <cmath>
 #include <numbers>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <iostream>
@@ -546,6 +547,75 @@ bool format_matrix(GetFactory get){
     std::cout<<"OK: "<<cases<<" COM APO format/alias/block partition cases with 16 active filters\n";
     return true;
 }
+bool check_format_queries(IAudioProcessingObject& apo,IAudioMediaType* format,IAudioMediaType* different_rate){
+    for(const auto query:{&IAudioProcessingObject::IsInputFormatSupported,&IAudioProcessingObject::IsOutputFormatSupported}){
+        if((apo.*query)(nullptr,format,nullptr)!=S_OK||
+           (apo.*query)(format,format,nullptr)!=S_OK||
+           (apo.*query)(different_rate,format,nullptr)!=APOERR_FORMAT_NOT_SUPPORTED)return false;
+
+        ComPtr<IAudioMediaType> accepted;
+        if((apo.*query)(format,format,accepted.GetAddressOf())!=S_OK||accepted.Get()!=format)return false;
+        IAudioMediaType* slot=accepted.Get();
+        if((apo.*query)(different_rate,format,&slot)!=APOERR_FORMAT_NOT_SUPPORTED||slot!=accepted.Get()||
+           (apo.*query)(format,nullptr,&slot)!=E_POINTER||slot!=accepted.Get())return false;
+    }
+    return true;
+}
+
+// Exercise both SDK layouts on a flat stereo stream. V2 timestamps belong to
+// the host. Poison the destination so a skipped callback cannot look successful.
+bool check_packet_layouts(IAudioProcessingObjectRT& rt){
+    constexpr unsigned frames=3;
+    constexpr float untouched=.75f;
+    std::array<float,960> source{},destination{},expected{};
+    source[0]=.25f;source[1]=-.5f;source[4]=-.125f;source[5]=.375f;
+    APO_CONNECTION_PROPERTY input_v1{},output_v1{};
+    APO_CONNECTION_PROPERTY_V2 input_v2{},output_v2{};
+    input_v1.u32Signature=output_v1.u32Signature=APO_CONNECTION_PROPERTY_SIGNATURE;
+    input_v2.property.u32Signature=output_v2.property.u32Signature=APO_CONNECTION_PROPERTY_V2_SIGNATURE;
+    constexpr UINT64 in_time=0x123456789abcdef0ULL,out_time=0x23456789abcdef01ULL;
+    input_v2.u64QPCTime=in_time;output_v2.u64QPCTime=out_time;
+    for(auto* input:{&input_v1,&input_v2.property}){
+        for(auto* output:{&output_v1,&output_v2.property}){
+            const auto input_tag=input->u32Signature,output_tag=output->u32Signature;
+            for(const auto flag:{BUFFER_VALID,BUFFER_SILENT}){
+                destination.fill(untouched);
+                input->pBuffer=reinterpret_cast<UINT_PTR>(source.data());
+                input->u32ValidFrameCount=frames;input->u32BufferFlags=flag;
+                output->pBuffer=reinterpret_cast<UINT_PTR>(destination.data());
+                output->u32ValidFrameCount=0;output->u32BufferFlags=BUFFER_INVALID;
+                expected.fill(untouched);
+                if(flag==BUFFER_VALID)std::copy_n(source.begin(),2*frames,expected.begin());
+                else std::fill_n(expected.begin(),2*frames,0.f);
+                rt.APOProcess(1,&input,1,&output);
+                if(output->u32ValidFrameCount!=frames||output->u32BufferFlags!=flag||
+                   input->u32ValidFrameCount!=frames||input->u32BufferFlags!=flag||
+                   input->u32Signature!=input_tag||output->u32Signature!=output_tag||
+                   input_v2.u64QPCTime!=in_time||output_v2.u64QPCTime!=out_time||
+                   destination!=expected)return false;
+            }
+        }
+    }
+    auto* shared=&input_v2.property;
+    shared->u32BufferFlags=BUFFER_VALID;
+    const auto original=source;
+    rt.APOProcess(1,&shared,1,&shared);
+    if(shared->u32BufferFlags!=BUFFER_VALID||shared->u32ValidFrameCount!=frames||source!=original)return false;
+    // A future, unknown layout is never interpreted as a V1 or V2 packet.
+    APO_CONNECTION_PROPERTY unknown{};
+    unknown.pBuffer=reinterpret_cast<UINT_PTR>(source.data());
+    unknown.u32BufferFlags=BUFFER_VALID;unknown.u32ValidFrameCount=frames;
+    auto* in=&unknown;auto* out=&output_v2.property;
+    destination.fill(untouched);
+    rt.APOProcess(1,&in,1,&out);
+    if(out->u32BufferFlags!=BUFFER_INVALID||out->u32ValidFrameCount!=0)return false;
+    in=&input_v2.property;out=&unknown;
+    rt.APOProcess(1,&in,1,&out);
+    return unknown.u32BufferFlags==BUFFER_VALID&&unknown.u32ValidFrameCount==frames&&
+        input_v2.u64QPCTime==in_time&&output_v2.u64QPCTime==out_time&&
+        std::all_of(destination.begin(),destination.end(),[](float v){return v==untouched;});
+}
+
 bool test(GetFactory get){
     ComPtr<IClassFactory> factory;ComPtr<IAudioProcessingObject> apo;
     ComPtr<IAudioProcessingObjectRT> rt;ComPtr<IAudioProcessingObjectConfiguration> cfg;
@@ -556,10 +626,7 @@ bool test(GetFactory get){
     ComPtr<IAudioMediaType> fmt,other;
     fmt.Attach(new(std::nothrow) Media(48000,2));other.Attach(new(std::nothrow) Media(44100,2));
     if(!fmt||!other)return false;
-    ComPtr<IAudioMediaType> supported;
-    if(FAILED(apo->IsInputFormatSupported(fmt.Get(),fmt.Get(),supported.GetAddressOf()))||supported.Get()!=fmt.Get())return false;
-    supported.Reset();
-    if(apo->IsInputFormatSupported(other.Get(),fmt.Get(),supported.GetAddressOf())!=APOERR_FORMAT_NOT_SUPPORTED||supported)return false;
+    if(!check_format_queries(*apo.Get(),fmt.Get(),other.Get()))return false;
     std::array<float,960> x{},y{};x[0]=.25f;x[1]=-.5f;
     APO_CONNECTION_DESCRIPTOR a{},b{};
     a.pBuffer=reinterpret_cast<UINT_PTR>(x.data());b.pBuffer=reinterpret_cast<UINT_PTR>(y.data());
@@ -567,6 +634,7 @@ bool test(GetFactory get){
     a.u32Signature=b.u32Signature=APO_CONNECTION_DESCRIPTOR_SIGNATURE;
     APO_CONNECTION_DESCRIPTOR* in_desc[]={&a};APO_CONNECTION_DESCRIPTOR* out_desc[]={&b};
     if(FAILED(cfg->LockForProcess(1,in_desc,1,out_desc)))return false;
+    if(!check_packet_layouts(*rt.Get()))return false;
     bool ok=true;UINT32 channels=0;ok=ok&&SUCCEEDED(apo->GetInputChannelCount(&channels))&&channels==2;
     APO_CONNECTION_PROPERTY in{},out{};
     in.pBuffer=a.pBuffer;out.pBuffer=b.pBuffer;

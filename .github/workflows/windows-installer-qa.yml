@@ -16,18 +16,18 @@ jobs:
           GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
-      - name: Locate NSIS
+      - name: Provision pinned NSIS build dependency
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $nsis = Get-Command makensis.exe -ErrorAction SilentlyContinue
-          if (-not $nsis) {
-            $dir = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
-            if (-not (Test-Path -LiteralPath (Join-Path $dir 'makensis.exe') -PathType Leaf)) {
-              throw 'NSIS is not available in the runner image.'
-            }
-            $dir >> $env:GITHUB_PATH
-          }
+          choco install nsis.install --version=3.12.0 --source=https://community.chocolatey.org/api/v2/ --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS provisioning failed: $LASTEXITCODE" }
+          $dirs = @((Join-Path ${env:ProgramFiles(x86)} 'NSIS'), (Join-Path $env:ProgramFiles 'NSIS'))
+          $dir = $dirs | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'makensis.exe') -PathType Leaf } | Select-Object -First 1
+          if (-not $dir) { throw 'NSIS installation did not produce makensis.exe.' }
+          $dir >> $env:GITHUB_PATH
+          & (Join-Path $dir 'makensis.exe') /VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS compiler failed its version check.' }
       - name: Configure isolated installer candidate
         run: cmake -S native -B installer-build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=OFF -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=OFF
       - run: cmake --build installer-build --config Release --target ljeq_editor_preview

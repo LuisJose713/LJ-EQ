@@ -13,11 +13,11 @@ inline std::filesystem::path profiles_directory(){
 }
 inline std::filesystem::path choose_profile(HWND owner,bool save){
     const auto dir=profiles_directory();std::array<wchar_t,4096> name{};
-    if(save)wcscpy_s(name.data(),name.size(),L"My sound.ljeq");
+    if(save)wcscpy_s(name.data(),name.size(),L"Mi sonido.ljeq");
     OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=owner;
-    dialog.lpstrFilter=L"LJ-EQ profiles (*.ljeq)\0*.ljeq\0\0";dialog.lpstrFile=name.data();dialog.nMaxFile=static_cast<DWORD>(name.size());
+    dialog.lpstrFilter=L"Perfiles LJ-EQ (*.ljeq)\0*.ljeq\0\0";dialog.lpstrFile=name.data();dialog.nMaxFile=static_cast<DWORD>(name.size());
     dialog.lpstrDefExt=L"ljeq";dialog.lpstrInitialDir=dir.empty()?nullptr:dir.c_str();
-    dialog.lpstrTitle=save?L"Save applied EQ profile":L"My profiles / Import LJ-EQ profile";
+    dialog.lpstrTitle=save?L"Guardar perfil de ecualización":L"Mis perfiles / Importar perfil LJ-EQ";
     dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
     if(!(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog)))return {};
     return std::filesystem::path(name.data());

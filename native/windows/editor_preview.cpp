@@ -1,5 +1,7 @@
 // Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
 #include <windows.h>
+#include <commctrl.h>
+#include <iterator>
 #include <shellapi.h>
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -55,7 +57,7 @@ struct App {
     unsigned laid_out_count=0;
     bool vector_rendered=false;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},apply{},flat{},status{},preset{},save{},load{},test{},route{},stereo{};
-    std::wstring saved_name,custom_label=L"Custom";
+    std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
     std::array<HWND,4> history_buttons{};
@@ -82,6 +84,33 @@ ljeq::DpiGeometry dpi(HWND hwnd){return {GetDpiForWindow(hwnd)};}
 void place(HWND h,int x,int y,int w,int height){
     const auto d=dpi(GetParent(h));MoveWindow(h,d.px(x),d.px(y),d.px(x+w)-d.px(x),d.px(y+height)-d.px(y),TRUE);
 }
+// Keep native ComboBox keyboard/accessibility and popup behavior; paint the
+// closed face ourselves so Windows cannot show a white themed arrow.
+LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_NCDESTROY){RemoveWindowSubclass(h,combo_face,id);return DefSubclassProc(h,msg,wp,lp);}
+    if(msg==WM_ERASEBKGND)return 1;
+    if(msg==WM_PAINT){
+        PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
+        const auto d=dpi(h);const bool opened=SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
+        const bool focused=GetFocus()==h||opened;
+        HBRUSH b=CreateSolidBrush(panel);if(b){FillRect(dc,&r,b);DeleteObject(b);}
+        HBRUSH edge=CreateSolidBrush(focused?accent:grid);if(edge){FrameRect(dc,&r,edge);DeleteObject(edge);}
+        const int arrow=d.px(26),cx=r.right-arrow/2,cy=(r.top+r.bottom)/2;
+        HPEN pen=CreatePen(PS_SOLID,std::max(1,d.px(2)),focused?accent:muted);
+        if(pen){auto old=SelectObject(dc,pen);MoveToEx(dc,cx-d.px(4),cy-d.px(2),nullptr);LineTo(dc,cx,cy+d.px(2));LineTo(dc,cx+d.px(4),cy-d.px(2));SelectObject(dc,old);DeleteObject(pen);}
+        wchar_t label[256]{};const auto i=SendMessageW(h,CB_GETCURSEL,0,0);
+        if(i>=0){const auto n=SendMessageW(h,CB_GETLBTEXTLEN,i,0);if(n>=0&&n<256)SendMessageW(h,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(label));}
+        auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));auto oldfont=font?SelectObject(dc,font):nullptr;
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,IsWindowEnabled(h)?fg:muted);
+        RECT textrect{r.left+d.px(10),r.top,r.right-arrow,r.bottom};
+        DrawTextW(dc,label,-1,&textrect,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        if(oldfont)SelectObject(dc,oldfont);EndPaint(h,&ps);return 0;
+    }
+    const auto result=DefSubclassProc(h,msg,wp,lp);
+    if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==CB_SETCURSEL||msg==CB_SHOWDROPDOWN||msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP)
+        InvalidateRect(h,nullptr,FALSE);
+    return result;
+}
 void sync_fonts(HWND hwnd,App& a){
     const auto d=dpi(hwnd);auto body=font(d.px(14)),caption=font(d.px(12));
     if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
@@ -90,7 +119,8 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
-    for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(22));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(22));}
+    for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(32));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(26));}
+    SendMessageW(a.preset,CB_SETDROPPEDWIDTH,d.px(264),0);SendMessageW(a.kind,CB_SETDROPPEDWIDTH,d.px(180),0);
     if(a.native_body)DeleteObject(a.native_body);if(a.native_caption)DeleteObject(a.native_caption);a.native_body=body;a.native_caption=caption;
 }
 void set_text_if_changed(HWND h,const wchar_t* text){
@@ -120,13 +150,16 @@ bool apply_named_preset(ljeq::EditorModel& m,unsigned index){
     return index<=music_count?ljeq::apply_music_preset(m,index-1):ljeq::apply_equipment_preset(m,index-1-music_count);
 }
 const wchar_t* preset_name(unsigned index){
-    if(index==0||index>total_presets)return L"Custom";
-    return index<=music_count?ljeq::music_presets[index-1].name:ljeq::equipment_presets[index-1-music_count].name;
+    if(index==0||index>total_presets)return L"Personalizado";
+    constexpr const wchar_t* music_es[]={L"Plano",L"Rock",L"Metal",L"Salsa",L"Hip-Hop",L"Jazz",L"Clásica",L"Electrónica",L"Reguetón",L"Blues",L"Voces / acústico",L"Contorno suave",L"Detalle de guitarra"};
+    constexpr const wchar_t* equipment_es[]={L"Portátil / PC pequeño",L"Altavoces de escritorio",L"Audífonos Hi-Fi",L"Sistema 2.1 (solo EQ)",L"Exterior / PA",L"Referencia Hi-Fi"};
+    static_assert(std::size(music_es)==music_count&&std::size(equipment_es)==total_presets-music_count);
+    return index<=music_count?music_es[index-1]:equipment_es[index-1-music_count];
 }
 const wchar_t* zone_name(double hz){
     return hz<60?L"Subgraves":hz<200?L"Graves":hz<500?L"Cuerpo":hz<2200?L"Medios":hz<6000?L"Presencia":hz<10000?L"Brillo":L"Aire";
 }
-const wchar_t* kind_name(unsigned k){return k==LJEQ_LOW?L"Low shelf":k==LJEQ_HIGH?L"High shelf":L"Bell";}
+const wchar_t* kind_name(unsigned k){return k==LJEQ_LOW?L"Estante grave":k==LJEQ_HIGH?L"Estante agudo":L"Campana";}
 void fields(App& a){
     const auto& s=a.model.draft();const auto& b=s.bands[a.selected];
     set_combo_if_changed(a.kind,b.kind);
@@ -167,7 +200,7 @@ void refresh(HWND hwnd,App& a,bool dragging=false){
     if(a.live.active())a.live.update(a.model.draft());
     const auto& s=a.model.draft();a.selected=std::min(a.selected,s.count-1);
     set_combo_if_changed(a.count,s.count-5);
-    const std::wstring label=a.saved_name.empty()?L"Custom":a.saved_name.substr(0,48);
+    const std::wstring label=a.saved_name.empty()?L"Personalizado":a.saved_name.substr(0,48);
     if(label!=a.custom_label){
         SendMessageW(a.preset,CB_DELETESTRING,0,0);
         SendMessageW(a.preset,CB_INSERTSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));a.custom_label=label;
@@ -180,7 +213,7 @@ void refresh(HWND hwnd,App& a,bool dragging=false){
     }
     for(unsigned i=0;i<s.count;++i){
         if(dragging&&!layout_changed&&i!=a.selected)continue;
-        wchar_t label[100]{};swprintf_s(label,L"Band %u, %.0f Hz, %+.1f dB",i+1,s.bands[i].hz,s.bands[i].gain_db);
+        wchar_t label[100]{};swprintf_s(label,L"Banda %u, %.0f Hz, %+.1f dB",i+1,s.bands[i].hz,s.bands[i].gain_db);
         set_text_if_changed(a.cards[i],label);
         InvalidateRect(a.cards[i],nullptr,FALSE);
     }
@@ -200,30 +233,32 @@ bool create(HWND hwnd,App& a){
     }catch(...){a.session_path.clear();}
     a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,count_id);
     a.preset=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,preset_id);
-    a.save=control(hwnd,L"BUTTON",L"Save",BS_OWNERDRAW|WS_TABSTOP,save_id);
-    a.load=control(hwnd,L"BUTTON",L"My profiles",BS_OWNERDRAW|WS_TABSTOP,load_id);
-    a.test=control(hwnd,L"BUTTON",L"Signal test",BS_OWNERDRAW|WS_TABSTOP,test_id);
-    a.route=control(hwnd,L"BUTTON",L"Audio route",BS_OWNERDRAW|WS_TABSTOP,route_id);
-    a.stereo=control(hwnd,L"BUTTON",L"Stereo",BS_OWNERDRAW|WS_TABSTOP,stereo_id);
-    constexpr const wchar_t* names_history[]={L"Undo",L"Redo",L"A/B",L"Store A"};
+    a.save=control(hwnd,L"BUTTON",L"Guardar",BS_OWNERDRAW|WS_TABSTOP,save_id);
+    a.load=control(hwnd,L"BUTTON",L"Mis perfiles",BS_OWNERDRAW|WS_TABSTOP,load_id);
+    a.test=control(hwnd,L"BUTTON",L"Prueba señal",BS_OWNERDRAW|WS_TABSTOP,test_id);
+    a.route=control(hwnd,L"BUTTON",L"Ruta de audio",BS_OWNERDRAW|WS_TABSTOP,route_id);
+    a.stereo=control(hwnd,L"BUTTON",L"Estéreo",BS_OWNERDRAW|WS_TABSTOP,stereo_id);
+    constexpr const wchar_t* names_history[]={L"Deshacer",L"Rehacer",L"A/B",L"Guardar A"};
     for(unsigned i=0;i<a.history_buttons.size();++i){
         a.history_buttons[i]=control(hwnd,L"BUTTON",names_history[i],BS_OWNERDRAW|WS_TABSTOP,undo_cmd+i);
         if(!a.history_buttons[i])return false;
     }
     if(!a.preset||!a.save||!a.load||!a.test||!a.route||!a.stereo)return false;
-    SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Custom"));
-    for(const auto& preset:ljeq::music_presets)SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(preset.name));
-    for(const auto& preset:ljeq::equipment_presets){const auto name=std::wstring(L"Device: ")+preset.name;SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));}
-    for(unsigned i=0;i<12;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Band",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
+    SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Personalizado"));
+    for(unsigned i=1;i<=total_presets;++i){
+        const auto name=(i<=music_count?std::wstring{}:std::wstring(L"Equipo: "))+preset_name(i);
+        SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
+    }
+    for(unsigned i=0;i<12;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Banda",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
     a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id);};
     a.hz=edit(hz_id);a.gain=edit(gain_id);a.q=edit(q_id);a.slope=edit(slope_id);a.preamp=edit(preamp_id);
-    a.enabled=control(hwnd,L"BUTTON",L"Band enabled",BS_OWNERDRAW|WS_TABSTOP,enable_id);
-    a.bypass=control(hwnd,L"BUTTON",L"EQ bypass",BS_OWNERDRAW|WS_TABSTOP,bypass_id);
-    a.apply=control(hwnd,L"BUTTON",L"Apply",BS_OWNERDRAW|WS_TABSTOP,apply_id);
-    a.flat=control(hwnd,L"BUTTON",L"Reset bands",BS_OWNERDRAW|WS_TABSTOP,flat_id);
-    a.status=control(hwnd,L"STATIC",L"Offline preview | No audio device active",SS_LEFT);
-    const wchar_t* names[]={L"Filter type",L"Frequency (Hz)",L"Gain (dB)",L"Q",L"Shelf slope",L"Preamp (dB)"};
+    a.enabled=control(hwnd,L"BUTTON",L"Banda activa",BS_OWNERDRAW|WS_TABSTOP,enable_id);
+    a.bypass=control(hwnd,L"BUTTON",L"Omitir EQ",BS_OWNERDRAW|WS_TABSTOP,bypass_id);
+    a.apply=control(hwnd,L"BUTTON",L"Aplicar",BS_OWNERDRAW|WS_TABSTOP,apply_id);
+    a.flat=control(hwnd,L"BUTTON",L"Restablecer",BS_OWNERDRAW|WS_TABSTOP,flat_id);
+    a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT);
+    const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(!h)return false;
     for(auto h:a.labels)if(!h)return false;
@@ -231,19 +266,20 @@ bool create(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.apply,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
-    for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bands";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
+    for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
+    for(auto h:{a.count,a.kind,a.preset})if(!SetWindowSubclass(h,combo_face,1,0))return false;
     sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;return true;
 }
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
     const int x=panel_rect.x+14,y=panel_rect.y+64,col=115;
-    place(a.count,s.width-154,23,134,240);
-    place(a.preset,s.width-530,23,172,360);
-    place(a.save,s.width-346,23,66,29);
-    place(a.load,s.width-272,23,108,29);
-    place(a.stereo,s.width-614,23,76,29);
+    place(a.count,s.width-134,23,114,330);
+    place(a.preset,s.width-568,23,224,440);
+    place(a.save,s.width-334,23,76,30);
+    place(a.load,s.width-248,23,104,30);
+    place(a.stereo,s.width-650,23,72,30);
     const auto gp=s.graph_panel();place(a.test,gp.x+gp.w-140,gp.y+8,124,30);place(a.route,gp.x+gp.w-270,gp.y+8,124,30);
     HWND editors[]={a.kind,a.hz,a.gain,a.q,a.slope,a.preamp};
     for(int i=0;i<6;++i){
@@ -315,20 +351,20 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,20,12,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,22,45,L"PARAMETRIC EQUALIZER  /  NATIVE DSP",muted);
-    text(dc,l.width-530,6,L"LISTENING PROFILE",muted);
-    text(dc,l.width-154,6,L"BAND COUNT",muted);
+    text(dc,22,45,L"Desarrollado por LJ · DSP nativo",muted);
+    text(dc,l.width-568,6,L"PERFIL DE ESCUCHA",muted);
+    text(dc,l.width-134,6,L"NÚMERO DE BANDAS",muted);
     line(dc,20,68,l.width-20,68,grid);
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,gpanel.x+16,gpanel.y+14,L"FREQUENCY RESPONSE",fg);
+    text(dc,gpanel.x+16,gpanel.y+14,L"RESPUESTA EN FRECUENCIA",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,gpanel.x+16,gpanel.y+46,a.live.active()?L"Live WASAPI route | Real DSP meters in vector renderer":a.session.running()?L"Muted signal test | Real DSP meters in vector renderer":L"No active audio | Run signal test or Audio route",muted);
+    text(dc,gpanel.x+16,gpanel.y+46,a.live.active()?L"Audio WASAPI en directo":a.session.running()?L"Prueba interna sin sonido":L"Sin audio | Elige una ruta o prueba de señal",muted);
     wchar_t band_title[32]{};swprintf_s(band_title,L"%ls",zone_name(a.model.draft().bands[a.selected].hz));
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,colors[a.selected]);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,kind_name(a.model.draft().bands[a.selected].kind),muted);
-    text(dc,20,l.height-207,L"BAND STRIP  /  Select a band to edit its parameters",muted);
+    text(dc,20,l.height-207,L"BANDAS / Selecciona una banda",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
@@ -359,7 +395,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false);
             node(dc,g,b,a.selected,true);
         }
-        text(dc,left,bottom+23,L"Drag nodes to edit frequency and gain. Curve = combined EQ + preamp.",muted);
+        text(dc,left,bottom+23,L"Arrastra los nodos. Curva = EQ total + preamp.",muted);
     }
     SelectObject(dc,oldfont);
 }
@@ -372,27 +408,27 @@ void metric_value(wchar_t (&buf)[32],bool valid,double value){
 void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     using F=studio_ui::Canvas;
     const auto l=studio(hwnd);c.clear(bg);
-    c.label(L"LJ-EQ Studio",20,8,300,34,fg,F::title);
-    c.label(L"PARAMETRIC EQUALIZER / NATIVE DSP",22,43,340,21,muted,F::caption);
-    c.label(L"LISTENING PROFILE",l.width-530,3,172,18,muted,F::caption);
-    c.label(L"BAND COUNT",l.width-154,3,134,18,muted,F::caption);
+    c.label(L"LJ-EQ Studio",20,8,225,34,fg,F::title);
+    c.label(L"Desarrollado por LJ · DSP nativo",22,43,225,21,muted,F::caption);
+    c.label(L"PERFIL DE ESCUCHA",l.width-568,3,224,18,muted,F::caption);
+    c.label(L"NÚMERO DE BANDAS",l.width-134,3,114,18,muted,F::caption);
     c.line(20,68,l.width-20,68,grid);
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
-    c.label(L"FREQUENCY RESPONSE",gp.x+16,gp.y+8,240,32,fg);
-    if(gp.w>=690)c.label(a.live.active()?L"LIVE":a.session.running()?L"MUTED TEST":L"OFFLINE",gp.x+245,gp.y+8,104,32,a.live.active()?accent:muted,F::caption,true);
+    c.label(L"RESPUESTA EN FRECUENCIA",gp.x+16,gp.y+8,240,32,fg);
+    if(gp.w>=690)c.label(a.live.active()?L"EN DIRECTO":a.session.running()?L"PRUEBA":L"SIN AUDIO",gp.x+245,gp.y+8,104,32,a.live.active()?accent:muted,F::caption,true);
     wchar_t band_title[32]{};swprintf_s(band_title,L"%ls",zone_name(a.model.draft().bands[a.selected].hz));
     c.label(band_title,inspector.x+14,inspector.y+7,240,31,colors[a.selected],F::value);
     c.label(kind_name(a.model.draft().bands[a.selected].kind),inspector.x+14,inspector.y+38,240,18,muted,F::caption);
     const int x=inspector.x+14,y=inspector.y+64;
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
-    c.label(L"BAND STRIP / Select a band to edit its parameters",20,l.height-212,l.width-40,27,muted,F::caption);
+    c.label(L"BANDAS / Selecciona una banda",20,l.height-212,l.width-40,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& r=a.reading;const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
     const bool meters=r.running&&r.meter_status==LJEQ_OK&&m.frames>0;
     const bool lu=r.running&&r.analysis.loudness_status==LJEQ_OK;
-    const wchar_t* names[]={L"PEAK dBFS",L"RMS dBFS",L"M LUFS",L"S LUFS",L"I LUFS",(loud.flags&LJEQ_LOUD_R_60S)?L"LRA LU":L"LRA* LU"};
+    const wchar_t* names[]={L"PICO dBFS",L"RMS dBFS",L"M LUFS",L"S LUFS",L"I LUFS",(loud.flags&LJEQ_LOUD_R_60S)?L"LRA LU":L"LRA* LU"};
     const double values[]={dbfs(std::max(m.peak_l,m.peak_r)),dbfs(std::max(m.rms_l,m.rms_r)),loud.momentary,loud.short_term,loud.integrated,loud.range};
     const bool valid[]={meters,meters,lu&&bool(loud.flags&LJEQ_LOUD_M_READY),lu&&bool(loud.flags&LJEQ_LOUD_S_READY),lu&&bool(loud.flags&LJEQ_LOUD_I_READY),lu&&bool(loud.flags&LJEQ_LOUD_R_READY)};
     const float cell=(gp.w-28)/6.f;
@@ -453,8 +489,8 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"0",right+3,top-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
-        c.label(L"EQ (dB) / FFT (dBFS, blue) / LRA* provisional",left,bottom+22,right-left,18,muted,F::caption);
-    }else c.label(L"Drag nodes to edit frequency and gain. Curve = combined EQ + preamp.",left,bottom+22,right-left,18,muted,F::caption);
+        c.label(L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,muted,F::caption);
+    }else c.label(L"Arrastra los nodos. Curva = EQ total + preamp.",left,bottom+22,right-left,18,muted,F::caption);
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
 void logical_dc(HDC dc,unsigned dpi_value){
@@ -490,12 +526,12 @@ void apply(HWND hwnd,App& a){
     auto s=a.model.draft();auto& b=s.bands[a.selected];
     const auto k=SendMessageW(a.kind,CB_GETCURSEL,0,0);
     if(k<0||k>2||!number(a.hz,b.hz)||!number(a.gain,b.gain_db)||!number(a.q,b.q)||!number(a.slope,b.slope)||!number(a.preamp,s.preamp_db)){
-        SetWindowTextW(a.status,L"Invalid number. Use decimal point; edits not applied.");return;
+        SetWindowTextW(a.status,L"Número inválido. Usa punto decimal; no se aplicaron cambios.");return;
     }
     b.kind=static_cast<uint32_t>(k);b.enabled=a.edit_enabled;
     s.bypass=a.edit_bypass;
-    if(!edit_recorded(a,s)){SetWindowTextW(a.status,L"Out of range: Hz 20-20000 | gain +/-12 | Q .25-10 | slope .1-1 | preamp -24..0");return;}
-    a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom EQ settings updated");
+    if(!edit_recorded(a,s)){SetWindowTextW(a.status,L"Fuera de rango: Hz 20-20000 | ganancia +/-12 | Q .25-10 | pendiente .1-1 | preamp -24..0");return;}
+    a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Ecualización personalizada actualizada");
 }
 void begin_drag(HWND hwnd,App& a,double x,double y){
     const auto g=geometry(hwnd);if(!g.valid())return;
@@ -508,7 +544,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y){
     a.selected=hit;a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
     fields(a);for(auto h:a.cards)InvalidateRect(h,nullptr,FALSE);
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;
-    InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Drag to change frequency and gain | Unapplied text edits discarded");
+    InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Arrastra para cambiar frecuencia y ganancia | Se descartan campos no aplicados");
 }
 void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
@@ -520,7 +556,7 @@ void drag(HWND hwnd,App& a,double x,double y){
     const auto before=snapshot(a);
     if(a.model.edit(s)){
         if(!a.drag_recorded){a.history.record(before);a.drag_recorded=true;}
-        a.active_preset=0;a.saved_name.clear();refresh(hwnd,a,true);set_text_if_changed(a.status,L"Custom EQ settings updated");
+        a.active_preset=0;a.saved_name.clear();refresh(hwnd,a,true);set_text_if_changed(a.status,L"Ecualización personalizada actualizada");
     }
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
@@ -532,7 +568,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         auto old=SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
         wchar_t label[40]{};swprintf_s(label,L"%ls",zone_name(b.hz));text(dc,r.left+9,r.top+6,label,c);
         SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%+.1f dB",b.gain_db);text(dc,r.left+9,r.top+21,label,fg);
-        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / OFF");text(dc,r.left+9,r.top+43,label,muted);
+        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / INACTIVA");text(dc,r.left+9,r.top+43,label,muted);
         SelectObject(dc,old);
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
@@ -549,11 +585,11 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         auto border=CreateSolidBrush(d.CtlID==apply_id?accent:grid);if(border){FrameRect(dc,&r,border);DeleteObject(border);}
     }
     wchar_t label[128]{};
-    if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Band":L"Bypass",on?L"ON":L"OFF");
+    if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Banda":L"Omitir EQ",on?L"SÍ":L"NO");
     else if(button)GetWindowTextW(d.hwndItem,label,128);
     else if(d.itemID!=static_cast<UINT>(-1)&&SendMessageW(d.hwndItem,CB_GETLBTEXTLEN,d.itemID,0)<128)SendMessageW(d.hwndItem,CB_GETLBTEXT,d.itemID,reinterpret_cast<LPARAM>(label));
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,(d.itemState&ODS_DISABLED)?muted:d.CtlID==apply_id?accent:fg);
-    if(!button)r.left+=8;
+    if(!button){r.left+=10;if(highlighted){RECT bar=d.rcItem;bar.right=bar.left+3;fill_rect(dc,bar,accent);}}
     DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|(button?DT_CENTER:DT_LEFT)|DT_END_ELLIPSIS);
     if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
     return true;
@@ -565,7 +601,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
     if(card&&i>=s.count)return false;
-    if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Band":L"Bypass",on?L"ON":L"OFF");
+    if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Banda":L"Omitir EQ",on?L"SÍ":L"NO");
     else if(button)GetWindowTextW(d.hwndItem,label,128);
     else if(d.itemID!=static_cast<UINT>(-1)){const auto n=SendMessageW(d.hwndItem,CB_GETLBTEXTLEN,d.itemID,0);if(n>=0&&n<128)SendMessageW(d.hwndItem,CB_GETLBTEXT,d.itemID,reinterpret_cast<LPARAM>(label));}
     const auto dscale=dpi(d.hwndItem);const auto r=d.rcItem;
@@ -577,10 +613,11 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
         c.surface(0,0,w,height,selected?tint(edge,panel,12):panel,selected?edge:grid);
         wchar_t str[64]{};swprintf_s(str,L"%ls",zone_name(b.hz));c.label(str,10,2,w-20,19,edge,F::caption);
         swprintf_s(str,L"%+.1f dB",b.gain_db);c.label(str,10,19,w-20,24,fg,F::value);
-        swprintf_s(str,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / OFF");c.label(str,10,41,w-20,16,muted,F::caption);
+        swprintf_s(str,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / INACTIVA");c.label(str,10,41,w-20,16,muted,F::caption);
     }else{
         const auto fill=highlighted?RGB(34,81,79):toggle&&on?RGB(23,50,48):panel;
-        if(button)c.surface(0,0,w,height,fill,d.CtlID==apply_id?accent:grid,5);else c.box(0,0,w,height,fill);
+        if(button)c.surface(0,0,w,height,fill,d.CtlID==apply_id?accent:grid,5);
+        else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
         c.label(label,button?0.f:8.f,0,w-(button?0.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:d.CtlID==apply_id?accent:fg,F::body,button);
     }
     if(!c.end())return false;
@@ -619,47 +656,47 @@ void profile_file(HWND hwnd,App& a,bool save){
         const auto path=studio_ui::choose_profile(hwnd,save);if(path.empty())return;
         if(save){
             const auto raw=ljeq::ProfileCodec::encode(a.model.draft(),a.selected,a.live_rate);
-            if(!studio_ui::save_profile(path,raw)){SetWindowTextW(a.status,L"Could not save profile");return;}
+            if(!studio_ui::save_profile(path,raw)){SetWindowTextW(a.status,L"No se pudo guardar el perfil");return;}
         }else{
             ljeq_settings_v1 s{};unsigned selected=0;
-            if(!studio_ui::load_profile(path,a.live_rate,s,selected)){SetWindowTextW(a.status,L"Invalid or inaccessible profile | Current settings unchanged");return;}
-            if(MessageBoxW(hwnd,L"Load this profile and replace the current EQ? Unapplied edits will be discarded.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
+            if(!studio_ui::load_profile(path,a.live_rate,s,selected)){SetWindowTextW(a.status,L"Perfil inválido o inaccesible | Ajustes conservados");return;}
+            if(MessageBoxW(hwnd,L"¿Cargar este perfil y reemplazar el EQ actual? Se descartan los cambios no aplicados.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
             if(!edit_recorded(a,s))return;a.selected=selected;
         }
         a.active_preset=0;a.saved_name=path.stem().wstring();
-        refresh(hwnd,a);const auto message=(save?std::wstring(L"Saved: "):std::wstring(L"Loaded: "))+a.saved_name+L" | Offline";
+        refresh(hwnd,a);const auto message=(save?std::wstring(L"Guardado: "):std::wstring(L"Cargado: "))+a.saved_name+L" | Sin audio";
         SetWindowTextW(a.status,message.c_str());
-    }catch(const std::exception&){SetWindowTextW(a.status,L"Profile operation failed");}
+    }catch(const std::exception&){SetWindowTextW(a.status,L"Error al gestionar el perfil");}
 }
 void stop_signal(HWND hwnd,App& a,const wchar_t* message){
     KillTimer(hwnd,signal_timer);a.session.stop();a.reading={};a.session_pending=false;
-    SetWindowTextW(a.test,L"Signal test");InvalidateRect(a.test,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);
+    SetWindowTextW(a.test,L"Prueba señal");InvalidateRect(a.test,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);
     SetWindowTextW(a.status,message);
 }
 void toggle_signal(HWND hwnd,App& a){
-    if(a.live.active()){SetWindowTextW(a.status,L"Stop live audio before starting a muted test");return;}
-    if(a.session.running()){stop_signal(hwnd,a,L"Signal test stopped | No audio device active");return;}
+    if(a.live.active()){SetWindowTextW(a.status,L"Detén el audio antes de iniciar la prueba interna");return;}
+    if(a.session.running()){stop_signal(hwnd,a,L"Prueba detenida | Sin audio activo");return;}
     if(a.session.start(test_rate,2,test_frames,a.model.draft())!=LJEQ_OK){
-        SetWindowTextW(a.status,L"Could not start DSP test");return;
+        SetWindowTextW(a.status,L"No se pudo iniciar la prueba DSP");return;
     }
     a.signal_position=0;a.session_pending=false;
-    if(!SetTimer(hwnd,signal_timer,50,nullptr)){stop_signal(hwnd,a,L"Could not start test timer");return;}
-    SetWindowTextW(a.test,L"Stop test");InvalidateRect(a.test,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);
-    SetWindowTextW(a.status,L"Internal signal test | No playback or capture");
+    if(!SetTimer(hwnd,signal_timer,50,nullptr)){stop_signal(hwnd,a,L"No se pudo iniciar el temporizador de prueba");return;}
+    SetWindowTextW(a.test,L"Detener prueba");InvalidateRect(a.test,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);
+    SetWindowTextW(a.status,L"Prueba interna | Sin reproducción ni captura");
 }
 void finish_route(HWND hwnd,App& a,const wchar_t* message){
     KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
     const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;
-    SetWindowTextW(a.route,L"Audio route");EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
+    SetWindowTextW(a.route,L"Ruta de audio");EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);
 }
 std::optional<ljeq::Endpoint> pick_endpoint(HWND hwnd,EDataFlow flow){
     auto endpoints=studio_ui::live_detail::endpoints(flow);
     if(endpoints.empty()){
         if(flow==eCapture){
-            if(MessageBoxW(hwnd,L"No supported VB-CABLE capture endpoint was found. Open the official VB-Audio download page? Install the cable yourself, then configure Windows Sound and retry.",L"LJ-EQ | Audio setup",MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2)==IDYES)
+            if(MessageBoxW(hwnd,L"No se encontró una entrada VB-CABLE compatible. ¿Abrir la página oficial de VB-Audio? Instala el cable, configura el sonido de Windows y vuelve a intentar.",L"LJ-EQ | Configuración de audio",MB_YESNO|MB_ICONINFORMATION|MB_DEFBUTTON2)==IDYES)
                 ShellExecuteW(hwnd,L"open",L"https://vb-audio.com/Cable/",nullptr,nullptr,SW_SHOWNORMAL);
-        }else MessageBoxW(hwnd,L"No supported physical output endpoint. Connect your speakers or DAC and check Windows Sound.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
+        }else MessageBoxW(hwnd,L"No se encontró una salida física compatible. Conecta tus altavoces o DAC y revisa el sonido de Windows.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
         return std::nullopt;
     }
     HMENU menu=CreatePopupMenu();if(!menu)return std::nullopt;
@@ -675,32 +712,32 @@ std::optional<ljeq::Endpoint> pick_endpoint(HWND hwnd,EDataFlow flow){
 }
 void toggle_route(HWND hwnd,App& a){
     using LR=studio_ui::live_detail::LiveRoute;
-    if(a.live.active()){finish_route(hwnd,a,L"Live audio stopped | Restore original Windows output if needed");return;}
-    if(a.session.running())stop_signal(hwnd,a,L"Signal test stopped");
+    if(a.live.active()){finish_route(hwnd,a,L"Audio detenido | Restaura la salida original de Windows si es necesario");return;}
+    if(a.session.running())stop_signal(hwnd,a,L"Prueba de señal detenida");
     try{
-        MessageBoxW(hwnd,L"Select the VB-CABLE recording endpoint (CABLE Output), then your physical speakers or DAC. The app will not change Windows defaults.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
+        MessageBoxW(hwnd,L"Selecciona la entrada de grabación VB-CABLE (CABLE Output) y después tus altavoces o DAC. La aplicación no modifica los dispositivos predeterminados.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);
         const auto input=pick_endpoint(hwnd,eCapture);if(!input)return;
         const auto output=pick_endpoint(hwnd,eRender);if(!output)return;
         if(ljeq::validate_route(*input,*output,true,true)!=ljeq::RouteError::ok){
-            MessageBoxW(hwnd,L"Endpoints must use the same supported sample rate and channel count. Configure their Advanced formats in Windows Sound first.",L"LJ-EQ Studio",MB_OK|MB_ICONWARNING);return;
+            MessageBoxW(hwnd,L"Los dispositivos deben tener la misma frecuencia de muestreo y número de canales compatibles. Configura primero los formatos avanzados en Windows.",L"LJ-EQ Studio",MB_OK|MB_ICONWARNING);return;
         }
-        const auto prompt=L"Input: "+input->name+L"\nOutput: "+output->name+
-            L"\n\nConfirm this is a virtual input and a physical output. Disable Listen to this device; lower hardware volume. TIDAL must use CABLE Input in shared mode. Start live audio?";
-        if(MessageBoxW(hwnd,prompt.c_str(),L"Start live route",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
+        const auto prompt=L"Entrada: "+input->name+L"\nSalida: "+output->name+
+            L"\n\nConfirma que la entrada sea virtual y la salida física. Desactiva Escuchar este dispositivo y baja el volumen físico. TIDAL debe usar CABLE Input en modo compartido. ¿Iniciar audio?";
+        if(MessageBoxW(hwnd,prompt.c_str(),L"Iniciar audio en directo",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
         const auto settings=a.model.draft();a.live_rate=input->mix->rate;
         if(!a.model.bind(a.live_rate,settings)||!a.live.start(*input,*output,settings)){
-            finish_route(hwnd,a,L"Could not start route");return;
+            finish_route(hwnd,a,L"No se pudo iniciar la ruta");return;
         }
         const auto& fmt=*output->mix;
-        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bit"+(fmt.type==ljeq::SampleType::ieee_float?L" float":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" ch";
-        if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"Could not start monitor timer");return;}
-        SetWindowTextW(a.route,L"Stop audio");EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Starting WASAPI...");
-    }catch(...){finish_route(hwnd,a,L"Audio route setup failed");}
+        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
+        if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
+        SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
+    }catch(...){finish_route(hwnd,a,L"Error al configurar la ruta de audio");}
 }
 void signal_tick(HWND hwnd,App& a){
     using LR=studio_ui::live_detail::LiveRoute;
     if(a.live.status()==LR::State::failed){
-        wchar_t text[160]{};swprintf_s(text,L"Live route stopped | HRESULT 0x%08lX | fault %u",static_cast<unsigned long>(a.live.last_error()),a.live.fault_code());
+        wchar_t text[160]{};swprintf_s(text,L"Ruta detenida | HRESULT 0x%08lX | fallo %u",static_cast<unsigned long>(a.live.last_error()),a.live.fault_code());
         finish_route(hwnd,a,text);return;
     }
     if(a.live.active()){
@@ -709,20 +746,20 @@ void signal_tick(HWND hwnd,App& a){
             const auto& meter=a.reading.meter.audio.audio;
             const bool measured=a.reading.meter_status==LJEQ_OK&&meter.frames>0;
             const bool signal=measured&&std::max(meter.peak_l,meter.peak_r)>0.00001f;
-            const auto text=L"WASAPI shared | "+a.live_format+(measured?(signal?L" | Signal":L" | Quiet output"):L" | Waiting for meters")+
-                L" | missing "+std::to_wstring(a.live.missing_frames())+L" / dropped "+std::to_wstring(a.live.dropped_frames())+L" / gaps "+std::to_wstring(a.live.discontinuities());
+            const auto text=L"WASAPI compartido | "+a.live_format+(measured?(signal?L" | Señal":L" | Salida silenciosa"):L" | Esperando mediciones")+
+                L" | faltan "+std::to_wstring(a.live.missing_frames())+L" / perdidos "+std::to_wstring(a.live.dropped_frames())+L" / cortes "+std::to_wstring(a.live.discontinuities());
             // Meter reports processed output, not the original streaming codec.
             set_text_if_changed(a.status,text.c_str());
         }
         InvalidateRect(hwnd,nullptr,FALSE);return;
     }
-    if(a.live.status()==LR::State::stopped&&!a.session.running()&&IsWindowEnabled(a.test)==FALSE){finish_route(hwnd,a,L"Live route stopped");return;}
+    if(a.live.status()==LR::State::stopped&&!a.session.running()&&IsWindowEnabled(a.test)==FALSE){finish_route(hwnd,a,L"Ruta de audio detenida");return;}
 
     if(!a.session.running())return;
     if(a.session_pending){
         const auto rc=a.session.submit(a.model.draft());
         if(rc==LJEQ_OK)a.session_pending=false;
-        else if(rc!=LJEQ_BUSY){stop_signal(hwnd,a,L"Test stopped: DSP control error");return;}
+        else if(rc!=LJEQ_BUSY){stop_signal(hwnd,a,L"Prueba detenida: error de control DSP");return;}
     }
     for(unsigned i=0;i<test_frames;++i){
         const double t=double((a.signal_position+i)%test_rate)/test_rate;
@@ -730,13 +767,13 @@ void signal_tick(HWND hwnd,App& a){
         a.signal_in[2*i]=v;a.signal_in[2*i+1]=.8f*v;
     }
     const auto result=a.session.process(a.signal_in,a.signal_out,test_frames);
-    if(result.status!=LJEQ_OK&&result.status!=LJEQ_CLIPPED){stop_signal(hwnd,a,L"Test stopped: DSP process error");return;}
+    if(result.status!=LJEQ_OK&&result.status!=LJEQ_CLIPPED){stop_signal(hwnd,a,L"Prueba detenida: error de procesamiento DSP");return;}
     a.signal_position+=test_frames;a.reading=a.session.read();
     // Timer-driven synthetic PCM only; the processed buffer is discarded.
     const auto& l=a.reading.analysis.loudness;
-    if(l.flags&(LJEQ_LOUD_LOSS|LJEQ_LOUD_OVERFLOW))SetWindowTextW(a.status,L"Muted test | Analysis loss or history limit: restart to reset");
-    else if(result.status==LJEQ_CLIPPED)SetWindowTextW(a.status,L"Muted test | Sample clipping detected");
-    else set_text_if_changed(a.status,L"Muted internal PCM test | 48 kHz stereo | No physical playback");
+    if(l.flags&(LJEQ_LOUD_LOSS|LJEQ_LOUD_OVERFLOW))SetWindowTextW(a.status,L"Prueba silenciosa | Pérdida de análisis o límite de historial: reinicia");
+    else if(result.status==LJEQ_CLIPPED)SetWindowTextW(a.status,L"Prueba silenciosa | Saturación detectada");
+    else set_text_if_changed(a.status,L"Prueba PCM interna | 48 kHz estéreo | Sin salida física");
     InvalidateRect(hwnd,nullptr,FALSE);
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -758,7 +795,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
-    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(22);return TRUE;}break;}
+    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
     case WM_DRAWITEM:if(draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
     case WM_LBUTTONDOWN:begin_drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
     case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
@@ -768,36 +805,36 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:
         if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}
-        if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a))SetWindowTextW(a->status,L"Session autosave failed | Save a named profile manually");return 0;}
+        if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a))SetWindowTextW(a->status,L"Falló el guardado automático | Guarda un perfil manualmente");return 0;}
         break;
     case WM_SYSCOMMAND:if((wp&0xfff0)>=0x1f30&&(wp&0xfff0)<=0x1f60){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        MessageBoxW(hwnd,L"1. Install VB-CABLE from its official publisher if needed.\n2. Select CABLE Input in TIDAL (shared mode; exclusive off).\n3. In Windows Sound, set CABLE Output and your physical DAC/speakers to the same supported sample rate and channel count. Disable Listen to this device.\n4. Lower physical volume. Click Audio route, choose CABLE Output and the physical output, then start.\n5. Play music and check signal meters; stop audio and restore your original output when finished.\n\nThis is shared PCM with adaptive resampling, not bit-perfect or an installed APO.",L"LJ-EQ | Windows and TIDAL setup",MB_OK|MB_ICONINFORMATION);return 0;
+        MessageBoxW(hwnd,L"1. Instala VB-CABLE desde su sitio oficial si lo necesitas.\n2. Selecciona CABLE Input en TIDAL (modo compartido, exclusivo desactivado).\n3. En Sonido de Windows, configura CABLE Output y el DAC o altavoces con la misma frecuencia y canales. Desactiva Escuchar este dispositivo.\n4. Baja el volumen físico. Pulsa Ruta de audio, elige CABLE Output y la salida física.\n5. Reproduce música y revisa los medidores; detén el audio y restaura tu salida original al terminar.\n\nPCM compartido con remuestreo adaptativo; no es bit-perfect ni un APO instalado.",L"LJ-EQ | Configuración de Windows y TIDAL",MB_OK|MB_ICONINFORMATION);return 0;
     }else if((wp&0xfff0)==0x1f10){
         const auto result=ShellExecuteW(hwnd,L"open",L"https://github.com/LuisJose713/LJ-EQ/releases",nullptr,nullptr,SW_SHOWNORMAL);
-        if(reinterpret_cast<INT_PTR>(result)<=32)SetWindowTextW(a->status,L"Could not open official releases page");return 0;
+        if(reinterpret_cast<INT_PTR>(result)<=32)SetWindowTextW(a->status,L"No se pudo abrir la página de versiones");return 0;
     }break;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id>=undo_cmd&&id<=store_a_cmd&&(lp==0||event==BN_CLICKED)){
             if(a->dragging)return 0;
             const auto before=snapshot(*a);
-            if(id==store_a_cmd){a->compare_slot=before;update_history_buttons(*a);SetWindowTextW(a->status,L"Reference A stored | Edit EQ, then use Compare A/B");return 0;}
+            if(id==store_a_cmd){a->compare_slot=before;update_history_buttons(*a);SetWindowTextW(a->status,L"Referencia A guardada | Edita el EQ y compara A/B");return 0;}
             std::optional<EditSnapshot> next;
             if(id==undo_cmd)next=a->history.undo(before);
             else if(id==redo_cmd)next=a->history.redo(before);
             else next=a->compare_slot;
-            if(!next){SetWindowTextW(a->status,id==compare_cmd?L"Store reference A first":L"No further history");return 0;}
+            if(!next){SetWindowTextW(a->status,id==compare_cmd?L"Guarda primero la referencia A":L"No hay más cambios");return 0;}
             if(a->model.edit(next->settings)){
                 if(id==compare_cmd){a->history.record(before);a->compare_slot=before;}
                 a->selected=next->selected;a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
-                SetWindowTextW(a->status,id==undo_cmd?L"Undo applied":id==redo_cmd?L"Redo applied":L"A/B switched | Original levels, not loudness matched");
+                SetWindowTextW(a->status,id==undo_cmd?L"Cambio deshecho":id==redo_cmd?L"Cambio rehecho":L"A/B alternado | Niveles originales, sin igualar volumen");
             }return 0;
         }
         if(id>=band_id&&id<band_id+a->model.draft().count&&event==BN_CLICKED){
-            a->selected=id-band_id;fields(*a);for(auto h:a->cards)InvalidateRect(h,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a->status,L"Band selected | Apply field edits before switching bands");
+            a->selected=id-band_id;fields(*a);for(auto h:a->cards)InvalidateRect(h,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a->status,L"Banda seleccionada | Aplica los campos antes de cambiar de banda");
         }else if((id==enable_id||id==bypass_id)&&event==BN_CLICKED){
             auto settings=a->model.draft();
             if(id==enable_id)settings.bands[a->selected].enabled=!settings.bands[a->selected].enabled;
@@ -805,45 +842,45 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(edit_recorded(*a,settings)){
                 if(id==enable_id){a->active_preset=0;a->saved_name.clear();}
                 refresh(hwnd,*a);
-                SetWindowTextW(a->status,id==enable_id?L"Band state updated":settings.bypass?L"EQ bypass ON (stereo and limiter remain active)":L"EQ bypass OFF");
+                SetWindowTextW(a->status,id==enable_id?L"Estado de banda actualizado":settings.bypass?L"EQ omitido (estéreo y limitador siguen activos)":L"EQ activo");
             }
         }else if(id==preset_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
             const auto before=snapshot(*a);
-            if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Custom profile | Current EQ retained");}
+            if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Perfil personalizado | EQ conservado");}
             else if(index>0&&static_cast<unsigned>(index)<=total_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
                 a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
                 std::wstring message=preset_name(a->active_preset);
-                message+=L" | Preset selected | Preamp adjusted";
-                if(a->model.draft().bypass)message+=L" | EQ bypass ON";
-                message+=a->live.active()?L" | Live update requested":a->session.running()?L" | Signal test":L" | Offline";
+                message+=L" | Perfil aplicado | Preamp ajustado";
+                if(a->model.draft().bypass)message+=L" | EQ omitido";
+                message+=a->live.active()?L" | Actualización de audio solicitada":a->session.running()?L" | Prueba de señal":L" | Sin audio";
                 SetWindowTextW(a->status,message.c_str());
             }else{
                 SendMessageW(a->preset,CB_SETCURSEL,a->active_preset,0);
-                SetWindowTextW(a->status,L"Preset unavailable for current settings | EQ unchanged");
+                SetWindowTextW(a->status,L"Perfil no disponible | EQ sin cambios");
             }
         }else if(id==stereo_id&&event==BN_CLICKED){
             auto s=a->model.draft();
             if(studio_ui::edit_stereo(hwnd,s)&&edit_recorded(*a,s)){
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
-                SetWindowTextW(a->status,L"Stereo routing updated");
+                SetWindowTextW(a->status,L"Configuración estéreo actualizada");
             }
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
         else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
         else if((id==count_id&&event==CBN_SELCHANGE)||(id==flat_id&&event==BN_CLICKED)){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
-            if(index>=0&&index<8&&MessageBoxW(hwnd,L"Replace all bands with a flat layout? Unapplied field edits will be discarded.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
+            if(index>=0&&index<8&&MessageBoxW(hwnd,L"¿Restablecer las bandas? Se descartan los cambios no aplicados.",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
                 const auto before=snapshot(*a);
                 if(!a->model.new_flat_layout(static_cast<unsigned>(index)+5)){set_combo_if_changed(a->count,a->model.draft().count-5);return 0;}
-                a->history.record(before);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Listening profile adapted to new band count":L"Flat bands created | Preamp and bypass retained");
+                a->history.record(before);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Perfil adaptado al nuevo número de bandas":L"Bandas planas | Preamp y omisión conservados");
             }else SendMessageW(a->count,CB_SETCURSEL,a->model.draft().count-5,0);
         }else if(id==apply_id&&event==BN_CLICKED)apply(hwnd,*a);
         return 0;
     }
     case WM_ENDSESSION:if(wp)save_session(*a);return 0;
     case WM_CLOSE:
-        if(!save_session(*a)&&MessageBoxW(hwnd,L"Last session could not be saved. Close anyway? Save a named profile to preserve your settings.",L"LJ-EQ Studio",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
+        if(!save_session(*a)&&MessageBoxW(hwnd,L"No se pudo guardar la última sesión. ¿Cerrar de todos modos? Guarda un perfil para conservar los ajustes.",L"LJ-EQ Studio",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
     case WM_DESTROY:KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
@@ -853,7 +890,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)&&!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){
-        if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){MessageBoxW(nullptr,L"Per-monitor DPI awareness is unavailable.",L"LJ-EQ Studio",MB_OK|MB_ICONERROR);return 4;}
+        if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){MessageBoxW(nullptr,L"No está disponible la escala DPI por monitor.",L"LJ-EQ Studio",MB_OK|MB_ICONERROR);return 4;}
     }
     const ljeq::DpiGeometry initial_dpi{GetDpiForSystem()};RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     const int ww=work.right-work.left,wh=work.bottom-work.top;
@@ -863,14 +900,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     InstanceHandle instance_guard{CreateMutexW(nullptr,FALSE,L"Local\\LJ-EQ-Studio-Native-Session")};
     const DWORD instance_error=GetLastError();
     if(!instance_guard.value||instance_error==ERROR_ALREADY_EXISTS){
-        MessageBoxW(nullptr,L"LJ-EQ Studio is already open, or its session lock could not be created.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);return 5;
+        MessageBoxW(nullptr,L"LJ-EQ Studio ya está abierto o no se pudo crear el bloqueo de sesión.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);return 5;
     }
     App app;WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if(!RegisterClassW(&wc))return 1;
-    HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | HiDPI Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
+    HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | Desarrollado por LJ",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Undo EQ change");AppendMenuW(menu,MF_STRING,0x1f40,L"Redo EQ change");AppendMenuW(menu,MF_STRING,0x1f50,L"Store reference A");AppendMenuW(menu,MF_STRING,0x1f60,L"Compare A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Windows / TIDAL audio setup...");AppendMenuW(menu,MF_STRING,0x1f10,L"Official releases...");}
+    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Versiones oficiales...");}
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)){

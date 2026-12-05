@@ -220,7 +220,8 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   enable_language(RC)
   add_executable(ljeq_editor_preview WIN32 windows/editor_preview.cpp windows/studio_resources.rc)
   target_compile_definitions(ljeq_editor_preview PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-  target_link_libraries(ljeq_editor_preview PRIVATE ljeq_dsp ljeq_native user32 gdi32 dwmapi d2d1 dwrite comdlg32 shell32 ole32 uuid propsys avrt Threads::Threads)
+  target_link_libraries(ljeq_editor_preview PRIVATE ljeq_dsp ljeq_native user32 gdi32 dwmapi d2d1 dwrite comdlg32 comctl32 shell32 ole32 uuid propsys avrt Threads::Threads)
+  target_compile_options(ljeq_editor_preview PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
   # The C ABI owns its engine allocation/destruction inside ljeq_native.dll.
   # Static MSVC CRT for the portable preview and its DSP DLL; validate on a clean PC.
   set_property(TARGET ljeq_editor_preview ljeq_native PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

@@ -6,7 +6,7 @@
 #include <ljeq/api.h>
 #include "studio_resources.h"
 namespace studio_ui {
-inline constexpr const wchar_t* channel_names[]={L"Stereo",L"Mono (L+R)",L"Left only",L"Right only",L"Swap left / right"};
+inline constexpr const wchar_t* channel_names[]={L"Estéreo",L"Mono (L+R)",L"Solo izquierda",L"Solo derecha",L"Intercambiar L/R"};
 inline bool stereo_integer(HWND dlg,int id,long low,long high,long& out){
     wchar_t value[32]{};auto h=GetDlgItem(dlg,id);const int len=GetWindowTextLengthW(h);
     if(len<=0||len>=32||GetWindowTextW(h,value,32)!=len)return false;
@@ -33,7 +33,7 @@ inline INT_PTR CALLBACK stereo_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         case IDOK:{
             const auto mode=SendDlgItemMessageW(dlg,IDC_CHANNEL_MODE,CB_GETCURSEL,0,0);long b=0,w=0;
             if(mode<0||mode>LJEQ_SWAP||!stereo_integer(dlg,IDC_BALANCE,-100,100,b)||!stereo_integer(dlg,IDC_WIDTH,0,150,w)){
-                MessageBoxW(dlg,L"Balance must be -100 to 100 and width 0 to 150.",L"Stereo workspace",MB_OK|MB_ICONWARNING);return TRUE;
+                MessageBoxW(dlg,L"Balance entre -100 y 100; amplitud entre 0 y 150.",L"Control estéreo",MB_OK|MB_ICONWARNING);return TRUE;
             }
             s->mode=static_cast<uint32_t>(mode);s->balance=static_cast<int32_t>(b);s->width=static_cast<uint32_t>(w);EndDialog(dlg,IDOK);return TRUE;
         }

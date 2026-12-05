@@ -1,19 +1,20 @@
+#pragma code_page(65001)
 #include <windows.h>
 #include "studio_resources.h"
 IDD_STEREO DIALOGEX 0, 0, 268, 160
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Stereo workspace"
+CAPTION "Control estéreo"
 FONT 9, "Segoe UI", 400, 0, 1
 BEGIN
-    LTEXT "Channel routing", -1, 12, 12, 110, 11
+    LTEXT "Canales", -1, 12, 12, 110, 11
     COMBOBOX IDC_CHANNEL_MODE, 12, 25, 244, 90, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Balance (-100 to +100)", -1, 12, 49, 115, 12
-    LTEXT "Stereo width (0 to 150%)", -1, 140, 49, 116, 12
+    LTEXT "Balance (-100 a +100)", -1, 12, 49, 115, 12
+    LTEXT "Amplitud estéreo (0 a 150%)", -1, 140, 49, 116, 12
     EDITTEXT IDC_BALANCE, 12, 63, 116, 17, ES_AUTOHSCROLL | WS_TABSTOP
     EDITTEXT IDC_WIDTH, 140, 63, 116, 17, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "0 = center balance. 100% = original width.", -1, 12, 87, 244, 12
-    LTEXT "Global routing; not per-band Mid/Side EQ.", -1, 12, 101, 244, 12
-    PUSHBUTTON "Reset", IDC_STEREO_RESET, 12, 132, 57, 17
-    PUSHBUTTON "Cancel", IDCANCEL, 134, 132, 57, 17
-    DEFPUSHBUTTON "Apply", IDOK, 199, 132, 57, 17
+    LTEXT "0 = centro. 100% = amplitud original.", -1, 12, 87, 244, 12
+    LTEXT "Control global; no es Mid/Side por banda.", -1, 12, 101, 244, 12
+    PUSHBUTTON "Restablecer", IDC_STEREO_RESET, 12, 132, 57, 17
+    PUSHBUTTON "Cancelar", IDCANCEL, 134, 132, 57, 17
+    DEFPUSHBUTTON "Aplicar", IDOK, 199, 132, 57, 17
 END

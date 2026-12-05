@@ -54,7 +54,7 @@ HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMed
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;
 }
-class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public ILjeqTrialAdvanced,public IAudioSystemEffects3,public IAudioProcessingObjectNotifications {
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration,public ILjeqTrialControl,public ILjeqTrialAdvanced,public ILjeqTrialDynamic,public IAudioSystemEffects3,public IAudioProcessingObjectNotifications {
     std::atomic<ULONG> refs{1};
     ljeq::windows::ApoAdapter adapter;
     ljeq_settings_v1 settings{},second{};
@@ -68,6 +68,7 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
     unsigned processing_rate=0;
     bool peak_guard=false;
     double guard_ceiling=-1.,guard_release=100.;
+    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
     // Only non-RT lifecycle and control callbacks take this mutex.
     std::mutex control_gate;
 public:
@@ -80,6 +81,7 @@ public:
         else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
         else if(!system_host&&iid==__uuidof(ILjeqTrialControl))*out=static_cast<ILjeqTrialControl*>(this);
         else if(!system_host&&iid==__uuidof(ILjeqTrialAdvanced))*out=static_cast<ILjeqTrialAdvanced*>(this);
+        else if(!system_host&&iid==__uuidof(ILjeqTrialDynamic))*out=static_cast<ILjeqTrialDynamic*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects))*out=static_cast<IAudioSystemEffects*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects2))*out=static_cast<IAudioSystemEffects2*>(this);
         else if(system_host&&iid==__uuidof(IAudioSystemEffects3))*out=static_cast<IAudioSystemEffects3*>(this);
@@ -124,6 +126,18 @@ public:
         // Non-RT and quiescent host contract; never call from APOProcess.
         if(!initialized)return E_UNEXPECTED;
         return locked?result(adapter.reset()):S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetDynamicBand(UINT32 slot,const ljeq_dynamic_band_v1* band) override {
+        std::lock_guard guard(control_gate);
+        if(!initialized||system_host)return E_UNEXPECTED;
+        if(!band||slot>=LJEQ_MAX_BANDS)return E_INVALIDARG;
+        ljeq::DynamicEq::PreparedBand validated{};
+        if(!ljeq::DynamicEq::prepare(locked?processing_rate:44100,slot,*band,validated))return E_INVALIDARG;
+        if(locked){
+            const auto rc=adapter.submit_dynamic(slot,*band);
+            if(rc!=LJEQ_OK)return rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):result(rc);
+        }
+        dynamic_bands[slot]=*band;return S_OK;
     }
     HRESULT STDMETHODCALLTYPE ConfigurePeakGuard(UINT32 enabled,double ceiling,double release) override {
         std::lock_guard guard(control_gate);
@@ -190,6 +204,10 @@ public:
         if(FAILED(hr))return hr;
         if(!system_host&&peak_guard){
             const auto rc=adapter.configure_peak_guard(guard_ceiling,guard_release);
+            if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
+        }
+        if(!system_host)for(unsigned i=0;i<dynamic_bands.size();++i)if(dynamic_bands[i].struct_size){
+            const auto rc=adapter.configure_dynamic(i,dynamic_bands[i]);
             if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
         }
         if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}

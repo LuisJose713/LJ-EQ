@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "studio_resources.h"
+IDI_STUDIO_LOGO ICON "ljeq_studio.ico"
 IDD_STEREO DIALOGEX 0, 0, 326, 260
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "LJ-EQ Studio · Control estéreo"

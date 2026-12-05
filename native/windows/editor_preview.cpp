@@ -6,6 +6,7 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include "studio_render.hpp"
+#include "studio_resources.h"
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
@@ -349,7 +350,7 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,20,12,L"LJ-EQ Studio",fg);
+    text(dc,55,12,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,22,45,L"Desarrollado por LJ · DSP nativo",muted);
     text(dc,l.width-568,6,L"PERFIL DE ESCUCHA",muted);
@@ -408,7 +409,7 @@ void metric_value(wchar_t (&buf)[32],bool valid,double value){
 void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     using F=studio_ui::Canvas;
     const auto l=studio(hwnd);c.clear(bg);
-    c.label(L"LJ-EQ Studio",20,8,225,34,fg,F::title);
+    c.label(L"LJ-EQ Studio",55,8,190,34,fg,F::title);
     c.label(L"Desarrollado por LJ · DSP nativo",22,43,225,21,muted,F::caption);
     c.label(L"PERFIL DE ESCUCHA",l.width-568,3,224,18,muted,F::caption);
     c.label(L"NÚMERO DE BANDAS",l.width-134,3,114,18,muted,F::caption);
@@ -497,6 +498,11 @@ void logical_dc(HDC dc,unsigned dpi_value){
     SetMapMode(dc,MM_ANISOTROPIC);SetWindowExtEx(dc,96,96,nullptr);
     const int d=static_cast<int>(dpi_value?dpi_value:96);SetViewportExtEx(dc,d,d,nullptr);
 }
+void paint_logo(HWND hwnd,HDC dc){
+    const auto d=dpi(hwnd);
+    const auto icon=reinterpret_cast<HICON>(GetClassLongPtrW(hwnd,GCLP_HICON));
+    if(icon)DrawIconEx(dc,d.px(20),d.px(9),icon,d.px(30),d.px(30),0,nullptr,DI_NORMAL);
+}
 void paint(HWND hwnd,App& a){
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);const auto l=studio(hwnd);
     if(l.width>0&&l.height>0){
@@ -515,9 +521,10 @@ void paint(HWND hwnd,App& a){
                 const int saved=SaveDC(mem);
                 if(saved){logical_dc(mem,dpi(hwnd).dpi);paint_content(hwnd,a,mem);RestoreDC(mem,saved);}
             }
+            paint_logo(hwnd,mem);
             BitBlt(dc,ps.rcPaint.left,ps.rcPaint.top,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,mem,ps.rcPaint.left,ps.rcPaint.top,SRCCOPY);
             SelectObject(mem,old);
-        }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);}}
+        }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);paint_logo(hwnd,dc);}}
         if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);
     }
     EndPaint(hwnd,&ps);
@@ -879,8 +886,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     if(!instance_guard.value||instance_error==ERROR_ALREADY_EXISTS){
         MessageBoxW(nullptr,L"LJ-EQ Studio ya está abierto o no se pudo crear el bloqueo de sesión.",L"LJ-EQ Studio",MB_OK|MB_ICONINFORMATION);return 5;
     }
-    App app;WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    if(!RegisterClassW(&wc))return 1;
+    App app;WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
+    wc.hIconSm=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
+    if(!RegisterClassExW(&wc))return 1;
     HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | Desarrollado por LJ",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));

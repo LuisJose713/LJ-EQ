@@ -27,6 +27,7 @@ public:
         return rc;
     }
     void unlock() noexcept {effect.unlock();channels=input_max=output_max=0;}
+    int32_t reset() noexcept {return effect.reset();}
     int32_t submit(const ljeq_settings_v1& s) noexcept {return effect.submit(s);}
     // Input/output property objects may be the same. Snapshot before writing.
     // Invalid or oversized input yields invalid output with zero valid frames.

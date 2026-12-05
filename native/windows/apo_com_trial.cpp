@@ -1,0 +1,128 @@
+// Experimental in-process COM host. Not a registered system effect.
+// No IAudioSystemEffects, INF, registration, IPC or activation in audiodg.
+#include "apo_adapter.hpp"
+#include "apo_trial_id.hpp"
+#include <atomic>
+#include <new>
+#include <cstring>
+#include <cwchar>
+
+namespace {
+std::atomic<unsigned long> objects{0},server_locks{0};
+HRESULT result(int32_t rc) noexcept {
+    return rc==LJEQ_OK?S_OK:rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:E_INVALIDARG;
+}
+bool format(IAudioMediaType* media,ljeq::WaveFormat& f) noexcept {
+    if(!media)return false;
+    const auto* w=media->GetAudioFormat();
+    return w&&w->cbSize<=4096&&ljeq::parse_wave_format({reinterpret_cast<const std::uint8_t*>(w),18u+w->cbSize},f)&&f.type==ljeq::SampleType::ieee_float;
+}
+HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMediaType** supported) noexcept {
+    if(!requested||!supported)return E_POINTER;
+    ljeq::WaveFormat a{},b{};
+    if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
+    requested->AddRef();*supported=requested;return S_OK;
+}
+class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,public IAudioProcessingObjectConfiguration {
+    std::atomic<ULONG> refs{1};
+    ljeq::windows::ApoAdapter adapter;
+    ljeq_settings_v1 settings{};
+    bool initialized=false,locked=false;
+    UINT32 channels=0;
+public:
+    Trial(){++objects;}
+    ~Trial(){--objects;}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid==__uuidof(IUnknown)||iid==__uuidof(IAudioProcessingObject))*out=static_cast<IAudioProcessingObject*>(this);
+        else if(iid==__uuidof(IAudioProcessingObjectRT))*out=static_cast<IAudioProcessingObjectRT*>(this);
+        else if(iid==__uuidof(IAudioProcessingObjectConfiguration))*out=static_cast<IAudioProcessingObjectConfiguration*>(this);
+        else return E_NOINTERFACE;
+        AddRef();return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
+    HRESULT STDMETHODCALLTYPE Initialize(UINT32 size,BYTE* data) override {
+        if(initialized)return APOERR_ALREADY_INITIALIZED;
+        // This trial only accepts its own zero-byte initialization, not system effect init structures.
+        if(size||data)return E_INVALIDARG;
+        const auto rc=ljeq_defaults(&settings,sizeof(settings));if(rc!=LJEQ_OK)return result(rc);
+        initialized=true;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Reset() override {
+        // Non-RT and quiescent host contract; never call from APOProcess.
+        if(!initialized)return E_UNEXPECTED;
+        return locked?result(adapter.reset()):S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetLatency(HNSTIME* time) override {
+        if(!time)return E_POINTER;*time=0;return S_OK; // No algorithmic lookahead, not a latency measurement.
+    }
+    HRESULT STDMETHODCALLTYPE GetRegistrationProperties(APO_REG_PROPERTIES** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        auto* p=static_cast<APO_REG_PROPERTIES*>(CoTaskMemAlloc(sizeof(APO_REG_PROPERTIES)));
+        if(!p)return E_OUTOFMEMORY;std::memset(p,0,sizeof(*p));
+        p->clsid=CLSID_LJEQ_Trial;p->Flags=static_cast<APO_FLAG>(APO_FLAG_INPLACE|APO_FLAG_DEFAULT);
+        constexpr wchar_t label[]=L"LJ-EQ experimental direct effect";
+        std::memcpy(p->szFriendlyName,label,sizeof(label));
+        p->u32MajorVersion=0;p->u32MinorVersion=1;
+        p->u32MinInputConnections=p->u32MaxInputConnections=p->u32MinOutputConnections=p->u32MaxOutputConnections=1;
+        p->u32MaxInstances=1;p->u32NumAPOInterfaces=1;p->iidAPOInterfaceList[0]=__uuidof(IAudioProcessingObject);
+        *out=p;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE IsInputFormatSupported(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMediaType** supported) override {
+        return negotiate(opposite,requested,supported);
+    }
+    HRESULT STDMETHODCALLTYPE IsOutputFormatSupported(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMediaType** supported) override {
+        return negotiate(opposite,requested,supported);
+    }
+    HRESULT STDMETHODCALLTYPE GetInputChannelCount(UINT32* count) override {
+        if(!count)return E_POINTER;if(!locked)return E_UNEXPECTED;*count=channels;return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE LockForProcess(UINT32 ni,APO_CONNECTION_DESCRIPTOR** in,UINT32 no,APO_CONNECTION_DESCRIPTOR** out) override {
+        if(!initialized||locked)return E_UNEXPECTED;
+        ljeq::HostConnection a{};
+        if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
+        const auto hr=adapter.lock(ni,in,no,out,settings);if(SUCCEEDED(hr)){locked=true;channels=a.format.channels;}return hr;
+    }
+    HRESULT STDMETHODCALLTYPE UnlockForProcess() override {
+        if(!locked)return E_UNEXPECTED;adapter.unlock();locked=false;channels=0;return S_OK;
+    }
+    void STDMETHODCALLTYPE APOProcess(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) override {
+        // Adapter returns invalid/zero output for an unlocked host with valid v1 descriptors.
+        adapter.process(ni,in,no,out);
+    }
+    UINT32 STDMETHODCALLTYPE CalcInputFrames(UINT32 output) override {return output;}
+    UINT32 STDMETHODCALLTYPE CalcOutputFrames(UINT32 input) override {return input;}
+};
+class Factory final:public IClassFactory {
+    std::atomic<ULONG> refs{1};
+public:
+    Factory(){++objects;}
+    ~Factory(){--objects;}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid!=__uuidof(IUnknown)&&iid!=__uuidof(IClassFactory))return E_NOINTERFACE;
+        *out=static_cast<IClassFactory*>(this);AddRef();return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer,REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;if(outer)return CLASS_E_NOAGGREGATION;
+        auto* obj=new(std::nothrow) Trial;if(!obj)return E_OUTOFMEMORY;
+        const auto hr=obj->QueryInterface(iid,out);obj->Release();return hr;
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override {
+        if(lock){++server_locks;return S_OK;}
+        auto n=server_locks.load();while(n&&!server_locks.compare_exchange_weak(n,n-1)){}
+        return n?S_OK:E_UNEXPECTED;
+    }
+};
+}
+extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID clsid,REFIID iid,void** out){
+    if(!out)return E_POINTER;*out=nullptr;if(clsid!=CLSID_LJEQ_Trial)return CLASS_E_CLASSNOTAVAILABLE;
+    auto* factory=new(std::nothrow) Factory;if(!factory)return E_OUTOFMEMORY;
+    const auto hr=factory->QueryInterface(iid,out);factory->Release();return hr;
+}
+extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow(){
+    return objects.load()==0&&server_locks.load()==0?S_OK:S_FALSE;
+}

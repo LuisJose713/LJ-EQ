@@ -12,7 +12,8 @@ namespace ljeq {
 // No resampling, routing, heap allocation or blocking in process().
 class DirectEffect {
     ljeq_engine* engine=nullptr;
-    std::uint32_t channels=0,maximum=0;
+    std::uint32_t rate=0,channels=0,maximum=0;
+    ljeq_settings_v1 last{};
 public:
     DirectEffect()=default;
     DirectEffect(const DirectEffect&)=delete;
@@ -22,11 +23,22 @@ public:
         if(engine)return LJEQ_BUSY;
         if(!max_frames||max_frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
         const auto result=ljeq_create(rate,ch,&settings,&engine);
-        if(result==LJEQ_OK){channels=ch;maximum=max_frames;}
+        if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;}
         return result;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;channels=maximum=0;}
-    int32_t submit(const ljeq_settings_v1& settings) noexcept {return ljeq_submit(engine,&settings);}
+    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;}
+    int32_t submit(const ljeq_settings_v1& settings) noexcept {
+        const auto result=ljeq_submit(engine,&settings);if(result==LJEQ_OK)last=settings;return result;
+    }
+    // Non-RT only, with both threads quiescent. Preserve latest accepted settings,
+    // replace the engine transactionally and clear filter history, meters and queue.
+    int32_t reset() noexcept {
+        if(!engine)return LJEQ_INVALID;
+        ljeq_engine* replacement=nullptr;
+        const auto result=ljeq_create(rate,channels,&last,&replacement);
+        if(result==LJEQ_OK){ljeq_destroy(engine);engine=replacement;}
+        return result;
+    }
     int32_t meter(ljeq_meter_v1& out) noexcept {return ljeq_meter_read(engine,&out,sizeof(out));}
     struct Result {int32_t status;bool silent;};
     // Silent input may have no buffer. Feed zeros through DSP to preserve filter tails.

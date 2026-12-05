@@ -12,6 +12,7 @@
 namespace ljeq::windows {
 class ApoAdapter {
     EffectHost host;
+public:
     static bool describe(const APO_CONNECTION_DESCRIPTOR* d,HostConnection& out) noexcept {
         if(!d||d->u32Signature!=APO_CONNECTION_DESCRIPTOR_SIGNATURE||!d->pFormat)return false;
         const auto* f=d->pFormat->GetAudioFormat();
@@ -20,6 +21,7 @@ class ApoAdapter {
         if(!parse_wave_format({reinterpret_cast<const std::uint8_t*>(f),18u+f->cbSize},format))return false;
         out={format,d->u32MaxFrameCount};return true;
     }
+private:
     static BufferState state(APO_BUFFER_FLAGS f) noexcept {
         if(f==BUFFER_VALID)return BufferState::valid;
         if(f==BUFFER_SILENT)return BufferState::silent;
@@ -37,6 +39,7 @@ public:
         return rc==LJEQ_OK?S_OK:rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):E_INVALIDARG;
     }
     void unlock() noexcept {host.unlock();}
+    int32_t reset() noexcept {return host.reset();}
     int32_t submit(const ljeq_settings_v1& settings) noexcept {return host.submit(settings);}
     // Called by future IAudioProcessingObjectRT::APOProcess. No COM calls,
     // heap allocation or I/O here. Only v1 property layout currently supported.

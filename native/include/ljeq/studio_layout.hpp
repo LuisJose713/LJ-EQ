@@ -6,6 +6,7 @@ struct StudioRect {int x,y,w,h;};
 // Client pixel layout; minimum supported client size 900 x 610.
 struct StudioLayout {
     int width,height;
+    int band_toolbar_y() const noexcept {return height-210;}
     StudioRect graph_panel() const noexcept {return {20,82,width-326,height-302};}
     GraphGeometry graph() const noexcept {
         const auto r=graph_panel();

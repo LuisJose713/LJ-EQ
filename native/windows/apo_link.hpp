@@ -111,7 +111,7 @@ public:
     }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     bool linked()const noexcept{return linked_;}
-    // Called only on explicit user action. Append once under an exclusive writer handle.
+    // Append once under an exclusive writer handle. No driver or endpoint changes.
     bool connect(){
         if(!installed())return false;
         const auto profile=directory/filename;
@@ -133,6 +133,8 @@ public:
         if(ok){std::lock_guard lock(mutex);published.clear();}
         return ok;
     }
+    // Automatic mode: use an already installed engine and preserve existing configuration.
+    bool connect_existing(){discover();return linked_||(installed()&&connect());}
     void publish(std::string data){
         if(!linked_||data.empty())return;
         enqueue(std::move(data),false);

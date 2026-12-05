@@ -26,10 +26,10 @@ int main(){
     write(root,original);
     studio_ui::ApoLink link(config.path);
     link.discover();check(!link.linked()&&read(root)==original,"discovery only reads");
-    check(link.connect(),"connect");
+    check(link.connect_existing(),"automatic link to existing installation");
     const auto hooked=read(root);
     check(hooked.starts_with(original)&&hooked.ends_with("Include: LJ-EQ-Studio.txt\r\n"),"preserve pre-existing settings");
-    check(link.connect()&&read(root)==hooked,"idempotent connection");
+    check(link.connect_existing()&&read(root)==hooked,"idempotent automatic connection");
     studio_ui::ApoLink restored(config.path);restored.discover();check(restored.linked(),"discover after restart");
     const auto header=std::string(ljeq::system_profile_header);
     for(unsigned i=0;i<80;++i)link.publish(header+"# edit "+std::to_string(i));
@@ -41,7 +41,7 @@ int main(){
     check(link.neutral()&&read(profile)==header,"neutral wins before a route switch");
     write(profile,"other user's file");
     studio_ui::ApoLink conflict(config.path);
-    check(!conflict.connect()&&read(profile)=="other user's file"&&read(root)==hooked,"leave unrelated file intact");
+    check(!conflict.connect_existing()&&read(profile)=="other user's file"&&read(root)==hooked,"leave unrelated file intact");
     const std::string utf16="\xff\xfe";
     write(profile,header);write(root,utf16);
     check(!conflict.connect()&&read(root)==utf16,"unsupported root encoding stays intact");

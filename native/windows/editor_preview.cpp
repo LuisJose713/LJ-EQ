@@ -59,7 +59,7 @@ struct App {
     std::string output_guid;
     std::wstring output_id;
     unsigned output_channels=0;
-    ULONGLONG next_profile_retry=0,next_update_check=0;
+    ULONGLONG next_profile_retry=0,next_update_check=0,next_apo_discovery=0;
     unsigned live_rate=48000;
     std::wstring live_format;
     ljeq::StudioSession::Reading reading{};
@@ -275,7 +275,7 @@ bool create(HWND hwnd,App& a){
     a.save=control(hwnd,L"BUTTON",L"Guardar",BS_OWNERDRAW|WS_TABSTOP,save_id);
     a.load=control(hwnd,L"BUTTON",L"Mis perfiles",BS_OWNERDRAW|WS_TABSTOP,load_id);
     a.test=control(hwnd,L"BUTTON",L"Prueba señal",BS_OWNERDRAW|WS_TABSTOP,test_id);
-    a.route=control(hwnd,L"BUTTON",L"Ruta de audio",BS_OWNERDRAW|WS_TABSTOP,route_id);
+    a.route=control(hwnd,L"BUTTON",L"Audio · Auto",BS_OWNERDRAW|WS_TABSTOP,route_id);
     a.stereo=control(hwnd,L"BUTTON",L"Estéreo",BS_OWNERDRAW|WS_TABSTOP,stereo_id);
     constexpr const wchar_t* names_history[]={L"Deshacer",L"Rehacer",L"A/B",L"Guardar A"};
     for(unsigned i=0;i<a.history_buttons.size();++i){
@@ -759,7 +759,8 @@ void profile_file(HWND hwnd,App& a,bool save){
 }
 void start_default(App& a){
     if(!a.background_services||a.live.active()||a.session.running())return;
-    a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;
+    if(a.monitor.running())return;
+    a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;
     a.monitor.start();
 }
 bool pause_default(HWND hwnd,App& a){
@@ -770,6 +771,12 @@ bool pause_default(HWND hwnd,App& a){
 }
 void monitor_tick(HWND hwnd,App& a){
     if(!a.monitor.running())return;
+    const auto now=GetTickCount64();
+    if(!a.apo.linked()&&now>=a.next_apo_discovery){
+        a.next_apo_discovery=now+15000;
+        // Link an existing APO configuration only; never install a driver or change Windows routing.
+        if(a.apo.connect_existing()){a.system_dirty=true;a.next_profile_retry=0;}
+    }
     const auto m=a.monitor.read();
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
     const unsigned rate=ready?m.rate:48000;
@@ -787,10 +794,10 @@ void monitor_tick(HWND hwnd,App& a){
     if(!m.name.empty())status+=L" · "+m.name;
     if(!ready)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
-    else if(!a.apo.linked())status+=L" · Solo medición · Vincula Equalizer APO en Ruta de audio para oír el EQ";
+    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · APO no vinculado (revisa permisos en Audio)":L" · Solo medición · Falta instalar el motor de Windows (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
     else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
-    else status+=a.apo.state()==WriteState::applied?L" · Perfil enviado a Equalizer APO":L" · Actualizando perfil";
+    else status+=a.apo.state()==WriteState::applied?L" · Perfil enviado (efecto audible aún no verificado)":L" · Actualizando perfil";
     set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
 }
 void update_tick(App& a){
@@ -836,7 +843,7 @@ void toggle_signal(HWND hwnd,App& a){
 void finish_route(HWND hwnd,App& a,const wchar_t* message){
     KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
     const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;a.curve_valid=false;
-    SetWindowTextW(a.route,L"Ruta de audio");EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
+    SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
 }
 void toggle_route(HWND hwnd,App& a){
@@ -849,14 +856,14 @@ void toggle_route(HWND hwnd,App& a){
         a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
-            if(result==IDC_SYSTEM_LINK&&!a.apo.connect()){
+            if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
                 MessageBoxW(hwnd,L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Equalizer APO",MB_OK|MB_ICONINFORMATION);
                 return;
             }
             start_default(a);a.system_dirty=true;return;
         }
         if(result!=IDOK){
-            SetWindowTextW(a.status,result==IDCANCEL?L"Ruta de audio sin iniciar":L"No se pudo abrir la selección de dispositivos");
+            if(result!=IDCANCEL)SetWindowTextW(a.status,L"No se pudo abrir la selección de dispositivos");
             return;
         }
         if(!pause_default(hwnd,a))return;
@@ -920,7 +927,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CREATE:
         if(!create(hwnd,*a))return -1;
         if(a->background_services){
-            a->apo.discover();start_default(*a);update_tick(*a);
+            start_default(*a);update_tick(*a);
             if(!SetTimer(hwnd,system_timer,50,nullptr))return -1;
         }
         return 0;

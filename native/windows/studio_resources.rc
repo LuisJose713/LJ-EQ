@@ -34,23 +34,23 @@ END
 
 IDD_AUDIO_ROUTE DIALOGEX 0, 0, 352, 286
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "LJ-EQ Studio | Audio de Windows"
+CAPTION "LJ-EQ Studio | Audio"
 FONT 9, "Segoe UI", 400, 0, 1
 BEGIN
-    GROUPBOX "Salida predeterminada de Windows", -1, 7, 5, 338, 85
-    LTEXT "", IDC_SYSTEM_STATUS, 15, 17, 322, 39
-    PUSHBUTTON "Usar salida de Windows", IDC_SYSTEM_USE, 15, 63, 110, 18
-    PUSHBUTTON "Vincular Equalizer APO", IDC_SYSTEM_LINK, 134, 63, 128, 18
-    GROUPBOX "Ruta alternativa con VB-CABLE", -1, 7, 94, 338, 159
-    LTEXT "Entrada del ecualizador", -1, 15, 108, 316, 10
-    COMBOBOX IDC_ROUTE_INPUT, 15, 120, 320, 76, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Salida a tus audífonos, altavoces o DAC", -1, 15, 140, 316, 10
-    COMBOBOX IDC_ROUTE_OUTPUT, 15, 152, 320, 76, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Para esta ruta, selecciona CABLE Input en Windows o en TIDAL y usa modo compartido.", -1, 15, 172, 318, 19
-    LTEXT "", IDC_ROUTE_STATUS, 15, 194, 318, 29
-    PUSHBUTTON "Sonido de Windows", IDC_ROUTE_SETTINGS, 15, 229, 91, 17
-    PUSHBUTTON "Actualizar lista", IDC_ROUTE_REFRESH, 113, 229, 79, 17
-    PUSHBUTTON "Sitio de VB-CABLE", IDC_ROUTE_DRIVER, 198, 229, 89, 17
-    PUSHBUTTON "Cerrar", IDCANCEL, 170, 263, 66, 17
-    DEFPUSHBUTTON "Iniciar con cable", IDOK, 246, 263, 92, 17
+    LTEXT "AUDIO DEL SISTEMA  /  AUTO", -1, 15, 8, 322, 13
+    LTEXT "", IDC_SYSTEM_STATUS, 15, 25, 322, 34
+    CONTROL "Modo automatico", IDC_SYSTEM_USE, "Button", BS_OWNERDRAW | WS_TABSTOP, 15, 63, 110, 21
+    CONTROL "Instalar motor APO", IDC_SYSTEM_LINK, "Button", BS_OWNERDRAW | WS_TABSTOP, 134, 63, 128, 21
+    LTEXT "AVANZADO  /  VB-CABLE (opcional)", -1, 15, 98, 322, 12
+    LTEXT "Entrada virtual", -1, 15, 112, 316, 10
+    COMBOBOX IDC_ROUTE_INPUT, 15, 124, 320, 76, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Salida a auriculares, altavoces o DAC", -1, 15, 147, 316, 10
+    COMBOBOX IDC_ROUTE_OUTPUT, 15, 159, 320, 76, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Solo para la ruta alternativa: selecciona CABLE Input en Windows o TIDAL en modo compartido.", -1, 15, 182, 318, 20
+    LTEXT "", IDC_ROUTE_STATUS, 15, 204, 318, 28
+    CONTROL "Sonido de Windows", IDC_ROUTE_SETTINGS, "Button", BS_OWNERDRAW | WS_TABSTOP, 15, 235, 91, 19
+    CONTROL "Actualizar lista", IDC_ROUTE_REFRESH, "Button", BS_OWNERDRAW | WS_TABSTOP, 113, 235, 79, 19
+    CONTROL "Sitio de VB-CABLE", IDC_ROUTE_DRIVER, "Button", BS_OWNERDRAW | WS_TABSTOP, 198, 235, 89, 19
+    CONTROL "Cerrar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 170, 263, 66, 19
+    CONTROL "Iniciar con cable", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 246, 263, 92, 19
 END

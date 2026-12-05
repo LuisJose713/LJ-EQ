@@ -106,6 +106,8 @@ struct App {
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0;
+    enum class DragAxis { free, gain, frequency };
+    DragAxis drag_axis=DragAxis::free;
     bool dragging=false;
     ULONGLONG next_drag_visual=0;
     double offset_x=0,offset_y=0;
@@ -545,7 +547,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         if(a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
             text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
-        }else text(dc,left,bottom+23,L"Arrastra · Doble clic: 0 dB · Flechas: ajuste fino",muted);
+        }else text(dc,left,bottom+23,L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",muted);
     }
     SelectObject(dc,oldfont);
 }
@@ -650,7 +652,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,muted,F::caption);
-    }else c.label(L"Arrastra · Doble clic: 0 dB · Flechas: ajuste fino",left,bottom+22,right-left,18,muted,F::caption);
+    }else c.label(L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",left,bottom+22,right-left,18,muted,F::caption);
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
 void logical_dc(HDC dc,unsigned dpi_value){
@@ -722,15 +724,18 @@ unsigned hit_band(HWND hwnd,const App& a,double x,double y){
     const auto g=geometry(hwnd);const auto& s=a.model.draft();
     return ljeq::nearest_band(g,s.bands,s.count,a.selected,x,y,13.);
 }
-void begin_drag(HWND hwnd,App& a,double x,double y){
+void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& s=a.model.draft();const unsigned hit=hit_band(hwnd,a,x,y);
     if(hit==s.count)return;
     SetFocus(hwnd);
     a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
     fields(a);for(auto h:a.cards)InvalidateRect(h,nullptr,FALSE);
+    // Choose the constraint at mouse-down, so releasing a key mid-gesture
+    // cannot make the band jump to a different frequency or gain.
+    a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:App::DragAxis::free;
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual=0;
-    InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Arrastra arriba o abajo para ajustar ganancia y a los lados para cambiar frecuencia");
+    InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,a.drag_axis==App::DragAxis::gain?L"Solo ganancia · Frecuencia bloqueada":a.drag_axis==App::DragAxis::frequency?L"Solo frecuencia · Ganancia bloqueada":L"Arrastre libre · Shift: ganancia · Ctrl: frecuencia (antes de arrastrar)");
 }
 void reset_node(HWND hwnd,App& a,double x,double y){
     const unsigned hit=hit_band(hwnd,a,x,y);
@@ -773,7 +778,8 @@ void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
     const auto g=geometry(hwnd);if(!g.valid())return;
     auto s=a.model.draft();auto& b=s.bands[a.selected];
-    const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
+    const double hz=a.drag_axis==App::DragAxis::gain?b.hz:g.hz(x-a.offset_x);
+    const double gain=a.drag_axis==App::DragAxis::frequency?b.gain_db:g.gain(y-a.offset_y);
     if(std::abs(hz-b.hz)>=1e-8||std::abs(gain-b.gain_db)>=1e-8){
         b.hz=hz;b.gain_db=gain;b.enabled=1;
         if(commit_band_edit(hwnd,a,s,!a.drag_recorded))a.drag_recorded=true;
@@ -1199,7 +1205,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
         }break;
     case WM_LBUTTONDBLCLK:reset_node(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
-    case WM_LBUTTONDOWN:begin_drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
+    case WM_LBUTTONDOWN:begin_drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)),wp);return 0;
     case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
     case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));a->dragging=false;a->system_dirty=true;submit_system_profile(*a,true);if(GetCapture()==hwnd)ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:if(a->dragging){a->dragging=false;a->system_dirty=true;submit_system_profile(*a,true);}return 0;

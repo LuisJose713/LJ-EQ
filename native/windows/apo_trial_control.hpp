@@ -1,5 +1,6 @@
 #pragma once
 #include <unknwn.h>
+#include <ljeq/api.h>
 // Private in-process test interface. No proxy/stub, service registration or
 // remote activation. Call on a single control thread, not the audio callback.
 // Lock/unlock/reset must be quiescent with respect to processing and control.
@@ -19,4 +20,11 @@ ILjeqTrialAdvanced : public IUnknown {
     // Conservative 4x intersample guard, not a certified true-peak limiter.
     // enabled=0 restores the original zero-delay path on the next lock.
     virtual HRESULT STDMETHODCALLTYPE ConfigurePeakGuard(UINT32 enabled,double ceiling_db,double release_ms)=0;
+};
+
+// Separate IID preserves the existing local control ABI. The system APO
+// never exposes this private interface. BUSY is a bounded-queue rejection.
+MIDL_INTERFACE("1C55D5E0-4B19-4AF8-9D25-9DB0640754A1")
+ILjeqTrialDynamic : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE SetDynamicBand(UINT32 slot,const ljeq_dynamic_band_v1* band)=0;
 };

@@ -41,3 +41,5 @@ Native stage 2B: C ABI v1 and shared library with bounded float PCM processing, 
 Native stage 2C: bounded PCM FIFO with silence on underrun, dropped/missing frame counters, 200,000 ordered threaded frames verified, 4/4 Linux Release CTest suites pass. No OS endpoint connection or clock drift compensation yet. CI at c548f3ad still failed. No desktop version change.
 
 Native stage 2D: post-DSP peak/RMS/correlation and frame/clip-block counters available through C ABI, coherent bounded snapshots, 50,000 publication stress test, 5/5 Linux CTest suites. No true peak/LUFS claims. Native Windows audio backend and signed driver still pending; CI checkout unresolved. No desktop version change.
+
+Native stage 2E: validated Windows PCM format descriptors and capture conversion, 72 configurations plus malformed descriptor tests, 6/6 Linux Release CTest suites passed. No Windows SDK/compiler or physical endpoint available locally; CI still failing. Windows endpoint discovery and render/capture integration pending. No version/tag change.

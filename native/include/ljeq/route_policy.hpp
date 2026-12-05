@@ -1,0 +1,27 @@
+#pragma once
+#include <ljeq/wave_format.hpp>
+#include <string>
+#include <optional>
+namespace ljeq {
+enum class Flow { capture, render };
+struct Endpoint {
+    std::wstring id, name;
+    Flow flow;
+    std::optional<WaveFormat> mix;
+    bool active;
+};
+enum class RouteError { ok, missing_id, inactive, wrong_direction, same_endpoint, unconfirmed, unsupported_format, rate_mismatch, channel_mismatch };
+// User must explicitly confirm the virtual source and physical destination.
+// Names and default-device aliases are not trusted as proof of topology.
+inline RouteError validate_route(const Endpoint& in,const Endpoint& out,bool virtual_source_confirmed,bool physical_output_confirmed) noexcept {
+    if(in.id.empty()||out.id.empty())return RouteError::missing_id;
+    if(!in.active||!out.active)return RouteError::inactive;
+    if(in.flow!=Flow::capture||out.flow!=Flow::render)return RouteError::wrong_direction;
+    if(in.id==out.id)return RouteError::same_endpoint;
+    if(!virtual_source_confirmed||!physical_output_confirmed)return RouteError::unconfirmed;
+    if(!in.mix||!out.mix)return RouteError::unsupported_format;
+    if(in.mix->rate!=out.mix->rate)return RouteError::rate_mismatch;
+    if(in.mix->channels!=out.mix->channels)return RouteError::channel_mismatch;
+    return RouteError::ok;
+}
+}

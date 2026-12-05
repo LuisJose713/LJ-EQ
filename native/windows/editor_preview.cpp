@@ -45,6 +45,7 @@ struct App {
     uint64_t signal_position=0;
     bool session_pending=false;
     studio_ui::Canvas main_canvas,control_canvas;
+    unsigned laid_out_count=0;
     bool vector_rendered=false;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},apply{},flat{},status{},preset{},save{},load{},test{},route{},stereo{};
     std::wstring saved_name,custom_label=L"Custom";
@@ -83,7 +84,17 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(22));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(22));}
     if(a.native_body)DeleteObject(a.native_body);if(a.native_caption)DeleteObject(a.native_caption);a.native_body=body;a.native_caption=caption;
 }
-void set_number(HWND h,double value){wchar_t text[64]{};swprintf_s(text,L"%.6g",value);SetWindowTextW(h,text);}
+void set_text_if_changed(HWND h,const wchar_t* text){
+    wchar_t current[256]{};
+    const auto length=std::wcslen(text);
+    if(length<256&&GetWindowTextLengthW(h)==static_cast<int>(length)&&
+       GetWindowTextW(h,current,256)==static_cast<int>(length)&&std::wcscmp(current,text)==0)return;
+    SetWindowTextW(h,text);
+}
+void set_combo_if_changed(HWND h,WPARAM index){
+    if(SendMessageW(h,CB_GETCURSEL,0,0)!=static_cast<LRESULT>(index))SendMessageW(h,CB_SETCURSEL,index,0);
+}
+void set_number(HWND h,double value){wchar_t text[64]{};swprintf_s(text,L"%.6g",value);set_text_if_changed(h,text);}
 bool number(HWND h,double& value){
     wchar_t text[64]{};const int len=GetWindowTextLengthW(h);
     if(len<=0||len>=64||GetWindowTextW(h,text,64)!=len)return false;
@@ -109,28 +120,36 @@ const wchar_t* zone_name(double hz){
 const wchar_t* kind_name(unsigned k){return k==LJEQ_LOW?L"Low shelf":k==LJEQ_HIGH?L"High shelf":L"Bell";}
 void fields(App& a){
     const auto& s=a.model.draft();const auto& b=s.bands[a.selected];
-    SendMessageW(a.kind,CB_SETCURSEL,b.kind,0);
+    set_combo_if_changed(a.kind,b.kind);
     set_number(a.hz,b.hz);set_number(a.gain,b.gain_db);set_number(a.q,b.q);set_number(a.slope,b.slope);
-    a.edit_enabled=b.enabled!=0;a.edit_bypass=s.bypass!=0;
-    set_number(a.preamp,s.preamp_db);InvalidateRect(a.enabled,nullptr,FALSE);InvalidateRect(a.bypass,nullptr,FALSE);
+    if(a.edit_enabled!=(b.enabled!=0)){a.edit_enabled=b.enabled!=0;InvalidateRect(a.enabled,nullptr,FALSE);}
+    if(a.edit_bypass!=(s.bypass!=0)){a.edit_bypass=s.bypass!=0;InvalidateRect(a.bypass,nullptr,FALSE);}
+    set_number(a.preamp,s.preamp_db);
 }
 void layout(HWND hwnd,App& a);
-void refresh(HWND hwnd,App& a){
+void refresh(HWND hwnd,App& a,bool dragging=false){
     if(a.session.running())a.session_pending=true;
     if(a.live.active())a.live.update(a.model.draft());
     const auto& s=a.model.draft();a.selected=std::min(a.selected,s.count-1);
-    SendMessageW(a.count,CB_SETCURSEL,s.count-5,0);
+    set_combo_if_changed(a.count,s.count-5);
     const std::wstring label=a.saved_name.empty()?L"Custom":a.saved_name.substr(0,48);
     if(label!=a.custom_label){
         SendMessageW(a.preset,CB_DELETESTRING,0,0);
         SendMessageW(a.preset,CB_INSERTSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));a.custom_label=label;
     }
-    SendMessageW(a.preset,CB_SETCURSEL,a.active_preset,0);
-    for(unsigned i=0;i<12;++i){
-        if(i<s.count){wchar_t label[100]{};swprintf_s(label,L"Band %u, %.0f Hz, %+.1f dB",i+1,s.bands[i].hz,s.bands[i].gain_db);SetWindowTextW(a.cards[i],label);}
-        ShowWindow(a.cards[i],i<s.count?SW_SHOWNA:SW_HIDE);InvalidateRect(a.cards[i],nullptr,FALSE);
+    set_combo_if_changed(a.preset,a.active_preset);
+    const bool layout_changed=a.laid_out_count!=s.count;
+    if(layout_changed){
+        for(unsigned i=0;i<12;++i)ShowWindow(a.cards[i],i<s.count?SW_SHOWNA:SW_HIDE);
+        layout(hwnd,a);a.laid_out_count=s.count;
     }
-    fields(a);layout(hwnd,a);InvalidateRect(hwnd,nullptr,FALSE);
+    for(unsigned i=0;i<s.count;++i){
+        if(dragging&&!layout_changed&&i!=a.selected)continue;
+        wchar_t label[100]{};swprintf_s(label,L"Band %u, %.0f Hz, %+.1f dB",i+1,s.bands[i].hz,s.bands[i].gain_db);
+        set_text_if_changed(a.cards[i],label);
+        InvalidateRect(a.cards[i],nullptr,FALSE);
+    }
+    fields(a);InvalidateRect(hwnd,nullptr,FALSE);
 }
 bool create(HWND hwnd,App& a){
     if(!a.background||!a.field_background)return false;
@@ -153,7 +172,7 @@ bool create(HWND hwnd,App& a){
     a.hz=edit(hz_id);a.gain=edit(gain_id);a.q=edit(q_id);a.slope=edit(slope_id);a.preamp=edit(preamp_id);
     a.enabled=control(hwnd,L"BUTTON",L"Band enabled",BS_OWNERDRAW|WS_TABSTOP,enable_id);
     a.bypass=control(hwnd,L"BUTTON",L"EQ bypass",BS_OWNERDRAW|WS_TABSTOP,bypass_id);
-    a.apply=control(hwnd,L"BUTTON",L"Apply to preview",BS_OWNERDRAW|WS_TABSTOP,apply_id);
+    a.apply=control(hwnd,L"BUTTON",L"Apply",BS_OWNERDRAW|WS_TABSTOP,apply_id);
     a.flat=control(hwnd,L"BUTTON",L"Reset bands",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.status=control(hwnd,L"STATIC",L"Offline preview | No audio device active",SS_LEFT);
     const wchar_t* names[]={L"Filter type",L"Frequency (Hz)",L"Gain (dB)",L"Q",L"Shelf slope",L"Preamp (dB)"};
@@ -397,14 +416,23 @@ void paint(HWND hwnd,App& a){
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);const auto l=studio(hwnd);
     if(l.width>0&&l.height>0){
         RECT physical{};GetClientRect(hwnd,&physical);
-        if(a.main_canvas.begin(dc,physical,dpi(hwnd).dpi)){
-            paint_vector(hwnd,a,a.main_canvas);
-            if(a.main_canvas.end()){a.vector_rendered=true;EndPaint(hwnd,&ps);return;}
-        }
+        // Render into an unclipped offscreen surface; only the final GDI copy
+        // reaches the parent paint DC, respecting WS_CLIPCHILDREN and update region.
         a.vector_rendered=false;
         auto mem=CreateCompatibleDC(dc);auto bitmap=mem?CreateCompatibleBitmap(dc,physical.right,physical.bottom):nullptr;
-        if(mem&&bitmap){auto old=SelectObject(mem,bitmap);FillRect(mem,&physical,a.background);logical_dc(mem,dpi(hwnd).dpi);paint_content(hwnd,a,mem);SetMapMode(mem,MM_TEXT);BitBlt(dc,0,0,physical.right,physical.bottom,mem,0,0,SRCCOPY);SelectObject(mem,old);}
-        else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);}}
+        if(mem&&bitmap){
+            auto old=SelectObject(mem,bitmap);
+            FillRect(mem,&physical,a.background);
+            if(a.main_canvas.begin(mem,physical,dpi(hwnd).dpi)){
+                paint_vector(hwnd,a,a.main_canvas);a.vector_rendered=a.main_canvas.end();
+            }
+            if(!a.vector_rendered){
+                const int saved=SaveDC(mem);
+                if(saved){logical_dc(mem,dpi(hwnd).dpi);paint_content(hwnd,a,mem);RestoreDC(mem,saved);}
+            }
+            BitBlt(dc,ps.rcPaint.left,ps.rcPaint.top,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,mem,ps.rcPaint.left,ps.rcPaint.top,SRCCOPY);
+            SelectObject(mem,old);
+        }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);}}
         if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);
     }
     EndPaint(hwnd,&ps);
@@ -440,7 +468,7 @@ void drag(HWND hwnd,App& a,double x,double y){
     const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
     if(std::abs(hz-b.hz)<1e-8&&std::abs(gain-b.gain_db)<1e-8)return;
     b.hz=hz;b.gain_db=gain;
-    if(a.model.edit(s)){a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);SetWindowTextW(a.status,L"Custom EQ settings updated");}
+    if(a.model.edit(s)){a.active_preset=0;a.saved_name.clear();refresh(hwnd,a,true);set_text_if_changed(a.status,L"Custom EQ settings updated");}
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(d.CtlID>=band_id&&d.CtlID<band_id+12){
@@ -507,7 +535,25 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     return true;
 }
 bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
-    if(draw_control_vector(physical,a))return true;
+    // Owner-drawn children may receive a partially clipped paint DC.
+    // Render a full dark control offscreen before copying the visible region.
+    const auto r=physical.rcItem;
+    const int w=r.right-r.left,h=r.bottom-r.top;
+    if(w>0&&h>0){
+        auto mem=CreateCompatibleDC(physical.hDC);
+        auto bitmap=mem?CreateCompatibleBitmap(physical.hDC,w,h):nullptr;
+        bool drawn=false;
+        if(mem&&bitmap){
+            auto old=SelectObject(mem,bitmap);
+            RECT area{0,0,w,h};FillRect(mem,&area,a.field_background);
+            auto item=physical;item.hDC=mem;item.rcItem=area;
+            drawn=draw_control_vector(item,a);
+            if(drawn)drawn=BitBlt(physical.hDC,r.left,r.top,w,h,mem,0,0,SRCCOPY)!=FALSE;
+            SelectObject(mem,old);
+        }
+        if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);
+        if(drawn)return true;
+    }
     const int saved=SaveDC(physical.hDC);if(!saved)return false;
     const auto d=dpi(physical.hwndItem);logical_dc(physical.hDC,d.dpi);
     POINT points[]={{physical.rcItem.left,physical.rcItem.top},{physical.rcItem.right,physical.rcItem.bottom}};
@@ -613,7 +659,7 @@ void signal_tick(HWND hwnd,App& a){
             const auto text=L"WASAPI shared | "+a.live_format+(measured?(signal?L" | Signal":L" | Quiet output"):L" | Waiting for meters")+
                 L" | missing "+std::to_wstring(a.live.missing_frames())+L" / dropped "+std::to_wstring(a.live.dropped_frames())+L" / gaps "+std::to_wstring(a.live.discontinuities());
             // Meter reports processed output, not the original streaming codec.
-            SetWindowTextW(a.status,text.c_str());
+            set_text_if_changed(a.status,text.c_str());
         }
         InvalidateRect(hwnd,nullptr,FALSE);return;
     }
@@ -637,7 +683,7 @@ void signal_tick(HWND hwnd,App& a){
     const auto& l=a.reading.analysis.loudness;
     if(l.flags&(LJEQ_LOUD_LOSS|LJEQ_LOUD_OVERFLOW))SetWindowTextW(a.status,L"Muted test | Analysis loss or history limit: restart to reset");
     else if(result.status==LJEQ_CLIPPED)SetWindowTextW(a.status,L"Muted test | Sample clipping detected");
-    else SetWindowTextW(a.status,L"Muted internal PCM test | 48 kHz stereo | No physical playback");
+    else set_text_if_changed(a.status,L"Muted internal PCM test | 48 kHz stereo | No physical playback");
     InvalidateRect(hwnd,nullptr,FALSE);
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
@@ -656,6 +702,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_SIZE:if(wp!=SIZE_MINIMIZED&&a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lp)==a->status?a->background:a->field_background);}
+    case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
     case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id){m->itemHeight=dpi(hwnd).px(22);return TRUE;}break;}
@@ -677,8 +724,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id>=band_id&&id<band_id+a->model.draft().count&&event==BN_CLICKED){
             a->selected=id-band_id;fields(*a);for(auto h:a->cards)InvalidateRect(h,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a->status,L"Band selected | Apply field edits before switching bands");
-        }else if(id==enable_id&&event==BN_CLICKED){a->edit_enabled=!a->edit_enabled;InvalidateRect(a->enabled,nullptr,FALSE);SetWindowTextW(a->status,L"Pending filter change | Apply to preview");
-        }else if(id==bypass_id&&event==BN_CLICKED){a->edit_bypass=!a->edit_bypass;InvalidateRect(a->bypass,nullptr,FALSE);SetWindowTextW(a->status,L"Pending bypass change | Apply to preview");
+        }else if((id==enable_id||id==bypass_id)&&event==BN_CLICKED){
+            auto settings=a->model.draft();
+            if(id==enable_id)settings.bands[a->selected].enabled=!settings.bands[a->selected].enabled;
+            else settings.bypass=!settings.bypass;
+            if(a->model.edit(settings)){
+                if(id==enable_id){a->active_preset=0;a->saved_name.clear();}
+                refresh(hwnd,*a);
+                SetWindowTextW(a->status,id==enable_id?L"Band state updated":settings.bypass?L"EQ bypass ON (stereo and limiter remain active)":L"EQ bypass OFF");
+            }
         }else if(id==preset_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
             if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Custom profile | Current EQ retained");}

@@ -11,6 +11,7 @@
 #endif
 #include <windows.h>
 #include <baseaudioprocessingobject.h>
+#include <cstdio>
 #endif
 
 struct ljeq_engine {
@@ -49,7 +50,12 @@ ljeq_engine* allocate_engine() noexcept {
 #if defined(LJEQ_APO_RESIDENT_ENGINE)
     constexpr auto bytes=sizeof(ljeq_engine)+alignof(ljeq_engine)-1;
     void* base=nullptr;
-    if(AERT_Allocate(bytes,&base)!=S_OK||!base)return nullptr;
+    const HRESULT hr=AERT_Allocate(bytes,&base);
+    if(FAILED(hr)||!base){
+        // Lab-only non-RT diagnostic. Never log inside ljeq_process.
+        std::fprintf(stderr,"APO AERT allocation failed: HRESULT=0x%08lx bytes=%zu\n",static_cast<unsigned long>(hr),bytes);
+        return nullptr;
+    }
     void* aligned=base;std::size_t space=bytes;
     if(!std::align(alignof(ljeq_engine),sizeof(ljeq_engine),aligned,space)){(void)AERT_Free(base);return nullptr;}
     auto* engine=new(aligned) ljeq_engine{};engine->resident_base=base;return engine;
@@ -91,6 +97,20 @@ int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* 
     return make_engine(rate,2,p,out);
 }
 void ljeq_destroy(ljeq_engine* e){destroy_engine(e);}
+// Resident builds reuse their locked engine during a quiescent reset.
+// Validated settings precede mutation; no second locked allocation or
+// analysis-worker recreation. Not part of the public DLL ABI.
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+int32_t ljeq_reset_resident(ljeq_engine* e,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second) noexcept {
+    if(!e||e->spectrum||e->loudness)return LJEQ_INVALID;
+    ljeq::Prepared p{};
+    if(domain?(e->channels!=2||!convert_split(e->rate,domain,first,second,p)):!convert(first,e->rate,p))return LJEQ_INVALID;
+    if(!e->control.reset(p,e->channels))return LJEQ_INVALID;
+    e->meter.~Meter();new(&e->meter) ljeq::Meter{};
+    return LJEQ_OK;
+}
+#endif
+
 int32_t ljeq_configure_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){return e&&band&&e->control.configure_dynamic(slot,*band)?LJEQ_OK:LJEQ_INVALID;}
 int32_t ljeq_submit_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){
     ljeq::DynamicEq::PreparedBand p{};

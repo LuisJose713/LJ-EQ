@@ -173,3 +173,7 @@ native-build\Release\ljeq_editor_preview.exe
 ```
 
 Keep ljeq_native.dll next to the executable. Local Linux targeted editor_model_test rerun passed (32 layouts and queue/curve tests); Windows SDK/MSVC unavailable, so preview source not compiled or visually verified. Full CTest not rerun. No physical audio, UI test, release or Actions changes. Next: compile/verify window on Windows, wire a safe host controller and actual meters, add presets and persistence.
+
+## Stage 4J — interactive graph and dark preview controls
+
+User verified the 4I preview opened on Windows (MSVC 19.52, CMake 4.3.1-msvc1, SDK 10.0.26100.0) and reported completion of a manual gain edit. Add numbered band gain handles with shared logarithmic geometry, nearest-node selection, anchored drag, mouse capture/release and bounded frequency/gain. Node positions show individual band gain, not the combined response. Drag updates the validated offline model and fields; selecting a node discards unapplied text edits as documented in status. Dark edit/list colors and owner-drawn combo/button surfaces; native arrow, checkbox and nonclient appearance may still follow Windows theme. Targeted graph geometry test compiled and passed on Linux g++ C++20 -O2 -Wall -Wextra (three graph sizes, endpoints, round trips and clamp). Added CTest registration; Windows 4J source not yet built/visually tested, full suite not rerun. No device activation, Actions or version changes. Next: Windows rebuild, node dragging and visual verification, then safe host integration.

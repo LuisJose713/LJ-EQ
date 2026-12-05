@@ -1,5 +1,7 @@
 // Native offline editor preview. No device activation, capture or playback.
 #include <windows.h>
+#include <windowsx.h>
+#include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
 #include <array>
 #include <string>
@@ -16,8 +18,11 @@ struct App {
     HWND count{},list{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},apply{},flat{},status{};
     std::array<HWND,6> labels{};
     HBRUSH background=CreateSolidBrush(bg);
+    HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0;
-    ~App(){if(background)DeleteObject(background);}
+    bool dragging=false;
+    double offset_x=0,offset_y=0;
+    ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);}
     App()=default;
     App(const App&)=delete;
     App& operator=(const App&)=delete;
@@ -58,17 +63,18 @@ void refresh(HWND hwnd,App& a){
     SendMessageW(a.list,LB_SETCURSEL,a.selected,0);fields(a);InvalidateRect(hwnd,nullptr,TRUE);
 }
 bool create(HWND hwnd,App& a){
+    if(!a.background||!a.field_background)return false;
     ljeq_settings_v1 initial{};
     if(ljeq_defaults(&initial,sizeof(initial))!=LJEQ_OK||!a.model.bind(48000,initial))return false;
-    a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,count_id);
+    a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,count_id);
     a.list=control(hwnd,L"LISTBOX",L"",LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_TABSTOP|WS_VSCROLL,list_id,WS_EX_CLIENTEDGE);
-    a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP,kind_id);
+    a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id,WS_EX_CLIENTEDGE);};
     a.hz=edit(hz_id);a.gain=edit(gain_id);a.q=edit(q_id);a.slope=edit(slope_id);a.preamp=edit(preamp_id);
     a.enabled=control(hwnd,L"BUTTON",L"Band enabled",BS_AUTOCHECKBOX|WS_TABSTOP,enable_id);
     a.bypass=control(hwnd,L"BUTTON",L"EQ bypass",BS_AUTOCHECKBOX|WS_TABSTOP,bypass_id);
-    a.apply=control(hwnd,L"BUTTON",L"Apply to preview",BS_PUSHBUTTON|WS_TABSTOP,apply_id);
-    a.flat=control(hwnd,L"BUTTON",L"Reset bands",BS_PUSHBUTTON|WS_TABSTOP,flat_id);
+    a.apply=control(hwnd,L"BUTTON",L"Apply to preview",BS_OWNERDRAW|WS_TABSTOP,apply_id);
+    a.flat=control(hwnd,L"BUTTON",L"Reset bands",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.status=control(hwnd,L"STATIC",L"Offline preview | No audio device active",SS_LEFT);
     const wchar_t* names[]={L"Filter type",L"Frequency (Hz)",L"Gain (dB)",L"Q",L"Shelf slope",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
@@ -99,16 +105,35 @@ void line(HDC dc,int x,int y,int x2,int y2,COLORREF c,int width=1){
     HPEN pen=CreatePen(PS_SOLID,width,c);if(!pen)return;
     auto old=SelectObject(dc,pen);MoveToEx(dc,x,y,nullptr);LineTo(dc,x2,y2);SelectObject(dc,old);DeleteObject(pen);
 }
+ljeq::GraphGeometry geometry(HWND hwnd){
+    RECT r{};GetClientRect(hwnd,&r);
+    return {65.,83.,double(r.right)-30.,double(std::max(330,static_cast<int>(r.bottom)-248)-43)};
+}
+void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned index,bool selected){
+    const int x=static_cast<int>(std::lround(g.x(b.hz))),y=static_cast<int>(std::lround(g.y(b.gain_db))),radius=selected?11:9;
+    const auto c=b.enabled?accent:muted;
+    auto pen=CreatePen(PS_SOLID,selected?2:1,c);if(!pen)return;
+    auto oldpen=SelectObject(dc,pen);auto oldbrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+    auto fill=CreateSolidBrush(bg);
+    if(fill)SelectObject(dc,fill);
+    Ellipse(dc,x-radius,y-radius,x+radius+1,y+radius+1);
+    SelectObject(dc,oldbrush);SelectObject(dc,oldpen);if(fill)DeleteObject(fill);DeleteObject(pen);
+    wchar_t label[8]{};swprintf_s(label,L"%u",index+1);
+    RECT rect{x-radius,y-radius,x+radius+1,y+radius+1};
+    SetTextColor(dc,c);SetBkMode(dc,TRANSPARENT);
+    DrawTextW(dc,label,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+}
 void paint(HWND hwnd,App& a){
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT r{};GetClientRect(hwnd,&r);
     auto oldfont=SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
     text(dc,24,18,L"LJ-EQ STUDIO   /   PARAMETRIC EDITOR",fg);
     text(dc,24,39,L"48 kHz reference  |  Offline response preview  |  No audio output",muted);
-    const int left=65,right=r.right-30,top=83,bottom=std::max(330,static_cast<int>(r.bottom)-248)-43;
+    const auto g=geometry(hwnd);
+    const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     if(right>left&&bottom>top){
         RECT graph{left,top,right,bottom};auto brush=CreateSolidBrush(panel);if(brush){FillRect(dc,&graph,brush);DeleteObject(brush);}
-        const auto px=[&](double hz){return left+static_cast<int>((right-left)*std::log10(hz/20)/3);};
-        const auto py=[&](double db){return top+static_cast<int>((bottom-top)*(24-std::clamp(db,-24.,24.))/48);};
+        const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
+        const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
         for(int db=-24;db<=24;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,24,y-7,label,muted);}
         for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
             const int x=px(hz);line(dc,x,top,x,bottom,grid);wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);
@@ -117,9 +142,11 @@ void paint(HWND hwnd,App& a){
         if(a.model.curve(curve)){
             std::array<POINT,601> points{};for(unsigned i=0;i<points.size();++i)points[i]={left+static_cast<LONG>((right-left)*double(i)/(points.size()-1)),py(curve[i])};
             auto pen=CreatePen(PS_SOLID,2,accent);if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data(),static_cast<int>(points.size()));SelectObject(dc,old);DeleteObject(pen);}
-            const auto& b=a.model.draft().bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,accent);
+            const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,grid);
+            for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false);
+            node(dc,g,b,a.selected,true);
         }
-        text(dc,left,bottom+23,L"Static EQ + preamp response (dB) | display limited to +/-24 dB",muted);
+        text(dc,left,bottom+23,L"Drag numbered nodes: frequency / gain | Nodes show individual gain; curve shows combined response",muted);
     }
     SelectObject(dc,oldfont);EndPaint(hwnd,&ps);
 }
@@ -134,6 +161,47 @@ void apply(HWND hwnd,App& a){
     if(!a.model.edit(s)){SetWindowTextW(a.status,L"Out of range: Hz 20-20000 | gain +/-12 | Q .25-10 | slope .1-1 | preamp -24..0");return;}
     refresh(hwnd,a);SetWindowTextW(a.status,L"Preview updated | Audio output remains disconnected");
 }
+void begin_drag(HWND hwnd,App& a,int x,int y){
+    const auto g=geometry(hwnd);if(!g.valid())return;
+    const auto& s=a.model.draft();unsigned hit=s.count;double nearest=14.*14.;
+    for(unsigned i=0;i<s.count;++i){
+        const double dx=x-g.x(s.bands[i].hz),dy=y-g.y(s.bands[i].gain_db),distance=dx*dx+dy*dy;
+        if(distance<nearest||(distance==nearest&&i==a.selected)){hit=i;nearest=distance;}
+    }
+    if(hit==s.count)return;
+    a.selected=hit;a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
+    SendMessageW(a.list,LB_SETCURSEL,hit,0);fields(a);
+    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;
+    InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,L"Drag to change frequency and gain | Unapplied text edits discarded");
+}
+void drag(HWND hwnd,App& a,int x,int y){
+    if(!a.dragging)return;
+    const auto g=geometry(hwnd);if(!g.valid())return;
+    auto s=a.model.draft();auto& b=s.bands[a.selected];
+    const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
+    if(std::abs(hz-b.hz)<1e-8&&std::abs(gain-b.gain_db)<1e-8)return;
+    b.hz=hz;b.gain_db=gain;
+    if(a.model.edit(s)){refresh(hwnd,a);SetWindowTextW(a.status,L"Preview updated | No audio device active");}
+}
+bool draw_control(const DRAWITEMSTRUCT& d,App& a){
+    if(d.CtlID!=apply_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id)return false;
+    const bool button=d.CtlType==ODT_BUTTON;
+    const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
+    RECT r=d.rcItem;const auto dc=d.hDC;
+    const auto c=highlighted?RGB(34,81,79):panel;
+    auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
+    if(button){
+        auto border=CreateSolidBrush(d.CtlID==apply_id?accent:grid);if(border){FrameRect(dc,&r,border);DeleteObject(border);}
+    }
+    wchar_t label[128]{};
+    if(button)GetWindowTextW(d.hwndItem,label,128);
+    else if(d.itemID!=static_cast<UINT>(-1)&&SendMessageW(d.hwndItem,CB_GETLBTEXTLEN,d.itemID,0)<128)SendMessageW(d.hwndItem,CB_GETLBTEXT,d.itemID,reinterpret_cast<LPARAM>(label));
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,d.CtlID==apply_id?accent:fg);
+    if(!button)r.left+=8;
+    DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|(button?DT_CENTER:DT_LEFT)|DT_END_ELLIPSIS);
+    if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
+    return true;
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
     auto* a=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -144,6 +212,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_SIZE:if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_ERASEBKGND:{RECT r{};GetClientRect(hwnd,&r);FillRect(reinterpret_cast<HDC>(wp),&r,a->background);return 1;}
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(a->background);}
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
+    case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m->CtlID==count_id||m->CtlID==kind_id){m->itemHeight=22;return TRUE;}break;}
+    case WM_DRAWITEM:if(draw_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*a))return TRUE;break;
+    case WM_LBUTTONDOWN:begin_drag(hwnd,*a,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;
+    case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;
+    case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}return 0;
+    case WM_CAPTURECHANGED:a->dragging=false;return 0;
+    case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);

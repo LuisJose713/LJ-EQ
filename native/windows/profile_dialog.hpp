@@ -71,14 +71,14 @@ inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,
 // All Studio writes go through this validated, single-writer save. The previous
 // good version is atomically copied before replacing the primary. Never promote
 // corrupt data into the recovery copy or silently destroy an unknown format.
-inline bool save_profile_protected(const std::filesystem::path& path,std::string_view raw,unsigned rate){
+inline bool save_profile_protected(const std::filesystem::path& path,std::string_view raw,unsigned rate,bool allow_session_mode_change=false){
     ljeq::AdvancedProfile incoming{},previous_profile{};
     if(path.empty()||!ljeq::AdvancedProfileCodec::decode(raw,rate,incoming))return false;
     const auto backup=profile_backup(path);
     std::string previous;
-    if(!incoming.domain&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.domain)return false;
+    if(!allow_session_mode_change&&!incoming.domain&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.domain)return false;
     if(read_profile_bytes(path,previous)&&ljeq::AdvancedProfileCodec::decode(previous,rate,previous_profile)){
-        if(previous_profile.domain&&!incoming.domain)return false; // prevent legacy downgrade
+        if(!allow_session_mode_change&&previous_profile.domain&&!incoming.domain)return false; // prevent legacy downgrade
         if(!save_profile(backup,previous))return false;
     }else{
         const auto attributes=GetFileAttributesW(path.c_str());
@@ -93,7 +93,7 @@ inline bool save_profile_protected(const std::filesystem::path& path,std::string
         }
         // Keep an existing valid backup untouched during recovery.
         if(load_advanced_profile(backup,rate,previous_profile)){
-            if(previous_profile.domain&&!incoming.domain)return false;
+            if(!allow_session_mode_change&&previous_profile.domain&&!incoming.domain)return false;
         }else{
             const auto attr=GetFileAttributesW(backup.c_str());
             if(attr!=INVALID_FILE_ATTRIBUTES)return false; // preserve unknown backup

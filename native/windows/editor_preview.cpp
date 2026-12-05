@@ -214,10 +214,6 @@ bool restore(App& a,const EditSnapshot& s){
     if(!a.model.edit(s.settings))return false;
     a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;return true;
 }
-std::filesystem::path autosave_path(const App& a){
-    if(a.session_path.empty()||!a.domain)return a.session_path;
-    auto p=a.session_path;p+=L".stereo.ljeq";return p;
-}
 bool edit_recorded(App& a,const ljeq_settings_v1& settings){
     const auto before=snapshot(a);
     if(!a.model.edit(settings))return false;
@@ -227,7 +223,7 @@ bool save_session(App& a){
     if(!a.session_dirty)return true;
     if(a.session_path.empty())return false;
     try{
-        if(!studio_ui::save_profile_protected(autosave_path(a),ljeq::AdvancedProfileCodec::encode(advanced(a),a.live_rate),a.live_rate))return false;
+        if(!studio_ui::save_profile_protected(a.session_path,ljeq::AdvancedProfileCodec::encode(advanced(a),a.live_rate),a.live_rate,true))return false;
         a.session_dirty=false;return true;
     }catch(...){return false;}
 }
@@ -290,17 +286,13 @@ bool create(HWND hwnd,App& a){
     if(ljeq_defaults(&initial,sizeof(initial))!=LJEQ_OK||!a.model.bind(48000,initial))return false;
     try{
         if(!a.session_path.empty()){
-            ljeq_settings_v1 restored{};unsigned selected=0;
-            a.session_recovery=studio_ui::recover_profile(a.session_path,48000,restored,selected);
-            if((a.session_recovery==studio_ui::Recovery::primary||a.session_recovery==studio_ui::Recovery::backup)&&a.model.bind(48000,restored))a.selected=selected;
-            if(a.session_recovery==studio_ui::Recovery::incompatible){
-                // Keep the advanced session and its backup untouched. A temporary
-                // linked session must not use the same autosave destination.
-                a.session_path=a.session_path.parent_path()/L"LastSession-Linked.ljeq";
-                const auto alternate=studio_ui::recover_profile(a.session_path,48000,restored,selected);
-                if(alternate==studio_ui::Recovery::primary||alternate==studio_ui::Recovery::backup){if(a.model.bind(48000,restored))a.selected=selected;}
-                else if(alternate!=studio_ui::Recovery::missing)a.session_path.clear();
-            }else if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear(); // preserve originals
+            ljeq::AdvancedProfile restored{};
+            a.session_recovery=studio_ui::recover_advanced_profile(a.session_path,48000,restored);
+            if(a.session_recovery==studio_ui::Recovery::primary||a.session_recovery==studio_ui::Recovery::backup){
+                EditSnapshot next{restored.active?restored.second:restored.first,restored.active?restored.second_selected:restored.first_selected,
+                    restored.active?restored.first:restored.second,restored.active?restored.first_selected:restored.second_selected,restored.domain,restored.active};
+                if(!restore(a,next)){a.session_recovery=studio_ui::Recovery::unavailable;a.session_path.clear();}
+            }else if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear();
         }
     }catch(...){a.session_path.clear();}
     a.count=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP|WS_VSCROLL,count_id);
@@ -349,7 +341,7 @@ bool create(HWND hwnd,App& a){
     sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;
     if(a.session_recovery==studio_ui::Recovery::backup){SetWindowTextW(a.status,L"Sesión recuperada desde copia de seguridad");queue_session(hwnd,a);}
     if(a.session_recovery==studio_ui::Recovery::unavailable)SetWindowTextW(a.status,L"Sesión no recuperable | Archivos conservados; guarda un perfil manual");
-    if(a.session_recovery==studio_ui::Recovery::incompatible)SetWindowTextW(a.status,L"Perfil estéreo avanzado conservado | Sesión enlazada separada");
+
     return true;
 }
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}

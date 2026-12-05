@@ -98,6 +98,24 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==11,"undo resize");
         if(original_count!=11)SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==original_count,"restore original layout");
+        const auto domain=GetDlgItem(window,122),channel=GetDlgItem(window,123);
+        check(domain&&channel&&!IsWindowEnabled(channel),"linked editor controls");
+        SendMessageW(domain,BM_CLICK,0,0);
+        check(value(domain)==L"EQ: L/R"&&IsWindowEnabled(channel),"select independent LR");
+        const auto left=value(gain);
+        SendMessageW(channel,BM_CLICK,0,0);
+        check(value(channel)==L"Derecha"&&value(gain)==left,"clone original on entering LR");
+        SetFocus(gain);SetWindowTextW(gain,L"-8");SetFocus(hz);
+        SendMessageW(channel,BM_CLICK,0,0);
+        check(value(channel)==L"Izquierda"&&value(gain)==left,"right edit preserves left");
+        SendMessageW(channel,BM_CLICK,0,0);
+        check(value(gain)==L"-8","right edit survives selection");
+        SendMessageW(domain,BM_CLICK,0,0);
+        check(value(domain)==L"EQ: M/S"&&value(channel)==L"Mid","select MS");
+        SendMessageW(channel,BM_CLICK,0,0);
+        check(value(channel)==L"Side"&&value(gain)==L"-8","second domain retained");
+        SendMessageW(domain,BM_CLICK,0,0);
+        check(value(domain)==L"EQ: Stereo"&&value(gain)==left,"return to linked primary");
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);

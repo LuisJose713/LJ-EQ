@@ -64,5 +64,20 @@ int main(){
     s.bypass=1;check(parse(ljeq::system_profile(s,48000,2,device),0)[0].enabled==false,"bypass");
     check(ljeq::system_profile(s,48000,8,device).empty()&&ljeq::system_profile(s,8000,2,device).empty(),"invalid formats");
     check(ljeq::system_profile(s,48000,2,"all\r\nPreamp: 12 dB").empty(),"reject injected commands");
-    std::cout<<"16 manual band edits reach the APO parameter export; response matches at four rates.\n";
+    ljeq::AdvancedProfile split{};split.domain=LJEQ_EQ_LR;split.first=split.second=initial;
+    split.first.preamp_db=-3;split.second.preamp_db=-7;
+    split.first.bands[3].gain_db=-9;split.second.bands[3].gain_db=6;
+    const auto lr=ljeq::system_profile(split,48000,2,device);
+    check(lr.find("Channel: L\r\nPreamp: -3.000000000000")!=lr.npos,"left preamp");
+    check(lr.find("Channel: R\r\nPreamp: -7.000000000000")!=lr.npos,"right preamp");
+    check(lr.find("Gain -9.000000000000")<lr.find("Channel: R\r\n"),"left filter scoped");
+    check(lr.find("Gain 6.000000000000")>lr.find("Channel: R\r\n")&&lr.find("Gain 6.000000000000")!=lr.npos,"right filter scoped");
+    check(lr.find("Copy:")==lr.npos,"LR has no matrix");
+    split.domain=LJEQ_EQ_MS;
+    const auto ms=ljeq::system_profile(split,48000,2,device);
+    check(ms.find("Copy: L=0.5*L+0.5*R R=0.5*L+-0.5*R")<ms.find("Channel: L\r\n"),"encode before filters");
+    check(ms.find("Copy: L=L+R R=L+-1.0*R")>ms.find("Channel: R\r\n")&&ms.find("Copy: L=L+R R=L+-1.0*R")!=ms.npos,"decode after filters");
+    check(ljeq::system_profile(split,48000,1,device).empty(),"no split on mono");
+    split.second.width=90;check(ljeq::system_profile(split,48000,2,device).empty(),"reject ambiguous routing");
+    std::cout<<"16 manual band edits, four rates and independent stereo export ordering.\n";
 }

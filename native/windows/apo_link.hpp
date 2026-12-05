@@ -21,6 +21,7 @@ private:
     bool closing=false,urgent=false,writing=false;
     WriteState result=WriteState::idle;
     std::string pending,published;
+    bool notify_again=false;
     static constexpr char filename[]="LJ-EQ-Studio.txt";
     static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
     static constexpr DWORD max_config=1024*1024;
@@ -59,13 +60,32 @@ private:
         }
         return false;
     }
+    bool verify_profile(const std::string& expected) const {
+        const auto h=CreateFileW((directory/filename).c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return false;
+        std::string actual;const bool ok=read_handle(h,actual);CloseHandle(h);
+        return ok&&actual==expected;
+    }
+    void notify_profile() const {
+        const auto h=CreateFileW((directory/filename).c_str(),FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return;
+        FILETIME now{};GetSystemTimeAsFileTime(&now);
+        SetFileTime(h,nullptr,nullptr,&now);CloseHandle(h);
+    }
     void write_changes(){
         using Clock=std::chrono::steady_clock;
         auto next_write=Clock::now();
         std::unique_lock lock(mutex);
         while(!closing){
-            changed.wait(lock,[&]{return closing||!pending.empty();});
+            changed.wait(lock,[&]{return closing||!pending.empty()||notify_again;});
             if(closing)break;
+            if(pending.empty()&&notify_again){
+                if(!changed.wait_for(lock,std::chrono::milliseconds(200),[&]{return closing||!pending.empty();})){
+                    notify_again=false;
+                    lock.unlock();notify_profile();lock.lock();
+                }
+                continue;
+            }
             changed.wait_until(lock,next_write,[&]{return closing||urgent;});
             if(closing)break;
             std::string data;
@@ -73,13 +93,13 @@ private:
             urgent=false;writing=true;
             const bool same=data==published;
             lock.unlock();
-            bool ok=same;
-            try{if(!same)ok=owned()&&save_profile(directory/filename,data);}catch(...){ok=false;}
+            bool ok=false;
+            try{ok=(same&&verify_profile(data))||(owned()&&save_profile(directory/filename,data)&&verify_profile(data));}catch(...){ok=false;}
             lock.lock();
-            if(ok)published=std::move(data);else published.clear();
+            if(ok){published=std::move(data);notify_again=true;}else published.clear();
             writing=false;
             if(pending.empty())result=ok?WriteState::applied:WriteState::failed;
-            next_write=Clock::now()+std::chrono::milliseconds(25);
+            next_write=Clock::now()+std::chrono::milliseconds(70);
             changed.notify_all();
         }
     }
@@ -89,7 +109,7 @@ private:
             try{writer=std::thread([this]{write_changes();});}
             catch(const std::system_error&){result=WriteState::failed;return;}
         }
-        if(!writing&&pending.empty()&&data==published){result=WriteState::applied;return;}
+        if(!priority&&!writing&&pending.empty()&&data==published){result=WriteState::applied;return;}
         pending=std::move(data);urgent=priority;result=WriteState::pending;
         changed.notify_one();
     }
@@ -135,9 +155,9 @@ public:
     }
     // Automatic mode: use an already installed engine and preserve existing configuration.
     bool connect_existing(){discover();return linked_||(installed()&&connect());}
-    void publish(std::string data){
+    void publish(std::string data,bool priority=false){
         if(!linked_||data.empty())return;
-        enqueue(std::move(data),false);
+        enqueue(std::move(data),priority);
     }
     WriteState state(){std::lock_guard lock(mutex);return result;}
     bool neutral(){

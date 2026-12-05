@@ -16,27 +16,34 @@ inline bool endpoint_guid(std::string_view value) noexcept {
     }
     return true;
 }
-// Equalizer APO runs these exact native biquads in the Windows playback chain.
-// No decoded audio is played back by Studio in this mode.
+// Equalizer APO builds its biquads at the actual processing rate.
+inline double apo_band_q(const ljeq_band_v1& b) noexcept {
+    if(b.kind==LJEQ_BELL)return b.q;
+    const double a=std::pow(10.,b.gain_db/40.);
+    return 1./std::sqrt((a+1./a)*(1./b.slope-1.)+2.);
+}
 inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate,unsigned channels,std::string_view guid){
     Prepared p{};
     if(!endpoint_guid(guid)||(channels!=1&&channels!=2)||!EditorModel::coefficients(settings,rate,p))return {};
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out<<std::setprecision(17)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\n"
-       <<"If: sampleRate == "<<rate<<" and inputChannelCount == "<<channels<<"\r\nChannel: all\r\n";
-    if(!settings.bypass&&settings.preamp_db!=0)out<<"Preamp: "<<settings.preamp_db<<" dB\r\n";
-    for(unsigned i=0;i<p.count;++i){
-        const auto& c=p.stages[i];if(c==Coeff{})continue;
-        out<<"Filter "<<i+1<<": ON IIR Order 2 Coefficients "<<c.b0<<' '<<c.b1<<' '<<c.b2<<" 1 "<<c.a1<<' '<<c.a2<<"\r\n";
+    out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: post-mix\r\nChannel: all\r\n";
+    if(!settings.bypass){
+        if(settings.preamp_db!=0)out<<"Preamp: "<<settings.preamp_db<<" dB\r\n";
+        for(unsigned i=0;i<settings.count;++i){
+            const auto& b=settings.bands[i];
+            if(!b.enabled||b.gain_db==0)continue;
+            out<<"If: sampleRate > "<<2*b.hz<<"\r\nFilter "<<i+1<<": ON "
+               <<(b.kind==LJEQ_BELL?"PK":b.kind==LJEQ_LOW?"LSC":"HSC")
+               <<" Fc "<<b.hz<<" Hz Gain "<<b.gain_db<<" dB Q "<<apo_band_q(b)<<"\r\nEndIf:\r\n";
+        }
     }
     if(channels==2&&(settings.mode!=LJEQ_STEREO||settings.width!=100||settings.balance!=0)){
-        out<<"Copy:";
+        out<<"If: inputChannelCount == 2 and outputChannelCount == 2\r\nCopy:";
         for(unsigned ch=0;ch<2;++ch)
             out<<(ch?" R=":" L=")<<p.stereo.route(ch,2,1,0)<<"*L+"<<p.stereo.route(ch,2,0,1)<<"*R";
-        out<<"\r\n";
+        out<<"\r\nEndIf:\r\n";
     }
-    out<<"EndIf:\r\n";
     return out.str();
 }
 }

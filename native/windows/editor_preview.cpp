@@ -224,12 +224,12 @@ void update_history_buttons(App& a){
     }
 }
 void layout(HWND hwnd,App& a);
-void submit_system_profile(App& a){
+void submit_system_profile(App& a,bool priority=false){
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
     auto data=a.output_guid.empty()?std::string(ljeq::system_profile_header):
         ljeq::system_profile(a.model.draft(),a.live_rate,a.output_channels,a.output_guid);
     if(data.empty())return;
-    a.apo.publish(std::move(data));
+    a.apo.publish(std::move(data),priority);
     a.system_dirty=false;
 }
 void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
@@ -600,6 +600,7 @@ void edit_field(HWND hwnd,App& a,HWND field){
     if(number(field,value)){
         if(value==*target){set_text_if_changed(a.edit_hint,edit_hint(a));return;}
         *target=value;
+        if(field!=a.preamp)band.enabled=1;
         if(commit_band_edit(hwnd,a,settings,a.typing_group!=field,field))return;
     }
     // Keep incomplete/out-of-range text editable; the DSP keeps the last valid value.
@@ -635,7 +636,7 @@ bool graph_key(HWND hwnd,App& a,WPARAM key){
     else if(key==VK_LEFT||key==VK_RIGHT)b.hz=std::clamp(b.hz*std::pow(2.,(key==VK_RIGHT?1.:-1.)/(fine?120.:12.)),20.,20000.);
     else return false;
     const auto& old=a.model.draft().bands[a.selected];
-    if(b.hz!=old.hz||b.gain_db!=old.gain_db)commit_band_edit(hwnd,a,s,true);
+    if(b.hz!=old.hz||b.gain_db!=old.gain_db){b.enabled=1;commit_band_edit(hwnd,a,s,true);}
     return true;
 }
 void drag(HWND hwnd,App& a,double x,double y){
@@ -644,7 +645,7 @@ void drag(HWND hwnd,App& a,double x,double y){
     auto s=a.model.draft();auto& b=s.bands[a.selected];
     const double hz=g.hz(x-a.offset_x),gain=g.gain(y-a.offset_y);
     if(std::abs(hz-b.hz)<1e-8&&std::abs(gain-b.gain_db)<1e-8)return;
-    b.hz=hz;b.gain_db=gain;
+    b.hz=hz;b.gain_db=gain;b.enabled=1;
     if(commit_band_edit(hwnd,a,s,!a.drag_recorded))a.drag_recorded=true;
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
@@ -797,7 +798,7 @@ void monitor_tick(HWND hwnd,App& a){
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · APO no vinculado (revisa permisos en Audio)":L" · Solo medición · Falta instalar el motor de Windows (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
     else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
-    else status+=a.apo.state()==WriteState::applied?L" · Perfil enviado (efecto audible aún no verificado)":L" · Actualizando perfil";
+    else status+=a.apo.state()==WriteState::applied?L" · Filtros guardados (salida audible no verificada)":L" · Actualizando perfil";
     set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
 }
 void update_tick(App& a){
@@ -956,8 +957,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_LBUTTONDBLCLK:reset_node(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
     case WM_LBUTTONDOWN:begin_drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
     case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
-    case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}return 0;
-    case WM_CAPTURECHANGED:a->dragging=false;return 0;
+    case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));a->dragging=false;a->system_dirty=true;submit_system_profile(*a,true);if(GetCapture()==hwnd)ReleaseCapture();}return 0;
+    case WM_CAPTURECHANGED:if(a->dragging){a->dragging=false;a->system_dirty=true;submit_system_profile(*a,true);}return 0;
     case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:
@@ -994,7 +995,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(!a->syncing_fields&&a->session_ready&&((id>=hz_id&&id<=slope_id)||id==preamp_id)){
             const auto field=reinterpret_cast<HWND>(lp);
             if(event==EN_CHANGE)edit_field(hwnd,*a,field);
-            if(event==EN_KILLFOCUS){a->typing_group=nullptr;fields(*a);}
+            if(event==EN_KILLFOCUS){a->typing_group=nullptr;fields(*a);a->system_dirty=true;submit_system_profile(*a,true);}
             return 0;
         }
         if(id==kind_id&&event==CBN_SELCHANGE&&!a->syncing_fields){

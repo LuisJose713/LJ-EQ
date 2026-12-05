@@ -93,6 +93,25 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & native/windows/build-apo-package.ps1 -ApoDll apo-build/Release/ljeq_apo_com_trial.dll -OutputDirectory apo-inf-qa -InfVerif $env:LJEQ_INFVERIF -ValidateInfOnly
+      - name: Record exact validated DLL and INF evidence before catalog generation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -LiteralPath apo-inf-qa -File)
+          if ($files.Count -ne 2 -or @($files | Where-Object { $_.Name -notin @('LJEQ-ApoComponent.inf','ljeq_apo_com_trial.dll') }).Count) { throw 'Unexpected INF-only layout.' }
+          New-Item -ItemType Directory -Path apo-inf-evidence | Out-Null
+          Set-Content -LiteralPath apo-inf-evidence/SOURCE-SHA.txt -Value $env:GITHUB_SHA -Encoding ascii
+          $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)  $($_.Name)" } | Set-Content -LiteralPath apo-inf-evidence/SHA256SUMS.txt -Encoding ascii
+          Set-Content -LiteralPath apo-inf-evidence/STATUS.txt -Value 'LAB ONLY: resident COM/PCM and InfVerif passed. No catalog or signature. Do not install, register or modify endpoint effects.' -Encoding ascii
+      - name: Retain non-installable INF-only validation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: LJ-EQ-APO-INF-ONLY-QA-NOT-INSTALLABLE
+          path: |
+            apo-inf-qa/
+            apo-inf-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Validate INF and generate unsigned CAT in an isolated directory
         shell: pwsh
         run: |

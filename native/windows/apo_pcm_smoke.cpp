@@ -13,6 +13,8 @@
 #include "apo_edit_queue.hpp"
 #include "apo_control_worker.hpp"
 #include <string>
+#include <string_view>
+#include <algorithm>
 #include <ljeq/stereo_wire.hpp>
 #include <cmath>
 #include <numbers>
@@ -681,7 +683,28 @@ bool test(GetFactory get){
 }
 }
 int wmain(int argc,wchar_t** argv){
-    if(argc!=2)return 2;
+    if(argc!=2&&argc!=3)return 2;
+    // Only this disposable test host may adjust its own working-set quota.
+    // Do not change audiodg, the system APO, or OS security policy.
+    if(argc==3){
+        if(std::wstring_view(argv[2])!=L"--resident-lab")return 2;
+        const auto process=GetCurrentProcess();
+        SIZE_T minimum=0,maximum=0;
+        if(!GetProcessWorkingSetSize(process,&minimum,&maximum)){
+            std::cerr<<"Resident lab: GetProcessWorkingSetSize failed "<<GetLastError()<<"\n";return 1;
+        }
+        std::cout<<"Resident lab original working set: "<<minimum<<" / "<<maximum<<" bytes\n";
+        constexpr SIZE_T budget=4u*1024u*1024u;
+        if(minimum<budget){
+            if(!SetProcessWorkingSetSize(process,budget,(std::max)(maximum,budget*2))){
+                std::cerr<<"Resident lab: SetProcessWorkingSetSize failed "<<GetLastError()<<"\n";return 1;
+            }
+        }
+        if(!GetProcessWorkingSetSize(process,&minimum,&maximum)||minimum<budget){
+            std::cerr<<"Resident lab: requested working-set budget not granted\n";return 1;
+        }
+        std::cout<<"Resident lab granted working set: "<<minimum<<" / "<<maximum<<" bytes\n";
+    }
     HMODULE dll=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!dll)return 1;
     auto get=reinterpret_cast<GetFactory>(GetProcAddress(dll,"DllGetClassObject"));

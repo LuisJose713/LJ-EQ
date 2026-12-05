@@ -110,7 +110,8 @@ struct App {
     DragAxis drag_axis=DragAxis::free;
     bool dragging=false;
     ULONGLONG next_drag_visual=0;
-    double offset_x=0,offset_y=0;
+    double offset_x=0,offset_y=0,drag_start_x=0,drag_start_y=0;
+    bool drag_moved=false;
     ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
     App()=default;
     App(const App&)=delete;
@@ -735,6 +736,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     // cannot make the band jump to a different frequency or gain.
     a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:App::DragAxis::free;
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual=0;
+    a.drag_start_x=x;a.drag_start_y=y;a.drag_moved=false;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,a.drag_axis==App::DragAxis::gain?L"Solo ganancia · Frecuencia bloqueada":a.drag_axis==App::DragAxis::frequency?L"Solo frecuencia · Ganancia bloqueada":L"Arrastre libre · Shift: ganancia · Ctrl: frecuencia (antes de arrastrar)");
 }
 void reset_node(HWND hwnd,App& a,double x,double y){
@@ -777,6 +779,15 @@ void drag_visual_tick(HWND hwnd,App& a){
 void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
     const auto g=geometry(hwnd);if(!g.valid())return;
+    // A click or tiny pointer jitter selects the node without changing its
+    // settings. For constrained gestures only movement on the active axis
+    // can start an edit. Coordinates are DPI-independent logical pixels.
+    if(!a.drag_moved){
+        const double dx=a.drag_axis==App::DragAxis::gain?0.:x-a.drag_start_x;
+        const double dy=a.drag_axis==App::DragAxis::frequency?0.:y-a.drag_start_y;
+        if(dx*dx+dy*dy<4.){drag_visual_tick(hwnd,a);return;}
+        a.drag_moved=true;
+    }
     auto s=a.model.draft();auto& b=s.bands[a.selected];
     const double hz=a.drag_axis==App::DragAxis::gain?b.hz:g.hz(x-a.offset_x);
     const double gain=a.drag_axis==App::DragAxis::frequency?b.gain_db:g.gain(y-a.offset_y);

@@ -3,6 +3,7 @@
 #include "dynamic_dialog.hpp"
 #include "profile_dialog.hpp"
 #include "studio_message.hpp"
+#include <functional>
 namespace studio_ui {
 namespace native_advanced_detail {
 using ljeq::windows::AdvancedProfile;
@@ -68,24 +69,28 @@ inline std::filesystem::path draft_path(std::filesystem::path session,std::u16st
     session+=L".apo-advanced-"+std::to_wstring(hash);
     return session;
 }
-inline bool load_draft(const std::filesystem::path& path,std::u16string_view id,unsigned rate,AdvancedProfile& out){
+inline bool load_draft(const std::filesystem::path& path,std::u16string_view id,unsigned rate,AdvancedProfile& out,std::string* snapshot=nullptr){
+    if(snapshot)snapshot->clear();
     if(path.empty())return false;
     const auto attr=GetFileAttributesW(path.c_str());
     if(attr==INVALID_FILE_ATTRIBUTES){const auto error=GetLastError();return error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND;}
     if(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return false;
     std::string raw;if(!read_profile_bytes(path,raw))return false;
-    return ljeq::windows::decode_advanced({reinterpret_cast<const uint8_t*>(raw.data()),raw.size()},id,rate,out);
+    if(!ljeq::windows::decode_advanced({reinterpret_cast<const uint8_t*>(raw.data()),raw.size()},id,rate,out))return false;
+    if(snapshot)*snapshot=std::move(raw);
+    return true;
 }
 }
-enum class NativeDraftResult { cancelled, saved, failed };
-inline NativeDraftResult prepare_native_advanced(HWND owner,const std::filesystem::path& session,std::wstring_view endpoint,unsigned rate,const ljeq::DynamicBands& bands){
+enum class NativeDraftResult { cancelled, saved, failed, changed };
+inline NativeDraftResult prepare_native_advanced(HWND owner,const std::filesystem::path& session,std::wstring_view endpoint,unsigned rate,const ljeq::DynamicBands& bands,const std::function<bool()>& still_current=[](){return true;}){
     using namespace native_advanced_detail;
-    if(endpoint.empty()||endpoint.size()>ljeq::wire::endpoint_limit||rate<44100||rate>192000)return NativeDraftResult::failed;
+    if(endpoint.empty()||endpoint.size()>ljeq::wire::endpoint_limit||rate<44100||rate>192000||!still_current)return NativeDraftResult::failed;
     try{
         const std::u16string id(endpoint.begin(),endpoint.end());
         const auto path=draft_path(session,id);
         AdvancedProfile candidate{};
-        if(!load_draft(path,id,rate,candidate))return NativeDraftResult::failed;
+        std::string original;
+        if(!load_draft(path,id,rate,candidate,&original))return NativeDraftResult::failed;
         // Existing editor is authoritative for dynamic bands; preserve the
         // separate guard parameters from the last draft for this endpoint.
         candidate.bands=bands;
@@ -96,8 +101,12 @@ inline NativeDraftResult prepare_native_advanced(HWND owner,const std::filesyste
         ljeq::windows::AdvancedBytes packet{};
         const auto n=ljeq::windows::encode_advanced(id,state.value,packet);
         if(!n)return NativeDraftResult::failed;
-        // Recheck existing content after the dialog before replacing it.
-        if(!load_draft(path,id,rate,candidate))return NativeDraftResult::failed;
+        // Detect changed/created/deleted drafts, including the missing-file
+        // case, and refuse stale output or format. This is an optimistic
+        // check, not interprocess CAS. Studio remains the single UI writer.
+        std::string current;
+        if(!load_draft(path,id,rate,candidate,&current))return NativeDraftResult::failed;
+        if(current!=original||!still_current())return NativeDraftResult::changed;
         if(!save_profile(path,{reinterpret_cast<const char*>(packet.data()),n}))return NativeDraftResult::failed;
         AdvancedProfile readback{};
         if(!load_draft(path,id,rate,readback))return NativeDraftResult::failed;

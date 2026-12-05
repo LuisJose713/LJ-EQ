@@ -161,3 +161,15 @@ Worker-owned IntegratedGate and LoudnessRange cache exact results until a new wi
 ## Stage 4H — platform-independent EQ editor model
 
 UI-thread-only draft and last queued settings, validated against existing DSP preparation, explicit flat layout creation for 5–12 bands, logarithmic 20 Hz–20 kHz response from actual biquad coefficients and preamp, BUSY retry/coalescing and discard of unqueued edits. Creating a new flat layout replaces existing bands; future UI must confirm this destructive operation. OK is queue acceptance, not audible application. The host must bind correct initial settings and use a matching engine/sample rate as sole settings producer. Direct Linux g++ C++20 -O2 targeted test passed against current api.cpp: 32 count/rate combinations, flat/bell/bypass curves, invalid values and actual control queue saturation/retry. Added CTest entry; full 40-test suite not rerun in this increment. No platform widgets, meter view model, Windows SDK/hardware, production timing acceptance or Actions/version changes. Next: UI host/controller and native graphical shell.
+
+## Stage 4I — offline native Windows editor preview
+
+Opt-in Win32/GDI C++20 window, with dark response graph using EditorModel's actual DSP coefficients, band list, 5–12-band selector, filter type, frequency/gain/Q/slope, enable, preamp and bypass. Explicit Apply updates only the offline preview. Changing band selection discards unapplied field edits; reset/count change asks for confirmation. Graph displays +/-24 dB, 48 kHz reference rate. No capture, rendering, driver registration, network, persistent profiles or runtime meter values; never activates a physical device. Native Windows controls retain OS theme; not final visual design. Chosen Win32/GDI for this preview to avoid introducing a Qt dependency before licensing review. Build from a Visual Studio x64 developer prompt:
+
+```bat
+cmake -S native -B native-build -A x64 -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DBUILD_TESTING=OFF
+cmake --build native-build --config Release --target ljeq_editor_preview
+native-build\Release\ljeq_editor_preview.exe
+```
+
+Keep ljeq_native.dll next to the executable. Local Linux targeted editor_model_test rerun passed (32 layouts and queue/curve tests); Windows SDK/MSVC unavailable, so preview source not compiled or visually verified. Full CTest not rerun. No physical audio, UI test, release or Actions changes. Next: compile/verify window on Windows, wire a safe host controller and actual meters, add presets and persistence.

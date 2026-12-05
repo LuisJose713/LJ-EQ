@@ -18,7 +18,9 @@ bool format(IAudioMediaType* media,ljeq::WaveFormat& f) noexcept {
     return w&&w->cbSize<=4096&&ljeq::parse_wave_format({reinterpret_cast<const std::uint8_t*>(w),18u+w->cbSize},f)&&f.type==ljeq::SampleType::ieee_float;
 }
 HRESULT negotiate(IAudioMediaType* opposite,IAudioMediaType* requested,IAudioMediaType** supported) noexcept {
-    if(!requested||!supported)return E_POINTER;
+    if(!supported)return E_POINTER;
+    *supported=nullptr;
+    if(!requested)return E_POINTER;
     ljeq::WaveFormat a{},b{};
     if(!format(requested,a)||(opposite&&(!format(opposite,b)||a.rate!=b.rate||a.channels!=b.channels)))return APOERR_FORMAT_NOT_SUPPORTED;
     requested->AddRef();*supported=requested;return S_OK;

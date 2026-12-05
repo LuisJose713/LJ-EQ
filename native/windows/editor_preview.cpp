@@ -52,7 +52,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -132,6 +132,7 @@ struct App {
     bool vector_rendered=false,curve_valid=false;
     std::array<double,601> cached_curve{},cached_phase{};
     bool show_phase=false;
+    std::optional<ljeq::StudioSession::Reading> frozen_spectrum;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
@@ -157,7 +158,7 @@ struct App {
     App& operator=(const App&)=delete;
 };
 // Native menu bar keeps existing command handlers and exposes shortcuts visibly.
-bool install_main_menu(HWND hwnd,const Shortcuts& keys){
+bool install_main_menu(HWND hwnd,const Shortcuts& keys,bool frozen=false){
     HMENU root=CreateMenu();if(!root)return false;
     const auto group=[](HMENU parent,const wchar_t* name){
         HMENU child=CreatePopupMenu();if(!child)return static_cast<HMENU>(nullptr);
@@ -180,6 +181,7 @@ bool install_main_menu(HWND hwnd,const Shortcuts& keys){
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
+        AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0),spectrum_hold_cmd,L"Congelar espectro")&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
@@ -553,7 +555,7 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
 constexpr unsigned spectrum_points=301;
 template<class Point>
 bool spectrum_projection(const App& a,Point point){
-    const auto& r=a.reading;const auto& spec=r.analysis.spectrum;
+    const auto& r=a.frozen_spectrum?*a.frozen_spectrum:a.reading;const auto& spec=r.analysis.spectrum;
     if(a.show_phase||!r.running||r.analysis.spectrum_status!=LJEQ_OK||!spec.fft_size||
        spec.bins<2||spec.bins>LJEQ_SPECTRUM_MAX_BINS||!spec.rate)return false;
     for(unsigned k=0;k<spectrum_points;++k){
@@ -566,6 +568,12 @@ bool spectrum_projection(const App& a,Point point){
         point(k,hz,(level+100)/100);
     }
     return true;
+}
+void clear_spectrum_hold(HWND hwnd,App& a){
+    if(!a.frozen_spectrum)return;
+    a.frozen_spectrum.reset();
+    if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
+    InvalidateRect(hwnd,nullptr,FALSE);
 }
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
@@ -632,7 +640,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         if(a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
             text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
-        }else text(dc,left,bottom+23,L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",muted);
+        }else text(dc,left,bottom+23,a.frozen_spectrum?L"FFT CONGELADA · EQ en directo":L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",a.frozen_spectrum?accent:muted);
     }
     SelectObject(dc,oldfont);
 }
@@ -732,11 +740,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"-180°",right+3,bottom-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"EQ (dB) / Fase teórica (°), no latencia",left,bottom+22,right-left,18,muted,F::caption);
-    }else if(r.running){
+    }else if(r.running||a.frozen_spectrum){
         c.label(L"0",right+3,top-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
-        c.label(L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,muted,F::caption);
+        c.label(a.frozen_spectrum?L"FFT CONGELADA · EQ y medidores en directo":L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,a.frozen_spectrum?accent:muted,F::caption);
     }else c.label(L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",left,bottom+22,right-left,18,muted,F::caption);
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
@@ -1010,7 +1018,7 @@ bool pause_default(HWND hwnd,App& a){
     if(!a.apo.neutral()){
         SetWindowTextW(a.status,L"No se pudo retirar el perfil del sistema. Revisa los permisos de Equalizer APO antes de cambiar de ruta.");return false;
     }
-    a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
+    clear_spectrum_hold(hwnd,a);a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
 }
 #ifdef LJEQ_NATIVE_PREFLIGHT
 // One bounded outstanding scan, with no HWND or App pointer in the worker.
@@ -1079,6 +1087,7 @@ void monitor_tick(HWND hwnd,App& a){
     const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
         cancel_audio_probe(a);cancel_solo(a);
+        clear_spectrum_hold(hwnd,a);
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;a.output_stage=stage;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;a.next_profile_retry=0;
@@ -1137,7 +1146,7 @@ void update_clicked(HWND hwnd,App& a){
     }else{a.updates.start();a.next_update_check=GetTickCount64()+6ULL*60*60*1000;update_tick(a);}
 }
 void stop_signal(HWND hwnd,App& a,const wchar_t* message){
-    KillTimer(hwnd,signal_timer);a.session.stop();a.reading={};a.session_pending=false;
+    clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.session.stop();a.reading={};a.session_pending=false;
     SetWindowTextW(a.test,L"Prueba señal");InvalidateRect(a.test,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);
     SetWindowTextW(a.status,message);start_default(a);
 }
@@ -1154,7 +1163,7 @@ void toggle_signal(HWND hwnd,App& a){
     SetWindowTextW(a.status,L"Prueba interna | Sin reproducción ni captura");
 }
 void finish_route(HWND hwnd,App& a,const wchar_t* message){
-    KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
+    clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
     const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;a.curve_valid=false;
     SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
@@ -1328,8 +1337,22 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else{const unsigned index=(id-shortcut_base)/27,key=(id-shortcut_base)%27;candidate[index]=key==26?'-':static_cast<char>('A'+key);}
             if(!valid_shortcuts(candidate)){SetWindowTextW(a->status,L"Atajo ocupado por otro comando");return 0;}
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
-            a->shortcuts=candidate;install_main_menu(hwnd,a->shortcuts);
+            a->shortcuts=candidate;install_main_menu(hwnd,a->shortcuts,a->frozen_spectrum.has_value());
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id==spectrum_hold_cmd){
+            if(a->frozen_spectrum){
+                clear_spectrum_hold(hwnd,*a);
+                SetWindowTextW(a->status,L"Espectro en directo");
+            }else{
+                if(!spectrum_projection(*a,[](unsigned,double,double){})){
+                    SetWindowTextW(a->status,L"No hay espectro disponible; reproduce audio y desactiva la vista de fase");return 0;
+                }
+                a->frozen_spectrum=a->reading;
+                if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_CHECKED);
+                InvalidateRect(hwnd,nullptr,FALSE);
+            }
+            return 0;
         }
         if(id==help_cmd){SendMessageW(hwnd,WM_SYSCOMMAND,0x1f20,0);return 0;}
         // A menu or shortcut must respect the same disabled-state gate as
@@ -1372,7 +1395,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a->other=previous;std::swap(a->selected,a->other_selected);a->active=1-a->active;
             a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);return 0;
         }
-        if(id==phase_id&&event==BN_CLICKED){a->show_phase=!a->show_phase;SetWindowTextW(a->phase,a->show_phase?L"Fase: Sí":L"Fase");InvalidateRect(a->phase,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+        if(id==phase_id&&event==BN_CLICKED){clear_spectrum_hold(hwnd,*a);a->show_phase=!a->show_phase;SetWindowTextW(a->phase,a->show_phase?L"Fase: Sí":L"Fase");InvalidateRect(a->phase,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
         if(id==headroom_id&&event==BN_CLICKED){
             auto settings=a->model.draft();ljeq::Headroom result{};
             if(!ljeq::estimate_headroom(settings,a->live_rate,result)){

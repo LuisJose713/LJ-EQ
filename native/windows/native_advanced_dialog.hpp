@@ -82,7 +82,31 @@ inline bool load_draft(const std::filesystem::path& path,std::u16string_view id,
 }
 }
 enum class NativeDraftResult { cancelled, saved, failed, changed };
-inline NativeDraftResult prepare_native_advanced(HWND owner,const std::filesystem::path& session,std::wstring_view endpoint,unsigned rate,const ljeq::DynamicBands& bands,const std::function<bool()>& still_current=[](){return true;}){
+// Non-UI transaction, used by the dialog and regression tests. The caller
+// supplies the initial file snapshot and current endpoint check.
+inline NativeDraftResult commit_native_draft(const std::filesystem::path& path,std::u16string_view id,unsigned rate,
+    const ljeq::windows::AdvancedProfile& value,const std::string& original,const std::function<bool()>& still_current){
+    using namespace native_advanced_detail;
+    if(!still_current||!ljeq::windows::valid_advanced(value,rate))return NativeDraftResult::failed;
+    try{
+        ljeq::windows::AdvancedBytes packet{};
+        const auto n=ljeq::windows::encode_advanced(id,value,packet);
+        if(!n)return NativeDraftResult::failed;
+        // Detect changed/created/deleted drafts, including the missing-file
+        // case, and refuse stale output or format. This is an optimistic
+        // check, not interprocess CAS. Studio remains the single UI writer.
+        ljeq::windows::AdvancedProfile candidate{};
+        std::string current;
+        if(!load_draft(path,id,rate,candidate,&current))return NativeDraftResult::failed;
+        if(current!=original||!still_current())return NativeDraftResult::changed;
+        if(!save_profile(path,{reinterpret_cast<const char*>(packet.data()),n}))return NativeDraftResult::failed;
+        AdvancedProfile readback{};
+        if(!load_draft(path,id,rate,readback))return NativeDraftResult::failed;
+        ljeq::windows::AdvancedBytes actual{};
+        return ljeq::windows::encode_advanced(id,readback,actual)==n&&std::equal(packet.begin(),packet.begin()+n,actual.begin())?NativeDraftResult::saved:NativeDraftResult::failed;
+    }catch(...){return NativeDraftResult::failed;}
+}
+inline NativeDraftResult prepare_native_advanced(HWND owner,const std::filesystem::path& session,std::wstring_view endpoint,unsigned rate,const ljeq::DynamicBands& bands,const std::function<bool()>& still_current){
     using namespace native_advanced_detail;
     if(endpoint.empty()||endpoint.size()>ljeq::wire::endpoint_limit||rate<44100||rate>192000||!still_current)return NativeDraftResult::failed;
     try{
@@ -98,20 +122,7 @@ inline NativeDraftResult prepare_native_advanced(HWND owner,const std::filesyste
         if(!state.background||!state.field)return NativeDraftResult::failed;
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_NATIVE_ADVANCED),owner,proc,reinterpret_cast<LPARAM>(&state));
         if(result!=IDOK)return result==-1?NativeDraftResult::failed:NativeDraftResult::cancelled;
-        ljeq::windows::AdvancedBytes packet{};
-        const auto n=ljeq::windows::encode_advanced(id,state.value,packet);
-        if(!n)return NativeDraftResult::failed;
-        // Detect changed/created/deleted drafts, including the missing-file
-        // case, and refuse stale output or format. This is an optimistic
-        // check, not interprocess CAS. Studio remains the single UI writer.
-        std::string current;
-        if(!load_draft(path,id,rate,candidate,&current))return NativeDraftResult::failed;
-        if(current!=original||!still_current())return NativeDraftResult::changed;
-        if(!save_profile(path,{reinterpret_cast<const char*>(packet.data()),n}))return NativeDraftResult::failed;
-        AdvancedProfile readback{};
-        if(!load_draft(path,id,rate,readback))return NativeDraftResult::failed;
-        ljeq::windows::AdvancedBytes actual{};
-        return ljeq::windows::encode_advanced(id,readback,actual)==n&&std::equal(packet.begin(),packet.begin()+n,actual.begin())?NativeDraftResult::saved:NativeDraftResult::failed;
+        return commit_native_draft(path,id,rate,state.value,original,still_current);
     }catch(...){return NativeDraftResult::failed;}
 }
 }

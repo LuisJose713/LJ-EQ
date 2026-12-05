@@ -11,3 +11,12 @@ ILjeqTrialControl : public IUnknown {
     // DSP transition completed on PCM, not proof of physical playback.
     virtual HRESULT STDMETHODCALLTYPE GetProcessedSequence(UINT64* sequence)=0;
 };
+
+// Separate opt-in laboratory interface; the existing control ABI is unchanged.
+// Configure only while unlocked. The system class must not expose this IID.
+MIDL_INTERFACE("7C6F693D-7353-42D0-A075-49A3F45AD69D")
+ILjeqTrialAdvanced : public IUnknown {
+    // Conservative 4x intersample guard, not a certified true-peak limiter.
+    // enabled=0 restores the original zero-delay path on the next lock.
+    virtual HRESULT STDMETHODCALLTYPE ConfigurePeakGuard(UINT32 enabled,double ceiling_db,double release_ms)=0;
+};

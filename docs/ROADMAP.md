@@ -63,3 +63,5 @@ Development/windows-audio stage 3G: portable APO host negotiation/packet contrac
 Development/windows-audio stage 3H: bounded versioned local settings protocol, corruption/range/replay validation and real DSP queue backpressure; Linux Release 14/14 CTest passed. Transport authentication/ACL, COM APO implementation, Windows build and physical validation pending. CRC does not authenticate. No Actions or desktop version changes.
 
 Development/windows-audio stage 3I: versioned control acknowledgements bound to sequence; actual DSP queue backpressure tested; Linux Release 15/15 CTest passed. Peer authentication and Windows IPC transport remain separate, as do COM APO and Windows validation. No Actions/version changes.
+
+Development/windows-audio stage 3J: opt-in same-logon named-pipe IPC diagnostic source with logon SID DACL/checks, random name, remote rejection, bounded messages and overlapped cancellation. Windows SDK not available; no compile/run or production cross-account authentication claims. Portable 15/15 previously passed. Next: SDK build, denial tests and trusted broker/COM implementation; do not deploy privileged service or driver. Actions unchanged.

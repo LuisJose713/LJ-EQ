@@ -514,6 +514,37 @@ bool test(GetFactory get){
     ok=ok&&SUCCEEDED(apo->Reset())&&split_measure()&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==3;
     ok=ok&&SUCCEEDED(cfg->UnlockForProcess())&&SUCCEEDED(cfg->LockForProcess(1,in_desc,1,out_desc))&&split_measure();
     ok=ok&&SUCCEEDED(control->GetProcessedSequence(&processed))&&processed==3;
+    ok=SUCCEEDED(cfg->UnlockForProcess())&&ok;
+    // Advanced guard is opt-in, local-only, and changes delay only between locks.
+    ComPtr<ILjeqTrialAdvanced> advanced;
+    if(FAILED(apo.As(&advanced))||advanced->ConfigurePeakGuard(2,-1,100)!=E_INVALIDARG||
+       advanced->ConfigurePeakGuard(1,-13,100)!=E_INVALIDARG||
+       advanced->ConfigurePeakGuard(1,-1,100)!=S_OK)return false;
+    ljeq_settings_v1 flat{};if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK)return false;
+    if(cfg->LockForProcess(1,in_desc,1,out_desc)!=S_OK)return false;
+    HNSTIME latency=0;
+    ok=apo->GetLatency(&latency)==S_OK&&latency==6459&&ok; // ceil(31 / 48000 * 1e7)
+    ok=advanced->ConfigurePeakGuard(0,-1,100)==E_UNEXPECTED&&ok;
+    const auto flat_size=static_cast<UINT32>(ljeq::wire::encode(flat,4,packet));
+    if(!flat_size||control->SubmitProfile(flat_size,packet.data())!=S_OK)return false;
+    x.fill(0.f);
+    for(unsigned i=0;i<60;++i)rt->APOProcess(1,inputs,1,outputs);
+    ok=apo->Reset()==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&ok;
+    x[0]=.1f;x[1]=-.1f;
+    rt->APOProcess(1,inputs,1,outputs);
+    ok=out.u32BufferFlags==BUFFER_VALID&&out.u32ValidFrameCount==480&&
+        std::abs(y[62]-.1f)<1e-6f&&std::abs(y[63]+.1f)<1e-6f&&ok;
+    for(unsigned i=0;i<62;++i)ok=y[i]==0.f&&ok;
+    // Full-scale alternating input must remain within the selected ceiling.
+    for(unsigned i=0;i<480;++i)x[2*i]=x[2*i+1]=(i%2)?-1.f:1.f;
+    for(unsigned i=0;i<60;++i)rt->APOProcess(1,inputs,1,outputs);
+    for(float sample:y)ok=std::isfinite(sample)&&std::abs(sample)<=std::pow(10.,-1./20.)+1e-6&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&advanced->ConfigurePeakGuard(0,-1,100)==S_OK&&ok;
+    if(cfg->LockForProcess(1,in_desc,1,out_desc)!=S_OK)return false;
+    ok=apo->GetLatency(&latency)==S_OK&&latency==0&&ok;
+    x.fill(0.f);x[0]=.1f;x[1]=-.1f;
+    rt->APOProcess(1,inputs,1,outputs);
+    ok=out.u32BufferFlags==BUFFER_VALID&&x==y&&ok;
     return SUCCEEDED(cfg->UnlockForProcess())&&ok;
 }
 }

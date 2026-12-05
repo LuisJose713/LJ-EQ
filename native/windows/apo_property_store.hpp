@@ -104,7 +104,7 @@ template<class Submit> HRESULT refresh_profile(IPropertyStore* store,std::u16str
     return rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:E_INVALIDARG;
 }
 inline bool profile_notification(const APO_NOTIFICATION* n) noexcept {
-    if(!n||n->type!=APO_NOTIFICATION_TYPE_AUDIO_SYSTEM_EFFECTS_PROPERTY_CHANGE)return false;
+    if(!n||n->type!=APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE)return false;
     const auto& p=n->audioSystemEffectsPropertyChange;
     return p.endpoint&&p.propertyStore&&p.propertyStoreContext==profile_context&&
         p.propertyStoreType==AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_USER&&

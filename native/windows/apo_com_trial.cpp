@@ -162,7 +162,7 @@ public:
         auto* d=static_cast<APO_NOTIFICATION_DESCRIPTOR*>(CoTaskMemAlloc(sizeof(APO_NOTIFICATION_DESCRIPTOR)));
         if(!d)return E_OUTOFMEMORY;
         std::memset(d,0,sizeof(*d));
-        d->type=APO_NOTIFICATION_TYPE_AUDIO_SYSTEM_EFFECTS_PROPERTY_CHANGE;
+        d->type=APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE;
         d->audioSystemEffectsPropertyChange.device=context.endpoint.Get();
         d->audioSystemEffectsPropertyChange.device->AddRef();
         d->audioSystemEffectsPropertyChange.propertyStoreContext=ljeq::windows::profile_context;

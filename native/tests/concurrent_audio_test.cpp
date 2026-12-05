@@ -21,7 +21,11 @@ int main(){
         }
         DirectEffect effect;
         check(effect.lock(rate,2,frames,flat)==LJEQ_OK&&effect.enable_latest_control()==LJEQ_OK);
+        auto invalid=flat;invalid.preamp_db=3;
+        check(effect.submit_split(LJEQ_EQ_LR,flat,invalid,1)==LJEQ_INVALID);
         std::atomic<bool> go=false,done=false,producer_ok=true;
+        std::atomic<uint64_t> failed_sequence=0;
+        std::atomic<int32_t> failed_status=LJEQ_OK;
         std::thread producer([&]{
             while(!go.load(std::memory_order_acquire))std::this_thread::yield();
             auto a=flat,b=flat;
@@ -30,9 +34,9 @@ int main(){
                     a.bands[i].gain_db=seq==final?0:double((seq+i)%13)-6;
                     b.bands[i].gain_db=seq==final?0:double((seq+2*i)%11)-5;
                 }
-                a.preamp_db=seq==final?-6:-12;b.preamp_db=seq==final?3:-12;
+                a.preamp_db=seq==final?-6:-12;b.preamp_db=seq==final?-3:-12;
                 const auto rc=seq==final?effect.submit_split(LJEQ_EQ_LR,a,b,seq):seq%3==1?effect.submit(a,seq):effect.submit_split(seq%3==2?LJEQ_EQ_MS:LJEQ_EQ_LR,a,b,seq);
-                if(rc!=LJEQ_OK)producer_ok=false;
+                if(rc!=LJEQ_OK){producer_ok=false;if(!failed_sequence.load()){failed_sequence=seq;failed_status=rc;}}
             }
             done.store(true,std::memory_order_release);
         });
@@ -54,10 +58,13 @@ int main(){
         while(!done.load(std::memory_order_acquire)&&block<200000){process(true);if(block%64==0)std::this_thread::yield();}
         producer.join();
         for(unsigned i=0;i<200;++i)process(false);
+        if(!producer_ok.load()||!audio_ok||revision!=final)std::cerr<<rate<<" Hz: first failed submission "<<failed_sequence.load()<<" status "<<failed_status.load()<<", audio valid "<<audio_ok<<", final processed "<<revision<<" / "<<final<<'\n';
         check(producer_ok.load()&&audio_ok&&revision==final);
         double in=0,l=0,r=0;
         for(unsigned i=0;i<frames;++i){in+=double(input[2*i])*input[2*i];l+=double(output[2*i])*output[2*i];r+=double(output[2*i+1])*output[2*i+1];}
-        check(in>0&&std::abs(10*std::log10(l/in)+6)<.03&&std::abs(10*std::log10(r/in)-3)<.03);
-        std::cout<<rate<<" Hz: concurrent static edits, finite PCM, final revision "<<revision<<" and -6/+3 dB verified\n";
+        const double left=10*std::log10(l/in),right=10*std::log10(r/in);
+        if(!(in>0&&std::abs(left+6)<.03&&std::abs(right+3)<.03))std::cerr<<rate<<" Hz: final gains "<<left<<", "<<right<<'\n';
+        check(in>0&&std::abs(left+6)<.03&&std::abs(right+3)<.03);
+        std::cout<<rate<<" Hz: concurrent static edits, finite PCM, final revision "<<revision<<" and -6/-3 dB verified\n";
     }
 }

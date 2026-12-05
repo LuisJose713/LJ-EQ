@@ -43,7 +43,7 @@ jobs:
           nuget install Microsoft.Windows.WDK.x64 -Version 10.0.28000.2526 -Source https://api.nuget.org/v3/index.json -OutputDirectory wdk-tools -NonInteractive -DirectDownload
           if ($LASTEXITCODE -ne 0) { throw 'WDK restore failed.' }
           $root = Get-Item -LiteralPath 'wdk-tools/Microsoft.Windows.WDK.x64.10.0.28000.2526'
-          function FindTool([string]$name) {
+          function FindTool([string]$name,[bool]$required=$true) {
             $roots = @($root.FullName)
             $installed = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
             if (Test-Path -LiteralPath $installed) { $roots += $installed }
@@ -56,14 +56,22 @@ jobs:
               Write-Host "$name candidate: $($tool.FullName) | $($sig.Status) | $($sig.SignerCertificate.Subject) | $($sig.StatusMessage)"
               if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') { return $tool.FullName }
             }
-            throw "No Authenticode-trusted Microsoft $name candidate found. Refusing to execute untrusted tools."
+            if ($required) { throw "No Authenticode-trusted Microsoft $name candidate found. Refusing to execute untrusted tools." }
+            Write-Host "No trusted $name candidate; independent INF validation will still run."
+            return ""
           }
           "LJEQ_INFVERIF=$(FindTool 'infverif.exe')" >> $env:GITHUB_ENV
-          "LJEQ_INF2CAT=$(FindTool 'inf2cat.exe')" >> $env:GITHUB_ENV
+          "LJEQ_INF2CAT=$(FindTool 'inf2cat.exe' $false)" >> $env:GITHUB_ENV
+      - name: Validate INF independently using trusted InfVerif
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & native/windows/build-apo-package.ps1 -ApoDll apo-build/Release/ljeq_apo_com_trial.dll -OutputDirectory apo-inf-qa -InfVerif $env:LJEQ_INFVERIF -ValidateInfOnly
       - name: Validate INF and generate unsigned CAT in an isolated directory
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:LJEQ_INF2CAT)) { throw 'Catalog generation blocked: no trusted Inf2Cat available.' }
           & native/windows/build-apo-package.ps1 -ApoDll apo-build/Release/ljeq_apo_com_trial.dll -OutputDirectory apo-component-qa -InfVerif $env:LJEQ_INFVERIF -Inf2Cat $env:LJEQ_INF2CAT
           $files = @(Get-ChildItem -LiteralPath apo-component-qa -File)
           if ($files.Count -ne 3) { throw 'Unexpected package layout.' }
@@ -82,6 +90,10 @@ jobs:
           retention-days: 7
   resident-dsp:
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        virtual_lock: ['OFF', 'ON']
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +105,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake -S native -B resident-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON
+          cmake -S native -B resident-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=${{ matrix.virtual_lock }}
           if ($LASTEXITCODE -ne 0) { throw 'Resident configuration failed.' }
           cmake --build resident-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
           if ($LASTEXITCODE -ne 0) { throw 'Resident build failed.' }

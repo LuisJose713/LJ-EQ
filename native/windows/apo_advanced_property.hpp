@@ -61,8 +61,7 @@ inline bool decode_advanced(std::span<const uint8_t> in,std::u16string_view id,u
     const auto sum=wire::crc(in.first(p));if(u32()!=sum||!valid_advanced(candidate,rate))return false;
     out=candidate;return true;
 }
-// This is a read-only startup consumer. A future authorized publisher must
-// coordinate writes with the endpoint lease and verify canonical readback.
+// Read only the endpoint-bound advanced property; malformed data is rejected.
 inline HRESULT read_advanced_property(IPropertyStore* store,std::u16string_view id,unsigned rate,AdvancedProfile& out) noexcept {
     if(!store)return E_POINTER;
     PropertyValue v;const auto hr=store->GetValue(advanced_key,&v.value);if(FAILED(hr))return hr;
@@ -75,6 +74,63 @@ inline HRESULT read_advanced_property(IPropertyStore* store,std::u16string_view 
     auto hex=[](wchar_t c){return c>=L'0'&&c<=L'9'?int(c-L'0'):c>=L'a'&&c<=L'f'?int(c-L'a'+10):-1;};
     for(std::size_t i=0;i<n/2;++i){const int a=hex(chars[2*i]),b=hex(chars[2*i+1]);if(a<0||b<0)return E_INVALIDARG;bytes[i]=static_cast<uint8_t>((a<<4)|b);}
     return decode_advanced(std::span(bytes).first(n/2),id,rate,out)?S_OK:E_INVALIDARG;
+}
+// Caller must hold the existing LJ-EQ writer lease. Never replace an
+// unrecognized/corrupt value, and distinguish stored from applied settings.
+// This property is consumed at the next stream lock, not during playback.
+inline HRESULT publish_advanced_property(IPropertyStore* store,std::u16string_view id,unsigned rate,const AdvancedProfile& candidate) noexcept {
+    if(!store)return E_POINTER;
+    if(!valid_advanced(candidate,rate))return E_INVALIDARG;
+    AdvancedBytes expected{},actual{};
+    const auto size=encode_advanced(id,candidate,expected);if(!size)return E_INVALIDARG;
+    AdvancedProfile previous{};
+    auto hr=read_advanced_property(store,id,rate,previous);
+    if(hr!=S_OK&&hr!=S_FALSE)return FAILED(hr)?hr:E_FAIL;
+    if(hr==S_OK&&encode_advanced(id,previous,actual)==size&&
+        std::equal(expected.begin(),expected.begin()+size,actual.begin()))return S_FALSE;
+    std::array<wchar_t,advanced_max*2+1> chars{};
+    constexpr wchar_t hex[]=L"0123456789abcdef";
+    for(std::size_t i=0;i<size;++i){chars[2*i]=hex[expected[i]>>4];chars[2*i+1]=hex[expected[i]&15];}
+    PropertyValue value;hr=InitPropVariantFromString(chars.data(),&value.value);
+    if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+    hr=store->SetValue(advanced_key,value.value);
+    if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+    hr=store->Commit();if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+    AdvancedProfile readback{};hr=read_advanced_property(store,id,rate,readback);
+    if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+    if(encode_advanced(id,readback,actual)!=size||
+        !std::equal(expected.begin(),expected.begin()+size,actual.begin()))return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    return S_OK;
+}
+// One short-lived transaction on an explicitly selected active render
+// endpoint. No device activation, registry writes or service restart.
+// Caller must authorize the native route and use the actual mix rate.
+// A busy static-profile writer must release its lease before this operation.
+inline HRESULT publish_endpoint_advanced(IMMDevice* endpoint,std::wstring_view id,unsigned rate,const AdvancedProfile& candidate) noexcept {
+    if(!endpoint||id.empty()||id.size()>wire::endpoint_limit||!valid_advanced(candidate,rate))return E_INVALIDARG;
+    std::array<char16_t,wire::endpoint_limit> key{};
+    for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
+    const std::u16string_view expected{key.data(),id.size()};
+    if(!wire::valid_endpoint(expected))return E_INVALIDARG;
+    LPWSTR raw=nullptr;auto hr=endpoint->GetId(&raw);
+    struct FreeId{LPWSTR value;~FreeId(){CoTaskMemFree(value);}} owner{raw};
+    if(FAILED(hr)||!raw)return FAILED(hr)?hr:E_UNEXPECTED;
+    if(id!=raw)return E_INVALIDARG;
+    DWORD state=0;hr=endpoint->GetState(&state);
+    if(FAILED(hr))return hr;
+    if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+    Microsoft::WRL::ComPtr<IMMEndpoint> direction;
+    hr=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
+    if(FAILED(hr)||!direction)return FAILED(hr)?hr:E_UNEXPECTED;
+    EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
+    if(FAILED(hr))return hr;
+    if(flow!=eRender)return E_INVALIDARG;
+    NativeWriterLease lease;
+    hr=lease.acquire();if(hr!=S_OK)return hr;
+    Microsoft::WRL::ComPtr<IPropertyStore> store;
+    hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
+    if(hr!=S_OK||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+    return publish_advanced_property(store.Get(),expected,rate,candidate);
 }
 inline HRESULT startup_advanced(IMMDevice* endpoint,std::wstring_view id,unsigned rate,AdvancedProfile& out) noexcept {
     if(id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;

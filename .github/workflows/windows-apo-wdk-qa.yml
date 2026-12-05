@@ -16,7 +16,7 @@ permissions:
 jobs:
   package:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         env:
@@ -29,12 +29,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $actual = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Checkout SHA mismatch.' }
-          cmake -S native -B apo-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON
+          cmake -S native -B apo-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON
           if ($LASTEXITCODE -ne 0) { throw 'Configuration failed.' }
           cmake --build apo-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
           if ($LASTEXITCODE -ne 0) { throw 'APO build failed.' }
-          ctest --test-dir apo-build -C Release -R '^windows_apo_(com|pcm)_smoke$' --output-on-failure --no-tests=error
-          if ($LASTEXITCODE -ne 0) { throw 'APO smoke test failed.' }
+          ctest --test-dir apo-build -C Release -R '^windows_apo_com_smoke$' --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { throw 'APO COM smoke test failed.' }
+          $dll = (Resolve-Path apo-build/Release/ljeq_apo_com_trial.dll).Path
+          & apo-build/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Exact resident package candidate PCM test failed.' }
       - name: Restore Microsoft WDK tools from pinned NuGet package
         shell: pwsh
         run: |
@@ -61,7 +64,22 @@ jobs:
             return ""
           }
           "LJEQ_INFVERIF=$(FindTool 'infverif.exe')" >> $env:GITHUB_ENV
-          "LJEQ_INF2CAT=$(FindTool 'inf2cat.exe' $false)" >> $env:GITHUB_ENV
+          $catTool = FindTool 'inf2cat.exe' $false
+          if (-not $catTool) {
+            # Official Microsoft installer path, separate from the NuGet payload.
+            # Do not add certificate roots, skip hash checks, or bypass Authenticode.
+            $installer = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2388152' -OutFile $installer
+            $sig = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+              throw 'Official WDK installer is not Authenticode-trusted.'
+            }
+            Write-Host "WDK installer SHA256: $((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash)"
+            $p = Start-Process -FilePath $installer -ArgumentList '/quiet','/norestart' -Wait -PassThru
+            if ($p.ExitCode -notin @(0,3010)) { throw "WDK installer failed: $($p.ExitCode)" }
+            $catTool = FindTool 'inf2cat.exe' $false
+          }
+          "LJEQ_INF2CAT=$catTool" >> $env:GITHUB_ENV
       - name: Validate INF independently using trusted InfVerif
         shell: pwsh
         run: |
@@ -90,10 +108,6 @@ jobs:
           retention-days: 7
   resident-dsp:
     runs-on: windows-2025
-    strategy:
-      fail-fast: false
-      matrix:
-        virtual_lock: ['OFF', 'ON']
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -101,11 +115,11 @@ jobs:
           GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
-      - name: Build alternate locked-memory APO
+      - name: Build selected VirtualLock lab APO
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cmake -S native -B resident-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=${{ matrix.virtual_lock }}
+          cmake -S native -B resident-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON
           if ($LASTEXITCODE -ne 0) { throw 'Resident configuration failed.' }
           cmake --build resident-build --config Release --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke
           if ($LASTEXITCODE -ne 0) { throw 'Resident build failed.' }

@@ -1265,7 +1265,10 @@ void update_tick(App& a){
         case State::checking:label=L"Buscando versión…";break;
         case State::current:label=L"Al día · v" LJEQ_VERSION_W;break;
         case State::available:label=L"Nueva versión · "+studio_ui::utf8_text(a.updates.available()->version);break;
-        case State::offline:label=L"Reintentar actualización";break;
+        case State::offline:label=L"Sin conexión · Reintentar";break;
+        case State::channel_behind:label=L"Canal anterior · v"+studio_ui::utf8_text(a.updates.published_version());break;
+        case State::invalid_channel:label=L"Canal no válido · Reintentar";break;
+        case State::archive_missing:label=L"Versión sin paquete · Reintentar";break;
         default:label=L"Buscar actualizaciones";break;
     }
     set_text_if_changed(a.update,label.c_str());
@@ -1283,7 +1286,15 @@ void update_clicked(HWND hwnd,App& a){
         }
         if(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
             studio_ui::message(hwnd,L"No se abrió la descarga",L"Intenta abrir el enlace nuevamente desde el actualizador.",L"Entendido");
-    }else{a.updates.start();a.next_update_check=GetTickCount64()+6ULL*60*60*1000;update_tick(a);}
+    }else{
+        using State=studio_ui::UpdateCheck::State;
+        const auto state=a.updates.state();
+        if(state==State::channel_behind){
+            const auto msg=L"Versión instalada: " LJEQ_VERSION_W L"\nVersión publicada: "+studio_ui::utf8_text(a.updates.published_version())+L"\n\nTu compilación es más reciente que el canal de descargas. No se instalará una versión anterior.";
+            studio_ui::message(hwnd,L"Estado de actualización",msg.c_str(),L"Entendido");
+        }
+        a.updates.start();a.next_update_check=GetTickCount64()+6ULL*60*60*1000;update_tick(a);
+    }
 }
 void stop_signal(HWND hwnd,App& a,const wchar_t* message){
     clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.session.stop();a.reading={};a.session_pending=false;

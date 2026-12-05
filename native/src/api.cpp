@@ -5,6 +5,13 @@
 #include <ljeq/spectrum_tap.hpp>
 #include <ljeq/loudness_tap.hpp>
 #include <ljeq/meter.hpp>
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <baseaudioprocessingobject.h>
+#endif
 
 struct ljeq_engine {
     ljeq::RealtimeControl control;
@@ -12,6 +19,9 @@ struct ljeq_engine {
     std::unique_ptr<ljeq::SpectrumTap> spectrum;
     std::unique_ptr<ljeq::LoudnessTap> loudness;
     uint32_t rate,channels;
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+    void* resident_base=nullptr;
+#endif
 };
 namespace {
 static_assert(ljeq::max_bands==LJEQ_MAX_BANDS);
@@ -32,9 +42,31 @@ bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,c
     p.second=other.stages;p.second_count=other.count;p.second_gain=other.gain;
     out=p;return true;
 }
+// Allocate/destroy only on quiescent control paths. The optional APO-only
+// build uses the Windows audio engine's locked allocation, with explicit
+// alignment for the 64-byte mailbox atomics. No fallback to pageable heap.
+ljeq_engine* allocate_engine() noexcept {
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+    constexpr auto bytes=sizeof(ljeq_engine)+alignof(ljeq_engine)-1;
+    void* base=nullptr;
+    if(AERT_Allocate(bytes,&base)!=S_OK||!base)return nullptr;
+    void* aligned=base;std::size_t space=bytes;
+    if(!std::align(alignof(ljeq_engine),sizeof(ljeq_engine),aligned,space)){(void)AERT_Free(base);return nullptr;}
+    auto* engine=new(aligned) ljeq_engine{};engine->resident_base=base;return engine;
+#else
+    return new(std::nothrow) ljeq_engine{};
+#endif
+}
+void destroy_engine(ljeq_engine* e) noexcept {
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+    if(e){void* base=e->resident_base;e->~ljeq_engine();(void)AERT_Free(base);}
+#else
+    delete e;
+#endif
+}
 int32_t make_engine(uint32_t rate,uint32_t channels,const ljeq::Prepared& p,ljeq_engine** out) noexcept {
-    auto* e=new(std::nothrow) ljeq_engine{};if(!e)return LJEQ_NO_MEMORY;
-    e->rate=rate;e->channels=channels;if(!e->control.reset(p,channels)){delete e;return LJEQ_INVALID;}
+    auto* e=allocate_engine();if(!e)return LJEQ_NO_MEMORY;
+    e->rate=rate;e->channels=channels;if(!e->control.reset(p,channels)){destroy_engine(e);return LJEQ_INVALID;}
     *out=e;return LJEQ_OK;
 }
 }
@@ -58,7 +90,7 @@ int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* 
     if(!convert_split(rate,domain,first,second,p))return LJEQ_INVALID;
     return make_engine(rate,2,p,out);
 }
-void ljeq_destroy(ljeq_engine* e){delete e;}
+void ljeq_destroy(ljeq_engine* e){destroy_engine(e);}
 int32_t ljeq_configure_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){return e&&band&&e->control.configure_dynamic(slot,*band)?LJEQ_OK:LJEQ_INVALID;}
 int32_t ljeq_submit_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){
     ljeq::DynamicEq::PreparedBand p{};

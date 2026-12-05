@@ -126,8 +126,13 @@ public:
     HRESULT STDMETHODCALLTYPE LockForProcess(UINT32 ni,APO_CONNECTION_DESCRIPTOR** in,UINT32 no,APO_CONNECTION_DESCRIPTOR** out) override {
         std::lock_guard guard(control_gate);
         if(!initialized||locked||(system_host&&context.discovery_only))return E_UNEXPECTED;
-        ljeq::HostConnection a{};
-        if(ni!=1||!in||!ljeq::windows::ApoAdapter::describe(in[0],a))return E_INVALIDARG;
+        ljeq::HostConnection a{},b{};
+        // Reject incompatible host descriptors before opening CAPX or changing
+        // the stored startup profile. No device work for an invalid lock.
+        if(ni!=1||no!=1||!in||!out||
+           !ljeq::windows::ApoAdapter::describe(in[0],a)||
+           !ljeq::windows::ApoAdapter::describe(out[0],b)||
+           !ljeq::EffectHost::compatible(a,b))return E_INVALIDARG;
 
         if(system_host){
             // Re-read at every quiescent lock. An unavailable, unprovisioned,

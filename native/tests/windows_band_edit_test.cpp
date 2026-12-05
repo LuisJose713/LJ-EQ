@@ -79,7 +79,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
         const auto end=point(1100,5);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,point(630,-6.5));
+        check(GetCapture()==window,"band captures mouse");
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(900,1));
+        RECT pending{};
+        // No message pump runs between these synchronous messages. The first
+        // drag update must render the invalidated parent without waiting for
+        // WM_TIMER or mouse-up, even when normal queue dispatch is starved.
+        check(!GetUpdateRect(window,&pending,FALSE),"graph repaints during captured drag");
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,end);
         dragged_hz=std::stod(value(hz));dragged_gain=std::stod(value(gain));
         check(std::abs(dragged_hz-1100)<40&&std::abs(dragged_gain-5)<1,"drag reaches the editor before mouse-up");

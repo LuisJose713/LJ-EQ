@@ -12,6 +12,7 @@
 #include "apo_advanced_property.hpp"
 #include "apo_edit_queue.hpp"
 #include "apo_control_worker.hpp"
+#include "studio_native_route.hpp"
 #include <string>
 #include <string_view>
 #include <algorithm>
@@ -215,6 +216,36 @@ bool worker_test(){
         return !recovered_final.running&&recovered_final.requested==1&&recovered_final.stored==1&&
             recovered_final.revision==1&&recovered_final.status==S_OK;
     };
+    // Studio's adapter must not start on inventory alone. All evidence here
+    // is deliberately synthetic; the resolver owns only a memory store.
+    ljeq::deployment::Inventory inventory{};
+    inventory.native=true;inventory.native_count=1;inventory.effects=1;
+    ljeq::deployment::HandoffEvidence evidence{};
+    StudioNativeRoute studio(primary_id,48000,2);
+    if(studio.start(inventory,evidence,true,resolver))return false;
+    evidence={true,true,true,true,true,true,true};
+    if(studio.start(inventory,evidence,false,resolver))return false;
+    inventory.external_eq_count=1;
+    if(studio.start(inventory,evidence,true,resolver))return false;
+    inventory.external_eq_count=0;
+    if(!studio.start(inventory,evidence,true,resolver))return false;
+    ljeq::AdvancedProfile edit{};
+    edit.domain=LJEQ_EQ_LR;edit.first=first;edit.second=second;
+    edit.first.preamp_db=-6;edit.second.preamp_db=-3;
+    if(!studio.submit(primary_id,48000,2,edit))return false;
+    auto wait_for=[&](bool advanced_write){
+        const auto until=GetTickCount64()+5000;
+        auto status=studio.snapshot();
+        while(status.running&&(advanced_write?status.advanced_stored:status.stored)!=1&&GetTickCount64()<until){
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));status=studio.snapshot();
+        }
+        return status.running&&(advanced_write?status.advanced_stored:status.stored)==1;
+    };
+    if(!wait_for(false)||!studio.submit_advanced(primary_id,48000,2,advanced)||!wait_for(true))return false;
+    // A rate change ends the generation, even with the same endpoint ID.
+    if(studio.observe(primary_id,96000,2)||studio.submit(primary_id,48000,2,edit))return false;
+    studio.join();
+    if(studio.snapshot().running)return false;
     return fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return E_ACCESSDENIED;},E_ACCESSDENIED)&&
         fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return S_OK;},E_UNEXPECTED)&&
         fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return S_FALSE;},E_UNEXPECTED)&&

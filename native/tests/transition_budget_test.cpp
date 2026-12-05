@@ -7,8 +7,8 @@ using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("incremental transition regression");}
 int main(){
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
-        Settings a{},b{};a.count=b.count=12;a.preamp=b.preamp=-12;
-        for(unsigned i=0;i<12;++i){a.bands[i].hz=b.bands[i].hz=40*std::pow(400.,i/11.);a.bands[i].gain=i%2?3:-3;b.bands[i].gain=i%2?-6:6;}
+        Settings a{},b{};a.count=b.count=max_bands;a.preamp=b.preamp=-12;
+        for(unsigned i=0;i<max_bands;++i){a.bands[i].hz=b.bands[i].hz=40*std::pow(400.,i/double(max_bands-1));a.bands[i].gain=i%2?3:-3;b.bands[i].gain=i%2?-6:6;}
         Prepared pa{},pb{};check(prepare(a,rate,pa)&&prepare(b,rate,pb));
         auto e=std::make_unique<Engine>(),split=std::make_unique<Engine>(),reference=std::make_unique<Engine>(),old=std::make_unique<Engine>();
         check(e->reset(pa,2)&&split->reset(pa,2)&&reference->reset(pb,2)&&old->reset(pa,2));

@@ -18,7 +18,7 @@ struct ProfileCodec {
     static bool boolean(std::string_view s,uint32_t& v){if(s=="true"){v=1;return true;}if(s=="false"){v=0;return true;}return false;}
     static bool decode(std::string_view raw,unsigned rate,ljeq_settings_v1& out,unsigned& selected){
         if(raw.empty()||raw.size()>max_bytes)return false;
-        std::array<std::string_view,13> rows{};unsigned n=0;if(!split(raw,';',rows,n)||n<6)return false;
+        std::array<std::string_view,LJEQ_MAX_BANDS+1> rows{};unsigned n=0;if(!split(raw,';',rows,n)||n<6)return false;
         std::array<std::string_view,8> head{};unsigned h=0;if(!split(rows[0],',',head,h))return false;
         if(!((h==4&&head[0]=="1")||(h==5&&head[0]=="2")||(h==6&&head[0]=="3")||(h==8&&head[0]=="4")))return false;
         ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return false;s.count=n-1;

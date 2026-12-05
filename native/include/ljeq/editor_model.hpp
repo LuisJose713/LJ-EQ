@@ -10,7 +10,7 @@ class EditorModel {
     unsigned rate=0;
     bool pending=false;
     static bool coefficients(const ljeq_settings_v1& s,unsigned fs,Prepared& p) noexcept {
-        if(s.abi_version!=LJEQ_ABI_VERSION||s.struct_size!=sizeof(s)||s.reserved||s.count<5||s.count>12||s.mode>LJEQ_SWAP||s.width>150||s.balance< -100||s.balance>100||s.bypass>1)return false;
+        if(s.abi_version!=LJEQ_ABI_VERSION||s.struct_size!=sizeof(s)||s.reserved||s.count<5||s.count>LJEQ_MAX_BANDS||s.mode>LJEQ_SWAP||s.width>150||s.balance< -100||s.balance>100||s.bypass>1)return false;
         Settings v{};v.count=s.count;v.preamp=s.preamp_db;v.bypass=s.bypass!=0;
         v.stereo={static_cast<Channels>(s.mode),s.balance,static_cast<int>(s.width)};
         for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1)return false;v.bands[i]={static_cast<Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
@@ -31,9 +31,9 @@ public:
     }
     // Explicit destructive layout action: keep global settings, replace bands.
     bool new_flat_layout(unsigned count) noexcept {
-        if(!rate||count<5||count>12)return false;
+        if(!rate||count<5||count>LJEQ_MAX_BANDS)return false;
         auto s=desired;s.count=count;
-        for(unsigned i=0;i<12;++i)s.bands[i]={1000,0,1,.85,LJEQ_BELL,1};
+        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)s.bands[i]={1000,0,1,.85,LJEQ_BELL,1};
         for(unsigned i=0;i<count;++i)s.bands[i]={40*std::pow(400.,double(i)/(count-1)),0,1,.85,i==0?LJEQ_LOW:i==count-1?LJEQ_HIGH:LJEQ_BELL,1};
         return edit(s);
     }

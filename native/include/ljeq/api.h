@@ -13,8 +13,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define LJEQ_ABI_VERSION 1u
-#define LJEQ_MAX_BANDS 12u
+#define LJEQ_ABI_VERSION 2u
+#define LJEQ_MAX_BANDS 16u
+/* ABI 2 expands settings storage; rebuild all DLL clients together.
+   The historical settings type name is retained for source compatibility. */
 #define LJEQ_MAX_BLOCK_FRAMES 8192u
 #define LJEQ_OK 0
 #define LJEQ_CLIPPED 1
@@ -46,7 +48,7 @@ typedef struct ljeq_meter_v1 {
     uint32_t reserved;
     uint64_t frames, clip_blocks;
 } ljeq_meter_v1;
-/* Additive snapshot; v1 layout and ABI remain unchanged. Linear gains in [0,1]. */
+/* Additive meter snapshot; meter v1 layout unchanged. Linear gains in [0,1]. */
 typedef struct ljeq_meter_v2 {
     ljeq_meter_v1 audio;
     float limiter_min_gain, limiter_end_gain;

@@ -8,7 +8,7 @@ void check(bool x){if(!x)throw std::runtime_error("control wire regression");}
 int main(){
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
     wire::Bytes bytes{};wire::Message m{};s.balance=-25;s.bands[6].gain_db=-6;
-    for(unsigned n=5;n<=12;++n){s.count=n;auto len=wire::encode(s,42,bytes);check(len==wire::header+wire::body+n*wire::band_bytes+wire::checksum);auto data=std::span(bytes).first(len);check(wire::decode(data,m)&&m.sequence==42&&m.settings.count==n&&m.settings.balance==-25);
+    for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){s.count=n;auto len=wire::encode(s,42,bytes);check(len==wire::header+wire::body+n*wire::band_bytes+wire::checksum);auto data=std::span(bytes).first(len);check(wire::decode(data,m)&&m.sequence==42&&m.settings.count==n&&m.settings.balance==-25);
         for(std::size_t i=0;i<len;++i){bytes[i]^=1;check(!wire::decode(data,m));bytes[i]^=1;}for(std::size_t i=0;i<len;++i)check(!wire::decode(data.first(i),m));}
     s.count=8;auto len=wire::encode(s,1,bytes);auto data=std::span(bytes).first(len);check(wire::decode(data,m)&&m.settings.bands[6].gain_db==-6);
     // Valid CRC does not make an out-of-range message acceptable.
@@ -19,5 +19,5 @@ int main(){
     len=wire::encode(s,8,bytes);data=std::span(bytes).first(len);check(session.accept(data,submit)==LJEQ_BUSY&&session.accepted_sequence()==7);
     float pcm[960]{};check(effect.process(pcm,pcm,480).status==LJEQ_OK);check(session.accept(data,submit)==LJEQ_OK&&session.accepted_sequence()==8);check(session.accept(data,submit)==LJEQ_INVALID);
     len=wire::encode(s,7,bytes);check(session.accept(std::span(bytes).first(len),submit)==LJEQ_INVALID);
-    std::cout<<"OK: 8 wire sizes, byte corruption, truncation, semantic validation, real DSP backpressure and replay rejection\n";
+    std::cout<<"OK: 12 wire sizes, byte corruption, truncation, semantic validation, real DSP backpressure and replay rejection\n";
 }

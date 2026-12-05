@@ -11,8 +11,8 @@ void check(bool b){if(!b)throw std::runtime_error("realtime budget regression");
 int main(){
     using Clock=std::chrono::steady_clock;
     for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned frames:{64u,256u,1024u}){
-        ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);s.count=12;s.preamp_db=-12;
-        for(unsigned i=0;i<12;++i){s.bands[i].hz=40*std::pow(400.,i/11.);s.bands[i].gain_db=i%2?3:-3;}
+        ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);s.count=LJEQ_MAX_BANDS;s.preamp_db=-12;
+        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){s.bands[i].hz=40*std::pow(400.,i/double(LJEQ_MAX_BANDS-1));s.bands[i].gain_db=i%2?3:-3;}
         DirectEffect effect;check(effect.lock(rate,2,frames,s)==LJEQ_OK);
         std::vector<float> x(frames*2),y(frames*2);std::vector<double> elapsed;elapsed.reserve(500);
         for(unsigned k=0;k<600;++k){

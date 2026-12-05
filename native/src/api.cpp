@@ -14,6 +14,7 @@ struct ljeq_engine {
     uint32_t rate,channels;
 };
 namespace {
+static_assert(ljeq::max_bands==LJEQ_MAX_BANDS);
 bool convert(const ljeq_settings_v1* s,uint32_t rate,ljeq::Prepared& prepared) noexcept {
     if(!s||s->abi_version!=LJEQ_ABI_VERSION||s->struct_size!=sizeof(*s)||s->reserved||s->count<5||s->count>LJEQ_MAX_BANDS||s->bypass>1||s->mode>LJEQ_SWAP||s->width>150||s->balance < -100||s->balance>100)return false;
     ljeq::Settings v{};v.count=s->count;v.bypass=s->bypass!=0;v.preamp=s->preamp_db;
@@ -26,8 +27,8 @@ uint32_t ljeq_abi_version(void){return LJEQ_ABI_VERSION;}
 int32_t ljeq_defaults(ljeq_settings_v1* s,uint32_t bytes){
     if(!s||bytes!=sizeof(*s))return LJEQ_INVALID;
     *s={};s->abi_version=LJEQ_ABI_VERSION;s->struct_size=sizeof(*s);s->count=8;s->width=100;
-    constexpr double hz[]={40,100,250,630,1600,4000,8000,16000,16000,16000,16000,16000};
-    for(uint32_t i=0;i<LJEQ_MAX_BANDS;++i)s->bands[i]={hz[i],0,1,.85,i==0?LJEQ_LOW:i==7?LJEQ_HIGH:LJEQ_BELL,1};
+    constexpr double hz[]={40,100,250,630,1600,4000,8000,16000};
+    for(uint32_t i=0;i<LJEQ_MAX_BANDS;++i)s->bands[i]={i<8?hz[i]:16000.,0,1,.85,i==0?LJEQ_LOW:i==7?LJEQ_HIGH:LJEQ_BELL,1};
     return LJEQ_OK;
 }
 int32_t ljeq_create(uint32_t rate,uint32_t channels,const ljeq_settings_v1* s,ljeq_engine** out){

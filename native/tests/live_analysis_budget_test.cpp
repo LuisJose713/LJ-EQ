@@ -14,8 +14,8 @@ int main(){
     constexpr std::array<std::array<unsigned,2>,4> cases{{{44100,256},{48000,1024},{96000,256},{192000,64}}};
     const double ceiling=std::pow(10.,-.05);
     for(auto [rate,frames]:cases){
-        ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);s.count=12;
-        for(unsigned i=0;i<12;++i){s.bands[i].hz=40*std::pow(400.,i/11.);s.bands[i].gain_db=i%2?6:-3;}
+        ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);s.count=LJEQ_MAX_BANDS;
+        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){s.bands[i].hz=40*std::pow(400.,i/double(LJEQ_MAX_BANDS-1));s.bands[i].gain_db=i%2?6:-3;}
         DirectEffect effect;AnalysisWorker worker;
         check(effect.lock(rate,2,frames,s)==LJEQ_OK&&effect.configure_lookahead(-1,100,5)==LJEQ_OK&&effect.configure_peak_meter(1)==LJEQ_OK);
         check(effect.configure_spectrum(2048)==LJEQ_OK&&effect.configure_loudness(1)==LJEQ_OK&&worker.start(effect,true,true));

@@ -8,7 +8,7 @@
 #include <ljeq/lookahead_limiter.hpp>
 
 namespace ljeq {
-constexpr std::size_t max_bands=12, max_channels=2;
+constexpr std::size_t max_bands=16, max_channels=2;
 enum class Kind { low, bell, high };
 enum class Channels { stereo, mono, left, right, swap };
 struct Stereo {

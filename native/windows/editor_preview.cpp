@@ -35,7 +35,7 @@ constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;};
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=RGB(12,15,20), panel=RGB(20,25,33), grid=RGB(43,52,65), fg=RGB(233,239,246), muted=RGB(145,160,177), accent=RGB(68,222,194);
-constexpr std::array<COLORREF,12> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131)};
+constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
 HFONT font(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");}
 COLORREF tint(COLORREF c,COLORREF base,int percent){
     const auto mix=[&](int a,int b){return (a*percent+b*(100-percent))/100;};
@@ -63,7 +63,7 @@ struct App {
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
     std::array<HWND,4> history_buttons{};
-    std::array<HWND,12> cards{};
+    std::array<HWND,LJEQ_MAX_BANDS> cards{};
     HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),caption_font=font(12);
     HFONT native_body=nullptr,native_caption=nullptr;
     bool edit_enabled=true,edit_bypass=false,syncing_fields=false;
@@ -226,7 +226,7 @@ void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
     set_combo_if_changed(a.preset,a.active_preset);
     const bool layout_changed=a.laid_out_count!=s.count;
     if(layout_changed){
-        for(unsigned i=0;i<12;++i)ShowWindow(a.cards[i],i<s.count?SW_SHOWNA:SW_HIDE);
+        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)ShowWindow(a.cards[i],i<s.count?SW_SHOWNA:SW_HIDE);
         layout(hwnd,a);a.laid_out_count=s.count;
     }
     for(unsigned i=0;i<s.count;++i){
@@ -265,7 +265,7 @@ bool create(HWND hwnd,App& a){
         const auto name=(i<=music_count?std::wstring{}:std::wstring(L"Equipo: "))+preset_name(i);
         SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
     }
-    for(unsigned i=0;i<12;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Banda",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
+    for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Banda",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
     a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id);};
     a.hz=edit(hz_id);a.gain=edit(gain_id);a.q=edit(q_id);a.slope=edit(slope_id);a.preamp=edit(preamp_id);
@@ -282,7 +282,7 @@ bool create(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
-    for(unsigned n=5;n<=12;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
+    for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
     for(auto h:{a.count,a.kind,a.preset})if(!SetWindowSubclass(h,combo_face,1,0))return false;
     sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;return true;
@@ -291,7 +291,7 @@ ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto 
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
     const int x=panel_rect.x+14,y=panel_rect.y+64,col=115;
-    place(a.count,s.width-134,23,114,330);
+    place(a.count,s.width-134,23,114,440);
     place(a.preset,s.width-568,23,224,440);
     place(a.save,s.width-334,23,76,30);
     place(a.load,s.width-248,23,104,30);
@@ -344,7 +344,7 @@ template<class Draw>
 void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,unsigned samples,Draw draw){
     if(samples<2)return;
     if(s.bypass||!s.count){draw(0u,samples-1,muted);return;}
-    std::array<double,12> centres{};
+    std::array<double,LJEQ_MAX_BANDS> centres{};
     for(unsigned i=0;i<s.count;++i)centres[i]=g.x(s.bands[i].hz);
     const auto band_at=[&](unsigned segment){
         const double x=g.left+(g.right-g.left)*(segment+.5)/(samples-1);
@@ -596,15 +596,15 @@ void drag(HWND hwnd,App& a,double x,double y){
     if(commit_band_edit(hwnd,a,s,!a.drag_recorded))a.drag_recorded=true;
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
-    if(d.CtlID>=band_id&&d.CtlID<band_id+12){
+    if(d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS){
         const unsigned i=d.CtlID-band_id;const auto& s=a.model.draft();if(i>=s.count)return true;
         const auto& b=s.bands[i];const auto c=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
         const auto r=d.rcItem;const auto dc=d.hDC;
         fill_rect(dc,r,bg);surface(dc,{r.left,r.top,r.right-r.left,r.bottom-r.top},selected?tint(c,panel,12):panel,selected?c:grid);
         auto old=SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-        wchar_t label[40]{};swprintf_s(label,L"%ls",zone_name(b.hz));text(dc,r.left+9,r.top+6,label,c);
+        wchar_t label[40]{};swprintf_s(label,L"%u · %ls",i+1,zone_name(b.hz));RECT heading{r.left+7,r.top+3,r.right-7,r.top+20};SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);DrawTextW(dc,label,-1,&heading,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%+.1f dB",b.gain_db);text(dc,r.left+9,r.top+21,label,fg);
-        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / INACTIVA");text(dc,r.left+9,r.top+43,label,muted);
+        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / NO");text(dc,r.left+9,r.top+43,label,muted);
         SelectObject(dc,old);
         if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
         return true;
@@ -632,7 +632,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 }
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
-    const bool card=d.CtlID>=band_id&&d.CtlID<band_id+12,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
+    const bool card=d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id)return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
@@ -647,9 +647,9 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     if(card){
         const auto& b=s.bands[i];const auto edge=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
         c.surface(0,0,w,height,selected?tint(edge,panel,12):panel,selected?edge:grid);
-        wchar_t str[64]{};swprintf_s(str,L"%ls",zone_name(b.hz));c.label(str,10,2,w-20,19,edge,F::caption);
+        wchar_t str[64]{};swprintf_s(str,L"%u · %ls",i+1,zone_name(b.hz));c.label(str,7,2,w-14,19,edge,F::caption);
         swprintf_s(str,L"%+.1f dB",b.gain_db);c.label(str,10,19,w-20,24,fg,F::value);
-        swprintf_s(str,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / INACTIVA");c.label(str,10,41,w-20,16,muted,F::caption);
+        swprintf_s(str,L"%.0f Hz%ls",b.hz,b.enabled?L"":L" / NO");c.label(str,10,41,w-20,16,muted,F::caption);
     }else{
         const auto fill=highlighted?RGB(34,81,79):toggle&&on?RGB(23,50,48):panel;
         if(button)c.surface(0,0,w,height,fill,grid,5);
@@ -896,7 +896,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
         else if((id==count_id&&event==CBN_SELCHANGE)||(id==flat_id&&event==BN_CLICKED)){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
-            if(index>=0&&index<8&&MessageBoxW(hwnd,L"¿Reemplazar los ajustes actuales de las bandas?",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
+            if(index>=0&&index<static_cast<LRESULT>(LJEQ_MAX_BANDS-4)&&MessageBoxW(hwnd,L"¿Reemplazar los ajustes actuales de las bandas?",L"LJ-EQ Studio",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES){
                 const auto before=snapshot(*a);
                 if(!a->model.new_flat_layout(static_cast<unsigned>(index)+5)){set_combo_if_changed(a->count,a->model.draft().count-5);return 0;}
                 a->history.record(before);if(id==count_id&&a->active_preset>0)apply_named_preset(a->model,a->active_preset);else {a->active_preset=0;a->saved_name.clear();}a->selected=0;refresh(hwnd,*a);SetWindowTextW(a->status,a->active_preset?L"Perfil adaptado al nuevo número de bandas":L"Bandas planas | Preamp y omisión conservados");

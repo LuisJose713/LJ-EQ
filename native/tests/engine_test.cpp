@@ -6,7 +6,7 @@ using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("native DSP regression");}
 int main(){
     unsigned cases=0;
-    for(double rate:{44100.,48000.,96000.,192000.})for(std::size_t n=5;n<=12;++n){
+    for(double rate:{44100.,48000.,96000.,192000.})for(std::size_t n=5;n<=max_bands;++n){
         Settings s{};s.count=n;Prepared p{};Engine e;check(prepare(s,rate,p)&&e.reset(p,2));float flat[]={.25f,-.5f,0,1};check(!e.process(flat,2)&&flat[0]==.25f&&flat[1]==-.5f&&flat[3]==1);
         s.bands[0].gain=-6;check(prepare(s,rate,p)&&e.transition(p));check(!e.transition(p));
         std::size_t frames=static_cast<std::size_t>(rate);std::vector<float> signal(frames*2);double in=0,out=0;

@@ -5,7 +5,7 @@ using namespace ljeq;
 void check(bool b){if(!b)throw std::runtime_error("equipment preset regression");}
 int main(){
     unsigned cases=0;
-    for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned n=5;n<=12;++n){
+    for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){
         ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);s.mode=LJEQ_SWAP;s.balance=-20;s.width=130;s.bypass=1;
         EditorModel m;check(m.bind(rate,s)&&m.new_flat_layout(n));
         for(unsigned i=0;i<equipment_presets.size();++i){check(apply_equipment_preset(m,i));const auto& v=m.draft();check(v.count==n&&v.mode==LJEQ_SWAP&&v.balance==-20&&v.width==130&&v.bypass==1&&v.preamp_db<=0&&v.preamp_db>=-24);

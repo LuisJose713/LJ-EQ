@@ -117,6 +117,9 @@ LJEQ_API int32_t ljeq_submit_revision(ljeq_engine* engine, const ljeq_settings_v
    linked EQ. The final limiter acts on reconstructed L/R. */
 #define LJEQ_EQ_LR 1u
 #define LJEQ_EQ_MS 2u
+/* Initialize a stereo split engine directly, without an initial linked-EQ
+   transition. As with create(), output is null on failure. */
+LJEQ_API int32_t ljeq_create_split(uint32_t rate, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, ljeq_engine** out);
 LJEQ_API int32_t ljeq_submit_split(ljeq_engine* engine, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, uint64_t revision);
 /* Most recent revision whose DSP transition has completed on a nonempty PCM
    block. Zero before processing, or for untagged settings. Does not confirm

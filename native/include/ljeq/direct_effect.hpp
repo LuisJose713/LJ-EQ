@@ -13,7 +13,8 @@ namespace ljeq {
 class DirectEffect {
     ljeq_engine* engine=nullptr;
     std::uint32_t rate=0,channels=0,maximum=0;
-    ljeq_settings_v1 last{};
+    ljeq_settings_v1 last{},last_second{};
+    uint32_t last_domain=0;
     uint64_t last_revision=0;
     uint32_t peak_enabled=0,spectrum_size=0,loudness_enabled=0;
     bool intersample=false;
@@ -27,13 +28,25 @@ public:
         if(engine)return LJEQ_BUSY;
         if(!max_frames||max_frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
         const auto result=ljeq_create(rate,ch,&settings,&engine);
-        if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;last_revision=0;}
+        if(result==LJEQ_OK){this->rate=rate;channels=ch;maximum=max_frames;last=settings;last_revision=0;last_domain=0;}
         return result;
+    }
+    int32_t lock_split(uint32_t fs,uint32_t max_frames,uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        if(engine)return LJEQ_BUSY;
+        if(!max_frames||max_frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
+        const auto rc=ljeq_create_split(fs,domain,&first,&second,&engine);
+        if(rc==LJEQ_OK){rate=fs;channels=2;maximum=max_frames;last=first;last_second=second;last_domain=domain;last_revision=0;}
+        return rc;
     }
     void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {
         const auto result=ljeq_submit_revision(engine,&settings,revision);
-        if(result==LJEQ_OK){last=settings;last_revision=revision;}return result;
+        if(result==LJEQ_OK){last=settings;last_revision=revision;last_domain=0;}return result;
+    }
+    int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {
+        const auto rc=ljeq_submit_split(engine,domain,&first,&second,revision);
+        if(rc==LJEQ_OK){last=first;last_second=second;last_domain=domain;last_revision=revision;}
+        return rc;
     }
     int32_t processed_revision(uint64_t& revision) const noexcept{return ljeq_processed_revision(engine,&revision);}
     // Configure only with processing and control threads quiescent.
@@ -67,7 +80,7 @@ public:
     int32_t reset() noexcept {
         if(!engine)return LJEQ_INVALID;
         ljeq_engine* replacement=nullptr;
-        const auto result=ljeq_create(rate,channels,&last,&replacement);
+        const auto result=last_domain?ljeq_create_split(rate,last_domain,&last,&last_second,&replacement):ljeq_create(rate,channels,&last,&replacement);
         if(result!=LJEQ_OK)return result;
         const auto rc=intersample?ljeq_configure_intersample(replacement,limiter_ceiling,limiter_release):lookahead_ms>0?ljeq_configure_lookahead(replacement,limiter_ceiling,limiter_release,lookahead_ms):ljeq_configure_limiter(replacement,limiter_enabled,limiter_ceiling,limiter_release);
         if(rc!=LJEQ_OK){ljeq_destroy(replacement);return rc;}
@@ -78,7 +91,7 @@ public:
         const auto loud_rc=ljeq_configure_loudness(replacement,loudness_enabled);
         if(loud_rc!=LJEQ_OK){ljeq_destroy(replacement);return loud_rc;}
         if(last_revision){
-            const auto tagged=ljeq_submit_revision(replacement,&last,last_revision);
+            const auto tagged=last_domain?ljeq_submit_split(replacement,last_domain,&last,&last_second,last_revision):ljeq_submit_revision(replacement,&last,last_revision);
             if(tagged!=LJEQ_OK){ljeq_destroy(replacement);return tagged;}
         }
         ljeq_destroy(engine);engine=replacement;return LJEQ_OK;

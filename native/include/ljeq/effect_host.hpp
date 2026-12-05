@@ -26,6 +26,13 @@ public:
         if(rc==LJEQ_OK){channels=a.format.channels;input_max=a.max_frames;output_max=b.max_frames;}
         return rc;
     }
+    int32_t lock_split(const HostConnection& a,const HostConnection& b,uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        if(channels)return LJEQ_BUSY;
+        if(!compatible(a,b)||a.format.channels!=2)return LJEQ_INVALID;
+        const auto rc=effect.lock_split(a.format.rate,a.max_frames,domain,first,second);
+        if(rc==LJEQ_OK){channels=2;input_max=a.max_frames;output_max=b.max_frames;}
+        return rc;
+    }
     void unlock() noexcept {effect.unlock();channels=input_max=output_max=0;}
     int32_t reset() noexcept {return effect.reset();}
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {return effect.configure_limiter(enabled,ceiling,release);}
@@ -40,6 +47,7 @@ public:
     int32_t configure_loudness(uint32_t enabled) noexcept {return effect.configure_loudness(enabled);}
     int32_t loudness_poll(ljeq_loudness_v1& out) noexcept {return effect.loudness_poll(out);}
     int32_t submit(const ljeq_settings_v1& s,uint64_t revision=0) noexcept {return effect.submit(s,revision);}
+    int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return effect.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return effect.processed_revision(revision);}
     // Input/output property objects may be the same. Snapshot before writing.
     // Invalid or oversized input yields invalid output with zero valid frames.

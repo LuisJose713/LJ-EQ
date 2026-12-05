@@ -1,4 +1,5 @@
 #include <ljeq/api.h>
+#include <ljeq/effect_host.hpp>
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -63,5 +64,33 @@ int main(){
         std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> mono(raw,ljeq_destroy);
         check(ljeq_submit_split(mono.get(),LJEQ_EQ_MS,&a,&b,1)==LJEQ_INVALID);
     }
+    // Direct startup uses each domain's preamp from the very first frame,
+    // rather than briefly playing the primary profile on both channels.
+    ljeq_settings_v1 a{},b{};check(ljeq_defaults(&a,sizeof(a))==LJEQ_OK);b=a;
+    a.preamp_db=-6;b.preamp_db=-12;
+    ljeq::EffectHost host;
+    const ljeq::HostConnection connection{{ljeq::SampleType::ieee_float,48000,2,32,32,8},64};
+    check(host.lock_split(connection,connection,LJEQ_EQ_LR,a,b)==LJEQ_OK);
+    float input[128]{},output[128]{};
+    for(unsigned i=0;i<64;++i)input[2*i]=input[2*i+1]=.25f;
+    auto verify=[&](double l,double r){
+        ljeq::HostPacket out{output,0,ljeq::BufferState::invalid};
+        check(host.process({input,64,ljeq::BufferState::valid},out)==LJEQ_OK&&out.frames==64);
+        check(std::abs(output[0]-l)<1e-6&&std::abs(output[1]-r)<1e-6);
+    };
+    verify(.25*std::pow(10.,-.3),.25*std::pow(10.,-.6));
+    check(host.submit_split(LJEQ_EQ_MS,a,b,9)==LJEQ_OK);
+    auto invalid=b;invalid.width=99;check(host.submit_split(LJEQ_EQ_LR,a,invalid,10)==LJEQ_INVALID);
+    check(host.reset()==LJEQ_OK);
+    verify(.25*std::pow(10.,-.3),.25*std::pow(10.,-.3));
+    for(unsigned i=0;i<64;++i)input[2*i+1]=-.25f;
+    verify(.25*std::pow(10.,-.6),-.25*std::pow(10.,-.6));
+    check(host.reset()==LJEQ_OK);verify(.25*std::pow(10.,-.6),-.25*std::pow(10.,-.6));
+    check(host.submit(a,11)==LJEQ_OK&&host.reset()==LJEQ_OK);
+    verify(.25*std::pow(10.,-.3),-.25*std::pow(10.,-.3));
+    host.unlock();
+    check(host.lock_split(connection,connection,99,a,b)==LJEQ_INVALID);
+    check(host.lock_split(connection,connection,LJEQ_EQ_MS,a,b)==LJEQ_OK);
+    verify(.25*std::pow(10.,-.6),-.25*std::pow(10.,-.6));
     std::cout<<"OK: independent LR and MS response at four rates, revision, bypass, linked return, invalid input and post-matrix limiter\n";
 }

@@ -22,6 +22,21 @@ bool convert(const ljeq_settings_v1* s,uint32_t rate,ljeq::Prepared& prepared) n
     for(uint32_t i=0;i<s->count;++i){const auto& b=s->bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1)return false;v.bands[i]={static_cast<ljeq::Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
     return ljeq::prepare(v,rate,prepared);
 }
+bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second,ljeq::Prepared& out) noexcept {
+    if(domain!=LJEQ_EQ_LR&&domain!=LJEQ_EQ_MS)return false;
+    ljeq::Prepared p{},other{};
+    if(!convert(first,rate,p)||!convert(second,rate,other))return false;
+    const auto neutral=[](const ljeq::Stereo& stereo){return stereo.mode==ljeq::Channels::stereo&&stereo.balance==0&&stereo.width==100;};
+    if(!neutral(p.stereo)||!neutral(other.stereo))return false;
+    p.domain=domain==LJEQ_EQ_LR?ljeq::EqDomain::independent:ljeq::EqDomain::mid_side;
+    p.second=other.stages;p.second_count=other.count;p.second_gain=other.gain;
+    out=p;return true;
+}
+int32_t make_engine(uint32_t rate,uint32_t channels,const ljeq::Prepared& p,ljeq_engine** out) noexcept {
+    auto* e=new(std::nothrow) ljeq_engine{};if(!e)return LJEQ_NO_MEMORY;
+    e->rate=rate;e->channels=channels;if(!e->control.reset(p,channels)){delete e;return LJEQ_INVALID;}
+    *out=e;return LJEQ_OK;
+}
 }
 uint32_t ljeq_abi_version(void){return LJEQ_ABI_VERSION;}
 int32_t ljeq_defaults(ljeq_settings_v1* s,uint32_t bytes){
@@ -35,9 +50,13 @@ int32_t ljeq_create(uint32_t rate,uint32_t channels,const ljeq_settings_v1* s,lj
     if(!out)return LJEQ_INVALID;
     *out=nullptr;ljeq::Prepared p{};
     if(channels<1||channels>2||!convert(s,rate,p))return LJEQ_INVALID;
-    auto* e=new(std::nothrow) ljeq_engine{};if(!e)return LJEQ_NO_MEMORY;
-    e->rate=rate;e->channels=channels;if(!e->control.reset(p,channels)){delete e;return LJEQ_INVALID;}
-    *out=e;return LJEQ_OK;
+    return make_engine(rate,channels,p,out);
+}
+int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second,ljeq_engine** out){
+    if(!out)return LJEQ_INVALID;
+    *out=nullptr;ljeq::Prepared p{};
+    if(!convert_split(rate,domain,first,second,p))return LJEQ_INVALID;
+    return make_engine(rate,2,p,out);
 }
 void ljeq_destroy(ljeq_engine* e){delete e;}
 int32_t ljeq_configure_limiter(ljeq_engine* e,uint32_t enabled,double ceiling_db,double release_ms){
@@ -63,12 +82,9 @@ int32_t ljeq_submit_revision(ljeq_engine* e,const ljeq_settings_v1* s,uint64_t r
 }
 int32_t ljeq_submit_split(ljeq_engine* e,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second,uint64_t revision){
     if(!e||e->channels!=2||(domain!=LJEQ_EQ_LR&&domain!=LJEQ_EQ_MS))return LJEQ_INVALID;
-    ljeq::Prepared p{},other{};
-    if(!convert(first,e->rate,p)||!convert(second,e->rate,other))return LJEQ_INVALID;
-    const auto neutral=[](const ljeq::Stereo& stereo){return stereo.mode==ljeq::Channels::stereo&&stereo.balance==0&&stereo.width==100;};
-    if(!neutral(p.stereo)||!neutral(other.stereo))return LJEQ_INVALID;
-    p.domain=domain==LJEQ_EQ_LR?ljeq::EqDomain::independent:ljeq::EqDomain::mid_side;
-    p.second=other.stages;p.second_count=other.count;p.second_gain=other.gain;p.revision=revision;
+    ljeq::Prepared p{};
+    if(!convert_split(e->rate,domain,first,second,p))return LJEQ_INVALID;
+    p.revision=revision;
     return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;
 }
 int32_t ljeq_processed_revision(ljeq_engine* e,uint64_t* revision){

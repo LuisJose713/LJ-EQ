@@ -38,9 +38,16 @@ public:
         const auto rc=host.lock(a,b,settings);
         return rc==LJEQ_OK?S_OK:rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):E_INVALIDARG;
     }
+    HRESULT lock_split(UINT32 ni,APO_CONNECTION_DESCRIPTOR** in,UINT32 no,APO_CONNECTION_DESCRIPTOR** out,uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        HostConnection a{},b{};
+        if(ni!=1||no!=1||!in||!out||!describe(in[0],a)||!describe(out[0],b))return E_INVALIDARG;
+        const auto rc=host.lock_split(a,b,domain,first,second);
+        return rc==LJEQ_OK?S_OK:rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:rc==LJEQ_BUSY?HRESULT_FROM_WIN32(ERROR_BUSY):E_INVALIDARG;
+    }
     void unlock() noexcept {host.unlock();}
     int32_t reset() noexcept {return host.reset();}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {return host.submit(settings,revision);}
+    int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return host.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return host.processed_revision(revision);}
     // Called by future IAudioProcessingObjectRT::APOProcess. No COM calls,
     // heap allocation or I/O here. Only v1 property layout currently supported.

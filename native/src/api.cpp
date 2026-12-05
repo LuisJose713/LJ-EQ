@@ -57,3 +57,12 @@ int32_t ljeq_meter_read_v2(ljeq_engine* e,ljeq_meter_v2* out,uint32_t bytes){
     ljeq::Meter::Snapshot s{};if(!e->meter.snapshot(s))return LJEQ_BUSY;
     *out={{s.peak_l,s.peak_r,s.rms_l,s.rms_r,s.correlation,0,s.frames,s.clip_blocks},s.min_gain,s.end_gain};return LJEQ_OK;
 }
+int32_t ljeq_configure_peak_meter(ljeq_engine* e,uint32_t enabled){
+    if(!e||enabled>1)return LJEQ_INVALID;
+    e->meter.configure_peak(enabled!=0);return LJEQ_OK;
+}
+int32_t ljeq_meter_read_v3(ljeq_engine* e,ljeq_meter_v3* out,uint32_t bytes){
+    if(!e||!out||bytes!=sizeof(*out))return LJEQ_INVALID;
+    ljeq::Meter::Snapshot s{};if(!e->meter.snapshot(s))return LJEQ_BUSY;
+    *out={{{s.peak_l,s.peak_r,s.rms_l,s.rms_r,s.correlation,0,s.frames,s.clip_blocks},s.min_gain,s.end_gain},s.peak_flags,(s.peak_flags&1u)?ljeq::OversampledPeak::delay_frames:0u,s.reconstructed_l,s.reconstructed_r};return LJEQ_OK;
+}

@@ -51,6 +51,13 @@ typedef struct ljeq_meter_v2 {
     ljeq_meter_v1 audio;
     float limiter_min_gain, limiter_end_gain;
 } ljeq_meter_v2;
+/* Optional experimental intersample estimator. Flags: bit 0 enabled, bit 1 measured.
+   Linear peaks may exceed 1; interpolated intervals lag by about delay_frames. */
+typedef struct ljeq_meter_v3 {
+    ljeq_meter_v2 audio;
+    uint32_t peak_flags, delay_frames;
+    float reconstructed_l, reconstructed_r;
+} ljeq_meter_v3;
 typedef struct ljeq_engine ljeq_engine;
 LJEQ_API uint32_t ljeq_abi_version(void);
 /* Initialize caller-owned settings, with a flat 8-band response. */
@@ -68,6 +75,9 @@ LJEQ_API int32_t ljeq_process(ljeq_engine* engine, float* samples, uint32_t fram
 /* UI/control thread: coherent post-DSP block meter, or BUSY; no hardware latency claim. */
 LJEQ_API int32_t ljeq_meter_read(ljeq_engine* engine, ljeq_meter_v1* out, uint32_t bytes);
 LJEQ_API int32_t ljeq_meter_read_v2(ljeq_engine* engine, ljeq_meter_v2* out, uint32_t bytes);
+/* Off by default; configure only with processing and control quiescent. */
+LJEQ_API int32_t ljeq_configure_peak_meter(ljeq_engine* engine, uint32_t enabled);
+LJEQ_API int32_t ljeq_meter_read_v3(ljeq_engine* engine, ljeq_meter_v3* out, uint32_t bytes);
 #ifdef __cplusplus
 }
 #endif

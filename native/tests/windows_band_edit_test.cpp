@@ -1,5 +1,8 @@
 #include "../windows/editor_window.hpp"
 #include "../windows/profile_dialog.hpp"
+#ifdef LJEQ_NATIVE_PREFLIGHT
+#include "../windows/native_advanced_dialog.hpp"
+#endif
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/music_presets.hpp>
@@ -10,6 +13,36 @@
 
 namespace {
 void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
+#ifdef LJEQ_NATIVE_PREFLIGHT
+void check_native_draft(const std::filesystem::path& session){
+    using namespace studio_ui;
+    using namespace studio_ui::native_advanced_detail;
+    constexpr std::u16string_view id=u"test render endpoint";
+    constexpr std::u16string_view foreign=u"other render endpoint";
+    const auto path=draft_path(session,id);
+    struct Cleanup{std::filesystem::path p;~Cleanup(){DeleteFileW(p.c_str());}} cleanup{path};
+    ljeq::windows::AdvancedProfile p{},loaded{};
+    std::string original;
+    const auto current=[](){return true;};
+    check(!path.empty()&&load_draft(path,id,48000,loaded,&original)&&original.empty(),"missing advanced draft");
+    p.peak_guard=true;p.ceiling=-2;
+    check(commit_native_draft(path,id,48000,p,original,[](){return false;})==NativeDraftResult::changed,"changed endpoint refuses new draft");
+    check(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES,"stale endpoint creates no draft");
+    check(commit_native_draft(path,id,48000,p,original,current)==NativeDraftResult::saved,"save verified advanced draft");
+    std::string stored;
+    check(load_draft(path,id,48000,loaded,&stored)&&loaded.peak_guard&&loaded.ceiling==-2&&!stored.empty(),"read advanced draft");
+    check(!load_draft(path,foreign,48000,loaded),"reject foreign advanced draft");
+    p.ceiling=-4;
+    check(commit_native_draft(path,id,48000,p,original,current)==NativeDraftResult::changed,"reject stale missing-file snapshot");
+    check(commit_native_draft(path,id,48000,p,stored,current)==NativeDraftResult::saved,"commit current advanced draft");
+    std::string latest;
+    check(load_draft(path,id,48000,loaded,&latest)&&loaded.ceiling==-4&&latest!=stored,"new advanced settings verified");
+    check(commit_native_draft(path,id,48000,p,stored,current)==NativeDraftResult::changed,"reject stale existing-file snapshot");
+    check(save_profile(path,"damaged")&&commit_native_draft(path,id,48000,p,latest,current)==NativeDraftResult::failed,"reject damaged draft");
+    std::string raw;
+    check(read_profile_bytes(path,raw)&&raw=="damaged","preserve damaged draft for recovery");
+}
+#endif
 bool exercised=false;
 double dragged_gain=0,dragged_hz=0;
 BOOL CALLBACK find_editor(HWND hwnd,LPARAM data){
@@ -200,6 +233,9 @@ int main(){
     if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
     DeleteFileW(file);
     struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());auto keys=std::filesystem::path(file);keys+=L".shortcuts";DeleteFileW(keys.c_str());auto prefs=std::filesystem::path(file);prefs+=L".preferences";DeleteFileW(prefs.c_str());}} cleanup{file};
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    check_native_draft(file);
+#endif
     if(!SetTimer(nullptr,0,100,exercise))return 1;
     if(studio_ui::run_editor(GetModuleHandleW(nullptr),SW_SHOWNA,file,false)!=0||!exercised)return 1;
     auto keys=std::filesystem::path(file);keys+=L".shortcuts";

@@ -987,8 +987,14 @@ void update_clicked(HWND hwnd,App& a){
     if(const auto* release=a.updates.available()){
         const auto url=studio_ui::download_url(*release);
         const auto message=L"LJ-EQ Studio "+studio_ui::utf8_text(release->version)+L"\r\n\r\n"+studio_ui::utf8_text(release->notes)+L"\r\n\r\n¿Descargar el ZIP para Windows?";
-        if(studio_ui::message(hwnd,L"Actualización disponible",message.c_str(),L"Abrir descarga",L"Más tarde")==IDYES&&
-            reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+        if(studio_ui::message(hwnd,L"Actualización disponible",message.c_str(),L"Abrir descarga",L"Más tarde")!=IDYES)return;
+        // Persist the user's real profile before handing off to a new version.
+        // Never save temporary audition/probe settings or stop the current audio.
+        if(!save_session(a)){
+            studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"La descarga no se abrirá hasta guardar tus ajustes. Conserva LJ-EQ abierto y vuelve a intentarlo.",L"Entendido");
+            return;
+        }
+        if(reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
             studio_ui::message(hwnd,L"No se abrió la descarga",L"Intenta abrir el enlace nuevamente desde el actualizador.",L"Entendido");
     }else{a.updates.start();a.next_update_check=GetTickCount64()+6ULL*60*60*1000;update_tick(a);}
 }

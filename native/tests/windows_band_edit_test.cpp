@@ -87,6 +87,9 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==L"630"&&value(gain)==L"-6.5","drag is one undo step");
         SendMessageW(window,WM_COMMAND,401,0);
+        const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
+        SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
+        UpdateWindow(window);SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button)==L"Fase","phase view disabled");
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
         select(window,100,11); // 16 bands, no modal
         select(window,100,7); // 12 bands, no modal

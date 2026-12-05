@@ -68,15 +68,21 @@ public:
     }
     // Static EQ + preamp response, not measured output or limiter gain.
     // Logarithmic samples from 20 Hz to 20 kHz. UI thread only.
-    bool curve(std::span<double> db) const noexcept {
-        if(db.size()<2||db.size()>4096)return false;
+    bool curve(std::span<double> db,std::span<double> phase={}) const noexcept {
+        if(db.size()<2||db.size()>4096||(!phase.empty()&&phase.size()!=db.size()))return false;
         Prepared p{};if(!rate||!coefficients(desired,rate,p))return false;
         for(std::size_t i=0;i<db.size();++i){
             const double hz=20*std::pow(1000.,double(i)/(db.size()-1));
             const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate),z2=z*z;
-            double gain=20*std::log10(p.gain);
-            for(unsigned j=0;j<p.count;++j){const auto& c=p.stages[j];gain+=20*std::log10(std::abs((c.b0+c.b1*z+c.b2*z2)/(1.+c.a1*z+c.a2*z2)));}
+            double gain=20*std::log10(p.gain),angle=0;
+            for(unsigned j=0;j<p.count;++j){
+                const auto& c=p.stages[j];
+                const auto response=(c.b0+c.b1*z+c.b2*z2)/(1.+c.a1*z+c.a2*z2);
+                gain+=20*std::log10(std::abs(response));
+                if(!phase.empty())angle+=std::arg(response);
+            }
             db[i]=gain;
+            if(!phase.empty())phase[i]=std::remainder(angle*180./std::numbers::pi,360.);
         }
         return true;
     }

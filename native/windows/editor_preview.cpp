@@ -1,5 +1,6 @@
 // Native offline editor preview. No device activation, capture or playback.
 #include <windows.h>
+#include <shellapi.h>
 #include <windowsx.h>
 #include <dwmapi.h>
 #include "studio_render.hpp"
@@ -656,6 +657,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}break;
+    case WM_SYSCOMMAND:if((wp&0xfff0)==0x1f10){
+        const auto result=ShellExecuteW(hwnd,L"open",L"https://github.com/LuisJose713/LJ-EQ/releases",nullptr,nullptr,SW_SHOWNORMAL);
+        if(reinterpret_cast<INT_PTR>(result)<=32)SetWindowTextW(a->status,L"Could not open official releases page");return 0;
+    }break;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id>=band_id&&id<band_id+a->model.draft().count&&event==BN_CLICKED){
@@ -711,6 +716,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
     HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | HiDPI Preview",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+    if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f10,L"Official releases...");}
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}}
     return result<0?3:static_cast<int>(msg.wParam);

@@ -32,3 +32,11 @@ Microsoft's componentized APO deployment model for Windows 11 and verify
 endpoint compatibility, signed package requirements, rollback and audio
 continuity before shipping system effects.
 Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+
+## Control delivery
+A single-producer sender coalesces obsolete drag edits, retries bounded exchanges
+on the control thread, and verifies the reply sequence and CRC. The authorized
+receiver acknowledges exact duplicate accepted requests without requeueing them;
+modified or older replays are rejected. The sender test measures the final +6 dB
+PCM response after a full queue and lost/corrupt acknowledgements. This is a
+transport-independent component, not yet an installed cross-process service.

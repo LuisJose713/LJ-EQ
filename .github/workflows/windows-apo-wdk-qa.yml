@@ -1,4 +1,4 @@
-name: Windows APO WDK package QA
+name: Windows APO laboratory QA
 on:
   push:
     paths:
@@ -12,10 +12,19 @@ on:
       - 'native/windows/*apo*.hpp'
       - 'native/CMakeLists.txt'
   workflow_dispatch:
+    inputs:
+      run_wdk_package:
+        description: 'Experimental WDK catalog QA (unsigned, not deployable)'
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  # Catalog generation is opt-in only until a trusted Inf2Cat is available.
+  # Skipping this job does not authorize installation or release of the APO.
   package:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_wdk_package == true }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

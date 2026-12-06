@@ -19,7 +19,11 @@ if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -
 $root = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
 $stageRoot = if ($VerifyOnly) { [IO.Path]::GetTempPath() } else { $root }
 $stage = Join-Path $stageRoot ('LJEQ-Dependency-' + [Guid]::NewGuid().ToString('N'))
-$url = 'https://downloads.sourceforge.net/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe'
+$urls = @(
+    'https://sourceforge.net/projects/equalizerapo/files/1.4.2/EqualizerAPO-x64-1.4.2.exe/download',
+    'https://downloads.sourceforge.net/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe?use_mirror=netactuate',
+    'https://downloads.sourceforge.net/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe?use_mirror=pilotfiber'
+)
 $hash = '7403BE7427BBE1936A40DDED082829B6E217FC4F5990FEE5CBA501F0AE055AFA'
 $created = $false
 try {
@@ -27,8 +31,23 @@ try {
     $created = $true
     $exe = Join-Path $stage 'EqualizerAPO-x64-1.4.2.exe'
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe -TimeoutSec 180 -MaximumRedirection 8
-    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -cne $hash) { throw 'Equalizer APO download hash mismatch. Installer not executed.' }
+    $verified = $false
+    foreach ($url in $urls) {
+        try {
+            if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe -Force }
+            Write-Output "Downloading official dependency: $url"
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe -PassThru -TimeoutSec 90 -MaximumRedirection 8 -UserAgent 'LJ-EQ-Studio/0.6.5'
+            $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+            $length = (Get-Item -LiteralPath $exe).Length
+            Write-Output "Received $length bytes; content type: $($response.Headers['Content-Type']); SHA256: $actual"
+            if ($actual -cne $hash) { throw 'Payload checksum mismatch.' }
+            $verified = $true
+            break
+        } catch {
+            Write-Warning "Official download attempt rejected: $($_.Exception.Message)"
+        }
+    }
+    if (-not $verified) { throw 'No official mirror returned the pinned SHA-256. Installer not executed.' }
     if ($VerifyOnly) { Write-Output 'Official Equalizer APO payload SHA-256 verified; no execution or audio changes.'; exit 0 }
     if (Test-ExistingApo) { exit 0 }
     # Run the original setup interactively. It handles license, device selection,

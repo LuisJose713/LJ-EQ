@@ -26,6 +26,23 @@ int main(){
         auto cut=s;cut.preamp_db=-6;check(adapter.submit(cut,1)==LJEQ_OK);
         for(int i=0;i<200;++i)check(adapter.process(in,out,64)==LJEQ_OK);
         for(auto v:y)check(std::abs(v-.25*std::pow(10.,-.3))<.0001);
+        for(uint64_t rev=2;rev<=502;++rev){
+            cut.preamp_db=rev==502?-12:-3;
+            check(adapter.submit(cut,rev)==LJEQ_OK);
+        }
+        for(int i=0;i<200;++i)check(adapter.process(in,out,64)==LJEQ_OK);
+        uint64_t revision=0;check(adapter.processed_revision(revision)==LJEQ_OK&&revision==502);
+        for(auto v:y)check(std::abs(v-.25*std::pow(10.,-.6))<.0001);
+        auto left=s,right=s;left.preamp_db=-6;right.preamp_db=-12;
+        check(adapter.submit_split(LJEQ_EQ_LR,left,right,503)==LJEQ_OK);
+        for(int i=0;i<200;++i)check(adapter.process(in,out,64)==LJEQ_OK);
+        for(size_t i=0;i<y.size();++i){
+            const bool isRight=planar?i>=64:i%2!=0;
+            check(std::abs(y[i]-.25*std::pow(10.,isRight?-.6:-.3))<.0001);
+        }
+        check(adapter.processed_revision(revision)==LJEQ_OK&&revision==503);
+        ljeq_meter_v1 meter{};check(adapter.meter(meter)==LJEQ_OK&&meter.frames>0);
+        check(adapter.process(in,out,65)==LJEQ_INVALID);
         input.buffers[0].mDataByteSize=0;
         check(adapter.process(in,out,64)==LJEQ_INVALID);
         for(auto v:y)check(v==0);

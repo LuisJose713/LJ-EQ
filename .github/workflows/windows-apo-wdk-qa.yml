@@ -6,9 +6,10 @@ on:
       - 'native/windows/*ApoComponent.inf'
       - 'native/windows/*apo-package.ps1'
       - 'native/VERSION'
-      - 'native/src/api.cpp'
-      - 'native/windows/apo_pcm_smoke.cpp'
-      - 'native/include/ljeq/direct_effect.hpp'
+      - 'native/src/**'
+      - 'native/include/**'
+      - 'native/windows/apo_*'
+      - 'native/windows/*apo*.hpp'
       - 'native/CMakeLists.txt'
   workflow_dispatch:
 permissions:
@@ -45,7 +46,7 @@ jobs:
           # Microsoft Learn and NuGet list these exact releases. Do not
           # execute any candidate with an untrusted certificate, and never
           # install an unknown root or disable revocation checking.
-          $versions = @('10.0.28000.3231','10.0.26100.3323','10.0.26100.1')
+          $versions = @('10.0.26100.6584','10.0.28000.3231','10.0.26100.3323','10.0.26100.1')
           $verifyTool = ''
           $catTool = ''
           function FindTrusted([string]$root,[string]$name) {
@@ -107,6 +108,20 @@ jobs:
                 if (-not $verifyTool) { $verifyTool = FindTrusted $kitsBin 'infverif.exe' }
                 if (-not $catTool) { $catTool = FindTrusted $kitsBin 'inf2cat.exe' }
               }
+              # Microsoft also supports the 26100.6584 kit for VS 2022.
+              # Try its separate installer only when no trusted tool was found.
+              if (-not $catTool -or -not $verifyTool) {
+                foreach ($id in @('Microsoft.WindowsSDK.10.0.26100','Microsoft.WindowsWDK.10.0.26100')) {
+                  $argsList = @('install','--id',$id,'--exact','--source','winget','--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
+                  if ($id -eq 'Microsoft.WindowsWDK.10.0.26100') { $argsList += @('--version','10.1.26100.6584') }
+                  & winget @argsList
+                  if ($LASTEXITCODE -ne 0) { Write-Warning "Installation did not succeed for $id" }
+                }
+                if (Test-Path -LiteralPath $kitsBin) {
+                  if (-not $verifyTool) { $verifyTool = FindTrusted $kitsBin 'infverif.exe' }
+                  if (-not $catTool) { $catTool = FindTrusted $kitsBin 'inf2cat.exe' }
+                }
+              }
             } else { Write-Warning 'WinGet unavailable on this runner; no alternative executable has been authorized.' }
           }
           if (-not $verifyTool) { throw 'No trusted Microsoft InfVerif available.' }
@@ -165,6 +180,12 @@ jobs:
           & native/windows/build-apo-package.ps1 -ApoDll apo-build/Release/ljeq_apo_com_trial.dll -OutputDirectory apo-component-qa -InfVerif $env:LJEQ_INFVERIF -Inf2Cat $env:LJEQ_INF2CAT
           $files = @(Get-ChildItem -LiteralPath apo-component-qa -File)
           if ($files.Count -ne 3) { throw 'Unexpected package layout.' }
+          # The exact DLL and INF already tested must be the catalog inputs.
+          foreach ($name in @('LJEQ-ApoComponent.inf','ljeq_apo_com_trial.dll')) {
+            $validated = (Get-FileHash -LiteralPath (Join-Path 'apo-inf-qa' $name) -Algorithm SHA256).Hash
+            $packaged = (Get-FileHash -LiteralPath (Join-Path 'apo-component-qa' $name) -Algorithm SHA256).Hash
+            if ($validated -cne $packaged) { throw "Catalog input changed after validation: $name" }
+          }
           New-Item -ItemType Directory -Path apo-evidence | Out-Null
           Set-Content -LiteralPath apo-evidence/SOURCE-SHA.txt -Value $env:GITHUB_SHA -Encoding ascii
           $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)  $($_.Name)" } | Set-Content -LiteralPath apo-evidence/SHA256SUMS.txt -Encoding ascii

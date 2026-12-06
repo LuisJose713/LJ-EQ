@@ -16,7 +16,7 @@ permissions:
 jobs:
   package:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         env:
@@ -38,7 +38,7 @@ jobs:
           $dll = (Resolve-Path apo-build/Release/ljeq_apo_com_trial.dll).Path
           & apo-build/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
           if ($LASTEXITCODE -ne 0) { throw 'Exact resident package candidate PCM test failed.' }
-      - name: Resolve trusted InfVerif and Inf2Cat from official pinned WDK releases
+      - name: Resolve trusted InfVerif and Inf2Cat from official WDK distributions
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -84,6 +84,30 @@ jobs:
             if (-not $verifyTool) { $verifyTool = FindTrusted $root 'infverif.exe' }
             if (-not $catTool) { $catTool = FindTrusted $root 'inf2cat.exe' }
             if ($verifyTool -and $catTool) { break }
+          }
+          # NuGet binaries may use a Microsoft internal signing chain. Try the
+          # installed SDK/WDK and then the separate official WinGet distribution.
+          # No certificate store changes or signature exceptions are permitted.
+          $kitsBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          if ((-not $catTool -or -not $verifyTool) -and (Test-Path -LiteralPath $kitsBin)) {
+            if (-not $verifyTool) { $verifyTool = FindTrusted $kitsBin 'infverif.exe' }
+            if (-not $catTool) { $catTool = FindTrusted $kitsBin 'inf2cat.exe' }
+          }
+          if (-not $catTool -or -not $verifyTool) {
+            # https://learn.microsoft.com/windows-hardware/drivers/install-the-wdk-using-winget
+            if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
+              foreach ($id in @('Microsoft.WindowsSDK.10.0.28000','Microsoft.WindowsWDK.10.0.28000')) {
+                Write-Host "Installing official Windows kit via WinGet: $id"
+                winget install --id $id --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+                $exitCode = $LASTEXITCODE
+                Write-Host "WinGet result for ${id}: $exitCode"
+                if ($exitCode -ne 0) { Write-Warning "WinGet did not report success for $id; checking installed trusted tools." }
+              }
+              if (Test-Path -LiteralPath $kitsBin) {
+                if (-not $verifyTool) { $verifyTool = FindTrusted $kitsBin 'infverif.exe' }
+                if (-not $catTool) { $catTool = FindTrusted $kitsBin 'inf2cat.exe' }
+              }
+            } else { Write-Warning 'WinGet unavailable on this runner; no alternative executable has been authorized.' }
           }
           if (-not $verifyTool) { throw 'No trusted Microsoft InfVerif available.' }
           "LJEQ_INFVERIF=$verifyTool" >> $env:GITHUB_ENV

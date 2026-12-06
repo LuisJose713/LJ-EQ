@@ -78,9 +78,10 @@ private:
         using Clock=std::chrono::steady_clock;
         auto next_write=Clock::now();
         std::unique_lock lock(mutex);
-        while(!closing){
+        for(;;){
             changed.wait(lock,[&]{return closing||!pending.empty()||notify_again;});
-            if(closing)break;
+            // Drain the final accepted edit on shutdown; skip redundant notifications.
+            if(closing&&pending.empty())break;
             if(pending.empty()&&notify_again){
                 if(!changed.wait_for(lock,std::chrono::milliseconds(200),[&]{return closing||!pending.empty();})){
                     notify_again=false;
@@ -88,8 +89,8 @@ private:
                 }
                 continue;
             }
-            changed.wait_until(lock,next_write,[&]{return closing||urgent;});
-            if(closing)break;
+            if(!closing)changed.wait_until(lock,next_write,[&]{return closing||urgent;});
+            // Closing wakes the throttle early so the newest pending edit is written.
             std::string data;
             data.swap(pending);
             const bool priority=urgent;urgent=false;writing=true;

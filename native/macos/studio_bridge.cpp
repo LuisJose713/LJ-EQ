@@ -1,6 +1,7 @@
 #include "studio_bridge.h"
 #include <ljeq/advanced_profile.hpp>
 #include <new>
+#include <memory>
 #include <cstring>
 struct LJStudio {
     ljeq::AdvancedProfile profile{};
@@ -19,7 +20,7 @@ struct LJStudio {
     }
 };
 extern "C" {
-LJStudio* ljstudio_create(){try{auto* p=new LJStudio;if(!p->reset()){delete p;return nullptr;}return p;}catch(...){return nullptr;}}
+LJStudio* ljstudio_create(){try{auto p=std::make_unique<LJStudio>();if(!p->reset())return nullptr;return p.release();}catch(...){return nullptr;}}
 void ljstudio_destroy(LJStudio* p){delete p;}
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){

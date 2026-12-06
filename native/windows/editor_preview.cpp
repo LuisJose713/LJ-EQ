@@ -1228,7 +1228,7 @@ void native_status_dialog(HWND hwnd,App& a){
     const auto current=a.monitor.read().id;
     native_scan_tick(a,current);
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
-        auto detail=std::wstring(L"Diagnóstico de solo lectura. El motor propio aún no se instala automáticamente.\r\n\r\n");
+        auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nRespaldo actual: Equalizer APO. El motor propio aún no se activa; este diagnóstico no modifica controladores.\r\n\r\n");
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
         if(choice==IDYES)native_scan_tick(a,a.monitor.read().id,true);
@@ -1292,7 +1292,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
-    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · APO no vinculado (revisa permisos en Audio)":L" · Solo medición · APO externo no instalado (Audio)";
+    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
     else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";

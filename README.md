@@ -22,6 +22,16 @@ El instalador interactivo detecta Equalizer APO y, si falta, ofrece descargar la
 
 Para un ZIP portátil, ejecuta `.\Validar-native-windows.cmd`. Extrae todo y abre `ljeq_editor_preview.exe` junto a `ljeq_native.dll`.
 
+## APO propio: validación local independiente
+
+En Developer PowerShell de Visual Studio ejecuta:
+
+```powershell
+.\Validar-apo-propio.ps1
+```
+
+Compila el DLL propio x64 con el SDK, ejecuta las pruebas COM, CAPX y PCM con memoria DSP bloqueada en el host de laboratorio, e informa el SHA-256. No crea el EXE de Studio ni modifica dispositivos. Para validar el INF con tu WDK instalado, añade `-InfVerif 'ruta\infverif.exe' -ValidateInfOnly`; para generar también el catálogo de laboratorio, añade `-InfVerif 'ruta\infverif.exe' -Inf2Cat 'ruta\inf2cat.exe'`. Solo se ejecutan herramientas con firma Microsoft válida. El resultado es un componente de laboratorio, no un controlador firmado o instalable en la salida física. La integración OEM y la autorización de firma/activación se verifican por separado.
+
 ## Diagnóstico del controlador físico
 
 Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audio.ps1` después de compilar el candidato. Lee el dispositivo, el formato, los efectos y la identidad del INF OEM sin modificar el sistema. El informe permite preparar la extensión específica, pero no autoriza instalarla.

@@ -1,13 +1,6 @@
 name: Windows installer isolated QA
+# The owner builds the installer locally. Run isolated packaging QA only on explicit request.
 on:
-  push:
-    paths:
-      - '.github/workflows/windows-installer-qa.yml'
-      - 'native/VERSION'
-      - 'native/windows/native_advanced_dialog.hpp'
-      - 'native/windows/studio_resources.*'
-      - 'native/CMakeLists.txt'
-      - 'native/windows/install-external-apo.ps1'
   workflow_dispatch:
 permissions:
   contents: read

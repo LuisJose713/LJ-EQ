@@ -18,6 +18,8 @@ Abre Developer PowerShell de Visual Studio con CMake, SDK de Windows y NSIS inst
 
 Ejecuta compilación y pruebas antes de generar el instalador **UNSIGNED-QA** en `native-packages`. No instala ni registra el APO experimental. Cierra Studio antes de actualizar. Conserva tus perfiles y comprueba instalación, desinstalación y audio en un equipo real.
 
+El instalador interactivo detecta Equalizer APO y, si falta, ofrece descargar la versión oficial x64 1.4.2, verifica SHA-256 y abre su instalador original para elegir los dispositivos. No reinstala una copia detectada; el modo silencioso no descarga ni cambia audio. Si se omite o falla la descarga, Studio sigue instalado y permite configurar el motor desde Audio. La desinstalación de Studio no elimina Equalizer APO ni sus perfiles. Se usa RemoteSigned solo en el proceso del asistente de instalación, respetando las políticas de grupo.
+
 Para un ZIP portátil, ejecuta `.\Validar-native-windows.cmd`. Extrae todo y abre `ljeq_editor_preview.exe` junto a `ljeq_native.dll`.
 
 ## Diagnóstico del controlador físico

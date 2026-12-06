@@ -37,6 +37,12 @@ jobs:
           foreach ($test in @('windows_apo_com_smoke','windows_apo_pcm_smoke','windows_control_ipc','windows_band_edit','native_live_band_edit')) {
             if (-not ($suite -match [regex]::Escape($test))) { throw "Missing mandatory test: $test" }
           }
+      - name: Verify SDK-only Studio configuration used by local installer
+        run: cmake -S native -B studio-sdk-build -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=OFF -DLJEQ_WINDOWS_APO_COM_TRIAL=OFF -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=OFF -DLJEQ_WINDOWS_APO_ADAPTER=OFF -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=OFF -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=OFF -DLJEQ_WINDOWS_PROBE=OFF -DLJEQ_WINDOWS_STREAM_TRIAL=OFF
+      - name: Compile independent Studio and endpoint diagnostic
+        run: cmake --build studio-sdk-build --config Release --parallel --target ljeq_editor_preview ljeq_apo_preflight ljeq_windows_band_edit_test ljeq_route_dialog_test ljeq_profile_recovery_test ljeq_apo_link_test
+      - name: Verify fallback route, profile recovery and live editor in SDK-only build
+        run: ctest --test-dir studio-sdk-build -C Release -R "^(windows_band_edit|windows_route_dialog|windows_profile_recovery|windows_apo_link)$" --output-on-failure --no-tests=error
       # Ordinary main pushes compile and test only. The owner's explicit
       # release tag retains the existing ZIP publication workflow.
       - if: startsWith(github.ref, 'refs/tags/')

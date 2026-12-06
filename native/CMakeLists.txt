@@ -367,7 +367,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       message(FATAL_ERROR "The Studio installer candidate requires Windows x64")
     endif()
     # Explicit opt-in for QA; never change the default ZIP publication path.
-    # Only the normal Studio executable, DSP DLL and guide have install rules.
+    # Only Studio files and the opt-in external-engine setup helper are installed.
     # Do not register experimental APO, remove third-party effects, or delete LocalAppData.
     set(CPACK_GENERATOR NSIS)
     set(CPACK_PACKAGE_FILE_NAME "LJ-EQ-Studio-${PROJECT_VERSION}-x64-UNSIGNED-QA")
@@ -383,7 +383,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" DESTINATION .)
     set(CPACK_VERBATIM_VARIABLES ON)
     set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
-      IfSilent ljeq_apo_done
+      IfSilent ljeq_apo_skip
       SetRegView 64
       ClearErrors
       ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
@@ -398,12 +398,14 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       IfFileExists "$PROGRAMFILES64\EqualizerAPO\*.*" ljeq_apo_done
       MessageBox MB_YESNO|MB_ICONQUESTION "Install Equalizer APO 1.4.2 (external audio engine)? The official setup downloads about 12 MB. You will choose the audio devices in its setup. Existing audio effects will not be changed by LJ-EQ itself." IDNO ljeq_apo_done
       ClearErrors
-      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -File "$INSTDIR\install-external-apo.ps1"' $0
+      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-external-apo.ps1"' $0
       IfErrors ljeq_apo_failed
       StrCmp $0 "0" ljeq_apo_done
       ljeq_apo_failed:
       MessageBox MB_OK|MB_ICONEXCLAMATION "Studio was installed, but Equalizer APO could not be installed. Use Audio > Configure engine or download it from the official SourceForge project."
       ljeq_apo_done:
+      SetRegView 32
+      ljeq_apo_skip:
     ]=])
 
   endif()

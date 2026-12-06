@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cwctype>
+#include <cwchar>
+#include <iterator>
 using Microsoft::WRL::ComPtr;
 // Compare the actual COM registration properties with the INF shipped by
 // this checkout. Test only; do not register or install a driver.
@@ -28,8 +30,10 @@ bool matches_inf(const APO_REG_PROPERTIES& p,const wchar_t* path){
         return contains_line(prefix+key+",0x00010001,"+std::to_string(value));
     };
     char flags[16]{};std::snprintf(flags,sizeof(flags),"0x%08x",static_cast<unsigned>(p.Flags));
+    if(p.u32NumAPOInterfaces!=1)return false;
     wchar_t guid[40]{},clsid[40]{};
     if(!StringFromGUID2(p.iidAPOInterfaceList[0],guid,40)||!StringFromGUID2(p.clsid,clsid,40))return false;
+    for(auto& ch:guid)ch=static_cast<wchar_t>(std::towupper(ch));
     std::wstring class_id(clsid);
     for(auto& ch:class_id)ch=static_cast<wchar_t>(std::towlower(ch));
     return p.u32NumAPOInterfaces==1&&contains_line(prefix+"Flags,0x00010001,"+flags)&&

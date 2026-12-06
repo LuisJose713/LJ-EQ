@@ -20,6 +20,12 @@ Ejecuta compilación y pruebas antes de generar el instalador **UNSIGNED-QA** en
 
 Para un ZIP portátil, ejecuta `.\Validar-native-windows.cmd`. Extrae todo y abre `ljeq_editor_preview.exe` junto a `ljeq_native.dll`.
 
+## Diagnóstico del controlador físico
+
+Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audio.ps1` después de compilar el candidato. Lee el dispositivo, el formato, los efectos y la identidad del INF OEM sin modificar el sistema. El informe permite preparar la extensión específica, pero no autoriza instalarla.
+
+`Preparar-actualizacion.ps1 -Novedades "Descripción"` prepara solo un candidato local y sus hashes; el canal público permanece reservado a la publicación verificada.
+
 ## Audio y límites
 
 - Salida automática: WASAPI mide la mezcla compartida; Equalizer APO aplica los filtros mientras el motor propio no esté certificado. Selecciona la salida física y activa las mejoras de Windows. TIDAL debe usar modo compartido.

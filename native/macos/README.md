@@ -13,3 +13,8 @@ Apple references:
 Apple Silicon arm64 first; Intel later if needed. Distribution requires Developer ID signing, hardened runtime and notarization. No credentials assumed. Next: read-only HAL endpoint probe, tap lifecycle, output bridge and native UI. Physical testing on a real Mac is mandatory before claiming system-wide audio.
 
 Build on macOS: cmake -S native -B build-mac -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 -DLJEQ_MACOS_PCM_TRIAL=ON; cmake --build build-mac --config Release; ctest --test-dir build-mac -C Release --output-on-failure.
+
+## Local development only
+Run `bash Validar-macos.sh` from the repository root. GitHub Actions recipes are archived and must not be reactivated. The build creates local test binaries only, not a release DMG. The PCM adapter now supports latest-only edit delivery, L/R and M/S submissions, processed revision reporting, meter readings and quiescent advanced configuration. Regression tests include rapid edits and channel isolation.
+
+The optional tap diagnostic is deliberately unmuted, private and opt-in. Run the command printed by the script only while playing music and grant system audio permission if prompted. It captures for five seconds, applies a test attenuation to an in-memory copy, reports block counts, and tears down its private tap and aggregate. It does not play back processed audio, store recordings, change the default device or mute the original. No recording in CTest. Unsupported PCM and permission failures are reported rather than silently changing routing. Live audible EQ still needs a validated render bridge and reliable failover before muting the source. These new SDK-specific sources have not yet been compiled on a real Mac.

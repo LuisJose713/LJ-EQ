@@ -75,6 +75,38 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
 public:
     explicit Trial(bool system):system_host(system){++objects;}
     ~Trial(){--objects;}
+    // The resident-lab callback reads the inline adapter and EffectHost from
+    // this COM object as well as the separately locked DSP engine. Give this
+    // object dedicated pages, never lock/unlock a shared CRT heap page.
+    static Trial* create(bool system) noexcept {
+#if defined(LJEQ_APO_VIRTUALLOCK_ENGINE)
+        void* pages=VirtualAlloc(nullptr,sizeof(Trial),MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+        if(!pages)return nullptr;
+        if(!VirtualLock(pages,sizeof(Trial))){
+            VirtualFree(pages,0,MEM_RELEASE);
+            return nullptr;
+        }
+        try { return ::new(pages) Trial(system); }
+        catch(...) {
+            VirtualUnlock(pages,sizeof(Trial));
+            VirtualFree(pages,0,MEM_RELEASE);
+            return nullptr;
+        }
+#else
+        try { return new(std::nothrow) Trial(system); }
+        catch(...) { return nullptr; }
+#endif
+    }
+    void destroy() noexcept {
+#if defined(LJEQ_APO_VIRTUALLOCK_ENGINE)
+        void* pages=this;
+        this->~Trial();
+        VirtualUnlock(pages,sizeof(Trial));
+        VirtualFree(pages,0,MEM_RELEASE);
+#else
+        delete this;
+#endif
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
         if(iid==__uuidof(IUnknown)||iid==__uuidof(IAudioProcessingObject))*out=static_cast<IAudioProcessingObject*>(this);
@@ -91,7 +123,7 @@ public:
         AddRef();return S_OK;
     }
     ULONG STDMETHODCALLTYPE AddRef() override {return ++refs;}
-    ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
+    ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)destroy();return n;}
     HRESULT STDMETHODCALLTYPE Initialize(UINT32 size,BYTE* data) override {
         std::lock_guard guard(control_gate);
         if(initialized)return APOERR_ALREADY_INITIALIZED;
@@ -318,7 +350,7 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {auto n=--refs;if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer,REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;if(outer)return CLASS_E_NOAGGREGATION;
-        auto* obj=new(std::nothrow) Trial(system_host);if(!obj)return E_OUTOFMEMORY;
+        auto* obj=Trial::create(system_host);if(!obj)return E_OUTOFMEMORY;
         const auto hr=obj->QueryInterface(iid,out);obj->Release();return hr;
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override {

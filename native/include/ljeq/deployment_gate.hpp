@@ -109,4 +109,26 @@ inline Preference preferred_engine(const Inventory& i,const HandoffEvidence& e) 
     if(i.external_eq_count||!e.competing_eq_neutralized)return Preference::review_conflict;
     return Preference::ready_to_select_native;
 }
+
+// Runtime selection is separate from installation. A stored profile or a
+// detected CLSID is not a health check. Only an explicitly authorized,
+// verified and currently healthy native route may outrank external EQ.
+// A native fault never authorizes changing OEM registrations or enabling
+// effects; the existing external route must already be usable.
+enum class RuntimeEngine { passthrough, external, native };
+struct RuntimeEvidence {
+    bool native_authorized=false;
+    bool native_processing_current=false;
+    bool native_fault=false;
+    bool external_usable=false;
+    bool native_neutral_or_absent=false;
+};
+inline RuntimeEngine runtime_engine(const RuntimeEvidence& e) noexcept {
+    if(e.native_authorized&&e.native_processing_current&&!e.native_fault)
+        return RuntimeEngine::native;
+    // Do not stack filters on a native engine whose state is uncertain.
+    // A verified neutral/absent native stage is required for external fallback.
+    if(e.external_usable&&e.native_neutral_or_absent)return RuntimeEngine::external;
+    return RuntimeEngine::passthrough;
+}
 }

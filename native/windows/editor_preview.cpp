@@ -493,12 +493,12 @@ void update_history_buttons(App& a){
 void layout(HWND hwnd,App& a);
 void submit_system_profile(App& a,bool priority=false){
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
-    auto data=a.output_guid.empty()?std::string(ljeq::system_profile_header):
-        ljeq::system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
-    if(a.domain&&a.output_channels!=2)data=std::string(ljeq::system_profile_header);
+    auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
-    if(data.empty())return;
+    // A temporary audition can also become invalid during a device change.
+    // Never retain a previous temporary profile when the new one is rejected.
+    if(data.empty())data=std::string(ljeq::system_profile_header);
     a.apo.publish(std::move(data),priority);
     a.system_dirty=false;
 }
@@ -1243,6 +1243,11 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
         cancel_audio_probe(a);cancel_solo(a);
+        if(!a.output_guid.empty()){
+            a.apo.publish(std::string(ljeq::system_profile_header),true);
+            a.output_guid.clear();a.output_id.clear();a.output_channels=0;
+            a.system_dirty=true;a.next_profile_retry=0;
+        }
         if(now<a.next_monitor_retry)return;
         a.next_monitor_retry=now+2000;start_default(a);
         if(!a.monitor.running()){set_text_if_changed(a.status,L"No se pudo iniciar el monitor de Windows; reintentando");return;}
@@ -1266,7 +1271,10 @@ void monitor_tick(HWND hwnd,App& a){
     const bool format_known=m.rate>=44100&&m.rate<=192000&&(m.channels==1||m.channels==2);
     // The APO recalculates the parametric filters at its own rate. A fallback
     // graph rate is sufficient when WASAPI cannot expose its monitoring format.
-    const unsigned rate=format_known?m.rate:48000,channels=format_known?m.channels:2;
+    // A known unsupported channel layout is not a stereo endpoint. Retain
+    // unknown format as 0 channels for split EQ, and neutralize known multichannel.
+    const unsigned rate=format_known?m.rate:48000;
+    const unsigned channels=format_known?m.channels:(m.channels?m.channels:(a.domain?0u:2u));
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
     const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){

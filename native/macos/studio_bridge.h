@@ -1,0 +1,28 @@
+#ifndef LJEQ_MAC_STUDIO_BRIDGE_H
+#define LJEQ_MAC_STUDIO_BRIDGE_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct LJStudio LJStudio;
+typedef struct LJBand { double hz,gain,q,slope; uint32_t kind,enabled; } LJBand;
+// UI-thread-only model. No hardware audio access or playback.
+LJStudio* ljstudio_create(void);
+void ljstudio_destroy(LJStudio*);
+uint32_t ljstudio_count(const LJStudio*);
+int ljstudio_get(const LJStudio*,uint32_t,LJBand*);
+int ljstudio_set(LJStudio*,uint32_t,LJBand);
+double ljstudio_preamp(const LJStudio*);
+int ljstudio_set_preamp(LJStudio*,double);
+uint32_t ljstudio_bypass(const LJStudio*);
+int ljstudio_set_bypass(LJStudio*,uint32_t);
+int ljstudio_curve(const LJStudio*,double*,uint32_t);
+int ljstudio_reset(LJStudio*);
+// UTF-8 profile bytes, bounded; import is transactional and never discards
+// advanced data. Caller owns buffers. Export returns 0 on failure.
+uint32_t ljstudio_export(const LJStudio*,char*,uint32_t);
+int ljstudio_import(LJStudio*,const char*,uint32_t);
+#ifdef __cplusplus
+}
+#endif
+#endif

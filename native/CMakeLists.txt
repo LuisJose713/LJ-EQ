@@ -459,3 +459,27 @@ if(BUILD_TESTING)
   target_link_libraries(ljeq_studio_bridge_test PRIVATE ljeq_studio_bridge)
   add_test(NAME native_studio_bridge COMMAND ljeq_studio_bridge_test)
 endif()
+
+option(LJEQ_MACOS_STUDIO "Build local native SwiftUI editor" OFF)
+if(LJEQ_MACOS_STUDIO)
+  if(NOT APPLE)
+    message(FATAL_ERROR "SwiftUI Studio requires macOS")
+  endif()
+  find_program(LJEQ_SWIFTC swiftc REQUIRED)
+  # Compile the editor through the system Swift compiler. The C header
+  # supplies the stable bridge without exposing C++ internals to Swift.
+  set(LJEQ_STUDIO_APP "${CMAKE_CURRENT_BINARY_DIR}/LJ-EQ Studio.app")
+  add_custom_target(ljeq_macos_studio ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/MacOS"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/Frameworks"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ljeq_native>" "${LJEQ_STUDIO_APP}/Contents/Frameworks/$<TARGET_FILE_NAME:ljeq_native>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioInfo.plist" "${LJEQ_STUDIO_APP}/Contents/Info.plist"
+    COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
+      -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
+      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "$<TARGET_FILE:ljeq_studio_bridge>"
+      -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++
+      -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+      -o "${LJEQ_STUDIO_APP}/Contents/MacOS/LJEQStudio"
+    DEPENDS ljeq_studio_bridge ljeq_native
+    VERBATIM)
+endif()

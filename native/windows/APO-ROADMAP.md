@@ -205,3 +205,6 @@ of completed measurements or certification.
   OEM effects, weaken Windows security, or remove a working backend to meet
   a release date. Report hardware/signing blockers rather than treating them
   as passed.
+
+## Native-first preference with a safe external fallback
+The owner requires native APO when operational, with Equalizer APO as fallback. Runtime selection now has a tested data-only policy: require native authorization and current processing evidence; on failure select the already usable external route only once the native stage is known neutral or absent; otherwise leave playback unchanged. This prevents an unverified handoff from stacking two EQ curves. Studio continues its existing automatic external profile link/retry path, and identifies that route as its current fallback. The policy does not install the native APO, prove runtime health, or perform a live handoff. Signed native integration, endpoint-specific evidence and neutralization/readback must exist before wiring native selection to a physical endpoint. The owner builds the Studio EXE locally; automatic CI remains code validation only.

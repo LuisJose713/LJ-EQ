@@ -57,6 +57,21 @@ int main(){
     const auto restore_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(link.state()==studio_ui::ApoLink::WriteState::pending&&std::chrono::steady_clock::now()<restore_deadline)std::this_thread::sleep_for(std::chrono::milliseconds(5));
     check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header,"recover externally changed managed profile");
+    // Closing immediately after dragging must deliver the latest complete edit.
+    // Use a separate fixture so the original link's idle writer cannot interfere.
+    {
+        TempConfig closing_config;
+        const auto closing_root=closing_config.path/L"config.txt";
+        const auto closing_profile=closing_config.path/L"LJ-EQ-Studio.txt";
+        write(closing_root,original);
+        {
+            studio_ui::ApoLink closing_link(closing_config.path);
+            check(closing_link.connect_existing(),"connect shutdown fixture");
+            for(unsigned i=0;i<80;++i)closing_link.publish(header+"# closing edit "+std::to_string(i));
+            closing_link.publish(header+"# final before close",true);
+        }
+        check(read(closing_profile)==header+"# final before close","shutdown preserves newest queued profile");
+    }
     write(profile,"other user's file");
     studio_ui::ApoLink conflict(config.path);
     check(!conflict.connect_existing()&&read(profile)=="other user's file"&&read(root)==hooked,"leave unrelated file intact");

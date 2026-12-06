@@ -85,6 +85,12 @@ inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,u
     if(profile.domain==LJEQ_EQ_MS)out<<"Copy: L=L+R R=L+-1.0*R\r\n";
     out<<"EndIf:\r\n";return out.str();
 }
+// A rejected or disconnected route must replace the previous managed profile
+// with neutral content, rather than leaving old endpoint filters in place.
+inline std::string safe_system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
+    auto text=system_profile(profile,rate,channels,guid,stage);
+    return text.empty()?std::string(system_profile_header):std::move(text);
+}
 // A relative, temporary attenuation test. Do not replace the user profile,
 // increase its gain, target every device, or include the diagnostic in autosave.
 inline std::string diagnostic_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage){

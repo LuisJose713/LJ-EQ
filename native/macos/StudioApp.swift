@@ -1,0 +1,162 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+@MainActor final class StudioModel: ObservableObject {
+    @Published private(set) var bands: [LJBand] = []
+    @Published private(set) var curve: [Double] = []
+    @Published private(set) var preamp = 0.0
+    @Published private(set) var bypass = false
+    @Published var selection = 0
+    @Published var status = "Editor · sin reproducción conectada"
+    private let engine: OpaquePointer?
+    private let sessionURL: URL?
+    init() {
+        engine = ljstudio_create()
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("LJ-EQ", isDirectory: true)
+        sessionURL = directory?.appendingPathComponent("LastSession.ljeq")
+        if let directory { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        if let url = sessionURL, FileManager.default.fileExists(atPath: url.path) {
+            do { try importData(readBounded(url)); status = "Sesión recuperada · audio no conectado" }
+            catch { status = "Sesión no válida; original conservado" }
+        }
+        refresh()
+    }
+    deinit { if let engine { ljstudio_destroy(engine) } }
+    func refresh() {
+        guard let engine else { status = "Motor de edición no disponible"; return }
+        bands = (0..<ljstudio_count(engine)).compactMap { index in
+            var band = LJBand()
+            return ljstudio_get(engine, index, &band) != 0 ? band : nil
+        }
+        if selection >= bands.count { selection = 0 }
+        preamp = ljstudio_preamp(engine); bypass = ljstudio_bypass(engine) != 0
+        var next = [Double](repeating: 0, count: 601)
+        if ljstudio_curve(engine, &next, UInt32(next.count)) != 0 { curve = next }
+    }
+    func change(_ update: (inout LJBand) -> Void) {
+        guard let engine, bands.indices.contains(selection) else { return }
+        var band = bands[selection]; update(&band)
+        if ljstudio_set(engine, UInt32(selection), band) != 0 { refresh(); saveSession() }
+        else { status = "Parámetro fuera de rango" }
+    }
+    func setPreamp(_ gain: Double) {
+        guard let engine, ljstudio_set_preamp(engine, gain) != 0 else { return }
+        refresh(); saveSession()
+    }
+    func setBypass(_ value: Bool) {
+        guard let engine, ljstudio_set_bypass(engine, value ? 1 : 0) != 0 else { return }
+        refresh(); saveSession()
+    }
+    func reset() {
+        guard let engine, ljstudio_reset(engine) != 0 else { return }
+        refresh(); saveSession()
+    }
+    private func encoded() throws -> Data {
+        guard let engine else { throw CocoaError(.fileWriteUnknown) }
+        var buffer = [CChar](repeating: 0, count: 16384)
+        let size = ljstudio_export(engine, &buffer, UInt32(buffer.count))
+        guard size > 0 else { throw CocoaError(.fileWriteUnknown) }
+        return buffer.withUnsafeBytes { Data($0.prefix(Int(size))) }
+    }
+    private func importData(_ data: Data) throws {
+        guard let engine, !data.isEmpty, data.count <= 16384 else { throw CocoaError(.fileReadCorruptFile) }
+        let success = data.withUnsafeBytes { bytes in
+            ljstudio_import(engine, bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count))
+        }
+        guard success != 0 else { throw CocoaError(.fileReadCorruptFile) }
+    }
+    private func readBounded(_ url: URL) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 16385) ?? Data()
+        guard data.count <= 16384 else { throw CocoaError(.fileReadCorruptFile) }
+        return data
+    }
+    private func saveSession() {
+        guard let url = sessionURL else { return }
+        do { try encoded().write(to: url, options: .atomic) }
+        catch { status = "No se pudo guardar la sesión" }
+    }
+    func openProfile() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "ljeq") ?? .data]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try importData(readBounded(url)); refresh(); saveSession(); status = "Perfil cargado · audio no conectado" }
+        catch { status = "Perfil inválido; ajustes actuales conservados" }
+    }
+    func saveProfile() {
+        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "ljeq") ?? .data]
+        panel.nameFieldStringValue = "Mi sonido.ljeq"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try encoded().write(to: url, options: .atomic); status = "Perfil guardado · audio no conectado" }
+        catch { status = "No se pudo guardar el perfil" }
+    }
+}
+
+struct StudioView: View {
+    @StateObject private var model = StudioModel()
+    private let accent = Color(red: 0.3, green: 0.83, blue: 0.78)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LJ-EQ Studio").font(.system(size: 27, weight: .semibold))
+                    Text("Editor paramétrico nativo · macOS").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Abrir perfil", action: model.openProfile)
+                Button("Guardar", action: model.saveProfile)
+                Button("Plano", action: model.reset)
+                Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
+            }
+            Canvas { context, size in
+                let w = size.width, h = size.height
+                func y(_ db: Double) -> CGFloat { h * (1 - CGFloat((min(24,max(-24,db))+24)/48)) }
+                for db in stride(from: -24, through: 24, by: 6) {
+                    var line = Path(); line.move(to: CGPoint(x: 0,y: y(Double(db)))); line.addLine(to: CGPoint(x:w,y:y(Double(db))))
+                    context.stroke(line, with: .color(.white.opacity(db == 0 ? 0.28 : 0.09)), lineWidth: 1)
+                }
+                for hz in [20.0,50,100,200,500,1000,2000,5000,10000,20000] {
+                    let x = w * CGFloat(log(hz/20)/log(1000))
+                    var line = Path(); line.move(to: CGPoint(x:x,y:0)); line.addLine(to:CGPoint(x:x,y:h))
+                    context.stroke(line,with:.color(.white.opacity(0.09)),lineWidth:1)
+                }
+                if model.curve.count > 1 {
+                    var line = Path()
+                    for (i,db) in model.curve.enumerated() {
+                        let point = CGPoint(x:w*CGFloat(i)/CGFloat(model.curve.count-1),y:y(db))
+                        if i == 0 {line.move(to:point)} else {line.addLine(to:point)}
+                    }
+                    context.stroke(line, with:.color(accent),style:StrokeStyle(lineWidth:2.5,lineCap:.round,lineJoin:.round))
+                }
+            }.frame(minHeight: 220).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
+            HStack { Text("20 Hz"); Spacer(); Text("1 kHz"); Spacer(); Text("20 kHz") }.font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+                ForEach(model.bands.indices,id:\.self) { i in
+                    let band = model.bands[i]
+                    Button { model.selection = i } label: {
+                        VStack(alignment:.leading,spacing:5) {
+                            Text(band.hz >= 1000 ? String(format:"%.2f kHz",band.hz/1000) : String(format:"%.0f Hz",band.hz)).font(.caption)
+                            Text(String(format:"%+.1f dB",band.gain)).font(.system(.body,design:.monospaced)).foregroundStyle(accent)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+                         .background(model.selection == i ? accent.opacity(0.13) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                    }.buttonStyle(.plain)
+                }
+            }
+            if model.bands.indices.contains(model.selection) {
+                let band = model.bands[model.selection]
+                HStack(spacing: 20) {
+                    VStack(alignment:.leading) { Text("Frecuencia"); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change{$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
+                    VStack(alignment:.leading) { Text("Ganancia"); Slider(value:Binding(get:{band.gain},set:{v in model.change{$0.gain=v}}),in:-24...24) }
+                    VStack(alignment:.leading) { Text("Q"); Slider(value:Binding(get:{band.q},set:{v in model.change{$0.q=v}}),in:0.25...10) }
+                    VStack(alignment:.leading) { Text("Preamp"); Slider(value:Binding(get:{model.preamp},set:model.setPreamp),in:-24...0) }
+                }
+            }
+            Text(model.status).font(.caption).foregroundStyle(.secondary)
+        }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)
+    }
+}
+@main struct LJStudioApp: App {
+    var body: some Scene { WindowGroup("LJ-EQ Studio") { StudioView() } }
+}

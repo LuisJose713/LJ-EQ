@@ -434,3 +434,18 @@ if(LJEQ_MACOS_PCM_TRIAL)
     add_test(NAME macos_pcm_adapter COMMAND ljeq_macos_pcm_test)
   endif()
 endif()
+
+# Explicit local laboratory target; never launched by CTest.
+option(LJEQ_MACOS_TAP_TRIAL "Build private unmuted Core Audio tap diagnostic" OFF)
+if(LJEQ_MACOS_TAP_TRIAL)
+  if(NOT APPLE)
+    message(FATAL_ERROR "Core Audio tap requires macOS")
+  endif()
+  enable_language(OBJCXX)
+  add_executable(ljeq_macos_tap_probe MACOSX_BUNDLE macos/tap_probe.mm)
+  set_target_properties(ljeq_macos_tap_probe PROPERTIES
+    OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos/TapProbeInfo.plist.in")
+  target_compile_options(ljeq_macos_tap_probe PRIVATE -fobjc-arc)
+  target_link_libraries(ljeq_macos_tap_probe PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio" "-framework Foundation")
+endif()

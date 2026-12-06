@@ -449,3 +449,13 @@ if(LJEQ_MACOS_TAP_TRIAL)
   target_compile_options(ljeq_macos_tap_probe PRIVATE -fobjc-arc)
   target_link_libraries(ljeq_macos_tap_probe PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio" "-framework Foundation")
 endif()
+
+# Portable native editor bridge; testable without Apple SDK or hardware.
+add_library(ljeq_studio_bridge STATIC macos/studio_bridge.cpp)
+target_link_libraries(ljeq_studio_bridge PUBLIC ljeq_dsp ljeq_native)
+target_include_directories(ljeq_studio_bridge PUBLIC macos)
+if(BUILD_TESTING)
+  add_executable(ljeq_studio_bridge_test macos/studio_bridge_test.cpp)
+  target_link_libraries(ljeq_studio_bridge_test PRIVATE ljeq_studio_bridge)
+  add_test(NAME native_studio_bridge COMMAND ljeq_studio_bridge_test)
+endif()

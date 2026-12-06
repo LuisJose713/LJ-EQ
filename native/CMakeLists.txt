@@ -483,3 +483,10 @@ if(LJEQ_MACOS_STUDIO)
     DEPENDS ljeq_studio_bridge ljeq_native
     VERBATIM)
 endif()
+
+# Same-clock PCM render handoff regression; portable, no hardware or capture.
+if(BUILD_TESTING)
+  add_executable(ljeq_macos_render_bridge_test macos/render_bridge_test.cpp)
+  target_link_libraries(ljeq_macos_render_bridge_test PRIVATE ljeq_dsp)
+  add_test(NAME native_macos_render_bridge COMMAND ljeq_macos_render_bridge_test)
+endif()

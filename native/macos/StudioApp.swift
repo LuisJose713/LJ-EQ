@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
     @Published private(set) var curve: [Double] = []
     @Published private(set) var preamp = 0.0
     @Published private(set) var bypass = false
+    @Published private(set) var domain: UInt32 = 0
+    @Published private(set) var activeDomain: UInt32 = 0
     @Published var selection = 0
     @Published var status = "Editor · sin reproducción conectada"
     private let engine: OpaquePointer?
@@ -32,6 +34,7 @@ import UniformTypeIdentifiers
         }
         if selection >= bands.count { selection = 0 }
         preamp = ljstudio_preamp(engine); bypass = ljstudio_bypass(engine) != 0
+        domain = ljstudio_domain(engine); activeDomain = ljstudio_active(engine)
         var next = [Double](repeating: 0, count: 601)
         if ljstudio_curve(engine, &next, UInt32(next.count)) != 0 { curve = next }
     }
@@ -47,6 +50,22 @@ import UniformTypeIdentifiers
     }
     func setBypass(_ value: Bool) {
         guard let engine, ljstudio_set_bypass(engine, value ? 1 : 0) != 0 else { return }
+        refresh(); saveSession()
+    }
+    func setDomain(_ value: UInt32) {
+        guard let engine, value != domain else { return }
+        if domain != 0 {
+            let alert = NSAlert()
+            alert.messageText = "Cambiar dominio estéreo"
+            alert.informativeText = "Se conservará la curva seleccionada y se reemplazará la otra. Guarda un perfil antes si quieres mantener ambas."
+            alert.addButton(withTitle: "Cambiar"); alert.addButton(withTitle: "Cancelar")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        guard ljstudio_set_domain(engine, value) != 0 else { return }
+        refresh(); saveSession()
+    }
+    func selectDomain(_ value: UInt32) {
+        guard let engine, ljstudio_select_domain(engine, value) != 0 else { return }
         refresh(); saveSession()
     }
     func reset() {
@@ -112,6 +131,21 @@ struct StudioView: View {
                 Button("Plano", action: model.reset)
                 Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
             }
+            HStack {
+                Picker("Dominio", selection: Binding(get: { model.domain }, set: model.setDomain)) {
+                    Text("Estéreo").tag(UInt32(0))
+                    Text("L / R").tag(UInt32(1))
+                    Text("M / S").tag(UInt32(2))
+                }.pickerStyle(.segmented).frame(maxWidth:300)
+                if model.domain != 0 {
+                    Picker("Editar", selection: Binding(get: { model.activeDomain }, set: model.selectDomain)) {
+                        Text(model.domain == 1 ? "Izquierdo" : "Mid").tag(UInt32(0))
+                        Text(model.domain == 1 ? "Derecho" : "Side").tag(UInt32(1))
+                    }.pickerStyle(.segmented).frame(maxWidth:240)
+                }
+                Spacer()
+                Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
+            }
             Canvas { context, size in
                 let w = size.width, h = size.height
                 func y(_ db: Double) -> CGFloat { h * (1 - CGFloat((min(24,max(-24,db))+24)/48)) }
@@ -148,6 +182,13 @@ struct StudioView: View {
             }
             if model.bands.indices.contains(model.selection) {
                 let band = model.bands[model.selection]
+                HStack {
+                    Picker("Filtro", selection: Binding(get:{band.kind},set:{v in model.change{$0.kind=v}})) {
+                        Text("Low shelf").tag(UInt32(0)); Text("Bell").tag(UInt32(1)); Text("High shelf").tag(UInt32(2))
+                    }.frame(maxWidth:240)
+                    Toggle("Banda activa", isOn: Binding(get:{band.enabled != 0},set:{v in model.change{$0.enabled=v ? 1 : 0}}))
+                    Spacer()
+                }
                 HStack(spacing: 20) {
                     VStack(alignment:.leading) { Text("Frecuencia"); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change{$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
                     VStack(alignment:.leading) { Text("Ganancia"); Slider(value:Binding(get:{band.gain},set:{v in model.change{$0.gain=v}}),in:-24...24) }

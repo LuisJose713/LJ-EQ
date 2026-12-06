@@ -17,6 +17,18 @@ int main(){
     check(n&&ljstudio_import(b.get(),bytes.data(),n));check(ljstudio_export(b.get(),again.data(),again.size())==n);
     check(std::equal(bytes.begin(),bytes.begin()+n,again.begin()));
     check(!ljstudio_import(b.get(),"invalid",7)&&ljstudio_preamp(b.get())==-3);
+    check(ljstudio_set_domain(b.get(),1)&&ljstudio_domain(b.get())==1);
+    check(ljstudio_set_preamp(b.get(),-6));
+    check(ljstudio_select_domain(b.get(),1)&&ljstudio_preamp(b.get())==-3);
+    check(ljstudio_set_preamp(b.get(),-12));
+    check(ljstudio_select_domain(b.get(),0)&&ljstudio_preamp(b.get())==-6);
+    check(!ljstudio_select_domain(b.get(),2)&&ljstudio_active(b.get())==0);
+    n=ljstudio_export(b.get(),bytes.data(),bytes.size());
+    check(n&&ljstudio_import(a.get(),bytes.data(),n)&&ljstudio_domain(a.get())==1);
+    check(ljstudio_select_domain(a.get(),1)&&ljstudio_preamp(a.get())==-12);
+    check(ljstudio_set_domain(a.get(),2)&&ljstudio_active(a.get())==0);
+    check(ljstudio_select_domain(a.get(),1)&&ljstudio_preamp(a.get())==-12);
+    check(ljstudio_set_domain(a.get(),0)&&!ljstudio_select_domain(a.get(),1));
     check(ljstudio_reset(b.get())&&ljstudio_count(b.get())==16&&ljstudio_preamp(b.get())==0);
     std::cout<<"OK: editor validation, curve and transactional profile roundtrip\n";
 }

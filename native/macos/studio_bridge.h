@@ -18,6 +18,12 @@ uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);
 int ljstudio_reset(LJStudio*);
+// 0 linked, 1 L/R, 2 M/S. Domain changes copy the current curve;
+// switching back to linked retains the selected curve, with UI confirmation.
+uint32_t ljstudio_domain(const LJStudio*);
+uint32_t ljstudio_active(const LJStudio*);
+int ljstudio_set_domain(LJStudio*,uint32_t);
+int ljstudio_select_domain(LJStudio*,uint32_t);
 // UTF-8 profile bytes, bounded; import is transactional and never discards
 // advanced data. Caller owns buffers. Export returns 0 on failure.
 uint32_t ljstudio_export(const LJStudio*,char*,uint32_t);

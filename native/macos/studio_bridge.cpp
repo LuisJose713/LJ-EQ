@@ -37,6 +37,24 @@ uint32_t ljstudio_bypass(const LJStudio* p){return p?p->model.draft().bypass:0;}
 int ljstudio_set_bypass(LJStudio* p,uint32_t value){if(!p)return 0;auto s=p->model.draft();s.bypass=value;return p->change(s);}
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
 int ljstudio_reset(LJStudio* p){return p&&p->reset();}
+uint32_t ljstudio_domain(const LJStudio* p){return p?p->profile.domain:0;}
+uint32_t ljstudio_active(const LJStudio* p){return p?p->profile.active:0;}
+int ljstudio_set_domain(LJStudio* p,uint32_t domain){
+    if(!p||domain>LJEQ_EQ_MS)return 0;
+    if(domain==p->profile.domain)return 1;
+    auto next=p->profile;
+    auto s=p->model.draft();
+    if(domain){s.mode=LJEQ_STEREO;s.balance=0;s.width=100;}
+    if(!p->model.bind(LJStudio::rate,s))return 0;
+    next.domain=domain;next.active=0;next.first=next.second=s;
+    next.first_selected=next.second_selected=0;
+    p->profile=next;return 1;
+}
+int ljstudio_select_domain(LJStudio* p,uint32_t index){
+    if(!p||index>1||(!p->profile.domain&&index))return 0;
+    if(!p->model.bind(LJStudio::rate,index?p->profile.second:p->profile.first))return 0;
+    p->profile.active=index;return 1;
+}
 uint32_t ljstudio_export(const LJStudio* p,char* out,uint32_t cap){
     if(!p||!out)return 0;
     try{auto raw=ljeq::AdvancedProfileCodec::encode(p->profile,LJStudio::rate);if(raw.empty()||raw.size()>cap)return 0;

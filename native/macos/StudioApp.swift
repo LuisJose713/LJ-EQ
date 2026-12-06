@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
     @Published var selection = 0
     @Published var status = "Editor · sin reproducción conectada"
     private let engine: OpaquePointer?
+    private var sessionWritable = true
     private let sessionURL: URL?
     init() {
         engine = ljstudio_create()
@@ -18,7 +19,7 @@ import UniformTypeIdentifiers
         if let directory { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         if let url = sessionURL, FileManager.default.fileExists(atPath: url.path) {
             do { try importData(readBounded(url)); status = "Sesión recuperada · audio no conectado" }
-            catch { status = "Sesión no válida; original conservado" }
+            catch { sessionWritable = false; status = "Sesión no válida; original conservado. Guarda un perfil aparte." }
         }
         refresh()
     }
@@ -74,7 +75,8 @@ import UniformTypeIdentifiers
         return data
     }
     private func saveSession() {
-        guard let url = sessionURL else { return }
+        guard sessionWritable, let url = sessionURL else { return }
+        // Preserve the last valid edit even when the window closes immediately.
         do { try encoded().write(to: url, options: .atomic) }
         catch { status = "No se pudo guardar la sesión" }
     }

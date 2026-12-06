@@ -1,0 +1,16 @@
+name: macOS native laboratory
+on:
+  push:
+    branches: [development/macos-native]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: uname -m | grep -x arm64
+      - run: cmake -S native -B build-mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 -DLJEQ_MACOS_PCM_TRIAL=ON
+      - run: cmake --build build-mac --parallel 3
+      - run: ctest --test-dir build-mac --output-on-failure

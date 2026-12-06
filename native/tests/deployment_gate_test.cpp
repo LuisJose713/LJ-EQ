@@ -55,5 +55,21 @@ int main(){
         evidence.*member=false;check(preferred_engine(verified,evidence)==Preference::preserve_current);evidence.*member=true;
     }
     verified.record(SlotRead::unknown);check(preferred_engine(verified,evidence)==Preference::preserve_current);
+    RuntimeEvidence runtime{};
+    check(runtime_engine(runtime)==RuntimeEngine::passthrough);
+    runtime.external_usable=true;runtime.native_neutral_or_absent=true;
+    check(runtime_engine(runtime)==RuntimeEngine::external);
+    runtime.native_authorized=true;
+    check(runtime_engine(runtime)==RuntimeEngine::external);
+    runtime.native_processing_current=true;
+    check(runtime_engine(runtime)==RuntimeEngine::native);
+    runtime.native_fault=true;
+    check(runtime_engine(runtime)==RuntimeEngine::external);
+    runtime.native_neutral_or_absent=false;
+    check(runtime_engine(runtime)==RuntimeEngine::passthrough);
+    runtime.native_neutral_or_absent=true;runtime.external_usable=false;
+    check(runtime_engine(runtime)==RuntimeEngine::passthrough);
+    runtime.native_fault=false;runtime.native_authorized=false;
+    check(runtime_engine(runtime)==RuntimeEngine::passthrough);
     std::cout<<"OK: existing effects preserved, unknown values block, no implicit installation authorization\n";
 }

@@ -7,6 +7,7 @@ on:
       - 'native/windows/native_advanced_dialog.hpp'
       - 'native/windows/studio_resources.*'
       - 'native/CMakeLists.txt'
+      - 'native/windows/install-external-apo.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -102,13 +103,19 @@ jobs:
             # runner, not a custom /D override. Never launch or register audio.
             $p = Start-Process -FilePath $packages[0].FullName -ArgumentList '/S' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
-            foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe')) {
+            foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe','install-external-apo.ps1')) {
               if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Leaf)) {
                 throw "Missing installed file: $name"
               }
             }
-            $unexpected = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object Name -notin @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe'))
+            $unexpected = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object Name -notin @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','Uninstall.exe','install-external-apo.ps1'))
             if ($unexpected.Count) { throw 'Unexpected installed payload, including possible lab components.' }
+            $helper = Join-Path $root 'install-external-apo.ps1'
+            $expectedHelper = (Get-FileHash -LiteralPath native/windows/install-external-apo.ps1 -Algorithm SHA256).Hash
+            if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash -cne $expectedHelper) { throw 'Dependency helper differs from reviewed source.' }
+            $tokens = $null; $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($helper,[ref]$tokens,[ref]$parseErrors)
+            if ($parseErrors.Count) { throw 'Dependency helper syntax invalid.' }
             AssertProfile
             $entries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'LJ-EQ Studio*' })
             if ($entries.Count -ne 1 -or -not $entries[0].UninstallString) { throw 'Missing or duplicate Apps & features registration.' }
@@ -139,7 +146,7 @@ jobs:
             Write-Output 'Same-version repair and profile preservation passed.'
             $p = Start-Process -FilePath (Join-Path $root 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
-            foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt')) {
+            foreach ($name in @('ljeq_editor_preview.exe','ljeq_native.dll','PORTABLE.txt','install-external-apo.ps1')) {
               if (Test-Path -LiteralPath (Join-Path $root $name)) { throw "Uninstall left payload: $name" }
             }
             AssertProfile

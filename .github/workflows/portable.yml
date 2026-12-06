@@ -37,8 +37,12 @@ jobs:
           foreach ($test in @('windows_apo_com_smoke','windows_apo_pcm_smoke','windows_control_ipc','windows_band_edit','native_live_band_edit')) {
             if (-not ($suite -match [regex]::Escape($test))) { throw "Missing mandatory test: $test" }
           }
-      - run: cpack --config native-build/CPackConfig.cmake -C Release -G ZIP -B native-packages
-      - uses: actions/upload-artifact@v4
+      # Ordinary main pushes compile and test only. The owner's explicit
+      # release tag retains the existing ZIP publication workflow.
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: cpack --config native-build/CPackConfig.cmake -C Release -G ZIP -B native-packages
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
         with:
           name: LJ-EQ-Studio-Windows-x64
           path: native-packages/*.zip

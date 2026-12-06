@@ -97,6 +97,10 @@ class DefaultOutput {
         }
         info.cable=known_virtual(info.name);
         info.effect=endpoint_effect(info.guid);
+        // Keep the actual channel count even when the loopback PCM parser
+        // rejects the format. The editor must not assume an unsupported
+        // multichannel device is stereo and publish split EQ to it.
+        if(stream.format){info.rate=stream.format->nSamplesPerSec;info.channels=stream.format->nChannels;}
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;
         const auto format=*stream.info.mix;
         info.rate=format.rate;info.channels=format.channels;

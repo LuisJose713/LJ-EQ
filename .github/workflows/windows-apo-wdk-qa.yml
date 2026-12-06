@@ -61,6 +61,34 @@ jobs:
                 Write-Host "Trusted $name SHA256: $((Get-FileHash -LiteralPath $tool.FullName -Algorithm SHA256).Hash)"
                 return $tool.FullName
               }
+              # Compare the two Windows trust paths without running the rejected tool.
+              # PowerShell prefers catalog signatures when both types exist.
+              if ($name -ieq 'inf2cat.exe') {
+                Write-Host "Signature type: $($sig.SignatureType); timestamp signer: $($sig.TimeStamperCertificate.Subject)"
+                Write-Host "Rejected tool SHA256: $((Get-FileHash -LiteralPath $tool.FullName -Algorithm SHA256).Hash)"
+                $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+                $signTool = $null
+                if (Test-Path -LiteralPath $sdkBin) {
+                  $signTool = Get-ChildItem -LiteralPath $sdkBin -Recurse -File -Filter signtool.exe |
+                    Where-Object { $_.Directory.Name -eq 'x64' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+                    Sort-Object FullName -Descending |
+                    Where-Object {
+                      $st = Get-AuthenticodeSignature -LiteralPath $_.FullName
+                      $st.Status -eq 'Valid' -and $st.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)'
+                    } | Select-Object -First 1
+                }
+                if ($signTool) {
+                  Write-Host "Trusted SignTool: $($signTool.FullName)"
+                  foreach ($mode in @('embedded','catalog')) {
+                    $verifyArgs = @('verify','/pa','/v')
+                    if ($mode -eq 'embedded') { $verifyArgs += '/all' } else { $verifyArgs += '/a' }
+                    $verifyArgs += $tool.FullName
+                    Write-Host "Authenticode diagnostic: $mode"
+                    & $signTool.FullName @verifyArgs 2>&1 | ForEach-Object { Write-Host "$_" }
+                    Write-Host "SignTool ${mode} exit: $LASTEXITCODE"
+                  }
+                } else { Write-Warning 'No independently trusted SDK SignTool available for diagnostics.' }
+              }
               if ($sig.SignerCertificate) {
                 Write-Host "Rejected certificate thumbprint: $($sig.SignerCertificate.Thumbprint)"
                 $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()

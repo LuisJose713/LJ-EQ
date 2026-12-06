@@ -16,7 +16,7 @@ Abre Developer PowerShell de Visual Studio con CMake, SDK de Windows y NSIS inst
 .\Crear-native-installer.cmd
 ```
 
-Ejecuta compilación y pruebas antes de generar el instalador **UNSIGNED-QA** en `native-packages`. No instala ni registra el APO experimental. Cierra Studio antes de actualizar. Conserva tus perfiles y comprueba instalación, desinstalación y audio en un equipo real.
+Ejecuta compilación y pruebas antes de generar el instalador **UNSIGNED-QA** en `native-packages`. La compilación local de Studio usa el SDK de Windows, no requiere WDK ni Inf2Cat y desactiva explícitamente el APO experimental y sus pruebas de instalación. El diagnóstico de solo lectura sigue disponible. La integración de Equalizer APO externo permanece activa. No descarga el motor al compilar: la descarga opcional se realiza al ejecutar el instalador interactivo. GitHub valida código; el propietario genera el EXE localmente. Cierra Studio antes de actualizar. Conserva tus perfiles y comprueba instalación, desinstalación y audio en un equipo real.
 
 El instalador interactivo detecta Equalizer APO y, si falta, ofrece descargar la versión oficial x64 1.4.2, verifica SHA-256 y abre su instalador original para elegir los dispositivos. No reinstala una copia detectada; el modo silencioso no descarga ni cambia audio. Si se omite o falla la descarga, Studio sigue instalado y permite configurar el motor desde Audio. La desinstalación de Studio no elimina Equalizer APO ni sus perfiles. Se usa RemoteSigned solo en el proceso del asistente de instalación, respetando las políticas de grupo.
 

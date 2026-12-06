@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.ljeq.studio.tapdiagnostic</string>
+    <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>CFBundleName</key><string>LJ-EQ Tap Diagnostic</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.6.5</string>
+    <key>LSMinimumSystemVersion</key><string>14.2</string>
+    <key>NSAudioCaptureUsageDescription</key><string>LJ-EQ needs system audio permission for an explicit five-second DSP diagnostic. Audio is processed in memory only and never saved or transmitted.</string>
+</dict>
+</plist>

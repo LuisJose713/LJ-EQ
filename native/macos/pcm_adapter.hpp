@@ -29,14 +29,24 @@ public:
         if(f.mFormatID!=kAudioFormatLinearPCM||f.mFormatFlags!=(flags|(split?kAudioFormatFlagIsNonInterleaved:0))||
            f.mBitsPerChannel!=32||f.mFramesPerPacket!=1||f.mChannelsPerFrame<1||f.mChannelsPerFrame>2||
            f.mBytesPerFrame!=sizeof(float)*(split?1:f.mChannelsPerFrame)||f.mBytesPerPacket!=f.mBytesPerFrame||
-           !std::isfinite(f.mSampleRate)||f.mSampleRate<8000||f.mSampleRate>384000||std::floor(f.mSampleRate)!=f.mSampleRate||
+           !std::isfinite(f.mSampleRate)||f.mSampleRate<44100||f.mSampleRate>192000||std::floor(f.mSampleRate)!=f.mSampleRate||
            !maxFrames||maxFrames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
         try{scratch.resize(size_t(maxFrames)*f.mChannelsPerFrame);}catch(...){return LJEQ_NO_MEMORY;}
         auto rc=effect.lock(static_cast<uint32_t>(f.mSampleRate),f.mChannelsPerFrame,maxFrames,s);
-        if(rc==LJEQ_OK){channels=f.mChannelsPerFrame;maximum=maxFrames;planar=split;}
-        return rc;
+        if(rc!=LJEQ_OK)return rc;
+        rc=effect.enable_latest_control();
+        if(rc!=LJEQ_OK){effect.unlock();return rc;}
+        channels=f.mChannelsPerFrame;maximum=maxFrames;planar=split;
+        return LJEQ_OK;
     }
     int32_t submit(const ljeq_settings_v1& s,uint64_t revision)noexcept{return effect.submit(s,revision);}
+    int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision)noexcept{return effect.submit_split(domain,first,second,revision);}
+    int32_t processed_revision(uint64_t& revision)const noexcept{return effect.processed_revision(revision);}
+    int32_t meter(ljeq_meter_v1& out)noexcept{return effect.meter(out);}
+    // Quiescent configuration only, before playback starts.
+    int32_t configure_peak_guard(double ceiling,double release)noexcept{return effect.configure_intersample(ceiling,release);}
+    int32_t configure_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band)noexcept{return effect.configure_dynamic_band(slot,band);}
+    int32_t latency_frames(uint32_t& frames)const noexcept{return effect.latency_frames(frames);}
     int32_t process(const AudioBufferList& in,AudioBufferList& out,UInt32 frames)noexcept{
         if(!channels||frames>maximum||!valid(out,frames))return LJEQ_INVALID;
         if(!frames)return LJEQ_OK;

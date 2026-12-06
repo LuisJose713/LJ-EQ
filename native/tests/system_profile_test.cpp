@@ -89,5 +89,14 @@ int main(){
     check(probe.starts_with(normal)&&probe.ends_with("Preamp: -18 dB\r\n"),"probe appends relative attenuation");
     check(ljeq::diagnostic_profile(routed,48000,2,"all",ljeq::ApoStage::post_mix).empty(),"probe cannot target every device");
     check(ljeq::system_profile(routed,48000,2,device,ljeq::ApoStage::pre_mix)==normal,"probe leaves profile unchanged");
+    constexpr std::string_view next_device="{12345678-1234-ABCD-1234-123456789ABC}";
+    const auto next=ljeq::safe_system_profile(routed,48000,2,next_device,ljeq::ApoStage::post_mix);
+    check(next.find(next_device)!=next.npos&&next.find(device)==next.npos,"device switch replaces previous endpoint");
+    check(ljeq::safe_system_profile(routed,48000,2,"")==ljeq::system_profile_header,"disconnect clears old filters");
+    check(ljeq::safe_system_profile(routed,48000,8,next_device)==ljeq::system_profile_header,"unsupported layout clears old filters");
+    check(ljeq::safe_system_profile(routed,8000,2,next_device)==ljeq::system_profile_header,"unsupported rate clears old filters");
+    split.second.width=100;
+    check(ljeq::safe_system_profile(split,48000,0,next_device)==ljeq::system_profile_header,"unknown channels cannot publish split filters");
+    check(ljeq::safe_system_profile(split,48000,1,next_device)==ljeq::system_profile_header,"mono cannot retain old split filters");
     std::cout<<"16 manual band edits, four rates and independent stereo export ordering.\n";
 }

@@ -377,6 +377,35 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
     set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
     set(CPACK_NSIS_MODIFY_PATH OFF)
+
+    # Only interactive Studio setup offers the external engine. Silent CI and
+    # unattended deployments must never download or activate audio effects.
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" DESTINATION .)
+    set(CPACK_VERBATIM_VARIABLES ON)
+    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+      IfSilent ljeq_apo_done
+      SetRegView 64
+      ClearErrors
+      ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
+      IfErrors ljeq_apo_check_config
+      StrCmp $0 "" ljeq_apo_check_config ljeq_apo_done
+      ljeq_apo_check_config:
+      ClearErrors
+      ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "ConfigPath"
+      IfErrors ljeq_apo_check_default
+      StrCmp $0 "" ljeq_apo_check_default ljeq_apo_done
+      ljeq_apo_check_default:
+      IfFileExists "$PROGRAMFILES64\EqualizerAPO\*.*" ljeq_apo_done
+      MessageBox MB_YESNO|MB_ICONQUESTION "Install Equalizer APO 1.4.2 (external audio engine)? The official setup downloads about 12 MB. You will choose the audio devices in its setup. Existing audio effects will not be changed by LJ-EQ itself." IDNO ljeq_apo_done
+      ClearErrors
+      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -File "$INSTDIR\install-external-apo.ps1"' $0
+      IfErrors ljeq_apo_failed
+      StrCmp $0 "0" ljeq_apo_done
+      ljeq_apo_failed:
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio was installed, but Equalizer APO could not be installed. Use Audio > Configure engine or download it from the official SourceForge project."
+      ljeq_apo_done:
+    ]=])
+
   endif()
   set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
   set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})

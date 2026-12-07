@@ -39,6 +39,7 @@
 #include "route_dialog.hpp"
 #include <numbers>
 #include <ljeq/headroom.hpp>
+#include <ljeq/audio_advisor.hpp>
 #include <limits>
 #include "profile_dialog.hpp"
 #include "hifi_workspace_window.hpp"
@@ -65,7 +66,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -375,6 +376,7 @@ bool install_main_menu(HWND hwnd,App& a){
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
+        item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(ok)ok=item(audio,native_advanced_cmd,L"APO propio · Configuración de laboratorio");
@@ -1640,6 +1642,33 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         CloseClipboard();if(!ok)GlobalFree(memory);return ok;
     }catch(...){return false;}
 }
+// Explicit snapshot analysis; no callbacks, route changes or profile writes.
+void show_audio_advice(HWND hwnd,const App& a){
+    const auto& settings=a.model.draft();
+    if(a.domain||settings.bypass||settings.mode!=LJEQ_STEREO||settings.width!=100||settings.balance!=0){
+        studio_ui::message(hwnd,L"LJ Intelligence",L"El análisis inicial requiere EQ activo, estéreo enlazado y controles estéreo neutros. No se ha cambiado tu configuración.");
+        return;
+    }
+    ljeq::Headroom headroom{};
+    if(!settings.count||settings.count>LJEQ_MAX_BANDS||!ljeq::estimate_headroom(settings,a.live_rate,headroom)){
+        studio_ui::message(hwnd,L"LJ Intelligence",L"No se pudo calcular una respuesta válida. Audio sin cambios.");return;
+    }
+    std::array<ljeq::AdvisorBand,LJEQ_MAX_BANDS> bands{};
+    for(unsigned i=0;i<settings.count;++i){const auto& b=settings.bands[i];bands[i]={b.hz,b.gain_db,b.enabled!=0};}
+    ljeq::AudioAdvice report{};
+    if(!ljeq::audio_advice(headroom.peak_db,settings.preamp_db,std::span<const ljeq::AdvisorBand>(bands.data(),settings.count),report)){
+        studio_ui::message(hwnd,L"LJ Intelligence",L"No hay datos válidos para recomendar ajustes.");return;
+    }
+    wchar_t line[256]{};
+    swprintf_s(line,L"Pico teórico del EQ: %+.1f dB\nPreamp actual: %+.1f dB\nPreamp sugerido: %+.1f dB\n",report.eq_peak_db,report.current_preamp_db,report.recommended_preamp_db);
+    std::wstring body=line;
+    if(report.strongest_boost_db>0){
+        swprintf_s(line,L"\nMayor realce configurado: %.0f Hz (%+.1f dB).\n",report.strongest_boost_hz,report.strongest_boost_db);body+=line;
+    }
+    if(report.margin_limited)body+=L"\nMargen estimado insuficiente incluso a -24 dB; reduce los realces.";
+    body+=L"\n\nAnálisis estático del perfil, no de la canción ni del pico real. No incluye dinámica, acústica ni nivel de salida. No se aplicó ningún cambio.";
+    studio_ui::message(hwnd,L"LJ Intelligence",body.c_str());
+}
 void audio_diagnostic(HWND hwnd,App& a){
     if(a.native_lab)return;
     cancel_audio_probe(a);cancel_solo(a);
@@ -1863,6 +1892,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
+        if(id==advisor_cmd&&lp==0){if(!a->dragging)show_audio_advice(hwnd,*a);return 0;}
         if(id==copy_diagnostics_cmd&&lp==0){
             SetWindowTextW(a->status,copy_engine_diagnostic(hwnd,*a)?L"Diagnóstico técnico copiado · sin datos personales":L"No se pudo copiar el diagnóstico");return 0;
         }

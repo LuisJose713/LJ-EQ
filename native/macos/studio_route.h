@@ -30,6 +30,10 @@ LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const 
 // The UI must supply its exact confirmed session identity and active role mask.
 LJRoute* ljroute_start_hifi_audible(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count,
                                   const char* identity,uint32_t identity_size,uint32_t confirmed_roles);
+// Continuous Hi-Fi; EQ-only edits, fixed verified physical topology.
+LJRoute* ljroute_start_hifi_continuous(const char*,uint32_t,const uint32_t*,uint32_t,const char*,uint32_t,uint32_t);
+uint32_t ljroute_hifi_edit_ready(const LJRoute*);
+uint64_t ljroute_hifi_submit(LJRoute*,const char*,uint32_t);
 // Internal processed PCM peaks, in candidate physical slot order.
 int ljroute_hifi_peaks(const LJRoute*,float* peaks,uint32_t capacity,uint32_t* channels);
 // Exact session-local endpoint identity, available only after successful cleanup.

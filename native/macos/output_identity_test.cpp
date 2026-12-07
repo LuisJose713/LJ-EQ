@@ -13,6 +13,7 @@ int main(){
     changed=initial;changed.rate=96000;check(!initial.matches(changed));
     changed=initial;changed.alive=false;check(!initial.matches(changed));
     changed=initial;changed.format_ok=false;check(!initial.matches(changed));
+    changed=initial;changed.planar=true;check(changed.valid()&&!initial.matches(changed));
     changed=initial;changed.uid.clear();check(!initial.matches(changed));
     changed=initial;changed.rate=std::numeric_limits<double>::quiet_NaN();check(!changed.valid());
     changed=initial;changed.rate=48000.5;check(!changed.valid());

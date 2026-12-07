@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <limits>
 #include <span>
 #include <stdexcept>
 
@@ -66,7 +67,10 @@ public:
                     const auto at=((head+k)&(Capacity-1))*Channels;
                     for(std::size_t c=0;c<Channels;++c)acc[c]+=coeff*ring[at+c];
                 }
-                for(std::size_t c=0;c<Channels;++c)output[n*Channels+c]=static_cast<float>(acc[c]);
+                // Preserve normal headroom but never overflow finite float PCM.
+                constexpr double pcm_max=std::numeric_limits<float>::max();
+                for(std::size_t c=0;c<Channels;++c)
+                    output[n*Channels+c]=static_cast<float>(std::clamp(acc[c],-pcm_max,pcm_max));
                 fraction+=1+correction;
                 const auto step=static_cast<std::size_t>(fraction);fraction-=step;
                 head=(head+step)&(Capacity-1);count-=step;

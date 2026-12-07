@@ -3,6 +3,7 @@
 #include <ljeq/advanced_profile.hpp>
 #include <ljeq/edit_history.hpp>
 #include <ljeq/headroom.hpp>
+#include <ljeq/audio_advisor.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <new>
@@ -138,6 +139,19 @@ int ljstudio_headroom_at_rate(LJStudio* p,uint32_t rate){
     if(!ljeq::estimate_headroom(s,rate,h))return 0;
     if(s.preamp_db==h.preamp_db)return 1;
     s.preamp_db=h.preamp_db;return p->change(s);
+}
+int ljstudio_advisor(const LJStudio* p,uint32_t rate,LJAudioAdvice* out){
+    if(!p||!out||p->profile.domain||rate<44100||rate>192000)return 0;
+    const auto& s=p->model.draft();
+    if(s.bypass||s.mode!=LJEQ_STEREO||s.width!=100||s.balance!=0||!s.count||s.count>LJEQ_MAX_BANDS)return 0;
+    ljeq::Headroom headroom{};
+    if(!ljeq::estimate_headroom(s,rate,headroom))return 0;
+    std::array<ljeq::AdvisorBand,LJEQ_MAX_BANDS> bands{};
+    for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];bands[i]={b.hz,b.gain_db,b.enabled!=0};}
+    ljeq::AudioAdvice report{};
+    if(!ljeq::audio_advice(headroom.peak_db,s.preamp_db,std::span<const ljeq::AdvisorBand>(bands.data(),s.count),report))return 0;
+    *out={report.eq_peak_db,report.current_preamp_db,report.recommended_preamp_db,report.strongest_boost_hz,report.strongest_boost_db,report.margin_limited?1u:0u};
+    return 1;
 }
 void ljstudio_clear_history(LJStudio* p){if(p)p->history={};}
 int ljstudio_can_undo(const LJStudio* p){return p&&p->history.can_undo();}

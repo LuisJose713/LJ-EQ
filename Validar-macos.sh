@@ -16,6 +16,8 @@ cmake -S native -B native-macos-local-build -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_TESTING=ON -DLJEQ_MACOS_PCM_TRIAL=ON -DLJEQ_MACOS_TAP_TRIAL=ON -DLJEQ_MACOS_STUDIO=ON
 cmake --build native-macos-local-build --parallel 3
 ctest --test-dir native-macos-local-build --output-on-failure --no-tests=error
+xcrun swiftc -swift-version 5 -warnings-as-errors -parse-as-library native/macos/MacRelease.swift native/macos/MacReleaseTest.swift -o native-macos-local-build/macos-release-test
+native-macos-local-build/macos-release-test
 app="native-macos-local-build/LJ-EQ Studio.app"
 exe="$app/Contents/MacOS/LJEQStudio"
 dylib="$app/Contents/Frameworks/libljeq_native.dylib"

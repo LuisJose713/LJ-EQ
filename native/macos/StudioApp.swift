@@ -592,7 +592,7 @@ import Carbon
             } else if state == 5 {
                 pendingListeningRole = nil; checkStatus = "Diagnóstico cancelado"
             } else {
-                let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM"]
+                let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM",9:"La entrada contiene canales adicionales activos o PCM inválido; usa una fuente estéreo en canales 1 y 2"]
                 invalidateCheck(); checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
             }
             ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil

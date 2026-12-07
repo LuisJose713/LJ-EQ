@@ -42,6 +42,7 @@
 #include <numbers>
 #include <ljeq/headroom.hpp>
 #include <ljeq/audio_advisor.hpp>
+#include <ljeq/spectrum_advisor.hpp>
 #include <limits>
 #include "profile_dialog.hpp"
 #include "hifi_workspace_window.hpp"
@@ -68,7 +69,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -395,7 +396,7 @@ bool install_main_menu(HWND hwnd,App& a){
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
-        (!a.advisor_visible||item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil"))&&
+        (!a.advisor_visible||(item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok){
         auto crossfeed=group(audio,L"Crossfeed · Audífonos");ok=crossfeed!=nullptr;
@@ -1674,6 +1675,31 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
     }catch(...){return false;}
 }
 // Explicit snapshot analysis; no callbacks, route changes or profile writes.
+void show_spectrum_advice(HWND hwnd,App& a){
+    // Use the existing latest measurement only. Never start capture or use
+    // a frozen display, generated test tone or temporary solo/diagnostic.
+    ljeq::StudioSession::Reading reading{};
+    if(!a.session.running()&&!a.solo&&!a.audio_probe){
+        if(a.live.active())reading=a.live.read();
+        else if(a.monitor.running()){
+            const auto current=a.monitor.read();
+            if(current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate)reading=current.audio;
+        }
+    }
+    const auto& spec=reading.analysis.spectrum;
+    ljeq::SpectrumAdvice report{};
+    if(!reading.running||reading.analysis.spectrum_status!=LJEQ_OK||!spec.end_frame||
+       spec.dropped_frames||spec.gaps||spec.bins>LJEQ_SPECTRUM_MAX_BINS||
+       !ljeq::spectrum_advice_linear(std::span<const float>(spec.left,spec.bins),std::span<const float>(spec.right,spec.bins),spec.fft_size,spec.rate,report)){
+        studio_ui::message(hwnd,L"LJ Intelligence · Espectro",L"No hay una captura válida sin pérdidas. Reproduce música por una ruta de medición existente. Audio sin cambios.");return;
+    }
+    if(!report.signal){studio_ui::message(hwnd,L"LJ Intelligence · Espectro",L"Señal demasiado débil para describir esta captura. Audio sin cambios.");return;}
+    wchar_t line[320]{};
+    swprintf_s(line,L"Máximo espectral L: %.1f dBFS\nMáximo espectral R: %.1f dBFS\nIntervalo visual más destacado: %.0f–%.0f Hz\nResolución FFT: %.1f Hz por bin\n",report.left_db,report.right_db,report.lo_hz,report.hi_hz,double(spec.rate)/spec.fft_size);
+    std::wstring body=line;
+    body+=L"\nÚltima captura disponible, no una medición de toda la canción. Los intervalos visuales pueden compartir bins, especialmente en graves. No es potencia integrada, pico real ni diagnóstico de balance. Ningún ajuste aplicado.";
+    studio_ui::message(hwnd,L"LJ Intelligence · Espectro",body.c_str());
+}
 void show_audio_advice(HWND hwnd,const App& a){
     const auto& settings=a.model.draft();
     if(a.domain||settings.bypass||settings.mode!=LJEQ_STEREO||settings.width!=100||settings.balance!=0){
@@ -1969,6 +1995,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             install_main_menu(hwnd,*a);
             return 0;
         }
+        if(id==spectrum_advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_spectrum_advice(hwnd,*a);return 0;}
         if(id==advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_audio_advice(hwnd,*a);return 0;}
         if(id==copy_diagnostics_cmd&&lp==0){
             SetWindowTextW(a->status,copy_engine_diagnostic(hwnd,*a)?L"Diagnóstico técnico copiado · sin datos personales":L"No se pudo copiar el diagnóstico");return 0;

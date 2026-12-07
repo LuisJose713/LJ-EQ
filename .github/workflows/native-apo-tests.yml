@@ -12,6 +12,8 @@ on:
       - 'Validar-apo-propio.ps1'
       - 'Comprobar-APO-local.ps1'
       - 'Comprobar-APO-local.cmd'
+      - 'Preparar-APO-privado.ps1'
+      - 'native/windows/*apo-package.ps1'
       - 'native/src/**'
       - 'native/include/**'
       - 'native/tests/**'
@@ -57,7 +59,7 @@ jobs:
         run: |
           & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
           if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
-          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1')) {
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1')) {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }

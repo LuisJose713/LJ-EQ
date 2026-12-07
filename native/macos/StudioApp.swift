@@ -1119,8 +1119,8 @@ struct StudioView: View {
                             model.selection = i
                         }
                         guard value != model.bands[i].gain else { return }
-                        if model.change(model.editEpoch,record:consoleDragIndex == nil || !consoleDragRecorded,{$0.gain=value}),
-                           consoleDragIndex != nil { consoleDragRecorded = true }
+                        let recorded = model.change(model.editEpoch,record:consoleDragIndex == nil || !consoleDragRecorded) { $0.gain=value }
+                        if recorded && consoleDragIndex != nil { consoleDragRecorded = true }
                     }),in:-24...24,step:0.1,onEditingChanged:{ editing in
                         if editing {
                             guard canEditConsoleBand, model.bands.indices.contains(i) else { return }
@@ -1134,7 +1134,7 @@ struct StudioView: View {
                     .rotationEffect(.degrees(-90))
                     .frame(width:28,height:78)
                     .accessibilityLabel(Text(String(format:"Ganancia del filtro %.0f Hz",b.hz)))
-                    .disabled(!canEditConsoleBand || b.enabled == 0)
+                    .disabled(!canEditConsoleBand || b.enabled == 0 || (consoleDragIndex != nil && consoleDragIndex != i))
                     Text(showGainScale ? String(format:"%+.1f",b.gain) : "—")
                         .font(.system(size:10,design:.monospaced))
                         .foregroundStyle(selected ? StudioPalette.accent : .secondary)
@@ -1180,6 +1180,12 @@ struct StudioView: View {
             Text("FILTRO SELECCIONADO").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             if model.bands.indices.contains(model.selection) {
                 let b=model.bands[model.selection], token=model.editEpoch
+                // Preserve explicit selection even when filters overlap or are disabled.
+                Picker("Editar",selection:$model.selection) {
+                    ForEach(model.bands.indices,id:\.self) { index in
+                        Text(String(format:"%.0f Hz",model.bands[index].hz)).tag(index)
+                    }
+                }
                 Text(String(format:"%.0f Hz",b.hz)).font(.system(size:20,weight:.medium,design:.monospaced))
                 Picker("Filtro",selection:Binding(get:{b.kind},set:{v in _=model.change(token){$0.kind=v}})) {
                     Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
@@ -1217,7 +1223,7 @@ struct StudioView: View {
             gainDragToken = editing ? model.editEpoch : nil
             gainDragRecorded = false
         },compact:compact)
-        .disabled((model.domain != 0 && model.routeState != 0) || model.bypass || model.soloActive || graphGestureActive)
+        .disabled((model.domain != 0 && model.routeState != 0) || model.bypass || model.soloActive || graphGestureActive || consoleDragIndex != nil)
         .onDisappear { gainDragToken = nil; gainDragRecorded = false }
     }
     private func profileMenu(compact: Bool = false) -> some View {

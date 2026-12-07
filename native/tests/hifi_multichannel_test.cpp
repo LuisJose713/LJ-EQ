@@ -2,6 +2,7 @@
 #include <ljeq/hifi_profile.hpp>
 #include <ljeq/hifi_storage.hpp>
 #include <ljeq/hifi_compare.hpp>
+#include <ljeq/hifi_channel_editor.hpp>
 #include <chrono>
 #include <fstream>
 #include <memory>
@@ -295,5 +296,39 @@ int main(){
     check(e->configure(rate,defaults(Mode::stereo),true));
     check(compare.status()==CompareStatus::unavailable&&!compare.select(CompareSlot::b));
     compare.unbind();
+    // Navigation is read-only. Rapid independent edits must compose from
+    // the latest accepted state even before the audio thread drains updates.
+    auto isolated=defaults(Mode::quad_dual);
+    isolated.channels[front_r].eq.preamp=-3;
+    isolated.channels[sub2].eq.preamp=-9;
+    check(e->configure(rate,isolated,true));
+    ChannelEditor editor;check(editor.bind(*e));
+    ljeq::Settings inspected{};uint64_t edit_revision=0;
+    for(unsigned i=0;i<7;++i){check(editor.select(i)&&editor.inspect(inspected,edit_revision));check(edit_revision==0);}
+    check(e->accepted_eq_revision()==0&&e->mixer_revision()==0);
+    check(editor.select(front_l)&&editor.inspect(inspected,edit_revision));
+    auto left_band=inspected.bands[4];left_band.gain=-5;
+    check(editor.set_band(front_l,edit_revision,4,left_band));
+    check(editor.select(sub2)&&editor.inspect(inspected,edit_revision));
+    check(edit_revision==1&&inspected.preamp==-9);
+    auto sub_band=inspected.bands[7];sub_band.gain=-4;
+    check(editor.set_band(sub2,edit_revision,7,sub_band));
+    check(!editor.set_band(front_l,1,4,left_band)); // delayed gesture from prior selection
+    check(!editor.reset(sub2,1)); // stale revision
+    check(editor.select(front_l)&&editor.inspect(inspected,edit_revision)&&inspected.bands[4].gain==-5);
+    check(editor.select(front_r)&&editor.inspect(inspected)&&inspected.preamp==-3);
+    check(editor.select(sub2)&&editor.inspect(inspected)&&inspected.bands[7].gain==-4);
+    check(editor.select(6)&&editor.inspect(inspected)&&inspected.preamp==0);
+    check(e->accepted_eq_revision()==2);
+    check(editor.select(front_l)&&editor.reset(front_l,2));
+    check(editor.select(sub2)&&editor.inspect(inspected)&&inspected.bands[7].gain==-4&&inspected.preamp==-9);
+    check(editor.select(front_r)&&editor.inspect(inspected)&&inspected.preamp==-3);
+    check(e->accepted_eq_revision()==3&&e->mixer_revision()==0);
+    in={.1f,.05f};for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(e->processed_revision()==3);
+    check(e->configure(rate,defaults(Mode::stereo),true));
+    check(!editor.select(front_l)&&!editor.inspect(inspected));
+    editor.unbind();check(editor.bind(*e)&&!editor.select(sub2));
+    editor.unbind();
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

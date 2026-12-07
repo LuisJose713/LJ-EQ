@@ -95,7 +95,10 @@ class Endpoint final:public IMMDevice,public IMMEndpoint {
     EDataFlow direction;
     ComPtr<IAudioSystemEffectsPropertyStore> capx_store;
     DWORD state=DEVICE_STATE_ACTIVE;
+    HRESULT id_result=S_OK,state_result=S_OK;
 public:
+    void set_id_result(HRESULT result){id_result=result;}
+    void set_state_result(HRESULT result){state_result=result;}
     void provision(IAudioSystemEffectsPropertyStore* store){capx_store=store;}
     void set_state(DWORD next){state=next;}
     Endpoint(const wchar_t* id,EDataFlow flow=eRender):id(id),direction(flow){}
@@ -122,9 +125,9 @@ public:
         if(!out)return E_POINTER;*out=nullptr;
         const auto size=(std::wcslen(id)+1)*sizeof(wchar_t);
         auto* copy=static_cast<wchar_t*>(CoTaskMemAlloc(size));if(!copy)return E_OUTOFMEMORY;
-        std::memcpy(copy,id,size);*out=copy;return S_OK;
+        std::memcpy(copy,id,size);*out=copy;return id_result;
     }
-    HRESULT STDMETHODCALLTYPE GetState(DWORD* out) override{if(!out)return E_POINTER;*out=state;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetState(DWORD* out) override{if(!out)return E_POINTER;*out=state;return state_result;}
     HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* flow) override{if(!flow)return E_POINTER;*flow=direction;return S_OK;}
 };
 class Collection final:public IMMDeviceCollection {
@@ -357,7 +360,21 @@ bool system_test(GetFactory get){
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     p.endpoint=device.Get();p.propertyKey.pid++;
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
-    p.propertyKey=profile_key;notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
+    p.propertyKey=profile_key;
+    // A returned pointer or populated state alone is not a complete
+    // COM result. The same valid packet must not alter PCM until the
+    // notification's endpoint is fully confirmed and active.
+    auto* notification_endpoint=static_cast<Endpoint*>(device.Get());
+    notification_endpoint->set_id_result(S_FALSE);
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    notification_endpoint->set_id_result(S_OK);
+    notification_endpoint->set_state_result(S_FALSE);
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    notification_endpoint->set_state_result(S_OK);
+    notification_endpoint->set_state(DEVICE_STATE_UNPLUGGED);
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    notification_endpoint->set_state(DEVICE_STATE_ACTIVE);
+    notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
     m.sequence=2;m.domain=0;m.first.preamp_db=-9;
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
     notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;

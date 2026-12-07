@@ -315,7 +315,11 @@ public:
         LPWSTR raw=nullptr;
         const auto hr=p.endpoint->GetId(&raw);
         struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} free_id{raw};
-        if(FAILED(hr)||!raw||CompareStringOrdinal(raw,-1,context.endpoint_id.c_str(),-1,TRUE)!=CSTR_EQUAL)return;
+        // A partial COM result or stale/inactive device must not admit a
+        // live update. Match the same canonical ID used by the CAPX packet.
+        if(hr!=S_OK||!raw||context.endpoint_id!=raw)return;
+        DWORD state=0;
+        if(p.endpoint->GetState(&state)!=S_OK||state!=DEVICE_STATE_ACTIVE)return;
         const auto size=context.endpoint_id.size();
         if(!size||size>ljeq::wire::endpoint_limit)return;
         std::array<char16_t,ljeq::wire::endpoint_limit> id{};

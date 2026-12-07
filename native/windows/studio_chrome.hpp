@@ -142,6 +142,52 @@ inline LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
     return DefSubclassProc(h,msg,wp,lp);
 }
 }
+// Preserve native keyboard, selection and accessibility behavior while
+// drawing the closed dropdown and check indicator with the Studio palette.
+inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR type){
+    if(msg==WM_NCDESTROY){RemoveWindowSubclass(h,studio_field_proc,id);return DefSubclassProc(h,msg,wp,lp);}
+    if(msg==WM_ERASEBKGND)return 1;
+    if(msg==WM_PAINT){
+        PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
+        const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
+        const auto border=focus?RGB(68,222,194):RGB(43,52,65);
+        chrome::fill(dc,r,combo?chrome::line:chrome::canvas);
+        wchar_t label[1024]{};
+        RECT text=r;
+        if(combo){
+            auto b=CreateSolidBrush(border);if(b){FrameRect(dc,&r,b);DeleteObject(b);}
+            const auto index=SendMessageW(h,CB_GETCURSEL,0,0);
+            if(index>=0){const auto length=SendMessageW(h,CB_GETLBTEXTLEN,index,0);if(length>=0&&length<1024)SendMessageW(h,CB_GETLBTEXT,index,reinterpret_cast<LPARAM>(label));}
+            const int x=r.right-chrome::px(h,13),y=(r.top+r.bottom)/2,d=chrome::px(h,4);
+            if(auto p=CreatePen(PS_SOLID,1,chrome::muted)){auto old=SelectObject(dc,p);MoveToEx(dc,x-d,y-d/2,nullptr);LineTo(dc,x,y+d/2);LineTo(dc,x+d,y-d/2);SelectObject(dc,old);DeleteObject(p);}
+            text.left+=chrome::px(h,9);text.right-=chrome::px(h,25);
+        }else{
+            GetWindowTextW(h,label,1024);
+            const int d=chrome::px(h,14),y=(r.top+r.bottom-d)/2;
+            RECT box{r.left+2,y,r.left+2+d,y+d};
+            const bool checked=SendMessageW(h,BM_GETCHECK,0,0)==BST_CHECKED;
+            chrome::fill(dc,box,checked?RGB(68,222,194):chrome::line);
+            auto b=CreateSolidBrush(border);if(b){FrameRect(dc,&box,b);DeleteObject(b);}
+            if(checked){if(auto p=CreatePen(PS_SOLID,2,chrome::canvas)){auto old=SelectObject(dc,p);MoveToEx(dc,box.left+d/5,box.top+d/2,nullptr);LineTo(dc,box.left+d*2/5,box.top+d*3/4);LineTo(dc,box.left+d*4/5,box.top+d/4);SelectObject(dc,old);DeleteObject(p);}}
+            text.left=box.right+chrome::px(h,7);
+            if(focus){RECT f=text;DrawFocusRect(dc,&f);}
+        }
+        auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));auto old=font?SelectObject(dc,font):nullptr;
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,enabled?chrome::ink:chrome::muted);
+        DrawTextW(dc,label,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        if(old)SelectObject(dc,old);EndPaint(h,&ps);return 0;
+    }
+    const auto result=DefSubclassProc(h,msg,wp,lp);
+    if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_ENABLE||msg==WM_SETTEXT||msg==BM_SETCHECK||
+       msg==CB_SETCURSEL||msg==CB_SHOWDROPDOWN||msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP)
+        InvalidateRect(h,nullptr,FALSE);
+    return result;
+}
+inline bool install_studio_field(HWND h,bool combo) noexcept {
+    HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
+    if(!h||(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON)))return false;
+    return SetWindowSubclass(h,studio_field_proc,2,combo?1:2)!=FALSE;
+}
 inline bool install_studio_chrome(HWND h) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
     if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))return false;

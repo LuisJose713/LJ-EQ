@@ -84,6 +84,11 @@ typedef struct LJABLevel {
     uint32_t feasible;
 } LJABLevel;
 int ljstudio_estimate_ab(const LJStudio*,uint32_t rate,LJABLevel*);
+typedef struct LJSpectrumAdvice {
+    double left_db,right_db,lo_hz,hi_hz;
+    uint32_t signal;
+} LJSpectrumAdvice;
+int ljstudio_spectrum_advice(const float* left,const float* right,uint32_t count,LJSpectrumAdvice*);
 uint32_t ljstudio_curve_samples(double physical_width);
 // Logical plot coordinates, with a common inset for curve, nodes and hit test.
 typedef struct LJGraphPlot { double left,top,right,bottom; } LJGraphPlot;

@@ -81,8 +81,8 @@ public:
     bool read_meter(hifi::MeterReading& reading)const noexcept{return dsp.read_meter(reading);}
     bool process(const AudioBufferList* in,AudioBufferList* out)noexcept{
         if(!maximum||failed()||halted.load(std::memory_order_acquire)){silence(out);return false;}
-        const auto n=block_frames(in,2,input_planar,maximum);
-        if(!n||block_frames(out,outputs,output_planar,maximum)!=n||
+        const auto n=block_frames(in,2,input_planar);
+        if(!n||block_frames(out,outputs,output_planar)!=n||
            !distinct(*in)||!distinct(*out))return reject(out);
         // Copy input first, even for interleaved PCM: HAL input/output ranges
         // may overlap. The engine always receives distinct owned buffers.

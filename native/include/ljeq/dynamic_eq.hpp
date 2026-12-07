@@ -90,10 +90,12 @@ public:
         out={next,slot,static_cast<unsigned>(fs*.020)};return true;
     }
     void install(const PreparedBand& p) noexcept {
+        if(p.slot>=stages.size())return;
         stages[p.slot]={};stages[p.slot].current=p.stage;
         active=0;for(unsigned i=0;i<stages.size();++i)if(stages[i].active())active=i+1;
     }
     void offer(const PreparedBand& p) noexcept {
+        if(p.slot>=stages.size())return;
         stages[p.slot].offer(p);active=std::max(active,p.slot+1);
     }
     bool configure(double fs,unsigned slot,const ljeq_dynamic_band_v1& b) noexcept {

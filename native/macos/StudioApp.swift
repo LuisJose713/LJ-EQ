@@ -246,6 +246,19 @@ import Carbon
         editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession()
         status = "Referencias A/B intercambiadas"
     }
+    func audioAdviceReport() -> String {
+        var report = LJAudioAdvice()
+        guard let engine, ljstudio_advisor(engine,responseRate,&report) != 0 else {
+            return "El análisis inicial requiere EQ activo, estéreo enlazado, controles estéreo neutros y una respuesta válida. No se ha cambiado tu configuración."
+        }
+        var text = String(format:"Pico teórico del EQ: %+.1f dB\nPreamp actual: %+.1f dB\nPreamp sugerido: %+.1f dB\n",report.eq_peak_db,report.current_preamp_db,report.recommended_preamp_db)
+        if report.strongest_boost_db > 0 {
+            text += String(format:"\nMayor realce configurado: %.0f Hz (%+.1f dB).\n",report.strongest_boost_hz,report.strongest_boost_db)
+        }
+        if report.margin_limited != 0 { text += "\nMargen estimado insuficiente incluso a -24 dB; reduce los realces." }
+        text += "\n\nAnálisis estático del perfil, no de la canción ni del pico real. No incluye dinámica, acústica ni nivel de salida. No se aplicó ningún cambio."
+        return text
+    }
     func autoHeadroom() {
         guard let engine, ljstudio_headroom_at_rate(engine,responseRate) != 0 else { status = "Desactiva Bypass para calcular el margen"; return }
         profileTitle = "Personalizado"; refresh(); saveSession()
@@ -882,6 +895,8 @@ struct StudioView: View {
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
+    @State private var showAdvisor = false
+    @State private var advisorReport = ""
     @StateObject private var startup = StudioStartup.shared
     @StateObject private var updates = StudioUpdates()
     @State private var minimized = false
@@ -1112,6 +1127,11 @@ struct StudioView: View {
             }
         }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
+            .alert("LJ Intelligence", isPresented:$showAdvisor) {
+                Button("Cerrar",role:.cancel) {}
+            } message: {
+                Text(advisorReport)
+            }
             .task(id: model.routeState != 0 || hifi.checking) {
                 // No periodic wakeups at all when no route is active.
                 guard model.routeState != 0 || hifi.checking else { return }
@@ -1183,6 +1203,11 @@ struct StudioView: View {
                     Button("Deshacer") { model.historyStep(true) }.disabled(!model.canUndo || model.routeState != 0)
                     Button("Rehacer") { model.historyStep(false) }.disabled(!model.canRedo || model.routeState != 0)
                     Button("Preamp automático",action:model.autoHeadroom)
+                    Button("LJ Intelligence · Analizar perfil") {
+                        guard !graphGestureActive else { return }
+                        advisorReport = model.audioAdviceReport()
+                        showAdvisor = true
+                    }
                     Divider()
                     Button("Guardar referencia A",action:model.storeReference)
                     Button("Comparar A/B",action:model.compareReference).disabled(!model.hasReference || model.routeState != 0)

@@ -11,12 +11,45 @@
 // D2D rasterizes at the physical size of the target; no GPU guarantee.
 namespace studio_ui {
 using Microsoft::WRL::ComPtr;
+// One UI-thread backbuffer, reused until the physical client size changes.
+// Avoid allocating a full UHD bitmap on every spectrum or meter repaint.
+class BackBuffer {
+    HDC dc=nullptr;
+    HBITMAP bitmap=nullptr;
+    HGDIOBJ previous=nullptr;
+    int width=0,height=0;
+    void reset() noexcept {
+        if(dc&&previous)SelectObject(dc,previous);
+        if(bitmap)DeleteObject(bitmap);
+        if(dc)DeleteDC(dc);
+        dc=nullptr;bitmap=nullptr;previous=nullptr;width=height=0;
+    }
+public:
+    BackBuffer()=default;
+    BackBuffer(const BackBuffer&)=delete;
+    BackBuffer& operator=(const BackBuffer&)=delete;
+    ~BackBuffer(){reset();}
+    HDC acquire(HDC reference,int w,int h) noexcept {
+        // Cap a single buffer at roughly 128 MiB for extreme virtual displays.
+        if(!reference||w<=0||h<=0||static_cast<unsigned long long>(w)*h>33554432ull)return nullptr;
+        if(dc&&w==width&&h==height)return dc;
+        reset();
+        dc=CreateCompatibleDC(reference);
+        if(!dc)return nullptr;
+        bitmap=CreateCompatibleBitmap(reference,w,h);
+        if(!bitmap){reset();return nullptr;}
+        auto selected=SelectObject(dc,bitmap);
+        if(!selected||selected==HGDI_ERROR){reset();return nullptr;}
+        previous=selected;width=w;height=h;return dc;
+    }
+};
 class Canvas {
     ComPtr<ID2D1Factory> factory;
     ComPtr<IDWriteFactory> writer;
     ComPtr<ID2D1DCRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     std::array<ComPtr<IDWriteTextFormat>,4> formats;
+    std::array<ComPtr<IDWriteInlineObject>,4> ellipses;
     bool active=false;
     static D2D1_COLOR_F rgba(COLORREF c,float a=1.f) noexcept {
         return D2D1::ColorF(GetRValue(c)/255.f,GetGValue(c)/255.f,GetBValue(c)/255.f,a);
@@ -24,11 +57,16 @@ class Canvas {
     bool initialize(){
         if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.ReleaseAndGetAddressOf())))return false;
         if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
-        constexpr float sizes[]={13.f,15.f,21.f,28.f};
+        constexpr float sizes[]={12.f,14.f,20.f,27.f};
         for(unsigned i=0;i<formats.size();++i){
             if(formats[i])continue;
-            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,i>=2?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[i],L"en-US",formats[i].ReleaseAndGetAddressOf())))return false;
+            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,i>=2?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[i],L"es-CO",formats[i].ReleaseAndGetAddressOf())))return false;
             formats[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            // Narrow cards and translated labels remain legible instead of
+            // cutting a glyph in half. The native control retains its full name.
+            DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+            if(SUCCEEDED(writer->CreateEllipsisTrimmingSign(formats[i].Get(),ellipses[i].ReleaseAndGetAddressOf())))
+                formats[i]->SetTrimming(&trim,ellipses[i].Get());
         }
         if(!target){
             const auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96.f,96.f);
@@ -54,7 +92,7 @@ public:
     }
     void clear(COLORREF c){target->Clear(rgba(c));}
     void box(float x,float y,float w,float h,COLORREF c){target->FillRectangle(rect(x,y,w,h),color(c));}
-    void surface(float x,float y,float w,float h,COLORREF fill,COLORREF edge,float radius=7.f){
+    void surface(float x,float y,float w,float h,COLORREF fill,COLORREF edge,float radius=10.f){
         if(w<=1||h<=1)return;
         const auto r=D2D1::RoundedRect(rect(x+.5f,y+.5f,w-1,h-1),radius,radius);
         target->FillRoundedRectangle(r,color(fill));target->DrawRoundedRectangle(r,color(edge),1.f);

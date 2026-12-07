@@ -11,6 +11,7 @@ on:
       - 'native/windows/default_output.hpp'
       - 'native/windows/profile_dialog.hpp'
       - 'native/windows/editor_preview.cpp'
+      - 'native/windows/studio_render.hpp'
       - 'native/windows/native_preflight.hpp'
       - 'native/CMakeLists.txt'
       - 'Validar-apo-propio.ps1'

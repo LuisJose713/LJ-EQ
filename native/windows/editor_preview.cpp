@@ -109,7 +109,7 @@ bool save_preferences(const std::filesystem::path& session,const Preferences& p)
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
-constexpr COLORREF bg=RGB(12,15,20), panel=RGB(20,25,33), grid=RGB(43,52,65), fg=RGB(233,239,246), muted=RGB(145,160,177), accent=RGB(68,222,194);
+constexpr COLORREF bg=RGB(13,16,22), panel=RGB(23,28,37), grid=RGB(49,59,72), fg=RGB(240,244,249), muted=RGB(161,175,193), accent=RGB(83,224,196);
 constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
 HFONT font(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");}
 COLORREF tint(COLORREF c,COLORREF base,int percent){
@@ -248,6 +248,7 @@ struct App {
     bool session_pending=false;
     bool solo=false;ULONGLONG solo_deadline=0;
     bool audio_probe=false;ULONGLONG probe_deadline=0;
+    studio_ui::BackBuffer main_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
     unsigned laid_out_count=0;
     bool vector_rendered=false,curve_valid=false;
@@ -778,20 +779,20 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     text(dc,55,12,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,22,45,L"Desarrollado por LJ · DSP nativo",muted);
-    text(dc,l.width-568,6,L"PERFIL DE ESCUCHA",muted);
-    text(dc,l.width-134,6,L"NÚMERO DE BANDAS",muted);
+    text(dc,l.width-568,6,L"Perfil de escucha",muted);
+    text(dc,l.width-134,6,L"Filtros activos",muted);
     line(dc,20,68,l.width-20,68,grid);
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,gpanel.x+16,gpanel.y+14,L"RESPUESTA EN FRECUENCIA",fg);
+    text(dc,gpanel.x+16,gpanel.y+14,L"Respuesta en frecuencia",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+16,gpanel.y+46,graph_source(a),graph_source_color(a));
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?colors[a.selected]:muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
-    text(dc,20,l.band_toolbar_y()+3,L"FILTROS",muted);
+    text(dc,20,l.band_toolbar_y()+3,L"Filtros",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
@@ -858,12 +859,12 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto l=studio(hwnd);c.clear(bg);
     c.label(L"LJ-EQ Studio",55,8,190,34,fg,F::title);
     c.label(L"Desarrollado por LJ · DSP nativo",22,43,225,21,muted,F::caption);
-    c.label(L"PERFIL DE ESCUCHA",l.width-568,3,224,18,muted,F::caption);
-    c.label(L"NÚMERO DE BANDAS",l.width-134,3,114,18,muted,F::caption);
+    c.label(L"Perfil de escucha",l.width-568,3,224,18,muted,F::caption);
+    c.label(L"Filtros activos",l.width-134,3,114,18,muted,F::caption);
     c.line(20,68,l.width-20,68,grid);
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
-    c.label(L"RESPUESTA EN FRECUENCIA",gp.x+16,gp.y+8,240,32,fg);
+    c.label(L"Respuesta en frecuencia",gp.x+16,gp.y+8,240,32,fg);
     c.line(gp.x+16,gp.y+37,gp.x+gp.w-16,gp.y+37,grid);
     if(gp.w>=720){
         const auto source_color=graph_source_color(a);
@@ -878,7 +879,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.line(inspector.x+14,inspector.y+59,inspector.x+inspector.w-14,inspector.y+59,grid);
     const int x=inspector.x+14,y=inspector.y+64;
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
-    c.label(L"FILTROS",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
+    c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& r=a.reading;const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
@@ -976,9 +977,8 @@ void paint(HWND hwnd,App& a){
         // Render into an unclipped offscreen surface; only the final GDI copy
         // reaches the parent paint DC, respecting WS_CLIPCHILDREN and update region.
         a.vector_rendered=false;
-        auto mem=CreateCompatibleDC(dc);auto bitmap=mem?CreateCompatibleBitmap(dc,physical.right,physical.bottom):nullptr;
-        if(mem&&bitmap){
-            auto old=SelectObject(mem,bitmap);
+        auto mem=a.main_buffer.acquire(dc,physical.right,physical.bottom);
+        if(mem){
             FillRect(mem,&physical,a.background);
             if(a.main_canvas.begin(mem,physical,dpi(hwnd).dpi)){
                 paint_vector(hwnd,a,a.main_canvas);a.vector_rendered=a.main_canvas.end();
@@ -989,9 +989,7 @@ void paint(HWND hwnd,App& a){
             }
             paint_logo(hwnd,mem);
             BitBlt(dc,ps.rcPaint.left,ps.rcPaint.top,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,mem,ps.rcPaint.left,ps.rcPaint.top,SRCCOPY);
-            SelectObject(mem,old);
         }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);paint_logo(hwnd,dc);}}
-        if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);
     }
     EndPaint(hwnd,&ps);
 }
@@ -1154,14 +1152,14 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     c.clear(card?bg:panel);
     if(card){
         const auto& b=s.bands[i];const auto edge=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
-        c.surface(0,0,w,height,selected?tint(edge,panel,12):panel,selected?edge:grid);
-        c.box(3,8,2,height-16,edge);
+        c.surface(0,0,w,height,selected?tint(edge,panel,13):panel,selected?edge:grid,8.f);
+        c.box(4,10,2,height-20,edge);
         c.label(b.enabled?zone_name(b.hz):L"Desactivado",10,2,w-17,19,edge,F::caption);
-        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,10,20,w-17,20,b.enabled?fg:muted,F::body);
+        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,11,18,w-18,23,b.enabled?fg:muted,F::value);
         wchar_t str[64]{};swprintf_s(str,L"%+.1f dB",b.gain_db);c.label(str,10,40,w-17,16,b.enabled&&std::abs(b.gain_db)>.05?edge:muted,F::caption);
     }else{
-        const auto fill=highlighted?RGB(34,81,79):toggle&&on?RGB(23,50,48):panel;
-        if(button)c.surface(0,0,w,height,fill,grid,5);
+        const auto fill=highlighted?RGB(35,83,80):toggle&&on?RGB(25,55,52):panel;
+        if(button)c.surface(0,0,w,height,fill,toggle&&on?accent:grid,7);
         else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
         c.label(label,button?0.f:8.f,0,w-(button?0.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:fg,F::body,button);
     }

@@ -35,6 +35,14 @@ import Carbon
     @Published private(set) var routeState: UInt32 = 0
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
     @Published private(set) var routeTelemetry = ""
+    private var lastEngineReading = LJRouteReading()
+    private var lastEngineState: UInt32 = 0
+    private var lastEngineRevision: UInt64 = 0
+    private var lastEngineRecovery: UInt32 = 0
+    func engineReport() -> String {
+        let r = lastEngineReading
+        return "Stereo: state \(lastEngineState), failure \(r.failure), PCM Hz \(r.sample_rate), frames \(r.frames), limited samples \(r.limited_samples), requested/processed \(lastEngineRevision)/\(r.processed), recoveries \(lastEngineRecovery)"
+    }
     @Published var extendedTest = false
     @Published private(set) var continuousAudio = false
     @Published private(set) var soloActive = false
@@ -116,6 +124,7 @@ import Carbon
         }
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0
+        if hasReading { lastEngineReading = reading; lastEngineState = routeState; lastEngineRevision = requestedRevision; lastEngineRecovery = recovered }
         let liveRate: UInt32 = hasReading && routeState == 3 && !soloActive && reading.sample_rate >= 44100 && reading.sample_rate <= 192000 ? reading.sample_rate : 48000
         if visual && responseRate != liveRate { responseRate = liveRate; rebuildCurve() }
         if hasReading && reading.sample_rate > 0 && routeState <= 4 {
@@ -494,6 +503,14 @@ import Carbon
     @Published var status = "Editor de perfiles · audio físico desconectado"
     @Published private(set) var checking = false
     @Published private(set) var checkStatus = "Comprueba la salida antes de usar Hi-Fi"
+    private var lastHiFiReading = LJRouteReading()
+    private var lastHiFiState: UInt32 = 0
+    private var lastHiFiRevision: UInt64 = 0
+    private var lastHiFiOutputs = 0
+    func engineReport() -> String {
+        let r = lastHiFiReading
+        return "Hi-Fi: state \(lastHiFiState), failure \(r.failure), PCM Hz \(r.sample_rate), frames \(r.frames), outputs \(lastHiFiOutputs), requested/processed \(lastHiFiRevision)/\(r.processed)"
+    }
     private var checkRoute: OpaquePointer?
     private var checkCancelled = false
     private var toneRole: Int?
@@ -612,7 +629,7 @@ import Carbon
         let state = ljroute_status(route)
         liveEditing = continuousHiFi && ljroute_hifi_edit_ready(route) != 0
         var reading = LJRouteReading()
-        _ = ljroute_read(route,&reading)
+        if ljroute_read(route,&reading) != 0 { lastHiFiReading = reading; lastHiFiState = state; lastHiFiRevision = requestedHiFiRevision; lastHiFiOutputs = outputCount }
         var peaks = [Float](repeating:0,count:6)
         var channels: UInt32 = 0
         if ljroute_hifi_peaks(route,&peaks,6,&channels) != 0 && channels <= 6 {
@@ -937,6 +954,15 @@ struct StudioView: View {
             drag.recorded = true; graphDrag = drag
         }
     }
+    private func copyEngineDiagnostic() {
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "unknown"
+        let report = "LJ-EQ Studio \(version) | macOS\n" + model.engineReport() + "\n" + hifi.engineReport() + "\nCleanup failed: \(ljroute_cleanup_failed())\nCounters do not confirm physical listening. No device IDs, audio samples or profile values.\n"
+        NSPasteboard.general.clearContents()
+        let ok = NSPasteboard.general.setString(report,forType:.string)
+        let alert = NSAlert(); alert.messageText = ok ? "Diagnóstico técnico copiado" : "No se pudo copiar el diagnóstico"
+        alert.informativeText = "Incluye el último estado del DSP, frecuencia, revisiones y fallos. No contiene grabaciones ni identificadores de dispositivos."
+        alert.addButton(withTitle:"Entendido"); alert.runModal()
+    }
     private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
     private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
         let b = model.bands[i], selected = i == model.selection
@@ -1148,10 +1174,12 @@ struct StudioView: View {
                         } else { updates.start() }
                     }.disabled(updates.checking)
                     Text(updates.status)
+                    Divider()
+                    Button("Copiar diagnóstico del motor") { copyEngineDiagnostic() }
                 }
                 Button(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi") { showHiFi = true }
                 if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
-                Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
+                Text(String(format:"Respuesta calculada · %.1f kHz",Double(model.responseRate)/1000)).font(.caption).foregroundStyle(.secondary)
             }
             // Use the actual available logical height rather than assuming
             // a 1080p desktop. The remaining controls stay scroll-accessible.

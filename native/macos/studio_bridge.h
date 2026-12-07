@@ -79,6 +79,11 @@ int ljstudio_curve_at_rate(const LJStudio*,uint32_t rate,double* db,double* phas
 int ljstudio_store_reference(LJStudio*);
 int ljstudio_has_reference(const LJStudio*);
 int ljstudio_compare_reference(LJStudio*);
+typedef struct LJABLevel {
+    double difference_db,reference_preamp,current_preamp;
+    uint32_t feasible;
+} LJABLevel;
+int ljstudio_estimate_ab(const LJStudio*,uint32_t rate,LJABLevel*);
 uint32_t ljstudio_curve_samples(double physical_width);
 // Logical plot coordinates, with a common inset for curve, nodes and hit test.
 typedef struct LJGraphPlot { double left,top,right,bottom; } LJGraphPlot;

@@ -82,13 +82,18 @@ public:
     bool submit(const Prepared& p) noexcept {if(latest_mode){latest.push(p);return true;}return queue.push(p);}
     std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
     bool process(float* samples,std::size_t frames) noexcept {
+        // Empty callbacks cannot advance PCM or acknowledge a revision.
+        if(!samples||!frames)return false;
         DynamicEq::PreparedBand dynamic{};
         for(unsigned i=0;i<7&&dynamic_queue.pop(dynamic);++i)engine.offer_dynamic(dynamic);
         Prepared value{};
         for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
         if(latest_mode&&latest.pop(value)){pending=value;has_pending=true;}
         if(has_pending&&!engine.transitioning()){
-            if(engine.transition(pending)){transition_revision=pending.revision;has_pending=false;}
+            if(engine.transition(pending))transition_revision=pending.revision;
+            // With no transition in flight, rejection means this snapshot is
+            // incompatible with the current engine. Do not retry on every block.
+            has_pending=false;
         }
         const bool was_transitioning=engine.transitioning();
         const bool clipped=engine.process(samples,frames);

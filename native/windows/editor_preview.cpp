@@ -636,6 +636,14 @@ bool create(HWND hwnd,App& a){
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
+    const bool compact=s.compact();
+    // Resize is presentation-only. Move focus before hiding the active editor.
+    if(compact&&GetFocus()!=hwnd&&GetFocus()!=a.preset&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
+    const int visibility=compact?SW_HIDE:SW_SHOWNA;
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
+    for(auto h:a.labels)if(h)ShowWindow(h,visibility);
+    for(auto h:a.history_buttons)if(h)ShowWindow(h,visibility);
+    if(compact){const auto p=s.compact_profile();place(a.preset,p.x,p.y,p.w,p.h);return;}
     const int x=panel_rect.x+14,y=panel_rect.y+64,col=115;
     place(a.count,s.width-134,23,114,440);
     place(a.preset,s.width-568,23,224,440);
@@ -769,6 +777,7 @@ COLORREF graph_source_color(const App& a){return a.live.active()?accent:a.sessio
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
+    if(!l.compact()){
     text(dc,55,12,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,22,45,L"Desarrollado por LJ · DSP nativo",muted);
@@ -791,15 +800,16 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
     text(dc,20,l.band_toolbar_y()+3,L"Filtros",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
+    }else surface(dc,l.graph_panel(),panel,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     if(right>left&&bottom>top){
         RECT graph{left,top,right,bottom};fill_rect(dc,graph,RGB(16,21,28));
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
         const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
-        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}
+        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(!l.compact()){wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}}
         for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
-            const int x=px(hz);line(dc,x,top,x,bottom,grid);wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);
+            const int x=px(hz);line(dc,x,top,x,bottom,grid);if(!l.compact()){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);}
         }
         const auto& curve=a.cached_curve;
         if(ensure_curve(a)){
@@ -811,7 +821,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 auto shade=CreateSolidBrush(tint(muted,RGB(16,21,28),10));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
                 std::array<POINT,spectrum_points> spectrum{};
-                if(spectrum_projection(a,[&](unsigned k,double hz,double level){
+                if(!l.compact()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
                     spectrum[k]={px(hz),bottom-static_cast<LONG>(std::lround(level*(bottom-top)))};
                 })){
                     auto pen=CreatePen(PS_SOLID,1,RGB(108,158,220));
@@ -821,7 +831,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                     auto pen=CreatePen(PS_SOLID,2,color);
                     if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data()+first,static_cast<int>(last-first+1));SelectObject(dc,old);DeleteObject(pen);}
                 });
-                if(a.show_phase){
+                if(!l.compact()&&a.show_phase){
                     const auto yp=[&](double v){return top+static_cast<int>(std::lround((180.-v)/360.*(bottom-top)));};
                     for(unsigned i=1;i<a.cached_phase.size();++i)if(std::abs(a.cached_phase[i]-a.cached_phase[i-1])<=180)
                         line(dc,points[i-1].x,yp(a.cached_phase[i-1]),points[i].x,yp(a.cached_phase[i]),RGB(205,159,245));
@@ -832,7 +842,8 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false);
             node(dc,g,b,a.selected,true);
         }
-        if(a.show_phase){
+        if(l.compact()){/* No additional panels or legends. */}
+        else if(a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
             text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
         }else if(a.frozen_spectrum||a.spectrum_display){
@@ -854,6 +865,8 @@ void metric_value(wchar_t (&buf)[32],bool valid,double value){
 void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     using F=studio_ui::Canvas;
     const auto l=studio(hwnd);c.clear(bg);
+    const auto& r=a.reading;
+    if(!l.compact()){
     c.label(L"LJ-EQ Studio",55,8,190,34,fg,F::title);
     c.label(L"Desarrollado por LJ · DSP nativo",22,43,225,21,muted,F::caption);
     c.label(L"Perfil de escucha",l.width-568,3,224,18,muted,F::caption);
@@ -881,8 +894,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
     c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
-    const auto g=geometry(hwnd);if(!g.valid())return;
-    const auto& r=a.reading;const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
+    const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
     const bool meters=r.running&&r.meter_status==LJEQ_OK&&m.frames>0;
     const bool lu=r.running&&r.analysis.loudness_status==LJEQ_OK;
     const wchar_t* names[]={L"PICO dBFS",L"RMS dBFS",L"M LUFS",L"S LUFS",L"I LUFS",(loud.flags&LJEQ_LOUD_R_60S)?L"LRA LU":L"LRA* LU"};
@@ -897,20 +909,22 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         wchar_t val[32]{};metric_value(val,valid[i],values[i]);
         c.label(val,cell.x+4,cell.y+18,cell.w-8,24,meter_color,F::value,true);
     }
+    }else{const auto p=l.graph_panel();c.surface(p.x,p.y,p.w,p.h,panel,grid);}
+    const auto g=geometry(hwnd);if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     c.box(left,top,right-left,bottom-top,RGB(16,21,28));
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     for(int db=-36;db<=36;db+=6){
         const float yy=py(db);c.line(left,yy,right,yy,db?tint(grid,bg,68):muted,db?.7f:1.f);
-        if(!l.sparse_graph_labels()||db%12==0){
+        if(!l.compact()&&(!l.sparse_graph_labels()||db%12==0)){
             wchar_t label[24]{};swprintf_s(label,L"%+d",db);c.label(label,left-42,yy-10,37,20,muted,F::caption,true);
         }
     }
     for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
         const float xx=px(hz);c.line(xx,top,xx,bottom,grid,.8f);
-        wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
-        c.label(label,xx-23,bottom+2,46,20,muted,F::caption,true);
+        if(!l.compact()){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
+        c.label(label,xx-23,bottom+2,46,20,muted,F::caption,true);}
     }
     const auto& curve=a.cached_curve;
     if(ensure_curve(a)){
@@ -919,7 +933,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         points[601]=D2D1::Point2F(right,py(0));points[602]=D2D1::Point2F(left,py(0));
         c.push_clip(left,top,right-left,bottom-top);
         std::array<D2D1_POINT_2F,spectrum_points> spectrum{};
-        if(spectrum_projection(a,[&](unsigned k,double hz,double level){
+        if(!l.compact()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
             spectrum[k]=D2D1::Point2F(px(hz),bottom-static_cast<float>(level)*(bottom-top));
         })){
             std::array<D2D1_POINT_2F,spectrum_points+2> area{};
@@ -934,7 +948,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
             c.path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,false,2.4f);
         });
-        if(a.show_phase){
+        if(!l.compact()&&a.show_phase){
             const auto yp=[&](double v){return top+static_cast<float>((180.-v)/360.)*(bottom-top);};
             std::array<D2D1_POINT_2F,601> phase{};
             unsigned first=0;
@@ -958,6 +972,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         for(unsigned i=0;i<s.count;++i)if(i!=a.selected)draw_node(i);
         draw_node(a.selected);
     }
+    if(l.compact())return;
     if(a.show_phase){
         c.label(L"+180°",right+3,top-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
@@ -997,9 +1012,9 @@ void paint(HWND hwnd,App& a){
                 const int saved=SaveDC(mem);
                 if(saved){logical_dc(mem,dpi(hwnd).dpi);paint_content(hwnd,a,mem);RestoreDC(mem,saved);}
             }
-            paint_logo(hwnd,mem);
+            if(!l.compact())paint_logo(hwnd,mem);
             BitBlt(dc,ps.rcPaint.left,ps.rcPaint.top,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,mem,ps.rcPaint.left,ps.rcPaint.top,SRCCOPY);
-        }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);paint_logo(hwnd,dc);}}
+        }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);if(!l.compact())paint_logo(hwnd,dc);}}
     }
     EndPaint(hwnd,&ps);
 }
@@ -1604,14 +1619,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!SetTimer(hwnd,system_timer,50,nullptr))return -1;
         }
         return 0;
-    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);const auto d=dpi(hwnd);RECT r{0,0,d.px(900),d.px(610)};AdjustWindowRectExForDpi(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,GetMenu(hwnd)!=nullptr,WS_EX_CONTROLPARENT,d.dpi?d.dpi:96);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
+    case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);const auto d=dpi(hwnd);RECT r{0,0,d.px(420),d.px(240)};AdjustWindowRectExForDpi(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,GetMenu(hwnd)!=nullptr,WS_EX_CONTROLPARENT,d.dpi?d.dpi:96);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
     case WM_DPICHANGED:{
         a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();
         const auto* r=reinterpret_cast<const RECT*>(lp);sync_fonts(hwnd,*a);
         SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
         if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     }
-    case WM_SIZE:if(wp!=SIZE_MINIMIZED&&a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    case WM_SIZE:if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);}InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lp)==a->status?a->background:a->field_background);}
     case WM_CTLCOLORBTN:

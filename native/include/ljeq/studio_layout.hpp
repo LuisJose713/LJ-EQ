@@ -6,10 +6,13 @@ struct StudioRect {int x,y,w,h;};
 // Logical DIPs, not physical pixels. The graph replaces the duplicate filter bank.
 struct StudioLayout {
     int width,height;
+    bool compact() const noexcept{return width<900||height<610;}
+    StudioRect compact_profile() const noexcept{return {12,10,width-24,440};}
     int band_toolbar_y() const noexcept {return height-78;}
-    StudioRect graph_panel() const noexcept {return {20,82,width-326,height-174};}
+    StudioRect graph_panel() const noexcept {return compact()?StudioRect{12,50,width-24,height-62}:StudioRect{20,82,width-326,height-174};}
     GraphGeometry graph() const noexcept {
         const auto r=graph_panel();
+        if(compact())return {double(r.x+12),double(r.y+12),double(r.x+r.w-12),double(r.y+r.h-12)};
         return {double(r.x+46),double(r.y+97),double(r.x+r.w-43),double(r.y+r.h-41)};
     }
     StudioRect graph_title() const noexcept {

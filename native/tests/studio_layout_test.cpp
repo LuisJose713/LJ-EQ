@@ -36,5 +36,11 @@ int main(){
         const auto w=d.extent(width-32),h=d.extent(height-100);
         if(w>=900&&h>=610)cases+=validate(w,h);
     }
+    for(int w:{420,560,899,900,1280})for(int h:{240,360,609,610,900}){
+        StudioLayout l{w,h};if(!l.compact())continue;
+        const auto p=l.graph_panel(),selector=l.compact_profile();
+        check(p.x>=0&&p.y>=40&&p.x+p.w<=w&&p.y+p.h<=h&&l.graph().valid());
+        check(selector.x>=0&&selector.x+selector.w<=w&&selector.y+30<p.y);
+    }
     std::cout<<"OK: "<<cases<<" layout combinations, 5-16 bands, Full HD/QHD/UHD and DPI scaling\n";
 }

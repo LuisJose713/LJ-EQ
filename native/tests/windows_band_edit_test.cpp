@@ -232,6 +232,15 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(channel)==L"Side"&&value(gain)==L"-8","second domain retained");
         SendMessageW(domain,BM_CLICK,0,0);
         check(value(domain)==L"EQ: Stereo"&&value(gain)==left,"return to linked primary");
+        const auto prior_hz=value(hz),prior_gain=value(gain);
+        const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
+        RECT normal{};GetWindowRect(window,&normal);
+        RECT small{0,0,dpi.px(460),dpi.px(280)};
+        AdjustWindowRectExForDpi(&small,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
+        SetWindowPos(window,nullptr,0,0,small.right-small.left,small.bottom-small.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        check(IsWindowVisible(GetDlgItem(window,113))&&!IsWindowVisible(gain)&&!IsWindowVisible(GetDlgItem(window,117)),"compact shows only preset and graph");
+        SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);

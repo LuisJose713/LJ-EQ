@@ -1241,6 +1241,20 @@ struct StudioView: View {
             Button(action:model.compareReference) { Label("Comparar A/B",systemImage:"square.on.square") }
                 .disabled(!model.hasReference || model.routeState != 0)
             Button(action:model.openProfile) { Label("Perfiles",systemImage:"folder") }.disabled(model.routeState != 0)
+            Menu {
+                Toggle("Prueba 5 min",isOn:$model.extendedTest).disabled(model.routeState != 0)
+                if model.routeState == 0 {
+                    Button("Activar EQ continuo",action:model.startContinuousAudio)
+                    Button("Probar audio del sistema",action:model.startAudioLab)
+                } else {
+                    Button("Detener audio",action:model.stopAudio).disabled(model.routeState == 4)
+                }
+            } label: {
+                Label("Audio",systemImage:"speaker.wave.2")
+            }
+            if model.routeState != 0 {
+                Button("Detener audio",action:model.stopAudio).disabled(model.routeState == 4)
+            }
             if advisorVisible {
                 Button {
                     advisorReport=model.spectrumAdviceReport(); showAdvisor=true
@@ -1539,7 +1553,7 @@ struct StudioView: View {
                         }
                     }
                     Divider()
-                    masterStrip().padding(.horizontal,12).padding(.vertical,6)
+                    masterStrip(console:true).padding(.horizontal,12).padding(.vertical,6)
                 }
             } else {
                 // Keep every existing control reachable at smaller sizes.
@@ -1599,11 +1613,24 @@ struct StudioView: View {
                 model.stopAudio(); model.flushSession(); hifi.flush()
             }
     }
-    private func masterStrip() -> some View {
+    private func masterStrip(console: Bool = false) -> some View {
         HStack(spacing:16) {
             Text("GANANCIA DE SALIDA").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             masterGainSlider().frame(maxWidth:360)
-            Spacer(minLength:8)
+            if console {
+                Divider().frame(height:34)
+                VStack(alignment:.leading,spacing:3) {
+                    Label(model.routeStatus,systemImage:model.routeState == 3 ? "waveform" : "speaker.wave.2")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).help(model.routeStatus)
+                    if !model.routeTelemetry.isEmpty {
+                        Text(model.routeTelemetry).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            .lineLimit(1).help(model.routeTelemetry)
+                    }
+                    Text(model.status).font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).help(model.status)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            } else { Spacer(minLength:8) }
         }
         .padding(8)
         .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
@@ -1708,7 +1735,7 @@ struct StudioView: View {
                     Divider()
                     Button("Copiar diagnóstico del motor") { copyEngineDiagnostic() }
                 }
-                Button(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi") { showHiFi = true }
+                if !console { Button(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi") { showHiFi = true } }
                 if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
                 Text(String(format:"Respuesta calculada · %.1f kHz",Double(model.responseRate)/1000)).font(.caption).foregroundStyle(.secondary)
             }
@@ -1799,21 +1826,23 @@ struct StudioView: View {
                     }
                 }
             }
-            HStack {
-                Label(model.routeStatus, systemImage: model.routeState == 3 ? "waveform" : "speaker.wave.2")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Toggle("Prueba 5 min", isOn: $model.extendedTest).toggleStyle(.checkbox)
-                    .disabled(model.routeState != 0)
-                if model.routeState == 0 { Button("Activar EQ continuo",action:model.startContinuousAudio) }
-                Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener audio") {
-                    if model.routeState == 0 { model.startAudioLab() } else { model.stopAudio() }
-                }.disabled(model.routeState == 4)
+            if !console {
+                HStack {
+                    Label(model.routeStatus, systemImage: model.routeState == 3 ? "waveform" : "speaker.wave.2")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Toggle("Prueba 5 min", isOn: $model.extendedTest).toggleStyle(.checkbox)
+                        .disabled(model.routeState != 0)
+                    if model.routeState == 0 { Button("Activar EQ continuo",action:model.startContinuousAudio) }
+                    Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener audio") {
+                        if model.routeState == 0 { model.startAudioLab() } else { model.stopAudio() }
+                    }.disabled(model.routeState == 4)
+                }
+                if !model.routeTelemetry.isEmpty {
+                    Text(model.routeTelemetry).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Text(model.status).font(.caption).foregroundStyle(.secondary)
             }
-            if !model.routeTelemetry.isEmpty {
-                Text(model.routeTelemetry).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(20)
     }
 }

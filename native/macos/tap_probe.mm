@@ -3,6 +3,7 @@
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/CATapDescription.h>
 #include "playback_pipeline.hpp"
+#include "tap_health.hpp"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -78,23 +79,34 @@ struct Route {
     std::unique_ptr<Capture> capture;
     // No mutation of a physical endpoint. Keep callback memory alive if HAL
     // refuses to remove an active callback, until this diagnostic process exits.
-    ~Route(){
-        if(started&&AudioDeviceStop(aggregate,proc)!=noErr)
-            std::cerr<<"HAL stop failed; process exit will terminate private diagnostic.\n";
+    bool cleanup_attempted=false,cleanup_ok=false;
+    bool close() noexcept {
+        if(cleanup_attempted)return cleanup_ok;
+        cleanup_attempted=true;
+        bool ok=true;
+        if(started){if(AudioDeviceStop(aggregate,proc)!=noErr)ok=false;else started=false;}
         bool detached=true;
-        if(proc&&AudioDeviceDestroyIOProcID(aggregate,proc)!=noErr)detached=false;
-        if(aggregate!=kAudioObjectUnknown&&AudioHardwareDestroyAggregateDevice(aggregate)!=noErr)
-            std::cerr<<"Private aggregate cleanup failed.\n";
-        if(tap!=kAudioObjectUnknown&&AudioHardwareDestroyProcessTap(tap)!=noErr)
-            std::cerr<<"Private tap cleanup failed.\n";
+        if(proc&&AudioDeviceDestroyIOProcID(aggregate,proc)!=noErr){detached=false;ok=false;}
+        if(aggregate!=kAudioObjectUnknown&&AudioHardwareDestroyAggregateDevice(aggregate)!=noErr)ok=false;
+        if(tap!=kAudioObjectUnknown&&AudioHardwareDestroyProcessTap(tap)!=noErr)ok=false;
         if(!detached){(void)capture.release();std::cerr<<"Callback cleanup failed; retaining context until exit.\n";}
+        cleanup_ok=ok;
+        if(!ok)std::cerr<<"HAL cleanup incomplete; automatic restart blocked.\n";
+        return ok;
     }
+    ~Route(){close();}
 };
 int error(const char* step,OSStatus status){
     std::cerr<<step<<" failed: "<<status<<". Original playback was not muted.\n";return 1;
 }
-int run(){
+int run(unsigned attempt){
     Route route;
+    AudioDeviceID original=kAudioObjectUnknown;
+    if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,original)!=noErr||
+       original==kAudioObjectUnknown)return error("Inspect default output",kAudioHardwareBadDeviceError);
+    Float64 original_rate=0;
+    if(read(original,kAudioDevicePropertyNominalSampleRate,original_rate)!=noErr||
+       !std::isfinite(original_rate)||original_rate<=0)return error("Inspect default output rate",kAudioHardwareBadDeviceError);
     const pid_t pid=getpid();
     AudioObjectID own=kAudioObjectUnknown;
     auto status=read(kAudioObjectSystemObject,kAudioHardwarePropertyTranslatePIDToProcessObject,own,sizeof(pid),&pid);
@@ -143,16 +155,34 @@ int run(){
     status=AudioDeviceStart(route.aggregate,route.proc);
     if(status!=noErr)return error("Start diagnostic (check system audio permission)",status);
     route.started=true;
-    std::this_thread::sleep_for(std::chrono::seconds(5));
+    using Clock=std::chrono::steady_clock;
+    using namespace ljeq::macos;
+    const auto start=Clock::now();
+    TapHealth health(0);TapFault fault=TapFault::none;
+    while(Clock::now()-start<std::chrono::seconds(5)){
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        AudioDeviceID current=kAudioObjectUnknown;Float64 rate=0;
+        const bool same=read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,current)==noErr&&
+            current==original&&read(current,kAudioDevicePropertyNominalSampleRate,rate)==noErr&&rate==original_rate;
+        const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+        fault=health.observe(static_cast<uint64_t>(elapsed),capture.frames.load(),capture.invalid.load()!=0,same);
+        if(fault!=TapFault::none)break;
+    }
+    // Stop and detach before any retry; never reuse a failed DSP/FIFO.
     status=AudioDeviceStop(route.aggregate,route.proc);
-    if(status!=noErr)return error("Stop diagnostic",status);
+    if(status!=noErr){route.close();return error("Stop diagnostic",status);}
     route.started=false;
+    if(fault!=TapFault::none){
+        std::cerr<<"Tap health fault "<<static_cast<unsigned>(fault)<<"; original playback remains unmuted.\n";
+        return retry_tap(fault,route.close(),attempt)?2:1;
+    }
     std::cout<<"DSP blocks: "<<capture.blocks.load()<<", frames: "<<capture.frames.load()
         <<", non-silent blocks: "<<capture.signal.load()<<", verified -6 dB blocks: "<<capture.verified.load()
         <<", rejected blocks: "<<capture.invalid.load()<<"\n";
     if(!capture.signal.load()||capture.verified.load()!=capture.signal.load()||capture.invalid.load()){
         std::cerr<<"No valid non-silent result or incompatible blocks; verify permission and audio.\n";return 1;
     }
+    if(!route.close())return 1;
     std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
     return 0;
 }
@@ -162,7 +192,17 @@ int main(int argc,char** argv){
         std::cout<<"Explicit --capture required. Plays original audio normally, captures in RAM for 5 seconds.\n";return 0;
     }
     @autoreleasepool {
-        if(@available(macOS 14.2,*)){try{return run();}catch(...){std::cerr<<"Diagnostic setup failed.\n";return 1;}}
+        if(@available(macOS 14.2,*)){
+            try{
+                for(unsigned attempt=1;attempt<=3;++attempt){
+                    const auto result=run(attempt);
+                    if(result!=2)return result;
+                    std::cerr<<"Rebuilding private tap after recoverable fault, attempt "<<attempt+1<<" of 3.\n";
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500u<<attempt));
+                }
+            }catch(...){std::cerr<<"Diagnostic setup failed.\n";}
+            return 1;
+        }
         std::cerr<<"Requires macOS 14.2 or later.\n";return 1;
     }
 }

@@ -304,6 +304,12 @@ public:
     bool submit_mixer(const MixerSettings& settings,std::uint64_t revision)noexcept{
         return ready.load(std::memory_order_acquire)&&mixer.submit(settings,revision);
     }
+    bool inspect_mixer(MixerSettings& out,std::uint64_t& rev)const noexcept{
+        return ready.load(std::memory_order_acquire)&&mixer.inspect(out,rev);
+    }
+    bool edit_mixer(Mixer::Field field,unsigned role,std::uint64_t expected,double value)noexcept{
+        return ready.load(std::memory_order_acquire)&&mixer.edit(field,role,expected,value);
+    }
     std::uint64_t mixer_revision()const noexcept{return mixer.processed_revision();}
     bool read_meter(MeterReading& out)const noexcept{return ready.load(std::memory_order_acquire)&&meter.read(out);}
     // No allocation, locks, device changes or logging. Separate buffers.

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 namespace ljeq::hifi {
 // Logical channel order FL, FR, RL, RR, SUB1, SUB2. Mute overrides
 // solo. Master mute overrides all. Faders are separate from setup trims.
@@ -19,6 +20,7 @@ class Mixer {
     std::array<double,6> current{},target{},step{};
     unsigned active=0,ramp_frames=0,remaining=0;
     std::uint64_t submitted=0,revision=0;
+    MixerSettings accepted{}; // single control owner
     std::atomic<std::uint64_t> applied{0};
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     static bool prepare(const MixerSettings& s,unsigned mask,Snapshot& out)noexcept{
@@ -40,13 +42,39 @@ public:
         Snapshot next{};
         if(rate<44100||rate>192000||!mask||(mask&~63u)||!prepare(s,mask,next))return false;
         active=mask;ramp_frames=rate/50;current=target=next.target;step={};remaining=0;
-        submitted=revision=0;applied.store(0,std::memory_order_relaxed);mailbox.clear();return true;
+        accepted=s;submitted=revision=0;applied.store(0,std::memory_order_relaxed);mailbox.clear();return true;
     }
     // One control producer. All gains are prepared off the audio thread.
     bool submit(const MixerSettings& s,std::uint64_t rev)noexcept{
         if(!active||!rev||rev<=submitted)return false;
         Snapshot next{};if(!prepare(s,active,next))return false;
-        next.revision=rev;mailbox.push(next);submitted=rev;return true;
+        next.revision=rev;mailbox.push(next);accepted=s;submitted=rev;return true;
+    }
+    // Control owner only. Each field-level write merges into the latest
+    // accepted state. Stale full snapshots cannot be used by scoped controls.
+    bool inspect(MixerSettings& out,std::uint64_t& rev)const noexcept{
+        if(!active)return false;out=accepted;rev=submitted;return true;
+    }
+    enum class Field { fader, mute, solo, master_fader, master_mute };
+    bool edit(Field field,unsigned role,std::uint64_t expected,double value)noexcept{
+        if(!active||expected!=submitted||expected==std::numeric_limits<std::uint64_t>::max()||!std::isfinite(value))return false;
+        const bool master=field==Field::master_fader||field==Field::master_mute;
+        if(master?role!=6:(role>=6||!(active&(1u<<role))))return false;
+        auto next=accepted;
+        const unsigned bit=master?0:1u<<role;
+        switch(field){
+        case Field::fader:next.fader_db[role]=value;break;
+        case Field::master_fader:next.master_db=value;break;
+        case Field::mute:
+        case Field::solo:{
+            if(value!=0&&value!=1)return false;
+            auto& mask=field==Field::mute?next.mute_mask:next.solo_mask;
+            if(value==1)mask|=bit;else mask&=~bit;break;
+        }
+        case Field::master_mute:if(value!=0&&value!=1)return false;next.master_mute=value==1;break;
+        default:return false;
+        }
+        return submit(next,expected+1);
     }
     void begin_block()noexcept{
         Snapshot next{};

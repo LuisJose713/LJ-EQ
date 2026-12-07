@@ -1,6 +1,7 @@
 #pragma once
 #include <CoreAudio/CoreAudio.h>
 #include "hifi_render_adapter.hpp"
+#include "device_stereo_source.hpp"
 #include <atomic>
 #include <array>
 #include <cstring>
@@ -14,10 +15,11 @@ namespace ljeq::macos {
 class HiFiHalRender {
     HiFiRenderAdapter dsp;
     std::array<float,8192*2> source{};
+    std::array<float,8192*6> physical_source{};
     std::array<float,8192*6> rendered{};
-    unsigned maximum=0,outputs=0;
+    unsigned maximum=0,outputs=0,inputs=0;
     bool input_planar=false,output_planar=false,diagnostic_only=false;
-    std::atomic<bool> halted{false},fault{false};
+    std::atomic<bool> halted{false},fault{false},source_rejected{false};
     std::atomic<std::uint64_t> frames_{0};
     static bool planar(const AudioStreamBasicDescription& f) noexcept {
         return (f.mFormatFlags&kAudioFormatFlagIsNonInterleaved)!=0;
@@ -66,13 +68,15 @@ public:
     bool prepare(const AudioStreamBasicDescription& in,const AudioStreamBasicDescription& out,
                  unsigned max_frames,const hifi::Config& config,const HiFiOutputPlan& plan,bool silent_diagnostic=false){
         if(maximum||!max_frames||max_frames>8192||
-           !format(in,2,plan.rate)||!format(out,plan.physical_channels,plan.rate)||
+           (in.mChannelsPerFrame!=2&&in.mChannelsPerFrame!=plan.physical_channels)||
+           !format(in,in.mChannelsPerFrame,plan.rate)||!format(out,plan.physical_channels,plan.rate)||
            !dsp.prepare(config,plan))return false;
-        maximum=max_frames;outputs=plan.physical_channels;
+        maximum=max_frames;outputs=plan.physical_channels;inputs=in.mChannelsPerFrame;
         input_planar=planar(in);output_planar=planar(out);diagnostic_only=silent_diagnostic;return true;
     }
     void stop()noexcept{halted.store(true,std::memory_order_release);}
     bool failed()const noexcept{return fault.load(std::memory_order_acquire);}
+    bool rejected_source()const noexcept{return source_rejected.load(std::memory_order_acquire);}
     std::uint64_t frames()const noexcept{return frames_.load(std::memory_order_acquire);}
     bool submit_eq(const hifi::EqSettings& eq,std::uint64_t rev)noexcept{
         return !failed()&&!halted.load(std::memory_order_acquire)&&dsp.submit_eq(eq,rev);
@@ -81,16 +85,20 @@ public:
     bool read_meter(hifi::MeterReading& reading)const noexcept{return dsp.read_meter(reading);}
     bool process(const AudioBufferList* in,AudioBufferList* out)noexcept{
         if(!maximum||failed()||halted.load(std::memory_order_acquire)){silence(out);return false;}
-        const auto n=block_frames(in,2,input_planar);
+        const auto n=block_frames(in,inputs,input_planar);
         if(!n||block_frames(out,outputs,output_planar)!=n||
            !distinct(*in)||!distinct(*out))return reject(out);
         // Copy input first, even for interleaved PCM: HAL input/output ranges
         // may overlap. The engine always receives distinct owned buffers.
         if(input_planar){
-            const auto* l=static_cast<const float*>(in->mBuffers[0].mData);
-            const auto* r=static_cast<const float*>(in->mBuffers[1].mData);
-            for(unsigned i=0;i<n;++i){source[2*i]=l[i];source[2*i+1]=r[i];}
-        }else std::memcpy(source.data(),in->mBuffers[0].mData,n*2*sizeof(float));
+            for(unsigned c=0;c<inputs;++c){
+                const auto* channel=static_cast<const float*>(in->mBuffers[c].mData);
+                for(unsigned i=0;i<n;++i)physical_source[i*inputs+c]=channel[i];
+            }
+        }else std::memcpy(physical_source.data(),in->mBuffers[0].mData,n*inputs*sizeof(float));
+        if(!extract_stereo(std::span(physical_source).first(n*inputs),inputs,n,std::span(source).first(n*2))){
+            source_rejected.store(true,std::memory_order_release);return reject(out);
+        }
         silence(out);
         const auto samples=std::span(source).first(n*2);
         auto result=std::span(rendered).first(n*outputs);

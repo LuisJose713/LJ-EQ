@@ -6,6 +6,7 @@
 #include "tap_health.hpp"
 #include "output_identity.hpp"
 #include "hifi_hal_render.hpp"
+#include <ljeq/hifi_profile.hpp>
 #include "stereo_layout.hpp"
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
@@ -43,6 +44,7 @@ struct LiveControl {
     ljeq::macos::DisplaySpectrum display{};
     uint64_t spectrum_frame=0,spectrum_dropped=0,spectrum_gaps=0;
     ljeq::macos::OutputMetrics::Reading metrics{};
+    ljeq::hifi::MeterReading hifi_meter{};
 };
 std::atomic<bool> route_busy{false},route_poisoned{false},shutdown_requested{false};
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
@@ -484,13 +486,14 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
 // Explicit, unmuted five-second topology diagnostic. The global stereo tap
 // can include other playback devices. Never use it to authorize muting
 // a physical multichannel endpoint. No DSP samples are emitted.
-static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr){
+static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,const ljeq::hifi::Config* draft=nullptr,const std::array<unsigned,6>* slots=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
     using namespace ljeq::macos;
     namespace hf=ljeq::hifi;
     if(mode>=hf::layouts.size()||route_poisoned.load())return 1;
-    const auto profile=hf::defaults(static_cast<hf::Mode>(mode));
+    const auto profile=draft?*draft:hf::defaults(static_cast<hf::Mode>(mode));
+    if(static_cast<unsigned>(profile.mode)!=mode)return 1;
     const auto identity=inspect_output(profile.outputs);
     if(!identity.valid()){std::cerr<<"Default output does not match required Float32 channel layout.\n";return 1;}
     Route route;
@@ -536,7 +539,7 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr){
     HiFiOutputPlan plan{};plan.rate=static_cast<unsigned>(rate);plan.physical_channels=profile.outputs;
     // Confirm only the synthetic diagnostic mapping; it is never persisted
     // or presented as a verified physical speaker assignment.
-    for(unsigned i=0;i<6;++i)plan.slots[i]=profile.channels[i].slot;
+    for(unsigned i=0;i<6;++i)plan.slots[i]=slots?(*slots)[i]:profile.channels[i].slot;
     plan.confirmed=true;
     route.hifi_capture=std::make_unique<HiFiHalRender>();
     auto& capture=*route.hifi_capture;
@@ -558,9 +561,10 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr){
         const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
         fault=health.observe(static_cast<uint64_t>(elapsed),capture.frames(),capture.failed(),
             identity.matches(inspect_output(profile.outputs)));
-        if(control){control->frames.store(capture.frames());control->remaining.store(static_cast<uint32_t>(std::max<int64_t>(0,5-elapsed/1000)));if(capture.frames())control->state.store(3);}
+        if(control){control->frames.store(capture.frames());control->remaining.store(static_cast<uint32_t>(std::max<int64_t>(0,5-elapsed/1000)));if(capture.frames())control->state.store(3);hf::MeterReading meter{};if(capture.read_meter(meter)){std::lock_guard lock(control->analysis_mutex);control->hifi_meter=meter;}}
         if(fault!=TapFault::none)break;
     }
+    if(control){hf::MeterReading meter{};if(capture.read_meter(meter)){std::lock_guard lock(control->analysis_mutex);control->hifi_meter=meter;}}
     const bool closed=route.close();
     const auto frames=capture.frames();
     const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
@@ -619,17 +623,17 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
 }
 LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return start_route(bytes,size,seconds,UINT32_MAX);}
 LJRoute* ljroute_start_solo(const char* bytes,uint32_t size,uint32_t selected){if(selected>=LJEQ_MAX_BANDS)return nullptr;return start_route(bytes,size,30,selected);}
-LJRoute* ljroute_start_hifi_check(uint32_t mode){
+static LJRoute* start_hifi_check(uint32_t mode,std::optional<ljeq::hifi::Config> profile,std::optional<std::array<unsigned,6>> slots){
     if(mode>=ljeq::hifi::layouts.size()||route_poisoned.load())return nullptr;
     bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
     shutdown_requested.store(false);
     try{
         auto control=std::make_shared<LiveControl>();control->duration=5;control->hifi_check=true;
         auto handle=std::make_unique<LJRoute>();handle->control=control;
-        std::thread worker([control,mode]{
+        std::thread worker([control,mode,profile=std::move(profile),slots=std::move(slots)]{
             @autoreleasepool {
                 int result=1;
-                try{if(@available(macOS 14.2,*))result=run_hifi_output_check(mode,control.get());}catch(...){result=1;}
+                try{if(@available(macOS 14.2,*))result=run_hifi_output_check(mode,control.get(),profile?&*profile:nullptr,slots?&*slots:nullptr);}catch(...){result=1;}
                 if(route_poisoned.load())control->failure.store(7);
                 const bool good=(result==0||result==3)&&!route_poisoned.load();
                 if(!good&&!control->failure.load())control->failure.store(1);
@@ -640,6 +644,27 @@ LJRoute* ljroute_start_hifi_check(uint32_t mode){
         });
         worker.detach();return handle.release();
     }catch(...){route_busy.store(false);return nullptr;}
+}
+LJRoute* ljroute_start_hifi_check(uint32_t mode){return start_hifi_check(mode,std::nullopt,std::nullopt);}
+LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count){
+    if(!bytes||!size||size>ljeq::hifi::profile_limit||!slots||count!=6)return nullptr;
+    try{
+        ljeq::hifi::Config profile{};
+        if(!ljeq::hifi::decode_profile({bytes,size},48000,profile))return nullptr;
+        ljeq::macos::HiFiOutputPlan plan{};plan.rate=48000;plan.physical_channels=profile.outputs;plan.confirmed=true;
+        for(unsigned i=0;i<6;++i)plan.slots[i]=slots[i];
+        ljeq::hifi::Config mapped{};if(!plan.apply(profile,mapped))return nullptr;
+        return start_hifi_check(static_cast<uint32_t>(profile.mode),profile,plan.slots);
+    }catch(...){return nullptr;}
+}
+int ljroute_hifi_peaks(const LJRoute* h,float* peaks,uint32_t capacity,uint32_t* channels){
+    if(!h||!h->control->hifi_check||!peaks||capacity<6||!channels)return 0;
+    try{
+        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
+        if(!c.hifi_meter.frames||c.hifi_meter.outputs<2||c.hifi_meter.outputs>6)return 0;
+        std::copy(c.hifi_meter.peak.begin(),c.hifi_meter.peak.end(),peaks);
+        *channels=c.hifi_meter.outputs;return 1;
+    }catch(...){return 0;}
 }
 uint64_t ljroute_submit(LJRoute* h,const char* bytes,uint32_t size){
     if(!h||h->control->hifi_check||h->control->solo||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;

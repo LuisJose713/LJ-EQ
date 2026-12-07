@@ -876,6 +876,8 @@ struct StudioView: View {
     @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
     @AppStorage("LJEQ.ShowSpectrum.v1") private var showSpectrum = true
     @AppStorage("LJEQ.ShowMeters.v1") private var showMeters = true
+    @AppStorage("LJEQ.ShowFrequencyScale.v1") private var showFrequencyScale = false
+    @AppStorage("LJEQ.ShowGainScale.v1") private var showGainScale = false
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
@@ -1020,11 +1022,21 @@ struct StudioView: View {
                 for db in stride(from: -36, through: 36, by: 6) {
                     var line = Path(); line.move(to: CGPoint(x:left,y:y(Double(db)))); line.addLine(to: CGPoint(x:right,y:y(Double(db))))
                     context.stroke(line, with: .color(.white.opacity(db == 0 ? 0.28 : 0.09)), lineWidth: 1)
+                    if !compact && showGainScale && db % 12 == 0 {
+                        let label = String(format:"%+d",db)
+                        context.draw(Text(label).font(.system(size:10)).foregroundColor(.secondary),
+                            at:CGPoint(x:max(16,left-18),y:max(7,min(size.height-7,y(Double(db))))))
+                    }
                 }
                 for hz in [20.0,50,100,200,500,1000,2000,5000,10000,20000] {
                     let x = CGFloat(ljstudio_graph_x(p,hz))
                     var line = Path(); line.move(to: CGPoint(x:x,y:top)); line.addLine(to:CGPoint(x:x,y:bottom))
                     context.stroke(line,with:.color(.white.opacity(0.09)),lineWidth:1)
+                    if !compact && showFrequencyScale {
+                        let label = hz >= 1000 ? String(format:"%.0fk",hz/1000) : String(format:"%.0f",hz)
+                        context.draw(Text(label).font(.system(size:10)).foregroundColor(.secondary),
+                            at:CGPoint(x:max(16,min(size.width-16,x)),y:min(size.height-8,bottom+10)))
+                    }
                 }
                 if model.curve.count > 1 {
                     var line = Path()
@@ -1171,6 +1183,8 @@ struct StudioView: View {
                     Menu("Personalizar espacio de trabajo") {
                         Toggle("Mostrar espectro", isOn: $showSpectrum)
                         Toggle("Mostrar medidores", isOn: $showMeters)
+                        Toggle("Mostrar escala de frecuencias", isOn: $showFrequencyScale)
+                        Toggle("Mostrar escala de ganancia (dB)", isOn: $showGainScale)
                     }
                     Divider()
                     Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }

@@ -152,32 +152,41 @@ struct Capture {
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     static OSStatus callback(AudioDeviceID,const AudioTimeStamp*,const AudioBufferList* input,
         const AudioTimeStamp*,AudioBufferList* output,const AudioTimeStamp*,void* opaque) noexcept {
+        if(!opaque)return kAudioHardwareIllegalOperationError;
         auto& self=*static_cast<Capture*>(opaque);
-        // Initialize the output to silence; only verified audible mode may
-        // replace it, never after a latched fault or stop request.
-        UInt32 output_frames=0;
-        if(self.output_check){
-            // Silence each bounded HAL buffer even when the expected layout
-            // no longer matches. Never render into an unvalidated buffer.
-            if(output&&output->mNumberBuffers<=2){
-                for(UInt32 i=0;i<output->mNumberBuffers;++i){
-                    auto& b=output->mBuffers[i];
-                    if(b.mData&&b.mDataByteSize<=self.maximum*2*sizeof(float))std::memset(b.mData,0,b.mDataByteSize);
-                }
+        // Validate same-direction buffers before accessing PCM. Input and
+        // output may overlap: preserve the entire source before clearing HAL.
+        auto silence=[&]()noexcept{
+            if(!self.output_check||!output||output->mNumberBuffers>2)return;
+            for(UInt32 i=0;i<output->mNumberBuffers;++i){
+                auto& b=output->mBuffers[i];
+                if(b.mData&&b.mDataByteSize<=self.maximum*2*sizeof(float))
+                    std::memset(b.mData,0,b.mDataByteSize);
             }
-            output_frames=pcm_frames(output,2,self.output_planar,self.maximum);
-            if(!output_frames){++self.invalid;return noErr;}
+        };
+        auto reject=[&]()noexcept{silence();++self.invalid;return noErr;};
+        auto distinct=[](const AudioBufferList* list)noexcept{
+            if(!list||list->mNumberBuffers>2)return false;
+            if(list->mNumberBuffers<2)return true;
+            const auto& a=list->mBuffers[0];const auto& b=list->mBuffers[1];
+            const auto x=reinterpret_cast<uintptr_t>(a.mData),y=reinterpret_cast<uintptr_t>(b.mData);
+            return x<=y?y-x>=a.mDataByteSize:x-y>=b.mDataByteSize;
+        };
+        if(self.halt.load(std::memory_order_acquire)||self.invalid.load(std::memory_order_relaxed)){
+            silence();return noErr;
         }
-        if(self.halt.load(std::memory_order_acquire)||self.invalid.load(std::memory_order_relaxed))return noErr;
         const auto n=pcm_frames(input,self.channels,self.input_planar,self.maximum);
-        if(!n||(self.output_check&&output_frames!=n)){++self.invalid;return noErr;}
+        if(!n||!distinct(input))return reject();
+        if(self.output_check&&(pcm_frames(output,2,self.output_planar,self.maximum)!=n||!distinct(output)))return reject();
         const auto samples=size_t(n)*self.channels;
-        std::span<const float> source(static_cast<const float*>(input->mBuffers[0].mData),self.input_planar?n:samples);
+        auto packed=std::span(self.input_scratch).first(samples);
         if(self.input_planar&&self.channels==2){
-            auto packed=std::span(self.input_scratch).first(samples);
-            if(!ljeq::macos::pack_stereo(source,{static_cast<const float*>(input->mBuffers[1].mData),n},packed)){++self.invalid;return noErr;}
-            source=packed;
-        }
+            if(!ljeq::macos::pack_stereo({static_cast<const float*>(input->mBuffers[0].mData),n},
+                {static_cast<const float*>(input->mBuffers[1].mData),n},packed))return reject();
+        }else std::memcpy(packed.data(),input->mBuffers[0].mData,samples*sizeof(float));
+        std::span<const float> source=packed;
+        silence();
+        if(self.halt.load(std::memory_order_acquire))return noErr;
         auto result=std::span(self.output).first(samples);
         if(!self.process(source,result,n)){++self.invalid;return noErr;}
         // Confirm the actual diagnostic signal traversed the DSP and FIFO.

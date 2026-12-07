@@ -13,16 +13,19 @@ import UniformTypeIdentifiers
     @Published var status = "Editor · sin reproducción conectada"
     private let engine: OpaquePointer?
     private var sessionWritable = true
+    private var pendingSave: Task<Void, Never>?
+    private var sessionDirty = false
     private let sessionURL: URL?
+    private var backupURL: URL? { sessionURL?.appendingPathExtension("bak") }
     init() {
         engine = ljstudio_create()
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("LJ-EQ", isDirectory: true)
         sessionURL = directory?.appendingPathComponent("LastSession.ljeq")
-        if let directory { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        if let url = sessionURL, FileManager.default.fileExists(atPath: url.path) {
-            do { try importData(readBounded(url)); status = "Sesión recuperada · audio no conectado" }
-            catch { sessionWritable = false; status = "Sesión no válida; original conservado. Guarda un perfil aparte." }
+        if let directory {
+            do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+            catch { sessionWritable = false; status = "No se pudo preparar el almacenamiento local" }
         }
+        restoreSession()
         refresh()
     }
     deinit { if let engine { ljstudio_destroy(engine) } }
@@ -87,17 +90,94 @@ import UniformTypeIdentifiers
         guard success != 0 else { throw CocoaError(.fileReadCorruptFile) }
     }
     private func readBounded(_ url: URL) throws -> Data {
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, size > 0, size <= 16384 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: 16385) ?? Data()
-        guard data.count <= 16384 else { throw CocoaError(.fileReadCorruptFile) }
+        guard data.count == size, !data.isEmpty, data.count <= 16384 else { throw CocoaError(.fileReadCorruptFile) }
         return data
     }
+    private func validated(_ data: Data) -> Bool {
+        guard !data.isEmpty, data.count <= 16384, let probe = ljstudio_create() else { return false }
+        defer { ljstudio_destroy(probe) }
+        return data.withUnsafeBytes { bytes in
+            ljstudio_import(probe, bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count)) != 0
+        }
+    }
+    private func exists(_ url: URL) -> Bool {
+        // Include dangling symbolic links rather than treating them as missing.
+        if FileManager.default.fileExists(atPath: url.path) { return true }
+        return (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
+    }
+    private func restoreSession() {
+        guard sessionWritable, let url = sessionURL, let backup = backupURL else { return }
+        if exists(url), let data = try? readBounded(url), validated(data) {
+            do { try importData(data); status = "Sesión recuperada · audio no conectado"; return }
+            catch { sessionWritable = false; status = "No se pudo restaurar la sesión"; return }
+        }
+        if !exists(url) && !exists(backup) { return }
+        guard let recovered = try? readBounded(backup), validated(recovered) else {
+            sessionWritable = false
+            status = "Sesión sin copia válida · originales conservados. Guarda un perfil aparte."
+            return
+        }
+        do {
+            try importData(recovered)
+            if exists(url) {
+                // Archive only a bounded regular file, never a link or an
+                // oversized file. Preserve the original if archiving fails.
+                let damaged = try readBounded(url)
+                let archive = url.appendingPathExtension("damaged-" + UUID().uuidString)
+                try damaged.write(to: archive, options: .withoutOverwriting)
+            }
+            try recovered.write(to: url, options: .atomic)
+            status = "Sesión reparada desde copia válida · audio no conectado"
+        } catch {
+            sessionWritable = false
+            status = "Copia recuperada en memoria · original conservado. Guarda un perfil aparte."
+        }
+    }
     private func saveSession() {
-        guard sessionWritable, let url = sessionURL else { return }
-        // Preserve the last valid edit even when the window closes immediately.
-        do { try encoded().write(to: url, options: .atomic) }
-        catch { status = "No se pudo guardar la sesión" }
+        guard sessionWritable, sessionURL != nil else { return }
+        sessionDirty = true
+        pendingSave?.cancel()
+        // Keep filesystem writes away from each individual slider update.
+        pendingSave = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 350_000_000) }
+            catch { return }
+            self?.flushSession()
+        }
+    }
+    func flushSession() {
+        pendingSave?.cancel(); pendingSave = nil
+        guard sessionDirty, sessionWritable, let url = sessionURL, let backup = backupURL else { return }
+        do {
+            let next = try encoded()
+            guard validated(next) else { throw CocoaError(.fileWriteUnknown) }
+            if exists(url) {
+                let previous = try readBounded(url)
+                guard validated(previous) else { throw CocoaError(.fileReadCorruptFile) }
+                if previous == next {
+                    if !exists(backup) { try previous.write(to: backup, options: .atomic) }
+                    sessionDirty = false; return
+                }
+                if exists(backup) {
+                    let prior = try readBounded(backup)
+                    guard validated(prior) else { throw CocoaError(.fileReadCorruptFile) }
+                }
+                try previous.write(to: backup, options: .atomic)
+            } else if !exists(backup) {
+                try next.write(to: backup, options: .atomic)
+            } else {
+                guard validated(try readBounded(backup)) else { throw CocoaError(.fileReadCorruptFile) }
+            }
+            try next.write(to: url, options: .atomic)
+            sessionDirty = false
+        } catch { status = "No se pudo guardar la sesión · datos originales conservados" }
     }
     func openProfile() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "ljeq") ?? .data]
@@ -198,8 +278,12 @@ struct StudioView: View {
             }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)
+            .onDisappear { model.flushSession() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                model.flushSession()
+            }
     }
 }
 @main struct LJStudioApp: App {
-    var body: some Scene { WindowGroup("LJ-EQ Studio") { StudioView() } }
+    var body: some Scene { Window("LJ-EQ Studio", id: "studio") { StudioView() } }
 }

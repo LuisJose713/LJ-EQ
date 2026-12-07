@@ -145,14 +145,14 @@ class DefaultOutput {
                 if(now-last_device>=500){
                     std::wstring current;
                     if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
-                    // Re-inspect periodically to catch same-ID rate/format changes.
+                    last_device=now;
+                }
+                if(now-last_effect>=3000){
+                    // Same-ID format and effect checks at a slower idle cadence.
                     Stream fresh;
                     const auto inspected=inspect(enumerator,info.id.c_str(),eRender,fresh);
                     if(FAILED(inspected)||!fresh.format||fresh.format->nSamplesPerSec!=info.rate||
                        fresh.format->nChannels!=info.channels)return S_FALSE;
-                    last_device=now;
-                }
-                if(now-last_effect>=3000){
                     info.effect=endpoint_effect(info.guid);info.native=native_presence(info.guid);
                     publish(info);last_effect=now;
                 }

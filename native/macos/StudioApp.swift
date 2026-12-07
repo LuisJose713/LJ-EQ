@@ -101,6 +101,7 @@ import Carbon
     }
     func pollAudio(visual: Bool = true) {
         guard let route else { return }
+        ljroute_set_analysis(route,visual ? 1 : 0)
         routeState = ljroute_status(route)
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0

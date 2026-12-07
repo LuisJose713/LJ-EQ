@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_chrome.hpp"
 #include "live_route.hpp"
 #include "studio_resources.h"
 #include <dwmapi.h>
@@ -139,6 +140,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_INITDIALOG||(msg==WM_COMMAND&&LOWORD(wp)==IDC_ROUTE_REFRESH)){
             if(msg==WM_INITDIALOG){
                 BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        studio_ui::install_studio_chrome(dlg);
 #ifndef LJEQ_NATIVE_PREFLIGHT
                 ShowWindow(GetDlgItem(dlg,IDC_NATIVE_STATUS),SW_HIDE);
 #endif

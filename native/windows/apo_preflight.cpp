@@ -305,6 +305,23 @@ int inspect(std::wostream& out,std::wstring& endpoint_id){
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;
 }
 }
+HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
+    try{
+        std::wostringstream ignored;
+        const auto fx=inventory(ignored,endpoint);
+        if(!fx.complete||fx.native_count!=1||fx.foreign||fx.external_eq_count)
+            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        const auto key=std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\")+
+            std::wstring(endpoint.substr(endpoint.size()-38))+L"\\FxProperties";
+        DWORD disabled=0,bytes=sizeof(disabled);
+        const auto result=RegGetValueW(HKEY_LOCAL_MACHINE,key.c_str(),
+            L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",RRF_RT_REG_DWORD|RRF_SUBKEY_WOW6464KEY,
+            nullptr,&disabled,&bytes);
+        if(result!=ERROR_SUCCESS&&result!=ERROR_FILE_NOT_FOUND)return HRESULT_FROM_WIN32(result);
+        if(disabled)return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        return S_OK;
+    }catch(...){return E_FAIL;}
+}
 ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(){
     NativePreflightReport result;
     std::wostringstream out;

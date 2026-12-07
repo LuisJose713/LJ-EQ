@@ -14,6 +14,7 @@
 #include "editor_window.hpp"
 #ifdef LJEQ_NATIVE_PREFLIGHT
 #include "native_preflight.hpp"
+#include "studio_native_route.hpp"
 #include "native_advanced_dialog.hpp"
 #include <future>
 #include <thread>
@@ -229,8 +230,10 @@ struct App {
     std::optional<ljeq::windows::NativePreflightReport> native_report;
     std::wstring native_requested;
     ULONGLONG native_retry=0;
+    std::unique_ptr<ljeq::windows::StudioNativeRoute> native_route;
+    bool native_lab_failed=false;
 #endif
-    bool background_services=true,system_dirty=true;
+    bool background_services=true,system_dirty=true,native_lab=false;
     std::string output_guid;
     std::wstring output_id;
     unsigned output_channels=0;
@@ -492,6 +495,14 @@ void update_history_buttons(App& a){
 }
 void layout(HWND hwnd,App& a);
 void submit_system_profile(App& a,bool priority=false){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    if(a.native_lab){
+        if(a.system_dirty&&a.native_route&&!a.native_lab_failed&&
+           a.native_route->submit(a.output_id,a.live_rate,a.output_channels,advanced(a)))
+            a.system_dirty=false;
+        return;
+    }
+#endif
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
     auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -1197,6 +1208,10 @@ void start_default(App& a){
     a.monitor.start();
 }
 bool pause_default(HWND hwnd,App& a){
+    if(a.native_lab){
+        SetWindowTextW(a.status,L"Prueba APO propio: cierra Studio antes de cambiar de ruta.");
+        return false;
+    }
     cancel_audio_probe(a);cancel_solo(a);
     if(!a.apo.neutral()){
         SetWindowTextW(a.status,L"No se pudo retirar el perfil del sistema. Revisa los permisos de Equalizer APO antes de cambiar de ruta.");return false;
@@ -1242,6 +1257,9 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        if(a.native_lab&&a.native_route){a.native_route->stop();a.native_lab_failed=true;}
+#endif
         cancel_audio_probe(a);cancel_solo(a);
         if(!a.output_guid.empty()){
             a.apo.publish(std::string(ljeq::system_profile_header),true);
@@ -1252,7 +1270,7 @@ void monitor_tick(HWND hwnd,App& a){
         a.next_monitor_retry=now+2000;start_default(a);
         if(!a.monitor.running()){set_text_if_changed(a.status,L"No se pudo iniciar el monitor de Windows; reintentando");return;}
     }
-    if(now>=a.next_apo_discovery){
+    if(!a.native_lab&&now>=a.next_apo_discovery){
         a.next_apo_discovery=now+5000;
         // Re-read the root configuration even when previously linked.
         const bool linked=a.apo.linked();
@@ -1284,6 +1302,36 @@ void monitor_tick(HWND hwnd,App& a){
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;a.next_profile_retry=0;
     }
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    if(a.native_lab){
+        if(a.native_route&&!a.native_lab_failed&&
+           (!ready||m.cable||!format_known||!a.native_route->observe(m.id,m.rate,m.channels))){
+            a.native_route->stop();a.native_lab_failed=true;
+        }
+        if(!a.native_route&&!a.native_lab_failed&&ready&&!m.cable&&format_known&&identified){
+            try{
+                a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(m.id,m.rate,m.channels);
+                if(!a.native_route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint))
+                    a.native_lab_failed=true;
+                a.system_dirty=true;
+            }catch(...){a.native_lab_failed=true;}
+        }
+        submit_system_profile(a);
+        publish_reading(a,m.audio);
+        std::wstring status=L"APO propio · prueba directa · "+m.name;
+        if(a.native_route){
+            const auto state=a.native_route->snapshot();
+            if(a.native_lab_failed||!state.running){
+                status+=L" · Ruta detenida; verifica registro, contexto y efectos. Reabre Studio.";
+                status+=L" · HRESULT "+std::to_wstring(static_cast<unsigned long>(state.status));
+            }else if(state.stored&&state.stored==state.requested)
+                status+=L" · Perfil CAPX guardado · Audición sin verificar";
+            else status+=L" · Enviando perfil CAPX";
+        }else status+=a.native_lab_failed?L" · Ruta no disponible":L" · Esperando salida compatible";
+        set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
+        return; // No external link, write, or automatic fallback in this test.
+    }
+#endif
     using WriteState=studio_ui::ApoLink::WriteState;
     if(a.apo.state()==WriteState::failed&&!a.system_dirty){a.system_dirty=true;a.next_profile_retry=GetTickCount64()+1000;}
     submit_system_profile(a);
@@ -1372,6 +1420,7 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
 }
 void audio_diagnostic(HWND hwnd,App& a){
+    if(a.native_lab)return;
     cancel_audio_probe(a);cancel_solo(a);
     a.apo.connect_existing();
     const auto m=a.monitor.read();
@@ -1399,6 +1448,10 @@ void audio_diagnostic(HWND hwnd,App& a){
     SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
 }
 void toggle_route(HWND hwnd,App& a){
+    if(a.native_lab){
+        SetWindowTextW(a.status,L"Prueba APO propio: no se permite cambiar al motor externo. Cierra y reabre Studio.");
+        return;
+    }
     using LR=studio_ui::live_detail::LiveRoute;
     if(a.live.active()){finish_route(hwnd,a,L"Audio detenido | Restaura la salida original de Windows si es necesario");return;}
     cancel_audio_probe(a);
@@ -1758,11 +1811,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 }
-int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path,bool background_services){
+int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path,bool background_services,bool native_lab){
     const ljeq::DpiGeometry initial_dpi{GetDpiForSystem()};RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     const int ww=work.right-work.left,wh=work.bottom-work.top;
     const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
     App app;
+    app.native_lab=native_lab&&background_services;
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
@@ -1792,7 +1846,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     }
     return result<0?3:static_cast<int>(msg.wParam);
 }
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
     if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)&&!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){
         if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){studio_ui::message(nullptr,L"LJ-EQ Studio",L"No está disponible la escala DPI por monitor.",L"Entendido");return 4;}
     }
@@ -1808,5 +1862,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
         const auto dir=studio_ui::profiles_directory();
         if(!dir.empty())session_path=dir.parent_path()/L"LastSession.ljeq";
     }catch(const std::exception&){}
-    return studio_ui::run_editor(instance,show,session_path);
+    const bool native_lab=command&&std::wstring_view(command)==L"--native-apo-lab";
+    if(native_lab){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        if(studio_ui::message(nullptr,L"Prueba directa del APO propio",
+            L"Solo para un APO ya registrado en una salida compatible, sin otros efectos detectados. "
+            L"Los cambios de las bandas se guardan en el contexto CAPX del dispositivo y pueden persistir al cerrar. "
+            L"No se instalarán controladores ni se usará Equalizer APO. Usa volumen bajo y restaura Bypass antes de cerrar.",
+            L"Probar",L"Cancelar",true)!=IDYES)return 0;
+#else
+        return 6;
+#endif
+    }
+    return studio_ui::run_editor(instance,show,session_path,true,native_lab);
 }

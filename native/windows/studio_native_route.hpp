@@ -37,10 +37,10 @@ public:
     // The worker reopens the default multimedia render endpoint and checks
     // its identity and shared mix on every write, including retry attempts.
     // No route registration, effect changes or claims of audible processing.
-    bool start_default(const deployment::Inventory& inventory,
-                       const deployment::HandoffEvidence& evidence,bool consent){
-        return start(inventory,evidence,consent,
-            [endpoint=id,hz=rate,count=channels](Microsoft::WRL::ComPtr<IMMDevice>& out)->HRESULT{
+    using EndpointGuard=std::function<HRESULT(std::wstring_view)>;
+private:
+    ApoControlWorker::Resolver default_resolver(EndpointGuard guard={}){
+        return [endpoint=id,hz=rate,count=channels,guard=std::move(guard)](Microsoft::WRL::ComPtr<IMMDevice>& out)->HRESULT{
                 out.Reset();
                 Microsoft::WRL::ComPtr<IMMDevice> candidate;
                 auto hr=ApoControlWorker::resolve_default(candidate);
@@ -69,9 +69,26 @@ public:
                    !ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw_format),18u+raw_format->cbSize},format)||
                    format.rate!=hz||format.channels!=count)
                     return AUDCLNT_E_UNSUPPORTED_FORMAT;
+                if(guard){
+                    hr=guard(endpoint);
+                    if(hr!=S_OK)return FAILED(hr)?hr:E_UNEXPECTED;
+                }
                 out=std::move(candidate);
                 return S_OK;
-            });
+            };
+    }
+public:
+    bool start_default(const deployment::Inventory& inventory,
+                       const deployment::HandoffEvidence& evidence,bool consent){
+        return start(inventory,evidence,consent,default_resolver());
+    }
+    // Explicit local lab only: never implies verified deployment or audio.
+    // A strict read-only endpoint guard is mandatory on every store write.
+    bool start_lab_default(bool consent,EndpointGuard guard){
+        if(!consent||!guard||authorized||id.empty()||id.size()>wire::endpoint_limit||
+           rate<44100||rate>192000||(channels!=1&&channels!=2))return false;
+        authorized=control.start(default_resolver(std::move(guard)));
+        return authorized;
     }
     bool observe(std::wstring_view endpoint,unsigned hz,unsigned count){
         if(!authorized)return false;

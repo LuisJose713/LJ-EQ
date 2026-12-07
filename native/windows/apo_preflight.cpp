@@ -237,7 +237,7 @@ bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view e
     struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{id};
     return SUCCEEDED(hr)&&id&&expected==std::wstring_view(id);
 }
-int inspect(std::wostream& out,std::wstring& endpoint_id){
+int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(out,L"COM",hr);return 2;}
     struct Apartment{~Apartment(){CoUninitialize();}} apartment;
     ComPtr<IMMDeviceEnumerator> enumerator;ComPtr<IMMDevice> endpoint;
@@ -302,6 +302,10 @@ int inspect(std::wostream& out,std::wstring& endpoint_id){
     }else out<<L"Advanced effects not eligible at this format lock without a valid compatible static profile.\n";
     if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed during review. Discard this report and retry.\n";return 5;}
     out<<L"Default active render endpoint revalidated after inspection.\n";
+    const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
+    report(out,L"Isolated native lab endpoint guard",guard);
+    lab_candidate=driver_known&&format_known&&supported&&guard==S_OK;
+    out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (read-only; no proof of playback)":L"no (blocked)")<<L"\n";
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;
 }
 }
@@ -325,7 +329,7 @@ HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
 ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(){
     NativePreflightReport result;
     std::wostringstream out;
-    try{result.code=inspect(out,result.endpoint);}
+    try{result.code=inspect(out,result.endpoint,result.lab_candidate);}
     catch(...){result.code=2;out<<L"Preflight aborted. No changes made.\n";}
     result.detail=out.str();return result;
 }

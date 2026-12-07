@@ -5,6 +5,7 @@
 namespace ljeq::windows {
 struct NativePreflightReport {
     int code=2;
+    bool lab_candidate=false; // read-only readiness, never proof of playback
     std::wstring endpoint,detail;
 };
 // Read-only, off the real-time and UI threads. Own COM apartment.

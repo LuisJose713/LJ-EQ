@@ -29,7 +29,7 @@ try {
         '-DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON',
         '-DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON')
     Invoke-Checked 'cmake' @('--build',$build,'--config','Release','--parallel','--target',
-        'ljeq_apo_com_trial','ljeq_apo_com_smoke','ljeq_apo_pcm_smoke','ljeq_apo_property_test')
+        'ljeq_apo_com_trial','ljeq_apo_com_smoke','ljeq_apo_pcm_smoke','ljeq_apo_property_test','ljeq_apo_preflight')
     Invoke-Checked 'ctest' @('--test-dir',$build,'-C','Release','-R','^windows_apo_(com_smoke|property)$','--output-on-failure','--no-tests=error')
     $dll = (Resolve-Path -LiteralPath (Join-Path $build 'Release\ljeq_apo_com_trial.dll')).Path
     Invoke-Checked (Join-Path $build 'Release\ljeq_apo_pcm_smoke.exe') @($dll,'--resident-lab')

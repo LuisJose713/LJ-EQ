@@ -67,7 +67,7 @@ private:
                 ljeq::WaveFormat format{};
                 if(raw_format->cbSize>4096||
                    !ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw_format),18u+raw_format->cbSize},format)||
-                   format.rate!=hz||format.channels!=count)
+                   format.type!=ljeq::SampleType::ieee_float||format.rate!=hz||format.channels!=count)
                     return AUDCLNT_E_UNSUPPORTED_FORMAT;
                 if(guard){
                     hr=guard(endpoint);

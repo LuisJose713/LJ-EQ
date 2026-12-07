@@ -9,6 +9,9 @@ on:
       - 'native/windows/editor_preview.cpp'
       - 'native/windows/native_preflight.hpp'
       - 'native/CMakeLists.txt'
+      - 'Validar-apo-propio.ps1'
+      - 'Comprobar-APO-local.ps1'
+      - 'Comprobar-APO-local.cmd'
       - 'native/src/**'
       - 'native/include/**'
       - 'native/tests/**'
@@ -35,7 +38,7 @@ jobs:
       - name: Compile native APO, Studio objects and test executables (no Studio EXE)
         shell: pwsh
         run: |
-          cmake --build apo-qa --config Release --parallel --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test
+          cmake --build apo-qa --config Release --parallel --target ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh
@@ -49,6 +52,17 @@ jobs:
           & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
           if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
           Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
+      - name: Verify local diagnostic entry points without changing runner audio
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
+          if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
+          }
+          exit 0
       - name: Confirm no distributable EXE or package
         if: always()
         shell: pwsh

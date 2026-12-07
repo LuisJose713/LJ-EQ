@@ -1262,7 +1262,7 @@ void monitor_tick(HWND hwnd,App& a){
 #endif
         cancel_audio_probe(a);cancel_solo(a);
         if(!a.output_guid.empty()){
-            a.apo.publish(std::string(ljeq::system_profile_header),true);
+            if(!a.native_lab)a.apo.publish(std::string(ljeq::system_profile_header),true);
             a.output_guid.clear();a.output_id.clear();a.output_channels=0;
             a.system_dirty=true;a.next_profile_retry=0;
         }

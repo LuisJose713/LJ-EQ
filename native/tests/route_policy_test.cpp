@@ -18,5 +18,14 @@ int main(){
     b=out;b.mix->channels=1;check(validate_route(in,b,true,true)==RouteError::channel_mismatch);
     b=out;b.name=in.name;check(validate_route(in,b,true,true)==RouteError::ok);
     b=out;b.mix=WaveFormat{SampleType::pcm_integer,48000,2,24,24,6};check(validate_route(in,b,true,true)==RouteError::ok);
-    std::cout<<"OK: 12 route policy cases, explicit confirmation, endpoint IDs, format and direction checks\n";
+    // A matching nominal rate and channel count do not prove a valid PCM layout.
+    b=out;b.mix->frame_bytes=0;check(validate_route(in,b,true,true)==RouteError::unsupported_format);
+    b=out;b.mix->valid_bits=24;check(validate_route(in,b,true,true)==RouteError::unsupported_format);
+    b=out;b.mix->container_bits=64;check(validate_route(in,b,true,true)==RouteError::unsupported_format);
+    b=out;b.mix->type=static_cast<SampleType>(99);check(validate_route(in,b,true,true)==RouteError::unsupported_format);
+    auto a=in;a.mix->frame_bytes=0;check(validate_route(a,out,true,true)==RouteError::unsupported_format);
+    a=in;b=out;a.mix->rate=b.mix->rate=8000;check(validate_route(a,b,true,true)==RouteError::unsupported_format);
+    a=in;b=out;a.mix->channels=b.mix->channels=0;check(validate_route(a,b,true,true)==RouteError::unsupported_format);
+    a=in;b=out;a.mix=WaveFormat{SampleType::pcm_integer,192000,1,32,24,4};b.mix=a.mix;check(validate_route(a,b,true,true)==RouteError::ok);
+    std::cout<<"OK: 20 route policy cases, including 8 PCM layout regressions\n";
 }

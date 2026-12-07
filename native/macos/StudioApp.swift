@@ -60,6 +60,7 @@ private enum StudioPalette {
     private var spectrumFrame: UInt64 = 0
     private var recoveryCount: UInt32 = 0
     @Published private(set) var metricLabels = ["—","—","—","—"]
+    @Published private(set) var sessionStereoPeaks: [Double] = []
     @Published private(set) var metricLoss = false
     private var route: OpaquePointer?
     private var requestedRevision: UInt64 = 0
@@ -123,7 +124,7 @@ private enum StudioPalette {
         if let route { ljroute_stop(route); pollAudio() }
     }
     func pollAudio(visual: Bool = true) {
-        guard let route else { return }
+        guard let route else { if !sessionStereoPeaks.isEmpty { sessionStereoPeaks=[] }; return }
         ljroute_set_analysis(route,visual ? 1 : 0)
         routeState = ljroute_status(route)
         let recovered = ljroute_recoveries(route)
@@ -158,7 +159,16 @@ private enum StudioPalette {
             metricLabels = [reading(1, metrics.momentary), reading(2, metrics.short_term),
                 reading(4, metrics.integrated), reading(8, max(metrics.peak_l, metrics.peak_r))]
             metricLoss = metrics.flags & 48 != 0
-        } else { metricLabels = ["—","—","—","—"]; metricLoss = false }
+            // The bridge reports reconstructed session peaks in dBTP, not
+            // instantaneous sample peaks. Never label them as a live meter.
+            let peaks = [metrics.peak_l,metrics.peak_r]
+            let valid = metrics.flags & 8 != 0 && !metricLoss && peaks.allSatisfy { !$0.isNaN && $0 != .infinity }
+            let next = valid ? peaks : []
+            if sessionStereoPeaks != next { sessionStereoPeaks=next }
+        } else {
+            metricLabels = ["—","—","—","—"]; metricLoss = false
+            if !sessionStereoPeaks.isEmpty { sessionStereoPeaks=[] }
+        }
         switch routeState {
         case 1: routeStatus = recoveryCount > 0 ? "Reconectando al mismo dispositivo · intento \(recoveryCount)/2 · audio original" : "Comprobando salida · música original intacta"
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
@@ -1175,6 +1185,48 @@ struct StudioView: View {
         .background(StudioPalette.panel)
         .disabled(graphGestureActive || consoleDragIndex != nil)
     }
+    private func consoleStereoMeter() -> some View {
+        let peaks = model.routeState == 3 ? model.sessionStereoPeaks : []
+        return VStack(spacing:5) {
+            Text("PICO dBTP").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+            Text("Sesión · est.").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing:6) {
+                Text("L").frame(width:23)
+                Text("R").frame(width:23)
+                Spacer(minLength:0)
+            }.font(.caption)
+            Canvas { context,size in
+                let top: CGFloat = 8, bottom = max(top+1,size.height-8), height = bottom-top
+                for channel in 0..<2 {
+                    let x = CGFloat(channel)*29
+                    let lit = peaks.count == 2 ? Int(ceil(min(1,max(0,(peaks[channel]+60)/60))*40)) : 0
+                    for segment in 0..<40 {
+                        let lo = bottom-height*CGFloat(segment+1)/40
+                        let hi = bottom-height*CGFloat(segment)/40
+                        let color: Color = segment >= lit ? StudioPalette.edge : segment >= 38 ? Color(red:0.86,green:0.41,blue:0.39) : segment >= 34 ? Color(red:0.83,green:0.72,blue:0.37) : StudioPalette.accent
+                        context.fill(Path(CGRect(x:x,y:lo,width:23,height:max(0.5,hi-lo-1))),with:.color(color))
+                    }
+                }
+                for db in [0,-6,-12,-24,-36,-48,-60] {
+                    context.draw(Text(String(db)).font(.system(size:9,design:.monospaced)).foregroundColor(.secondary),
+                                 at:CGPoint(x:64,y:top+height*CGFloat(-db)/60),anchor:.leading)
+                }
+            }.frame(minHeight:200,maxHeight:.infinity)
+            HStack(spacing:5) {
+                ForEach(0..<2,id:\.self) { i in
+                    let value = peaks.count == 2 ? (peaks[i].isFinite ? String(format:"%.1f",peaks[i]) : "−∞") : "—"
+                    Text(value).font(.system(size:10,design:.monospaced))
+                        .foregroundStyle(peaks.count == 2 && peaks[i] >= 0 ? .red : .secondary)
+                        .frame(maxWidth:.infinity)
+                }
+            }
+            Text(peaks.count == 2 ? "Máx. de sesión" : "Sin datos").font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(8).frame(width:104)
+        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
+        .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
+        .accessibilityLabel("Picos máximos reconstruidos de sesión izquierda y derecha")
+    }
     private func consoleInspector() -> some View {
         VStack(alignment:.leading,spacing:12) {
             Text("FILTRO SELECCIONADO").font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -1557,6 +1609,9 @@ struct StudioView: View {
                         consoleBandBank()
                     }
                     consoleInspector()
+                    if showMeters || model.sessionStereoPeaks.contains(where:{$0 >= 0}) {
+                        consoleStereoMeter().frame(height:max(395,availableHeight-465))
+                    }
                 }
             } else {
                 responseGraph(compact:false)

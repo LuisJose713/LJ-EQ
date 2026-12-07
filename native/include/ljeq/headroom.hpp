@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/editor_model.hpp>
+#include <ljeq/response_peak.hpp>
 #include <array>
 namespace ljeq {
 // Static frequency-response estimate, not a time-domain or true-peak limiter.
@@ -20,11 +21,17 @@ inline bool estimate_headroom(const ljeq_settings_v1& settings,unsigned rate,Hea
                 const auto& c=p.stages[j];
                 db+=20*std::log10(std::abs((c.b0+c.b1*z+c.b2*z2)/(1.+c.a1*z+c.a2*z2)));
             }
-            peak=std::max(peak,db);
+            return db;
         };
-        sample(0);sample(fs*.5);
-        for(unsigned i=0;i<=4096;++i)sample(20*std::pow((fs*.5)/20.,double(i)/4096));
-        for(unsigned j=0;j<settings.count;++j)sample(settings.bands[j].hz);
+        double refined=0;
+        if(!refined_response_peak(fs*.5,sample,refined))return false;
+        peak=std::max(peak,refined);
+        // Keep the exact configured band centres as additional candidates.
+        for(unsigned j=0;j<settings.count;++j){
+            const double db=sample(settings.bands[j].hz);
+            if(!std::isfinite(db))return false;
+            peak=std::max(peak,db);
+        }
     }
     if(!std::isfinite(peak))return false;
     // Leave 1 dB of estimated margin. Never raise an existing preamp.

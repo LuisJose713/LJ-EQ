@@ -58,6 +58,7 @@ class UserStore final:public IAudioSystemEffectsPropertyStore {
     ComPtr<IPropertyStore> store;
 public:
     bool writable=false;
+    HRESULT open_result=S_OK;
     explicit UserStore(IPropertyStore* p):store(p){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -72,6 +73,12 @@ public:
     HRESULT STDMETHODCALLTYPE OpenUserPropertyStore(DWORD access,IPropertyStore** out) override {
         if(!out)return E_POINTER;*out=nullptr;
         if(access!=STGM_READ&&!(writable&&access==STGM_READWRITE))return E_ACCESSDENIED;
+        if(open_result!=S_OK){
+            // Simulate a partial success with a returned interface: the
+            // client must release it and never report a valid store.
+            if(SUCCEEDED(open_result)&&store)store.CopyTo(out);
+            return open_result;
+        }
         return store?store.CopyTo(out):HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     }
     HRESULT STDMETHODCALLTYPE OpenVolatilePropertyStore(DWORD,IPropertyStore** out) override {
@@ -420,6 +427,12 @@ bool system_test(GetFactory get){
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
     ok=queue.pump(device.Get(),1140)==E_ACCESSDENIED&&!queue.has_pending()&&queue.stored_ticket()==501&&ok;
     user_store->writable=true;
+    user_store->open_result=S_FALSE;
+    ComPtr<IPropertyStore> incomplete;
+    ok=open_user_profile_store(device.Get(),STGM_READ,incomplete.GetAddressOf())==E_UNEXPECTED&&!incomplete&&ok;
+    ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=queue.pump(device.Get(),1210)==E_UNEXPECTED&&!queue.has_pending()&&queue.stored_revision()==6&&ok;
+    user_store->open_result=S_OK;
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
     queue.cancel();
     ok=queue.pump(device.Get(),1210)==S_FALSE&&queue.stored_revision()==6&&ok;

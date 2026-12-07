@@ -44,26 +44,26 @@ private:
                 out.Reset();
                 Microsoft::WRL::ComPtr<IMMDevice> candidate;
                 auto hr=ApoControlWorker::resolve_default(candidate);
-                if(FAILED(hr)||!candidate)return FAILED(hr)?hr:E_UNEXPECTED;
+                if(hr!=S_OK||!candidate)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
                 struct TaskMemory{void* p;~TaskMemory(){CoTaskMemFree(p);}};
                 LPWSTR raw_id=nullptr;
                 hr=candidate->GetId(&raw_id);
                 TaskMemory owned_id{raw_id};
-                if(FAILED(hr)||!raw_id)return FAILED(hr)?hr:E_UNEXPECTED;
+                if(hr!=S_OK||!raw_id)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
                 if(CompareStringOrdinal(raw_id,-1,endpoint.c_str(),-1,TRUE)!=CSTR_EQUAL)
                     return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
                 DWORD state=0;
                 hr=candidate->GetState(&state);
-                if(FAILED(hr))return hr;
+                if(hr!=S_OK)return require_complete(hr);
                 if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
                 Microsoft::WRL::ComPtr<IAudioClient> audio;
                 hr=candidate->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,
                     reinterpret_cast<void**>(audio.GetAddressOf()));
-                if(FAILED(hr)||!audio)return FAILED(hr)?hr:E_UNEXPECTED;
+                if(hr!=S_OK||!audio)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
                 WAVEFORMATEX* raw_format=nullptr;
                 hr=audio->GetMixFormat(&raw_format);
                 TaskMemory owned_format{raw_format};
-                if(FAILED(hr)||!raw_format)return FAILED(hr)?hr:E_UNEXPECTED;
+                if(hr!=S_OK||!raw_format)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
                 ljeq::WaveFormat format{};
                 if(raw_format->cbSize>4096||
                    !ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw_format),18u+raw_format->cbSize},format)||

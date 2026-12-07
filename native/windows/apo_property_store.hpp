@@ -16,6 +16,8 @@ namespace ljeq::windows {
 inline constexpr GUID profile_context={0x8d633d62,0x6d09,0x4f5e,{0x95,0x7a,0x5e,0x8c,0x4f,0xab,0x70,0x31}};
 inline constexpr PROPERTYKEY profile_key={profile_context,2};
 inline constexpr std::size_t property_chars=2*wire::endpoint_bytes;
+// COM success codes other than S_OK are not completion of a required operation.
+inline HRESULT require_complete(HRESULT hr) noexcept {return hr==S_OK?S_OK:FAILED(hr)?hr:E_UNEXPECTED;}
 struct PropertyValue {
     PROPVARIANT value{};
     PropertyValue(){PropVariantInit(&value);}
@@ -30,11 +32,14 @@ inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropert
     if(!out)return E_POINTER;*out=nullptr;
     if(!endpoint||(access!=STGM_READ&&access!=STGM_READWRITE))return E_INVALIDARG;
     PropertyValue param;
-    auto hr=InitPropVariantFromCLSID(profile_context,&param.value);if(FAILED(hr))return hr;
+    auto hr=InitPropVariantFromCLSID(profile_context,&param.value);if(hr!=S_OK)return require_complete(hr);
     Microsoft::WRL::ComPtr<IAudioSystemEffectsPropertyStore> store;
     hr=endpoint->Activate(__uuidof(IAudioSystemEffectsPropertyStore),CLSCTX_INPROC_SERVER,&param.value,reinterpret_cast<void**>(store.GetAddressOf()));
-    if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
-    return store->OpenUserPropertyStore(access,out);
+    if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    Microsoft::WRL::ComPtr<IPropertyStore> user;
+    hr=store->OpenUserPropertyStore(access,user.GetAddressOf());
+    if(hr!=S_OK||!user)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    *out=user.Detach();return S_OK;
 }
 // A single bounded text property carries the whole versioned snapshot.
 // Endpoint identity and CRC are rechecked by the receiver. This is not
@@ -49,12 +54,14 @@ inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view 
     std::array<wchar_t,property_chars+1> chars{};constexpr wchar_t hex[]=L"0123456789abcdef";
     for(std::size_t i=0;i<size;++i){chars[2*i]=hex[packet[i]>>4];chars[2*i+1]=hex[packet[i]&15];}
     PropertyValue value;auto hr=InitPropVariantFromString(chars.data(),&value.value);
-    if(FAILED(hr))return hr;
-    hr=store->SetValue(profile_key,value.value);return FAILED(hr)?hr:store->Commit();
+    if(hr!=S_OK)return require_complete(hr);
+    hr=store->SetValue(profile_key,value.value);
+    if(hr!=S_OK)return require_complete(hr);
+    return require_complete(store->Commit());
 }
 inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::StereoMessage& out) noexcept {
     if(!store)return E_POINTER;
-    PropertyValue value;auto hr=store->GetValue(profile_key,&value.value);if(FAILED(hr))return hr;
+    PropertyValue value;auto hr=store->GetValue(profile_key,&value.value);if(hr!=S_OK)return require_complete(hr);
     if(value.value.vt==VT_EMPTY)return S_FALSE;
     if(value.value.vt!=VT_LPWSTR||!value.value.pwszVal)return E_INVALIDARG;
     const auto* chars=value.value.pwszVal;
@@ -158,21 +165,21 @@ public:
         LPWSTR raw=nullptr;auto hr=endpoint->GetId(&raw);
         struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
         // Use exact canonical ID: the wire codec binds the same code units.
-        if(FAILED(hr)||!raw)return FAILED(hr)?hr:E_UNEXPECTED;
+        if(hr!=S_OK||!raw)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
         if(expected!=raw)return E_INVALIDARG;
         DWORD state=0;hr=endpoint->GetState(&state);
-        if(FAILED(hr))return hr;
+        if(hr!=S_OK)return require_complete(hr);
         if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
         Microsoft::WRL::ComPtr<IMMEndpoint> direction;
         hr=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
-        if(FAILED(hr)||!direction)return FAILED(hr)?hr:E_UNEXPECTED;
+        if(hr!=S_OK||!direction)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
         EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
-        if(FAILED(hr))return hr;
+        if(hr!=S_OK)return require_complete(hr);
         if(flow!=eRender)return E_INVALIDARG;
         hr=lease.acquire();if(hr!=S_OK)return hr;
         Microsoft::WRL::ComPtr<IPropertyStore> store;
         hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
-        if(hr!=S_OK||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+        if(hr!=S_OK||!store){lease.release();return hr==S_OK?E_UNEXPECTED:require_complete(hr);}
         std::array<char16_t,wire::endpoint_limit> id{};
         for(std::size_t i=0;i<expected.size();++i)id[i]=static_cast<char16_t>(expected[i]);
         return action(store.Get(),std::u16string_view(id.data(),expected.size()));

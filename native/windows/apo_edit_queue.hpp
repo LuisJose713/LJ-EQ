@@ -57,7 +57,7 @@ public:
         if(!due(now))return S_FALSE;
         attempted=true;last_attempt=now;++attempts;
         const auto& edit=*pending;
-        last=publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second);
+        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second));
         if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
         else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;publisher.release_writer();}
         return last;

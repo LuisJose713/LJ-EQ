@@ -505,7 +505,15 @@ void submit_system_profile(App& a,bool priority=false){
     }
 #endif
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
-    if(!ljeq::deployment::allow_external_profile(a.output_native)){
+    const auto current=a.monitor.read();
+    if(current.id!=a.output_id||current.guid!=a.output_guid){
+        // The monitor has moved ahead of the GUI snapshot. Keep the edit
+        // pending until monitor_tick binds the new endpoint and format.
+        if(!ljeq::deployment::allow_external_profile(current.native))
+            a.apo.publish(std::string(ljeq::system_profile_header),true);
+        return;
+    }
+    if(!ljeq::deployment::allow_external_profile(current.native)||!ljeq::deployment::allow_external_profile(a.output_native)){
         // Clear only LJ-EQ's owned profile, not unrelated Equalizer APO filters.
         a.apo.publish(std::string(ljeq::system_profile_header),true);
         a.system_dirty=false;return;
@@ -1281,7 +1289,7 @@ void monitor_tick(HWND hwnd,App& a){
     // Update admission before any profile submission, including cancellation of
     // temporary audition on a changed endpoint. A stale device must not authorize writes.
     const auto presence=m.id.empty()?ljeq::deployment::NativePresence::unknown:m.native;
-    if(presence!=a.output_native){a.output_native=presence;a.system_dirty=true;a.next_profile_retry=0;}
+    if(presence!=a.output_native){a.output_native=presence;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;}
     if(!a.native_lab&&now>=a.next_apo_discovery){
         a.next_apo_discovery=now+5000;
         // Re-read the root configuration even when previously linked.
@@ -1822,11 +1830,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         return 0;
     }
-    case WM_ENDSESSION:if(wp){save_session(*a);a->apo.neutral();}return 0;
+    case WM_ENDSESSION:if(wp){save_session(*a);if(!a->native_lab)a->apo.neutral();}return 0;
     case WM_CLOSE:
         if(!save_session(*a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
-    case WM_DESTROY:KillTimer(hwnd,system_timer);a->monitor.stop();a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
+    case WM_DESTROY:KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);

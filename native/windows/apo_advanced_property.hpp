@@ -64,7 +64,7 @@ inline bool decode_advanced(std::span<const uint8_t> in,std::u16string_view id,u
 // Read only the endpoint-bound advanced property; malformed data is rejected.
 inline HRESULT read_advanced_property(IPropertyStore* store,std::u16string_view id,unsigned rate,AdvancedProfile& out) noexcept {
     if(!store)return E_POINTER;
-    PropertyValue v;const auto hr=store->GetValue(advanced_key,&v.value);if(FAILED(hr))return hr;
+    PropertyValue v;const auto hr=store->GetValue(advanced_key,&v.value);if(hr!=S_OK)return require_complete(hr);
     if(v.value.vt==VT_EMPTY)return S_FALSE;
     if(v.value.vt!=VT_LPWSTR||!v.value.pwszVal)return E_INVALIDARG;
     const auto* chars=v.value.pwszVal;std::size_t n=0;

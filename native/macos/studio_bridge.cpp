@@ -62,6 +62,14 @@ int ljhifi_save(LJHiFiWorkspace* p,const char* directory){try{return p&&director
 int ljhifi_restore(LJHiFiWorkspace* p,const char* directory){try{return p&&directory&&*directory&&p->model.restore_initial(directory);}catch(...){return 0;}}
 int ljhifi_flush(LJHiFiWorkspace* p,const char* directory){try{return p&&p->model.save_dirty(directory?std::filesystem::path(directory):std::filesystem::path{});}catch(...){return 0;}}
 uint32_t ljhifi_dirty(const LJHiFiWorkspace* p){return p&&p->model.current_unsaved();}
+uint32_t ljhifi_export(const LJHiFiWorkspace* p,char* bytes,uint32_t capacity){
+    if(!p||!bytes||!capacity)return 0;
+    try{
+        std::string raw;
+        if(!ljeq::hifi::encode_profile(p->model.snapshot(),48000,raw)||raw.size()>capacity)return 0;
+        std::memcpy(bytes,raw.data(),raw.size());return static_cast<uint32_t>(raw.size());
+    }catch(...){return 0;}
+}
 int ljhifi_load(LJHiFiWorkspace* p,const char* directory){try{
     if(!p||!directory||!*directory)return 0;
     const auto s=p->model.load(directory);

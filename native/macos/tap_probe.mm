@@ -571,7 +571,7 @@ static int run_channel_tone(unsigned channels,unsigned slot,bool bass,LiveContro
 }
 // Unmuted diagnostic; exact endpoint stream and stereo-only program material.
 // No DSP samples reach the physical outputs.
-static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,const ljeq::hifi::Config* draft=nullptr,const std::array<unsigned,6>* slots=nullptr){
+static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,const ljeq::hifi::Config* draft=nullptr,const std::array<unsigned,6>* slots=nullptr,bool audible=false,const std::string* expected_identity=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
     using namespace ljeq::macos;
@@ -581,6 +581,8 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     if(static_cast<unsigned>(profile.mode)!=mode)return 1;
     const auto identity=inspect_output(profile.outputs);
     if(!identity.valid()){std::cerr<<"Default output does not match required Float32 channel layout.\n";return 1;}
+    if(expected_identity&&identity_key(identity)!=*expected_identity){if(control)control->failure.store(3);return 1;}
+    if(audible&&(!expected_identity||!control||!draft||!slots))return 1;
     Route route;
     const pid_t pid=getpid();AudioObjectID own=kAudioObjectUnknown;
     auto status=read(kAudioObjectSystemObject,kAudioHardwarePropertyTranslatePIDToProcessObject,own,sizeof(pid),&pid);
@@ -590,7 +592,7 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     // The selected endpoint's only stream, not every output in the system.
     CATapDescription* desc=[[CATapDescription alloc] initExcludingProcesses:@[@(own)] andDeviceUID:outputUID withStream:0];
     if(!desc)return 1;
-    desc.name=@"LJ-EQ Hi-Fi silent topology check";desc.privateTap=YES;desc.muteBehavior=CATapUnmuted;
+    desc.name=audible?@"LJ-EQ Hi-Fi audible validation":@"LJ-EQ Hi-Fi silent topology check";desc.privateTap=YES;desc.muteBehavior=audible?CATapMutedWhenTapped:CATapUnmuted;
     status=AudioHardwareCreateProcessTap(desc,&route.tap);
     if(status!=noErr||route.tap==kAudioObjectUnknown)return error("Create unmuted device-scoped tap",status);
     AudioStreamBasicDescription tap_format{};
@@ -630,31 +632,32 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     plan.confirmed=true;
     route.hifi_capture=std::make_unique<HiFiHalRender>();
     auto& capture=*route.hifi_capture;
-    if(!capture.prepare(inf,outf,8192,profile,plan,true))return 1;
+    if(!capture.prepare(inf,outf,8192,profile,plan,!audible))return 1;
     status=AudioDeviceCreateIOProcID(route.aggregate,&HiFiHalRender::io_proc,&capture,&route.proc);
     if(status!=noErr||!route.proc)return error("Register Hi-Fi silent callback",status);
     if(!identity.matches(inspect_output(profile.outputs))){std::cerr<<"Output changed before start.\n";return 1;}
     if(stopping())return 3;
-    if(control){control->rate.store(static_cast<uint32_t>(rate));control->remaining.store(5);control->state.store(2);}
+    const unsigned seconds=audible?30:5;
+    if(control){control->rate.store(static_cast<uint32_t>(rate));control->remaining.store(seconds);control->state.store(2);}
     status=AudioDeviceStart(route.aggregate,route.proc);
     if(status!=noErr)return error("Start Hi-Fi silent diagnostic",status);
     route.started=true;
     using Clock=std::chrono::steady_clock;
     const auto start=Clock::now();TapHealth health(0);TapFault fault=TapFault::none;
     bool cancelled=false;
-    while(Clock::now()-start<std::chrono::seconds(5)){
+    while(Clock::now()-start<std::chrono::seconds(seconds)){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         if(stopping()){cancelled=true;break;}
         const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
         fault=health.observe(static_cast<uint64_t>(elapsed),capture.frames(),capture.failed(),
             identity.matches(inspect_output(profile.outputs)));
-        if(control){control->frames.store(capture.frames());control->remaining.store(static_cast<uint32_t>(std::max<int64_t>(0,5-elapsed/1000)));if(capture.frames())control->state.store(3);hf::MeterReading meter{};if(capture.read_meter(meter)){std::lock_guard lock(control->analysis_mutex);control->hifi_meter=meter;}}
+        if(control){control->frames.store(capture.frames());control->remaining.store(static_cast<uint32_t>(std::max<int64_t>(0,static_cast<int64_t>(seconds)-elapsed/1000)));if(capture.frames())control->state.store(3);hf::MeterReading meter{};if(capture.read_meter(meter)){std::lock_guard lock(control->analysis_mutex);control->hifi_meter=meter;}}
         if(fault!=TapFault::none)break;
     }
     if(control){hf::MeterReading meter{};if(capture.read_meter(meter)){std::lock_guard lock(control->analysis_mutex);control->hifi_meter=meter;}}
     const bool closed=route.close();
     const auto frames=capture.frames();
-    const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
+    const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0&&(!expected_identity||capture.signal_frames()>0);
     if(control){control->frames.store(frames);if(!closed)control->failure.store(7);else if(capture.rejected_source())control->failure.store(9);else if(fault!=TapFault::none)control->failure.store(static_cast<uint32_t>(fault)+1);else if(!passed&&!cancelled)control->failure.store(capture.failed()?4u:8u);}
     if(cancelled)return closed?3:1;
     if(capture.rejected_source())std::cerr<<"Source contains non-stereo or invalid PCM; no channels discarded.\n";
@@ -662,9 +665,10 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
         if(!identity.matches(inspect_output(profile.outputs))){control->failure.store(3);return 1;}
         std::lock_guard lock(control->analysis_mutex);control->checked_identity=identity_key(identity);
     }
-    std::cout<<"Hi-Fi silent diagnostic: "<<frames<<" PCM frames, "<<profile.outputs
+    std::cout<<(audible?"Hi-Fi audible validation: ":"Hi-Fi silent diagnostic: ")<<frames<<" PCM frames, "<<profile.outputs
         <<" output channels at "<<rate<<" Hz; "<<(passed&&closed?"PASS":"FAIL")<<"\n";
-    std::cout<<"Original playback was not muted; no processed signal sent to speakers. Not a physical mapping or audible test.\n";
+    if(!audible)std::cout<<"Original playback was not muted; no processed signal sent to speakers. Not a physical mapping or audible test.\n";
+    else std::cout<<"Audible validation ended; verify speakers and restored original audio.\n";
     return passed&&closed?0:1;
 }
 }
@@ -771,6 +775,53 @@ LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const 
         for(unsigned i=0;i<6;++i)plan.slots[i]=slots[i];
         ljeq::hifi::Config mapped{};if(!plan.apply(profile,mapped))return nullptr;
         return start_hifi_check(static_cast<uint32_t>(profile.mode),profile,plan.slots);
+    }catch(...){return nullptr;}
+}
+// Explicit 30-second audible validation, never auto-start or auto-retry.
+// Speaker confirmation is supplied by the current UI session, not inferred
+// from callback counters. Every start runs an independent unmuted preflight.
+LJRoute* ljroute_start_hifi_audible(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count,
+                                  const char* identity,uint32_t identity_size,uint32_t confirmed_roles){
+    if(!bytes||!size||size>ljeq::hifi::profile_limit||!slots||count!=6||!identity||
+       !identity_size||identity_size>4096||route_poisoned.load())return nullptr;
+    try{
+        ljeq::hifi::Config profile{};
+        if(!ljeq::hifi::decode_profile({bytes,size},48000,profile))return nullptr;
+        ljeq::macos::HiFiOutputPlan plan{};plan.rate=48000;plan.physical_channels=profile.outputs;plan.confirmed=true;
+        unsigned active=0;
+        for(unsigned i=0;i<6;++i){plan.slots[i]=slots[i];if(slots[i]!=255)active|=1u<<i;}
+        ljeq::hifi::Config mapped{};
+        if(confirmed_roles!=active||!plan.apply(profile,mapped))return nullptr;
+        std::string expected(identity,identity_size);
+        if(expected.find('\0')!=std::string::npos)return nullptr;
+        bool busy=false;if(!route_busy.compare_exchange_strong(busy,true))return nullptr;
+        shutdown_requested.store(false);
+        try{
+            auto control=std::make_shared<LiveControl>();control->duration=30;control->hifi_check=true;
+            auto handle=std::make_unique<LJRoute>();handle->control=control;
+            std::thread worker([control,profile,slots=plan.slots,expected=std::move(expected)]{
+                @autoreleasepool {
+                    int result=1;
+                    try{
+                        if(@available(macOS 14.2,*)){
+                            const auto mode=static_cast<unsigned>(profile.mode);
+                            result=run_hifi_output_check(mode,control.get(),&profile,&slots,false,&expected);
+                            if(result==0&&!control->stop.load()&&!shutdown_requested.load()&&!route_poisoned.load()){
+                                control->frames.store(0);control->remaining.store(30);control->state.store(1);
+                                {std::lock_guard lock(control->analysis_mutex);control->hifi_meter={};control->checked_identity.clear();}
+                                result=run_hifi_output_check(mode,control.get(),&profile,&slots,true,&expected);
+                            }else if(control->stop.load()||shutdown_requested.load())result=3;
+                        }
+                    }catch(...){result=1;}
+                    if(route_poisoned.load())control->failure.store(7);
+                    const bool good=(result==0||result==3)&&!route_poisoned.load();
+                    if(!good&&!control->failure.load())control->failure.store(1);
+                    control->processed.store(result==0&&good?1:0);
+                    control->remaining.store(0);route_busy.store(false);control->state.store(good?5u:6u);
+                }
+            });
+            worker.detach();return handle.release();
+        }catch(...){route_busy.store(false);return nullptr;}
     }catch(...){return nullptr;}
 }
 uint32_t ljroute_checked_identity(const LJRoute* h,char* bytes,uint32_t capacity){

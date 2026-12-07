@@ -14,10 +14,10 @@ class HiFiWorkspaceWindow {
     ljeq::hifi::Workspace model;
     HWND window=nullptr,gain_slider=nullptr,gain_caption=nullptr;
     std::uint64_t gain_epoch=0;
-    bool uniform_bands=false;
+    bool uniform_bands=true;
     std::filesystem::path directory;
     std::wstring status=L"Editor de perfiles · audio físico desconectado";
-    static constexpr COLORREF bg=RGB(13,16,22),panel=RGB(23,28,37),fg=RGB(240,244,249),muted=RGB(161,175,193),accent=RGB(83,224,196);
+    static constexpr COLORREF bg=RGB(16,18,22),panel=RGB(25,28,33),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183);
     static constexpr std::array<COLORREF,16> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
     static constexpr const wchar_t* modes[]={L"2.0",L"2.1",L"2.2",L"4.0",L"4.1",L"4.2"};
     static constexpr const wchar_t* roles[]={L"Frontal L",L"Frontal R",L"Trasero L",L"Trasero R",L"Sub 1",L"Sub 2",L"Master"};
@@ -133,7 +133,7 @@ class HiFiWorkspaceWindow {
     bool draw(const DRAWITEMSTRUCT& d){
         const unsigned id=d.CtlID;const bool disabled=(d.itemState&ODS_DISABLED)!=0;
         bool active=id==mode_base+model.mode()||id==role_base+model.target()||id==band_base+model.band()||id==param_base+parameter;
-        fill(d.hDC,d.rcItem,active?RGB(36,57,65):panel);SetBkMode(d.hDC,TRANSPARENT);
+        fill(d.hDC,d.rcItem,active?RGB(36,49,47):panel);SetBkMode(d.hDC,TRANSPARENT);
         SetTextColor(d.hDC,disabled?RGB(100,113,128):id>=band_base&&id<band_base+16?(uniform_bands?accent:colors[id-band_base]):active?accent:fg);
         auto f=CreateFontW(-px(13),0,0,0,active?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         auto old=SelectObject(d.hDC,f);RECT r=d.rcItem;

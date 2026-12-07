@@ -59,6 +59,8 @@ uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);
 int ljstudio_curve_phase(const LJStudio*,double*,double*,uint32_t);
+// Static response evaluated at the actual route rate; no profile mutations.
+int ljstudio_curve_at_rate(const LJStudio*,uint32_t rate,double* db,double* phase,uint32_t count);
 // Session-local A/B reference, complete validated profile including dynamics.
 int ljstudio_store_reference(LJStudio*);
 int ljstudio_has_reference(const LJStudio*);

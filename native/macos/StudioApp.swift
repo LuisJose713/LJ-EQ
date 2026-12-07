@@ -10,7 +10,13 @@ import Combine
     @Published private(set) var bypass = false
     @Published private(set) var domain: UInt32 = 0
     @Published private(set) var activeDomain: UInt32 = 0
-    @Published var selection = 0
+    @Published var selection = 0 {
+        didSet { if oldValue != selection { editEpoch &+= 1 } }
+    }
+    @Published private(set) var editEpoch: UInt64 = 1
+    @Published private(set) var profileTitle = "Personalizado"
+    static let musicNames = ["Plano","Rock","Metal","Salsa","Hip-Hop","Jazz","Clásica","Electrónica","Reguetón","Blues","Voces / acústica","Contorno suave","Detalle de guitarra"]
+    static let equipmentNames = ["Portátil","Altavoces de escritorio","Audífonos Hi-Fi","Sistema 2.1 · solo EQ","Exterior / PA","Referencia Hi-Fi"]
     @Published var status = "Editor · sin reproducción conectada"
     @Published private(set) var routeState: UInt32 = 0
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
@@ -142,15 +148,20 @@ import Combine
         if ljstudio_curve(engine, &next, UInt32(next.count)) != 0 { curve = next }
         submitAudioProfile()
     }
-    func change(_ update: (inout LJBand) -> Void) {
-        guard let engine, bands.indices.contains(selection) else { return }
+    func change(_ token: UInt64, _ update: (inout LJBand) -> Void) {
+        guard token == editEpoch, let engine, bands.indices.contains(selection) else { return }
         var band = bands[selection]; update(&band)
-        if ljstudio_set(engine, UInt32(selection), band) != 0 { refresh(); saveSession() }
-        else { status = "Parámetro fuera de rango" }
+        if ljstudio_set(engine, UInt32(selection), band) != 0 {
+            profileTitle = "Personalizado"; refresh(); saveSession()
+        } else { status = "Parámetro fuera de rango" }
+    }
+    func editPreamp(_ token: UInt64, _ gain: Double) {
+        guard token == editEpoch else { return }
+        setPreamp(gain)
     }
     func setPreamp(_ gain: Double) {
         guard let engine, ljstudio_set_preamp(engine, gain) != 0 else { return }
-        refresh(); saveSession()
+        profileTitle = "Personalizado"; refresh(); saveSession()
     }
     func setBypass(_ value: Bool) {
         guard let engine, ljstudio_set_bypass(engine, value ? 1 : 0) != 0 else { return }
@@ -166,23 +177,27 @@ import Combine
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         guard ljstudio_set_domain(engine, value) != 0 else { return }
-        refresh(); saveSession()
+        editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession()
     }
     func selectDomain(_ value: UInt32) {
-        guard let engine, ljstudio_select_domain(engine, value) != 0 else { return }
-        refresh(); saveSession()
+        guard value != activeDomain, let engine, ljstudio_select_domain(engine, value) != 0 else { return }
+        editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession()
     }
     func applyPreset(_ family: UInt32, _ index: UInt32) {
-        guard let engine, ljstudio_preset(engine, family, index) != 0 else {
+        let names = family == 0 ? Self.musicNames : Self.equipmentNames
+        guard family <= 1, names.indices.contains(Int(index)), let engine,
+              ljstudio_preset(engine, family, index) != 0 else {
             status = "Perfil no disponible"; return
         }
-        refresh(); saveSession(); submitAudioProfile()
+        editEpoch &+= 1; profileTitle = names[Int(index)]
+        // refresh submits the current profile exactly once.
+        refresh(); saveSession()
         status = "Perfil aplicado a la curva seleccionada"
     }
     func reset() {
         guard route == nil else { status = "Detén la prueba antes de restablecer el perfil completo"; return }
         guard let engine, ljstudio_reset(engine) != 0 else { return }
-        refresh(); saveSession()
+        editEpoch &+= 1; profileTitle = "Plano"; refresh(); saveSession()
     }
     func editDynamic() {
         guard route == nil, let engine else { status = "Detén la prueba para modificar el banco dinámico"; return }
@@ -328,7 +343,7 @@ import Combine
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "ljeq") ?? .data]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try importData(readBounded(url)); refresh(); saveSession(); status = "Perfil cargado · audio no conectado" }
+        do { try importData(readBounded(url)); editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession(); status = "Perfil cargado · audio no conectado" }
         catch { status = "Perfil inválido; ajustes actuales conservados" }
     }
     func saveProfile() {
@@ -570,15 +585,15 @@ struct StudioView: View {
                 Spacer()
                 Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
                 Button("Guardar", action: model.saveProfile)
-                Menu("Perfiles") {
+                Menu("Perfil: " + model.profileTitle) {
                     Menu("Música") {
-                        ForEach(Array(["Plano","Rock","Metal","Salsa","Hip-Hop","Jazz","Clásica","Electrónica","Reguetón","Blues","Voces / acústica","Contorno suave","Detalle de guitarra"].enumerated()), id: \.offset) { index, name in
-                            Button(name) { model.applyPreset(0, UInt32(index)) }
+                        ForEach(StudioModel.musicNames.indices,id:\.self) { index in
+                            Button(StudioModel.musicNames[index]) { model.applyPreset(0, UInt32(index)) }
                         }
                     }
                     Menu("Equipos") {
-                        ForEach(Array(["Portátil","Altavoces de escritorio","Audífonos Hi-Fi","Sistema 2.1 · solo EQ","Exterior / PA","Referencia Hi-Fi"].enumerated()), id: \.offset) { index, name in
-                            Button(name) { model.applyPreset(1, UInt32(index)) }
+                        ForEach(StudioModel.equipmentNames.indices,id:\.self) { index in
+                            Button(StudioModel.equipmentNames[index]) { model.applyPreset(1, UInt32(index)) }
                         }
                     }
                 }.disabled(model.routeState == 4)
@@ -662,7 +677,7 @@ struct StudioView: View {
                 Text("Medición incompleta · pérdidas de análisis").font(.caption).foregroundStyle(.orange)
             }
             if model.bands.indices.contains(model.selection) {
-                let band = model.bands[model.selection]
+                let band = model.bands[model.selection], token = model.editEpoch
                 HStack {
                     // A single compact selector preserves keyboard/VoiceOver access
                     // to all filters, including overlapping graph points.
@@ -672,18 +687,18 @@ struct StudioView: View {
                             Text(hz >= 1000 ? String(format:"%.2f kHz",hz/1000) : String(format:"%.0f Hz",hz)).tag(i)
                         }
                     }.frame(maxWidth:180)
-                    Picker("Filtro", selection: Binding(get:{band.kind},set:{v in model.change{$0.kind=v}})) {
+                    Picker("Filtro", selection: Binding(get:{band.kind},set:{v in model.change(token){$0.kind=v}})) {
                         Text("Low shelf").tag(UInt32(0)); Text("Bell").tag(UInt32(1)); Text("High shelf").tag(UInt32(2))
                     }.frame(maxWidth:240)
-                    Toggle("Banda activa", isOn: Binding(get:{band.enabled != 0},set:{v in model.change{$0.enabled=v ? 1 : 0}}))
+                    Toggle("Banda activa", isOn: Binding(get:{band.enabled != 0},set:{v in model.change(token){$0.enabled=v ? 1 : 0}}))
                     Spacer()
                     Button("Dinámica", action: model.editDynamic).disabled(model.routeState != 0)
                 }
                 HStack(spacing: 20) {
-                    VStack(alignment:.leading) { Text(String(format:"Frecuencia · %.0f Hz",band.hz)); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change{$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
-                    VStack(alignment:.leading) { Text(String(format:"Ganancia · %+.1f dB",band.gain)); Slider(value:Binding(get:{band.gain},set:{v in model.change{$0.gain=v}}),in:-24...24) }
-                    VStack(alignment:.leading) { Text(String(format:"Q · %.2f",band.q)); Slider(value:Binding(get:{band.q},set:{v in model.change{$0.q=v}}),in:0.25...10) }
-                    VStack(alignment:.leading) { Text(String(format:"Preamp · %+.1f dB",model.preamp)); Slider(value:Binding(get:{model.preamp},set:model.setPreamp),in:-24...0) }
+                    VStack(alignment:.leading) { Text(String(format:"Frecuencia · %.0f Hz",band.hz)); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change(token){$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
+                    VStack(alignment:.leading) { Text(String(format:"Ganancia · %+.1f dB",band.gain)); Slider(value:Binding(get:{band.gain},set:{v in model.change(token){$0.gain=v}}),in:-24...24) }
+                    VStack(alignment:.leading) { Text(String(format:"Q · %.2f",band.q)); Slider(value:Binding(get:{band.q},set:{v in model.change(token){$0.q=v}}),in:0.25...10) }
+                    VStack(alignment:.leading) { Text(String(format:"Preamp · %+.1f dB",model.preamp)); Slider(value:Binding(get:{model.preamp},set:{model.editPreamp(token,$0)}),in:-24...0) }
                 }
             }
             HStack {

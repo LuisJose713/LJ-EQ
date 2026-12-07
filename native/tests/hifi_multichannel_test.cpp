@@ -358,5 +358,34 @@ int main(){
     check(e->processed_revision()==1&&e->mixer_revision()==5);
     check(e->inspect_mixer(read_mix,mix_revision)&&read_mix.master_db==-3&&read_mix.mute_mask==0&&read_mix.fader_db[sub2]==-12);
     editor.unbind();
+    // Save the live accepted settings, not a stale initialization copy.
+    // Navigation and persistence must never send a new audio revision.
+    auto live_profile=defaults(Mode::quad_dual);
+    live_profile.channels[front_l].delay_ms=2;
+    live_profile.channels[front_l].slot=1;live_profile.channels[front_r].slot=0;
+    check(e->configure(rate,live_profile,true));
+    const auto generation=e->control_generation();
+    check(editor.bind(*e)&&editor.select(sub2)&&editor.begin_edit(inspected,token));
+    inspected.preamp=-8;
+    check(editor.replace(token,inspected));
+    check(e->edit_mixer(Mixer::Field::fader,front_r,0,-11));
+    SessionSnapshot captured{};
+    check(e->capture_session(captured)&&!captured.settled&&captured.eq_revision==1&&captured.mixer_revision==1);
+    check(captured.settings.channels[sub2].eq.preamp==-8&&captured.settings.mixer.fader_db[front_r]==-11);
+    const auto live_path=root/"live.ljeqhifi";
+    check(save_hifi_session(live_path,*e,generation)==SessionSave::pending&&!fs::exists(live_path));
+    check(save_hifi_session(live_path,*e,generation,false)==SessionSave::saved);
+    check(recover_hifi_profile(live_path,rate,loaded)==RecoveryState::primary);
+    check(loaded.channels[sub2].eq.preamp==-8&&loaded.mixer.fader_db[front_r]==-11);
+    check(loaded.channels[front_l].slot==1&&loaded.channels[front_l].delay_ms==2);
+    check(e->accepted_eq_revision()==1&&e->processed_revision()==0&&e->mixer_revision()==0);
+    in={.1f,.05f};for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(e->capture_session(captured)&&captured.settled);
+    check(save_hifi_session(live_path,*e,generation)==SessionSave::saved);
+    check(e->accepted_eq_revision()==1&&e->processed_revision()==1&&e->mixer_revision()==1);
+    editor.unbind();
+    check(e->configure(rate,defaults(Mode::stereo),true));
+    check(save_hifi_session(live_path,*e,generation)==SessionSave::unavailable);
+    check(recover_hifi_profile(live_path,rate,loaded)==RecoveryState::primary&&loaded.channels[sub2].eq.preamp==-8);
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

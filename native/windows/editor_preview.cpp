@@ -63,7 +63,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -112,6 +112,23 @@ bool save_preferences(const std::filesystem::path& session,const Preferences& p)
         const auto path=preferences_path(session);
         return !path.empty()&&(p.spectrum_ms==50||p.spectrum_ms==100||p.spectrum_ms==200)&&
             studio_ui::save_profile(path,"LJEQ-PREFS-1\n"+std::to_string(p.spectrum_ms)+"\n"+(p.auto_updates?"1\n":"0\n"));
+    }catch(...){return false;}
+}
+// Independent appearance setting: older versions can still read audio and other preferences.
+std::filesystem::path band_appearance_path(std::filesystem::path session){
+    if(!session.empty())session+=L".band-appearance";
+    return session;
+}
+bool load_uniform_bands(const std::filesystem::path& session){
+    try{
+        std::string raw;const auto path=band_appearance_path(session);
+        return !path.empty()&&studio_ui::read_profile_bytes(path,raw)&&raw=="LJEQ-BANDS-1\nuniform\n";
+    }catch(...){return false;}
+}
+bool save_uniform_bands(const std::filesystem::path& session,bool uniform){
+    try{
+        const auto path=band_appearance_path(session);
+        return !path.empty()&&studio_ui::save_profile(path,uniform?"LJEQ-BANDS-1\nuniform\n":"LJEQ-BANDS-1\nmulticolor\n");
     }catch(...){return false;}
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
@@ -226,6 +243,7 @@ struct App {
     std::filesystem::path session_path;
     Shortcuts shortcuts=default_shortcuts();
     Preferences preferences;
+    bool uniform_bands=false;
     MenuPaintItems menu_paint_items;
     const MenuPaintItems* pending_menu_paint_items=nullptr;
     ljeq::StudioSession session;
@@ -332,6 +350,11 @@ bool install_main_menu(HWND hwnd,App& a){
         for(unsigned i=0;ok&&i<3;++i)ok=AppendMenuW(speed,MF_STRING|(a.preferences.spectrum_ms==periods[i]?MF_CHECKED:0),spectrum_speed_base+i,names[i])!=FALSE;
         if(ok)ok=AppendMenuW(config,MF_STRING|(a.preferences.auto_updates?MF_CHECKED:0),auto_updates_cmd,L"Buscar actualizaciones automáticamente")!=FALSE;
         if(ok&&a.background_services&&!a.native_lab)ok=AppendMenuW(config,MF_STRING|(studio_ui::startup::enabled()?MF_CHECKED:0),startup_cmd,L"Iniciar con Windows · minimizado")!=FALSE;
+    }
+    if(ok){
+        auto appearance=group(config,L"Color de las bandas");ok=appearance!=nullptr;
+        if(ok)ok=AppendMenuW(appearance,MF_STRING|(!a.uniform_bands?MF_CHECKED:0),band_multicolor_cmd,L"Multicolor")!=FALSE;
+        if(ok)ok=AppendMenuW(appearance,MF_STRING|(a.uniform_bands?MF_CHECKED:0),band_uniform_cmd,L"Color uniforme")!=FALSE;
     }
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
@@ -713,9 +736,9 @@ void frequency_label(wchar_t (&out)[32],double hz){
     if(hz>=1000)swprintf_s(out,L"%.3g kHz",hz/1000.);
     else swprintf_s(out,L"%.4g Hz",hz);
 }
-void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned index,bool selected){
+void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned index,bool selected,bool uniform=false){
     const int x=static_cast<int>(std::lround(g.x(b.hz))),y=static_cast<int>(std::lround(g.y(b.gain_db))),radius=selected?8:5;
-    const auto c=b.enabled?colors[index]:muted;
+    const auto c=b.enabled?(uniform?accent:colors[index]):muted;
     const auto circle=[&](int r,COLORREF fill,COLORREF edge,int width){
         auto p=CreatePen(PS_SOLID,width,edge);auto brush=CreateSolidBrush(fill);
         if(p&&brush){auto op=SelectObject(dc,p),ob=SelectObject(dc,brush);Ellipse(dc,x-r,y-r,x+r+1,y+r+1);SelectObject(dc,ob);SelectObject(dc,op);}
@@ -734,7 +757,7 @@ void surface(HDC dc,ljeq::StudioRect r,COLORREF color,COLORREF edge){
 // Color the combined response by its nearest band on the logarithmic axis.
 // Runs share an endpoint so the total response stays continuous; this is UI only.
 template<class Draw>
-void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,unsigned samples,Draw draw){
+void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,unsigned samples,Draw draw,bool uniform=false){
     if(samples<2)return;
     if(s.bypass||!s.count){draw(0u,samples-1,muted);return;}
     std::array<double,LJEQ_MAX_BANDS> centres{};
@@ -746,7 +769,7 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
             if(std::abs(x-centres[i])<std::abs(x-centres[best]))best=i;
         return best;
     };
-    const auto color_at=[&](unsigned band){return s.bands[band].enabled?colors[band]:muted;};
+    const auto color_at=[&](unsigned band){return s.bands[band].enabled?(uniform?accent:colors[band]):muted;};
     unsigned first=0,band=band_at(0);
     for(unsigned segment=1;segment<samples-1;++segment){
         const unsigned next=band_at(segment);
@@ -823,7 +846,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         SetTextColor(dc,graph_source_color(a));DrawTextW(dc,graph_source(a),-1,&sr,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
-    SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?colors[a.selected]:muted);
+    SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
     text(dc,20,l.band_toolbar_y()+3,L"Filtros",muted);
@@ -859,7 +882,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 response_color_runs(g,a.model.draft(),static_cast<unsigned>(points.size()),[&](unsigned first,unsigned last,COLORREF color){
                     auto pen=CreatePen(PS_SOLID,2,color);
                     if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data()+first,static_cast<int>(last-first+1));SelectObject(dc,old);DeleteObject(pen);}
-                });
+                },a.uniform_bands);
                 if(!l.compact()&&a.show_phase){
                     const auto yp=[&](double v){return top+static_cast<int>(std::lround((180.-v)/360.*(bottom-top)));};
                     for(unsigned i=1;i<a.curve_count;++i)if(std::abs(a.cached_phase[i]-a.cached_phase[i-1])<=180)
@@ -867,9 +890,9 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 }
                 RestoreDC(dc,clip);
             }
-            const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,tint(colors[a.selected],grid,38));
-            for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false);
-            node(dc,g,b,a.selected,true);
+            const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,tint(a.uniform_bands?accent:colors[a.selected],grid,38));
+            for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false,a.uniform_bands);
+            node(dc,g,b,a.selected,true,a.uniform_bands);
         }
         if(l.compact()){/* No additional panels or legends. */}
         else if(a.show_phase){
@@ -915,7 +938,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(graph_source(a),source.x+23,source.y+2,width-29,26,source_color,F::caption);
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
-    c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?colors[a.selected]:muted,F::value);
+    c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted,F::value);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
     c.line(inspector.x+14,inspector.y+59,inspector.x+inspector.w-14,inspector.y+59,grid);
@@ -976,7 +999,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         const auto& s=a.model.draft();
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
             c.path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,false,2.4f);
-        });
+        },a.uniform_bands);
         if(!l.compact()&&a.show_phase){
             const auto yp=[&](double v){return top+static_cast<float>((180.-v)/360.)*(bottom-top);};
             std::array<D2D1_POINT_2F,4096> phase_storage{};auto phase=std::span(phase_storage).first(curve.size());
@@ -990,10 +1013,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             }
             if(phase.size()-first>1)c.path(std::span<const D2D1_POINT_2F>(phase.data()+first,phase.size()-first),RGB(205,159,245),false,1.6f);
         }
-        c.line(px(s.bands[a.selected].hz),top,px(s.bands[a.selected].hz),bottom,tint(colors[a.selected],grid,38),1.f);c.pop_clip();
+        c.line(px(s.bands[a.selected].hz),top,px(s.bands[a.selected].hz),bottom,tint(a.uniform_bands?accent:colors[a.selected],grid,38),1.f);c.pop_clip();
         const auto draw_node=[&](unsigned i){
             const auto& b=s.bands[i];const bool selected=i==a.selected;
-            const float xx=px(b.hz),yy=py(b.gain_db),radius=selected?8.f:5.f;const auto edge=b.enabled?colors[i]:muted;
+            const float xx=px(b.hz),yy=py(b.gain_db),radius=selected?8.f:5.f;const auto edge=b.enabled?(a.uniform_bands?accent:colors[i]):muted;
             if(selected)c.circle(xx,yy,radius+5,tint(edge,panel,12),tint(edge,panel,48),1.f);
             c.circle(xx,yy,radius,b.enabled?edge:bg,edge,selected?2.f:1.4f);
             if(selected&&b.enabled)c.circle(xx,yy,3.f,bg,bg,1.f);
@@ -1799,6 +1822,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             SetWindowTextW(a->status,ok?(enable?L"Inicio automático activado · minimizado":L"Inicio automático desactivado"):L"No se pudo cambiar el inicio automático");
             return 0;
         }
+        if((id==band_multicolor_cmd||id==band_uniform_cmd)&&lp==0){
+            if(a->dragging)return 0;
+            const bool uniform=id==band_uniform_cmd;
+            if(uniform==a->uniform_bands)return 0;
+            if(!save_uniform_bands(a->session_path,uniform)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            a->uniform_bands=uniform;
+            a->hifi_workspace.set_uniform_bands(uniform);
+            install_main_menu(hwnd,*a);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
         if(id==auto_updates_cmd||(id>=spectrum_speed_base&&id<spectrum_speed_base+3)){
             if(a->dragging)return 0;
             auto candidate=a->preferences;
@@ -2024,6 +2058,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.startup_deadline=login_start?GetTickCount64()+3000:0;
     app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
+    app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
     wc.hIconSm=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));

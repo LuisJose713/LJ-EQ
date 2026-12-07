@@ -2,6 +2,8 @@
 #include "apo_control_worker.hpp"
 #include <ljeq/advanced_profile.hpp>
 #include <ljeq/deployment_gate.hpp>
+#include <audioclient.h>
+#include <ljeq/wave_format.hpp>
 // Studio-facing session adapter. No device mutation on start, and no
 // authorization from registry presence or loopback meters alone.
 // Lifecycle owner calls join only after the worker has stopped.
@@ -30,6 +32,46 @@ public:
            deployment::preferred_engine(inventory,evidence)!=deployment::Preference::ready_to_select_native)return false;
         authorized=control.start(std::move(resolver));
         return authorized;
+    }
+    // Real-device resolver for an independently authorized deployment.
+    // The worker reopens the default multimedia render endpoint and checks
+    // its identity and shared mix on every write, including retry attempts.
+    // No route registration, effect changes or claims of audible processing.
+    bool start_default(const deployment::Inventory& inventory,
+                       const deployment::HandoffEvidence& evidence,bool consent){
+        return start(inventory,evidence,consent,
+            [endpoint=id,hz=rate,count=channels](Microsoft::WRL::ComPtr<IMMDevice>& out)->HRESULT{
+                out.Reset();
+                Microsoft::WRL::ComPtr<IMMDevice> candidate;
+                auto hr=ApoControlWorker::resolve_default(candidate);
+                if(FAILED(hr)||!candidate)return FAILED(hr)?hr:E_UNEXPECTED;
+                struct TaskMemory{void* p;~TaskMemory(){CoTaskMemFree(p);}};
+                LPWSTR raw_id=nullptr;
+                hr=candidate->GetId(&raw_id);
+                TaskMemory owned_id{raw_id};
+                if(FAILED(hr)||!raw_id)return FAILED(hr)?hr:E_UNEXPECTED;
+                if(CompareStringOrdinal(raw_id,-1,endpoint.c_str(),-1,TRUE)!=CSTR_EQUAL)
+                    return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+                DWORD state=0;
+                hr=candidate->GetState(&state);
+                if(FAILED(hr))return hr;
+                if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+                Microsoft::WRL::ComPtr<IAudioClient> audio;
+                hr=candidate->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,
+                    reinterpret_cast<void**>(audio.GetAddressOf()));
+                if(FAILED(hr)||!audio)return FAILED(hr)?hr:E_UNEXPECTED;
+                WAVEFORMATEX* raw_format=nullptr;
+                hr=audio->GetMixFormat(&raw_format);
+                TaskMemory owned_format{raw_format};
+                if(FAILED(hr)||!raw_format)return FAILED(hr)?hr:E_UNEXPECTED;
+                ljeq::WaveFormat format{};
+                if(raw_format->cbSize>4096||
+                   !ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw_format),18u+raw_format->cbSize},format)||
+                   format.rate!=hz||format.channels!=count)
+                    return AUDCLNT_E_UNSUPPORTED_FORMAT;
+                out=std::move(candidate);
+                return S_OK;
+            });
     }
     bool observe(std::wstring_view endpoint,unsigned hz,unsigned count){
         if(!authorized)return false;

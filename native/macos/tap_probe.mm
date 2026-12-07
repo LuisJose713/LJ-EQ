@@ -1,4 +1,4 @@
-// Explicit, unmuted, private system audio diagnostic. No playback or files.
+// Explicit private tap diagnostics; bounded audible test only after silent preflight. No files.
 #import <Foundation/Foundation.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/CATapDescription.h>
@@ -13,6 +13,8 @@
 #include <array>
 #include <cstring>
 #include <string_view>
+#include <string>
+#include <algorithm>
 #include <unistd.h>
 
 namespace {
@@ -50,7 +52,8 @@ struct Capture {
     std::unique_ptr<Stereo> stereo;
     std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{};
     UInt32 channels=0,maximum=0;
-    bool output_check=false; // immutable once callback starts
+    bool output_check=false,audible=false; // immutable once callback starts
+    std::atomic<bool> halt{false};
     std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0};
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
@@ -66,15 +69,16 @@ struct Capture {
     static OSStatus callback(AudioDeviceID,const AudioTimeStamp*,const AudioBufferList* input,
         const AudioTimeStamp*,AudioBufferList* output,const AudioTimeStamp*,void* opaque) noexcept {
         auto& self=*static_cast<Capture*>(opaque);
-        // Output-check NEVER forwards captured music. Silence the valid
-        // bounded output extent even if the input is missing or malformed.
+        // Initialize the output to silence; only verified audible mode may
+        // replace it, never after a latched fault or stop request.
         if(self.output_check){
             if(!output||output->mNumberBuffers!=1){++self.invalid;return noErr;}
             auto& dst=output->mBuffers[0];
             if(!dst.mData||dst.mDataByteSize>self.maximum*2*sizeof(float)){++self.invalid;return noErr;}
             std::memset(dst.mData,0,dst.mDataByteSize);
-            if(dst.mNumberChannels!=2||dst.mDataByteSize%8){++self.invalid;return noErr;}
+            if(dst.mNumberChannels!=2||dst.mDataByteSize%8||reinterpret_cast<uintptr_t>(dst.mData)%alignof(float)){++self.invalid;return noErr;}
         }
+        if(self.halt.load(std::memory_order_acquire)||self.invalid.load(std::memory_order_relaxed))return noErr;
         if(!input||input->mNumberBuffers!=1){++self.invalid;return noErr;}
         const auto& buf=input->mBuffers[0];
         const auto stride=self.channels*sizeof(float);
@@ -100,7 +104,15 @@ struct Capture {
         ++self.blocks;self.frames.fetch_add(n,std::memory_order_relaxed);
         if(nonzero){++self.signal;if(verified)++self.verified;}
         if(!verified)++self.invalid;
-        if(self.output_check&&verified)self.rendered.fetch_add(n,std::memory_order_relaxed);
+        if(self.output_check&&verified){
+            if(self.audible&&!self.halt.load(std::memory_order_acquire)){
+                // The DSP output has passed finite/gain validation. Clamp
+                // the test output, never amplify the original signal.
+                auto* dst=static_cast<float*>(output->mBuffers[0].mData);
+                for(size_t i=0;i<samples;++i)dst[i]=std::clamp(result[i],-.8f,.8f);
+            }
+            self.rendered.fetch_add(n,std::memory_order_relaxed);
+        }
         return noErr;
     }
 };
@@ -129,9 +141,10 @@ struct Route {
     ~Route(){close();}
 };
 int error(const char* step,OSStatus status){
-    std::cerr<<step<<" failed: "<<status<<". Original playback was not muted.\n";return 1;
+    std::cerr<<step<<" failed: "<<status<<". Private route cleanup will be attempted.\n";return 1;
 }
-int run(unsigned attempt,bool output_check){
+struct OutputIdentity {AudioDeviceID id=kAudioObjectUnknown;Float64 rate=0;};
+int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr){
     Route route;
     AudioDeviceID original=kAudioObjectUnknown;
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,original)!=noErr||
@@ -139,14 +152,34 @@ int run(unsigned attempt,bool output_check){
     Float64 original_rate=0;
     if(read(original,kAudioDevicePropertyNominalSampleRate,original_rate)!=noErr||
        !std::isfinite(original_rate)||original_rate<=0)return error("Inspect default output rate",kAudioHardwareBadDeviceError);
+    if(audible&&(!verified_output||verified_output->id!=original||verified_output->rate!=original_rate)){
+        std::cerr<<"Output changed after silent preflight; audible test cancelled.\n";return 1;
+    }
+    NSString* outputUID=nil;
+    if(output_check){
+        AudioStreamID physical_stream=kAudioObjectUnknown;
+        AudioStreamBasicDescription physical_format{};
+        if(!no_input_streams(original)||!single_stream(original,kAudioDevicePropertyScopeOutput,physical_stream)||
+            read(physical_stream,kAudioStreamPropertyVirtualFormat,physical_format)!=noErr||
+            !float_stereo(physical_format,original_rate)){
+            std::cerr<<"Output check requires output-only interleaved stereo Float32.\n";return 1;
+        }
+        CFStringRef device_uid=nullptr;
+        if(read(original,kAudioDevicePropertyDeviceUID,device_uid)!=noErr||!device_uid)return error("Read output UID",kAudioHardwareBadDeviceError);
+        outputUID=CFBridgingRelease(device_uid);
+    }
     const pid_t pid=getpid();
     AudioObjectID own=kAudioObjectUnknown;
     auto status=read(kAudioObjectSystemObject,kAudioHardwarePropertyTranslatePIDToProcessObject,own,sizeof(pid),&pid);
     if(status!=noErr||own==kAudioObjectUnknown)return error("Resolve own audio process",status);
-    CATapDescription* desc=[[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(own)]];
+    // Scope output tests to the exact physical stream; other devices are
+    // not part of the replacement route. Exclude our own render process.
+    CATapDescription* desc=output_check?
+        [[CATapDescription alloc] initExcludingProcesses:@[@(own)] andDeviceUID:outputUID withStream:0]:
+        [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(own)]];
     if(!desc)return 1;
-    desc.name=@"LJ-EQ unmuted diagnostic";desc.privateTap=YES;
-    desc.muteBehavior=CATapUnmuted;
+    desc.name=audible?@"LJ-EQ bounded audible test":@"LJ-EQ unmuted diagnostic";desc.privateTap=YES;
+    desc.muteBehavior=audible?CATapMutedWhenTapped:CATapUnmuted;
     status=AudioHardwareCreateProcessTap(desc,&route.tap);
     if(status!=noErr||route.tap==kAudioObjectUnknown)return error("Create private tap",status);
     AudioStreamBasicDescription format{};
@@ -171,18 +204,9 @@ int run(unsigned attempt,bool output_check){
         @kAudioAggregateDeviceTapAutoStartKey: @YES
     } mutableCopy];
     if(output_check){
-        // Reject duplex physical devices for now: do not accidentally
-        // treat a microphone stream as the system tap.
-        AudioStreamID physical_stream=kAudioObjectUnknown;
-        AudioStreamBasicDescription physical_format{};
-        if(!no_input_streams(original)||!single_stream(original,kAudioDevicePropertyScopeOutput,physical_stream)||
-            read(physical_stream,kAudioStreamPropertyVirtualFormat,physical_format)!=noErr||
-            !float_stereo(physical_format,original_rate)||!float_stereo(format,original_rate)){
-            std::cerr<<"Output check requires output-only interleaved stereo Float32 at matching rate. No audio changes.\n";return 1;
+        if(!float_stereo(format,original_rate)){
+            std::cerr<<"Tap format differs from physical stream.\n";return 1;
         }
-        CFStringRef device_uid=nullptr;
-        if(read(original,kAudioDevicePropertyDeviceUID,device_uid)!=noErr||!device_uid)return error("Read output UID",kAudioHardwareBadDeviceError);
-        NSString* outputUID=CFBridgingRelease(device_uid);
         config[@kAudioAggregateDeviceSubDeviceListKey]=@[@{@kAudioSubDeviceUIDKey:outputUID,@kAudioSubDeviceDriftCompensationKey:@NO}];
         config[@kAudioAggregateDeviceMasterSubDeviceKey]=outputUID;
         config[@kAudioAggregateDeviceTapListKey]=@[@{@kAudioSubTapUIDKey:uid,@kAudioSubTapDriftCompensationKey:@YES}];
@@ -207,13 +231,19 @@ int run(unsigned attempt,bool output_check){
     }
     route.capture=std::make_unique<Capture>();
     auto& capture=*route.capture;
-    capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;capture.output_check=output_check;
+    capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;capture.output_check=output_check;capture.audible=audible;
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
     settings.preamp_db=-6;
     if(!capture.prepare(static_cast<uint32_t>(format.mSampleRate),settings))return 1;
     status=AudioDeviceCreateIOProcID(route.aggregate,&Capture::callback,&capture,&route.proc);
     if(status!=noErr||!route.proc)return error("Create diagnostic callback",status);
+    AudioDeviceID before_start=kAudioObjectUnknown;Float64 before_rate=0;
+    if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,before_start)!=noErr||
+        before_start!=original||read(original,kAudioDevicePropertyNominalSampleRate,before_rate)!=noErr||
+        before_rate!=original_rate){
+        std::cerr<<"Output changed before start; test cancelled.\n";return 1;
+    }
     status=AudioDeviceStart(route.aggregate,route.proc);
     if(status!=noErr)return error("Start diagnostic (check system audio permission)",status);
     route.started=true;
@@ -231,12 +261,15 @@ int run(unsigned attempt,bool output_check){
         if(fault!=TapFault::none)break;
     }
     // Stop and detach before any retry; never reuse a failed DSP/FIFO.
+    capture.halt.store(true,std::memory_order_release);
     status=AudioDeviceStop(route.aggregate,route.proc);
     if(status!=noErr){route.close();return error("Stop diagnostic",status);}
     route.started=false;
     if(fault!=TapFault::none){
-        std::cerr<<"Tap health fault "<<static_cast<unsigned>(fault)<<"; original playback remains unmuted.\n";
-        return retry_tap(fault,route.close(),attempt)?2:1;
+        std::cerr<<"Tap health fault "<<static_cast<unsigned>(fault)<<"; stopping private route.\n";
+        const bool closed=route.close();
+        // Never silently re-mute after an audible failure.
+        return !audible&&retry_tap(fault,closed,attempt)?2:1;
     }
     std::cout<<"DSP blocks: "<<capture.blocks.load()<<", frames: "<<capture.frames.load()
         <<", non-silent blocks: "<<capture.signal.load()<<", verified -6 dB blocks: "<<capture.verified.load()
@@ -248,21 +281,32 @@ int run(unsigned attempt,bool output_check){
         std::cerr<<"Physical output callback verification incomplete.\n";return 1;
     }
     if(!route.close())return 1;
-    if(output_check)std::cout<<"Private aggregate output callbacks validated: "<<capture.rendered.load()<<" silent output frames. Original audio was never muted.\n";
-    std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
+    if(output_check&&!audible&&verified_output)*verified_output={original,original_rate};
+    if(output_check)std::cout<<"Private aggregate callbacks: "<<capture.rendered.load()<<(audible?" processed":" silent")<<" output frames.\n";
+    if(audible)std::cout<<"Bounded audible trial completed; confirm listening and restored original audio. No physical proof from counters alone.\n";
+    else std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
     return 0;
 }
 }
 int main(int argc,char** argv){
-    const bool output_check=argc==2&&std::string_view(argv[1])=="--output-check";
+    const bool audible=argc==2&&std::string_view(argv[1])=="--audible-lab";
+    const bool output_check=audible||(argc==2&&std::string_view(argv[1])=="--output-check");
     if(argc!=2||(!output_check&&std::string_view(argv[1])!="--capture")){
-        std::cout<<"Use --capture or --output-check explicitly. Original audio stays unmuted; no samples stored or replayed.\n";return 0;
+        std::cout<<"Use --capture, --output-check or --audible-lab explicitly. No samples stored.\n";return 0;
+    }
+    if(audible){
+        std::cout<<"Experimental five-second audio replacement at -6 dB after silent preflight. Lower volume first. "
+            "A fault can interrupt audio until the private route closes. Type YES to allow: "<<std::flush;
+        std::string answer;
+        if(!std::getline(std::cin,answer)||answer!="YES")return 1;
     }
     @autoreleasepool {
         if(@available(macOS 14.2,*)){
             try{
+                OutputIdentity verified{};
                 for(unsigned attempt=1;attempt<=3;++attempt){
-                    const auto result=run(attempt,output_check);
+                    const auto result=run(attempt,output_check,false,&verified);
+                    if(result==0&&audible)return run(1,true,true,&verified);
                     if(result!=2)return result;
                     std::cerr<<"Rebuilding private tap after recoverable fault, attempt "<<attempt+1<<" of 3.\n";
                     std::this_thread::sleep_for(std::chrono::milliseconds(500u<<attempt));

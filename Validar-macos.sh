@@ -19,3 +19,6 @@ echo 'Editor local (sin audio conectado): open "native-macos-local-build/LJ-EQ S
 
 echo "Optional silent physical output callback check (music remains unmodified):"
 echo "native-macos-local-build/ljeq_macos_tap_probe.app/Contents/MacOS/ljeq_macos_tap_probe --output-check"
+
+echo "Experimental audible lab (explicit consent, silent preflight, then five-second -6 dB test):"
+echo "native-macos-local-build/ljeq_macos_tap_probe.app/Contents/MacOS/ljeq_macos_tap_probe --audible-lab"

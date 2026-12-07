@@ -24,6 +24,17 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background) noexce
     const COLORREF track=RGB(48,53,59),accent=enabled?RGB(128,203,183):RGB(100,113,128);
     const int cy=(thumb.top+thumb.bottom)/2;
     const int cx=(thumb.left+thumb.right)/2;
+    if(GetWindowLongPtrW(h,GWL_STYLE)&TBS_VERT){
+        const int top=static_cast<int>(client.top)+px(9),bottom=static_cast<int>(client.bottom)-px(9);
+        if(bottom>top){
+            const int x=(client.left+client.right)/2,y=std::clamp(cy,top,bottom),zero=(top+bottom)/2;
+            fill(RECT{x-px(2),top,x+px(2),bottom},track);
+            fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
+            fill(RECT{x-px(7),y-px(3),x+px(7),y+px(3)},accent);
+        }
+        if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}
+        return CDRF_SKIPDEFAULT;
+    }
     const int left=std::clamp(static_cast<int>(channel.left),static_cast<int>(client.left),static_cast<int>(client.right));
     const int right=std::clamp(static_cast<int>(channel.right),left,static_cast<int>(client.right));
     if(right>left){

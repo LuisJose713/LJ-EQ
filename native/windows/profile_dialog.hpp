@@ -1,6 +1,10 @@
 #pragma once
 #include <windows.h>
-#include <commdlg.h>
+#include "studio_message.hpp"
+#include "stereo_dialog.hpp"
+#include <vector>
+#include <cwctype>
+#include <algorithm>
 #include <shlobj.h>
 #include <filesystem>
 #include <fstream>
@@ -13,16 +17,157 @@ inline std::filesystem::path profiles_directory(){
     std::filesystem::path dir(path);CoTaskMemFree(path);dir/=L"LJ-EQ";dir/=L"Profiles";
     std::error_code ec;std::filesystem::create_directories(dir,ec);if(ec)return {};return dir;
 }
+namespace profile_picker {
+namespace fs=std::filesystem;
+struct Entry {fs::path path;bool folder;};
+struct State {
+    bool save;
+    fs::path directory,result;
+    std::vector<Entry> entries;
+    std::size_t page=0,page_size=8;
+    bool limited=false;
+    HBRUSH background=CreateSolidBrush(chrome::canvas),field=CreateSolidBrush(chrome::line);
+    ~State(){if(background)DeleteObject(background);if(field)DeleteObject(field);}
+};
+inline std::wstring field_text(HWND dlg,int id){
+    auto h=GetDlgItem(dlg,id);const int n=GetWindowTextLengthW(h);
+    if(n<=0||n>32767)return {};
+    std::wstring value(static_cast<std::size_t>(n)+1,L'\0');
+    value.resize(GetWindowTextW(h,value.data(),n+1));return value;
+}
+inline bool profile_ext(const fs::path& p){
+    auto e=p.extension().wstring();for(auto& c:e)c=static_cast<wchar_t>(std::towlower(c));return e==L".ljeq";
+}
+inline void note(HWND dlg,const wchar_t* text){SetDlgItemTextW(dlg,IDC_PROFILE_STATUS,text);}
+inline void render_page(HWND dlg,State& s){
+    auto list=GetDlgItem(dlg,IDC_PROFILE_LIST);
+    SendMessageW(list,LB_RESETCONTENT,0,0);
+    const auto first=s.page*s.page_size;
+    for(std::size_t i=first;i<s.entries.size()&&i<first+s.page_size;++i){
+        auto label=s.entries[i].folder?L"[Carpeta] "+s.entries[i].path.filename().wstring():s.entries[i].path.filename().wstring();
+        const auto row=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        if(row>=0)SendMessageW(list,LB_SETITEMDATA,row,static_cast<LPARAM>(i));
+    }
+    EnableWindow(GetDlgItem(dlg,IDC_PROFILE_PREV),s.page>0);
+    EnableWindow(GetDlgItem(dlg,IDC_PROFILE_NEXT),first+s.page_size<s.entries.size());
+    std::wstring text=s.entries.empty()?L"Sin perfiles ni carpetas":L"Página "+std::to_wstring(s.page+1)+L" / "+std::to_wstring((s.entries.size()+s.page_size-1)/s.page_size);
+    if(s.limited)text+=L" · lista parcial; usa la ruta";
+    note(dlg,text.c_str());
+}
+inline bool navigate(HWND dlg,State& s,fs::path path){
+    std::error_code ec;
+    if(path.empty())return false;
+    if(path.is_relative())path=s.directory/path;
+    path=fs::absolute(path,ec);if(ec||!fs::is_directory(path,ec)||ec){note(dlg,L"Carpeta no disponible");return false;}
+    std::vector<Entry> entries;bool limited=false;
+    fs::directory_iterator it(path,fs::directory_options::skip_permission_denied,ec),end;
+    if(ec){note(dlg,L"No se pudo abrir la carpeta");return false;}
+    std::size_t inspected=0;
+    while(it!=end){
+        if(++inspected>10000||entries.size()>=4096){limited=true;break;}
+        std::error_code item_ec;const auto attr=GetFileAttributesW(it->path().c_str());
+        if(attr!=INVALID_FILE_ATTRIBUTES&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
+            const bool folder=it->is_directory(item_ec);
+            if(!item_ec&&(folder||profile_ext(it->path())))entries.push_back({it->path(),folder});
+        }
+        it.increment(ec);if(ec){limited=true;break;}
+    }
+    std::sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){
+        if(a.folder!=b.folder)return a.folder>b.folder;
+        return a.path.filename().native()<b.path.filename().native();
+    });
+    s.directory=std::move(path);s.entries=std::move(entries);s.page=0;s.limited=limited;
+    SetDlgItemTextW(dlg,IDC_PROFILE_FOLDER,s.directory.c_str());render_page(dlg,s);return true;
+}
+inline const Entry* selected(HWND dlg,const State& s){
+    const auto row=SendDlgItemMessageW(dlg,IDC_PROFILE_LIST,LB_GETCURSEL,0,0);if(row==LB_ERR)return nullptr;
+    const auto i=SendDlgItemMessageW(dlg,IDC_PROFILE_LIST,LB_GETITEMDATA,row,0);
+    return i>=0&&static_cast<std::size_t>(i)<s.entries.size()?&s.entries[i]:nullptr;
+}
+inline void accept(HWND dlg,State& s){
+    const auto value=field_text(dlg,IDC_PROFILE_NAME);if(value.empty()){note(dlg,L"Selecciona o escribe un perfil");return;}
+    fs::path path(value);if(path.is_relative())path=s.directory/path;
+    std::error_code ec;path=fs::absolute(path,ec);if(ec){note(dlg,L"Ruta no válida");return;}
+    if(fs::is_directory(path,ec)&&!ec){navigate(dlg,s,path);return;}
+    if(s.save&&path.extension().empty())path+=L".ljeq";
+    if(!profile_ext(path)){note(dlg,L"Usa la extensión .ljeq");return;}
+    ec.clear();if(!fs::is_directory(path.parent_path(),ec)||ec){note(dlg,L"Carpeta de destino no disponible");return;}
+    const auto attr=GetFileAttributesW(path.c_str());
+    if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))){note(dlg,L"Archivo no compatible");return;}
+    if(!s.save&&attr==INVALID_FILE_ATTRIBUTES){note(dlg,L"Perfil no encontrado");return;}
+    if(s.save&&attr!=INVALID_FILE_ATTRIBUTES&&message(dlg,L"Reemplazar perfil",L"El archivo ya existe. ¿Deseas reemplazarlo?",L"Reemplazar",L"Cancelar",true)!=IDYES)return;
+    s.result=path;EndDialog(dlg,IDOK);
+}
+inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG)SetWindowLongPtrW(dlg,DWLP_USER,lp);
+    auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(dlg,DWLP_USER));if(!s)return FALSE;
+    try{
+        if(msg==WM_INITDIALOG){
+            install_studio_chrome(dlg);
+            auto list=GetDlgItem(dlg,IDC_PROFILE_LIST);RECT r{};GetClientRect(list,&r);
+            const int height=std::max(1,chrome::px(dlg,26));
+            SendMessageW(list,LB_SETITEMHEIGHT,0,height);
+            s->page_size=std::max(1,static_cast<int>(r.bottom)/height);
+            SendDlgItemMessageW(dlg,IDC_PROFILE_FOLDER,EM_SETLIMITTEXT,32767,0);
+            SendDlgItemMessageW(dlg,IDC_PROFILE_NAME,EM_SETLIMITTEXT,32767,0);
+            SetDlgItemTextW(dlg,IDOK,s->save?L"Guardar":L"Abrir");
+            if(s->save)SetDlgItemTextW(dlg,IDC_PROFILE_NAME,L"Mi sonido.ljeq");
+            navigate(dlg,*s,s->directory);return TRUE;
+        }
+        if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->background);
+        if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
+        if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX){
+            const bool edit=msg!=WM_CTLCOLORSTATIC;auto dc=reinterpret_cast<HDC>(wp);
+            SetTextColor(dc,chrome::ink);SetBkColor(dc,edit?chrome::line:chrome::canvas);
+            return reinterpret_cast<INT_PTR>(edit?s->field:s->background);
+        }
+        if(msg==WM_DRAWITEM&&lp){
+            const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);RECT r=d.rcItem;
+            const bool focus=(d.itemState&ODS_FOCUS)!=0,sel=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&ODS_DISABLED)!=0;
+            const bool primary=d.CtlID==IDOK;
+            chrome::fill(d.hDC,r,primary?RGB(68,222,194):sel?chrome::hover:chrome::line);
+            wchar_t label[1024]{};
+            if(d.CtlType==ODT_LISTBOX){
+                if(d.itemID==UINT(-1))return TRUE;
+                if(d.itemData<s->entries.size()){
+                    const auto& e=s->entries[d.itemData];auto v=e.folder?L"[Carpeta] "+e.path.filename().wstring():e.path.filename().wstring();
+                    lstrcpynW(label,v.c_str(),1024);
+                }
+                r.left+=chrome::px(dlg,10);
+            }else GetWindowTextW(d.hwndItem,label,1024);
+            SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,primary?chrome::canvas:disabled?chrome::muted:chrome::ink);
+            DrawTextW(d.hDC,label,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS|(d.CtlType==ODT_LISTBOX?DT_LEFT:DT_CENTER));
+            if(focus)DrawFocusRect(d.hDC,&r);return TRUE;
+        }
+        if(msg==WM_CLOSE){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(msg==WM_COMMAND){
+            switch(LOWORD(wp)){
+            case IDCANCEL:EndDialog(dlg,IDCANCEL);return TRUE;
+            case IDOK:accept(dlg,*s);return TRUE;
+            case IDC_PROFILE_GO:navigate(dlg,*s,field_text(dlg,IDC_PROFILE_FOLDER));return TRUE;
+            case IDC_PROFILE_UP:navigate(dlg,*s,s->directory.parent_path());return TRUE;
+            case IDC_PROFILE_PREV:if(s->page){--s->page;render_page(dlg,*s);}return TRUE;
+            case IDC_PROFILE_NEXT:if((s->page+1)*s->page_size<s->entries.size()){++s->page;render_page(dlg,*s);}return TRUE;
+            case IDC_PROFILE_LIST:{
+                if(HIWORD(wp)!=LBN_SELCHANGE&&HIWORD(wp)!=LBN_DBLCLK)return FALSE;
+                const auto* e=selected(dlg,*s);if(!e)return TRUE;
+                if(e->folder){if(HIWORD(wp)==LBN_DBLCLK){auto path=e->path;navigate(dlg,*s,path);}}
+                else{SetDlgItemTextW(dlg,IDC_PROFILE_NAME,e->path.filename().c_str());if(HIWORD(wp)==LBN_DBLCLK)accept(dlg,*s);}
+                return TRUE;
+            }}
+        }
+    }catch(...){note(dlg,L"No se pudo completar la operación");return TRUE;}
+    return FALSE;
+}
+}
 inline std::filesystem::path choose_profile(HWND owner,bool save){
-    const auto dir=profiles_directory();std::array<wchar_t,4096> name{};
-    if(save)wcscpy_s(name.data(),name.size(),L"Mi sonido.ljeq");
-    OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=owner;
-    dialog.lpstrFilter=L"Perfiles LJ-EQ (*.ljeq)\0*.ljeq\0\0";dialog.lpstrFile=name.data();dialog.nMaxFile=static_cast<DWORD>(name.size());
-    dialog.lpstrDefExt=L"ljeq";dialog.lpstrInitialDir=dir.empty()?nullptr:dir.c_str();
-    dialog.lpstrTitle=save?L"Guardar perfil de ecualización":L"Mis perfiles / Importar perfil LJ-EQ";
-    dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
-    if(!(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog)))return {};
-    return std::filesystem::path(name.data());
+    try{
+        auto dir=profiles_directory();if(dir.empty())return {};
+        profile_picker::State state{save,dir};
+        if(!state.background||!state.field)return {};
+        const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_PROFILE_PICKER),owner,profile_picker::proc,reinterpret_cast<LPARAM>(&state));
+        return result==IDOK?state.result:std::filesystem::path{};
+    }catch(...){return {};}
 }
 inline bool save_profile(const std::filesystem::path& path,std::string_view raw){
     if(path.empty()||raw.empty()||raw.size()>ljeq::AdvancedProfileCodec::max_bytes)return false;

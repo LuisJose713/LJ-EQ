@@ -145,7 +145,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 ShowWindow(GetDlgItem(dlg,IDC_NATIVE_STATUS),SW_HIDE);
 #endif
                 for(int id:{IDC_ROUTE_INPUT,IDC_ROUTE_OUTPUT}){
-                    auto h=GetDlgItem(dlg,id);const int height=MulDiv(24,GetDpiForWindow(dlg),96);
+                    auto h=GetDlgItem(dlg,id);install_studio_field(h,true);const int height=MulDiv(24,GetDpiForWindow(dlg),96);
                     SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),height);
                     SendMessageW(h,CB_SETITEMHEIGHT,0,height);
                 }

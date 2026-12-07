@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/smooth_transition.hpp>
 #include <array>
 #include <ljeq/api.h>
 #include <cmath>
@@ -147,7 +148,7 @@ public:
                 }
             }
             const bool fading=changing&&replay_pending==0;
-            const double mix=fading?double(fade+1)/fade_total:0;
+            const double mix=fading?smooth_transition(fade+1,fade_total):0;
             double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;
             if(!std::isfinite(l)){l=0;over=true;}if(!std::isfinite(r)){r=0;over=true;}
             history[0][head]=l;if(channels==2)history[1][head]=r;

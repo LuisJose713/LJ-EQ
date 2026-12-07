@@ -121,5 +121,20 @@ int main(){
     check(ljstudio_select_domain(b.get(),1)&&ljstudio_preamp(b.get())==-24);
     check(!ljstudio_vocal_preset(b.get(),2,7)&&!ljstudio_vocal_preset(b.get(),0,16));
     check(ljstudio_undo(b.get())&&ljstudio_domain(b.get())==2);
-    std::cout<<"OK: editor validation, A/B reference, phase response and vocal focus\n";
+    check(ljstudio_reset(b.get()));
+    LJBand high{};check(ljstudio_get(b.get(),15,&high));
+    high.hz=16000;high.gain=-12;check(ljstudio_set(b.get(),15,high));
+    const auto saved=ljstudio_export(b.get(),bytes.data(),bytes.size());check(saved);
+    std::array<double,601> rate48{},rate192{};
+    check(ljstudio_curve_at_rate(b.get(),48000,rate48.data(),nullptr,rate48.size()));
+    check(ljstudio_curve(b.get(),curve.data(),curve.size()));
+    for(size_t i=0;i<curve.size();++i)check(std::abs(curve[i]-rate48[i])<1e-9);
+    for(uint32_t rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
+        check(ljstudio_curve_at_rate(b.get(),rate,rate192.data(),phase.data(),rate192.size()));
+        for(size_t i=0;i<rate192.size();++i)check(std::isfinite(rate192[i])&&std::isfinite(phase[i]));
+    }
+    check(std::abs(rate48.back()-rate192.back())>.1);
+    check(!ljstudio_curve_at_rate(b.get(),384000,rate192.data(),nullptr,rate192.size()));
+    check(ljstudio_export(b.get(),again.data(),again.size())==saved&&std::equal(bytes.begin(),bytes.begin()+saved,again.begin()));
+    std::cout<<"OK: editor validation, A/B, phase, vocal focus and actual-rate response\n";
 }

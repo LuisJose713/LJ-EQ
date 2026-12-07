@@ -512,6 +512,54 @@ struct StudioView: View {
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
     private let accent = Color(red: 0.3, green: 0.83, blue: 0.78)
+    private let bandColors: [Color] = [
+        Color(red:242/255.0,green:151/255.0,blue:112/255.0),
+        Color(red:235/255.0,green:184/255.0,blue:104/255.0),
+        Color(red:190/255.0,green:209/255.0,blue:112/255.0),
+        Color(red:111/255.0,green:209/255.0,blue:155/255.0),
+        Color(red:68/255.0,green:222/255.0,blue:194/255.0),
+        Color(red:83/255.0,green:196/255.0,blue:230/255.0),
+        Color(red:110/255.0,green:162/255.0,blue:247/255.0),
+        Color(red:157/255.0,green:145/255.0,blue:248/255.0),
+        Color(red:204/255.0,green:145/255.0,blue:240/255.0),
+        Color(red:241/255.0,green:144/255.0,blue:191/255.0),
+        Color(red:239/255.0,green:139/255.0,blue:143/255.0),
+        Color(red:219/255.0,green:192/255.0,blue:131/255.0),
+        Color(red:255/255.0,green:127/255.0,blue:181/255.0),
+        Color(red:139/255.0,green:218/255.0,blue:243/255.0),
+        Color(red:160/255.0,green:225/255.0,blue:113/255.0),
+        Color(red:184/255.0,green:163/255.0,blue:255/255.0)
+    ]
+    private func nodePosition(_ band: LJBand, in size: CGSize) -> CGPoint {
+        let x = size.width * CGFloat(log(min(20000,max(20,band.hz))/20)/log(1000))
+        let y = size.height * (1 - CGFloat((min(24,max(-24,band.gain))+24)/48))
+        return CGPoint(x:min(max(8,x),max(8,size.width-8)),y:min(max(8,y),max(8,size.height-8)))
+    }
+    private func selectNode(at location: CGPoint, in size: CGSize) {
+        var closest: Int? = nil
+        var distance: CGFloat = 18 * 18
+        for i in model.bands.indices {
+            let p = nodePosition(model.bands[i],in:size)
+            let dx = p.x-location.x, dy = p.y-location.y
+            let d = dx*dx+dy*dy
+            if d < distance || (d == distance && i == model.selection) {
+                closest = i; distance = d
+            }
+        }
+        if let closest { model.selection = closest }
+    }
+    private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
+        let b = model.bands[i], selected = i == model.selection
+        let color = b.enabled == 0 ? Color.secondary : bandColors[i % bandColors.count]
+        let p = nodePosition(b,in:size)
+        let radius: CGFloat = selected ? 7 : 4.5
+        if selected {
+            context.fill(Path(ellipseIn:CGRect(x:p.x-12,y:p.y-12,width:24,height:24)),with:.color(color.opacity(0.16)))
+        }
+        let circle = Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2))
+        context.fill(circle,with:.color(.black.opacity(0.85)))
+        context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -573,7 +621,17 @@ struct StudioView: View {
                     }
                     context.stroke(line, with:.color(accent),style:StrokeStyle(lineWidth:2.5,lineCap:.round,lineJoin:.round))
                 }
-            }.frame(minHeight: 220).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
+                for i in model.bands.indices where i != model.selection { drawNode(context,size,i) }
+                if model.bands.indices.contains(model.selection) { drawNode(context,size,model.selection) }
+            }.frame(minHeight: 290).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
+                .overlay {
+                    GeometryReader { proxy in
+                        Color.clear.contentShape(Rectangle())
+                            .gesture(SpatialTapGesture().onEnded { event in selectNode(at:event.location,in:proxy.size) })
+                    }
+                }
+                .accessibilityLabel("Respuesta en frecuencia")
+                .accessibilityHint("Selecciona un punto o utiliza el selector de filtro")
             HStack { Text("20 Hz"); Spacer(); Text("1 kHz"); Spacer(); Text("20 kHz") }.font(.caption).foregroundStyle(.secondary)
             HStack {
                 Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
@@ -603,21 +661,17 @@ struct StudioView: View {
             if model.metricLoss {
                 Text("Medición incompleta · pérdidas de análisis").font(.caption).foregroundStyle(.orange)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
-                ForEach(model.bands.indices,id:\.self) { i in
-                    let band = model.bands[i]
-                    Button { model.selection = i } label: {
-                        VStack(alignment:.leading,spacing:5) {
-                            Text(band.hz >= 1000 ? String(format:"%.2f kHz",band.hz/1000) : String(format:"%.0f Hz",band.hz)).font(.caption)
-                            Text(String(format:"%+.1f dB",band.gain)).font(.system(.body,design:.monospaced)).foregroundStyle(accent)
-                        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-                         .background(model.selection == i ? accent.opacity(0.13) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
-                    }.buttonStyle(.plain)
-                }
-            }
             if model.bands.indices.contains(model.selection) {
                 let band = model.bands[model.selection]
                 HStack {
+                    // A single compact selector preserves keyboard/VoiceOver access
+                    // to all filters, including overlapping graph points.
+                    Picker("Editar",selection:$model.selection) {
+                        ForEach(model.bands.indices,id:\.self) { i in
+                            let hz = model.bands[i].hz
+                            Text(hz >= 1000 ? String(format:"%.2f kHz",hz/1000) : String(format:"%.0f Hz",hz)).tag(i)
+                        }
+                    }.frame(maxWidth:180)
                     Picker("Filtro", selection: Binding(get:{band.kind},set:{v in model.change{$0.kind=v}})) {
                         Text("Low shelf").tag(UInt32(0)); Text("Bell").tag(UInt32(1)); Text("High shelf").tag(UInt32(2))
                     }.frame(maxWidth:240)
@@ -626,10 +680,10 @@ struct StudioView: View {
                     Button("Dinámica", action: model.editDynamic).disabled(model.routeState != 0)
                 }
                 HStack(spacing: 20) {
-                    VStack(alignment:.leading) { Text("Frecuencia"); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change{$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
-                    VStack(alignment:.leading) { Text("Ganancia"); Slider(value:Binding(get:{band.gain},set:{v in model.change{$0.gain=v}}),in:-24...24) }
-                    VStack(alignment:.leading) { Text("Q"); Slider(value:Binding(get:{band.q},set:{v in model.change{$0.q=v}}),in:0.25...10) }
-                    VStack(alignment:.leading) { Text("Preamp"); Slider(value:Binding(get:{model.preamp},set:model.setPreamp),in:-24...0) }
+                    VStack(alignment:.leading) { Text(String(format:"Frecuencia · %.0f Hz",band.hz)); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change{$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
+                    VStack(alignment:.leading) { Text(String(format:"Ganancia · %+.1f dB",band.gain)); Slider(value:Binding(get:{band.gain},set:{v in model.change{$0.gain=v}}),in:-24...24) }
+                    VStack(alignment:.leading) { Text(String(format:"Q · %.2f",band.q)); Slider(value:Binding(get:{band.q},set:{v in model.change{$0.q=v}}),in:0.25...10) }
+                    VStack(alignment:.leading) { Text(String(format:"Preamp · %+.1f dB",model.preamp)); Slider(value:Binding(get:{model.preamp},set:model.setPreamp),in:-24...0) }
                 }
             }
             HStack {

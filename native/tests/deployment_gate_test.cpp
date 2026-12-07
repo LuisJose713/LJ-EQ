@@ -58,6 +58,11 @@ int main(){
     check(!allow_external_profile(NativePresence::unknown));
     check(!allow_external_profile(NativePresence::present));
     check(allow_external_profile(NativePresence::absent_in_inspected_slots));
+    for(auto presence:{NativePresence::unknown,NativePresence::present,NativePresence::absent_in_inspected_slots})
+        for(bool usable:{false,true})for(bool same:{false,true}){
+            const auto result=external_profile_action(presence,usable,same);
+            check((result==ExternalProfileAction::apply)==(presence==NativePresence::absent_in_inspected_slots&&usable&&same));
+        }
     RuntimeEvidence runtime{};
     check(runtime_engine(runtime)==RuntimeEngine::passthrough);
     runtime.external_usable=true;runtime.native_neutral_or_absent=true;

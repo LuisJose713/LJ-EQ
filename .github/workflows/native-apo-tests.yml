@@ -7,6 +7,7 @@ on:
       - 'native/windows/apo_*'
       - 'native/windows/studio_native_route.hpp'
       - 'native/windows/default_output.hpp'
+      - 'native/windows/profile_dialog.hpp'
       - 'native/windows/editor_preview.cpp'
       - 'native/windows/native_preflight.hpp'
       - 'native/CMakeLists.txt'
@@ -41,12 +42,12 @@ jobs:
       - name: Compile native APO, Studio objects and test executables (no Studio EXE)
         shell: pwsh
         run: |
-          cmake --build apo-qa --config Release --parallel --target ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test
+          cmake --build apo-qa --config Release --parallel --target ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test ljeq_effect_host_test ljeq_direct_effect_test ljeq_effect_reset_test ljeq_wave_format_test ljeq_effect_registry_test ljeq_system_profile_test ljeq_endpoint_control_test ljeq_stereo_wire_test ljeq_profile_recovery_test ljeq_apo_link_test ljeq_route_dialog_test
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh
         run: |
-          ctest --test-dir apo-qa -C Release --verbose --output-on-failure --no-tests=error -R '^(windows_(apo_com_smoke|apo_property|control_ipc|band_edit)|native_(live_band_edit|deployment_gate|latest_control|concurrent_audio))$'
+          ctest --test-dir apo-qa -C Release --verbose --output-on-failure --no-tests=error -R '^(windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)|native_(live_band_edit|deployment_gate|latest_control|concurrent_audio|effect_host|direct_effect|effect_reset|wave_format|effect_registry|system_profile|endpoint_control|stereo_wire))$'
           if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
       - name: Verify all 16 bands through native system APO on synthetic PCM
         shell: pwsh

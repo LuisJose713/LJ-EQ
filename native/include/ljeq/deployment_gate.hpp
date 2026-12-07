@@ -119,6 +119,13 @@ enum class NativePresence { unknown, absent_in_inspected_slots, present };
 inline bool allow_external_profile(NativePresence presence) noexcept {
     return presence==NativePresence::absent_in_inspected_slots;
 }
+// A usable physical endpoint and a matching, current editor binding are
+// required before publishing a non-neutral external profile.
+enum class ExternalProfileAction { neutralize, apply };
+inline ExternalProfileAction external_profile_action(NativePresence presence,bool usable,bool same_binding) noexcept {
+    return allow_external_profile(presence)&&usable&&same_binding?
+        ExternalProfileAction::apply:ExternalProfileAction::neutralize;
+}
 enum class RuntimeEngine { passthrough, external, native };
 struct RuntimeEvidence {
     bool native_authorized=false;

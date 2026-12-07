@@ -80,11 +80,11 @@ struct DefaultReading {
 inline HRESULT default_render_id(IMMDeviceEnumerator* enumerator,std::wstring& id){
     live_detail::ComPtr<IMMDevice> endpoint;
     auto hr=enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,endpoint.GetAddressOf());
-    if(FAILED(hr))hr=enumerator->GetDefaultAudioEndpoint(eRender,eConsole,endpoint.ReleaseAndGetAddressOf());
-    if(FAILED(hr))return hr;
+    if(hr!=S_OK||!endpoint)hr=enumerator->GetDefaultAudioEndpoint(eRender,eConsole,endpoint.ReleaseAndGetAddressOf());
+    if(hr!=S_OK||!endpoint)return FAILED(hr)?hr:E_UNEXPECTED;
     LPWSTR raw=nullptr;hr=endpoint->GetId(&raw);
     std::unique_ptr<wchar_t,live_detail::TaskFree> value(raw);
-    if(FAILED(hr)||!raw)return FAILED(hr)?hr:E_FAIL;
+    if(hr!=S_OK||!raw||!*raw)return FAILED(hr)?hr:E_UNEXPECTED;
     id=raw;return S_OK;
 }
 inline std::string playback_guid(IMMDevice* device){
@@ -193,12 +193,18 @@ class DefaultOutput {
         live_detail::ComPtr<IMMDeviceEnumerator> enumerator;
         DefaultReading setup;
         setup.status=FAILED(apartment.hr)?apartment.hr:CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(enumerator.GetAddressOf()));
-        if(FAILED(setup.status)){publish(setup);return;}
+        if(setup.status!=S_OK||!enumerator){if(SUCCEEDED(setup.status))setup.status=E_UNEXPECTED;publish(setup);return;}
         while(!token.stop_requested()){
             DefaultReading current;
             auto hr=default_render_id(enumerator.Get(),current.id);
             if(SUCCEEDED(hr))hr=capture(enumerator.Get(),current,token);
             if(token.stop_requested())break;
+            // A failed capture may still describe a usable endpoint, but
+            // never publish its inventory after the default device changed.
+            if(hr!=S_FALSE&&!current.id.empty()){
+                std::wstring actual;
+                if(default_render_id(enumerator.Get(),actual)!=S_OK||actual!=current.id)hr=S_FALSE;
+            }
             if(hr==S_FALSE)current={};
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);

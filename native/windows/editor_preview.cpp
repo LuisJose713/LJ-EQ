@@ -506,17 +506,23 @@ void submit_system_profile(App& a,bool priority=false){
 #endif
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
     const auto current=a.monitor.read();
-    if(current.id!=a.output_id||current.guid!=a.output_guid){
-        // The monitor has moved ahead of the GUI snapshot. Keep the edit
-        // pending until monitor_tick binds the new endpoint and format.
-        if(!ljeq::deployment::allow_external_profile(current.native))
-            a.apo.publish(std::string(ljeq::system_profile_header),true);
-        return;
-    }
-    if(!ljeq::deployment::allow_external_profile(current.native)||!ljeq::deployment::allow_external_profile(a.output_native)){
-        // Clear only LJ-EQ's owned profile, not unrelated Equalizer APO filters.
+    // Compare the same derived binding used by monitor_tick. Unknown format,
+    // virtual endpoints and empty GUIDs must remove stale filters, not leave
+    // the previous non-neutral profile behind.
+    const bool usable=!current.id.empty()&&!current.name.empty()&&!current.cable&&
+        ljeq::endpoint_guid(current.guid)&&current.rate>=44100&&current.rate<=192000&&
+        (current.channels==1||current.channels==2);
+    const auto stage=current.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
+    const bool same=current.id==a.output_id&&current.guid==a.output_guid&&
+        current.rate==a.live_rate&&current.channels==a.output_channels&&stage==a.output_stage;
+    using namespace ljeq::deployment;
+    if(external_profile_action(current.native,usable,same)!=ExternalProfileAction::apply||
+       !allow_external_profile(a.output_native)){
+        // Clear only LJ-EQ's owned profile. Keep a changed usable target
+        // pending so monitor_tick can bind it before the next non-flat edit.
         a.apo.publish(std::string(ljeq::system_profile_header),true);
-        a.system_dirty=false;return;
+        a.system_dirty=usable&&!same&&allow_external_profile(current.native);
+        return;
     }
     auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -1360,7 +1366,7 @@ void monitor_tick(HWND hwnd,App& a){
     std::wstring status=L"Salida de Windows";
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
-    else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; perfil externo de LJ-EQ neutralizado o pendiente. Activación no verificada";
+    else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
     else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";

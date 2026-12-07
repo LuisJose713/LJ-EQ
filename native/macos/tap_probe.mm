@@ -6,6 +6,7 @@
 #include "tap_health.hpp"
 #include "output_identity.hpp"
 #include "hifi_hal_render.hpp"
+#include "channel_tone_hal.hpp"
 #include <ljeq/hifi_profile.hpp>
 #include "stereo_layout.hpp"
 #include "live_profile_mailbox.hpp"
@@ -486,6 +487,60 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
 // Explicit, unmuted five-second topology diagnostic. The global stereo tap
 // can include other playback devices. Never use it to authorize muting
 // a physical multichannel endpoint. No DSP samples are emitted.
+// A separate bounded IOProc on the existing physical device. Never changes
+// default output, rate, volume or device ownership. No process tap.
+static int run_channel_tone(unsigned channels,unsigned slot,bool bass,LiveControl& control){
+    using namespace ljeq::macos;
+    const auto stopping=[&]{return control.stop.load()||shutdown_requested.load();};
+    if(stopping())return 3;
+    const auto identity=inspect_output(channels);
+    if(!identity.valid()||slot>=channels)return 1;
+    struct ToneRoute {
+        AudioDeviceID device;
+        AudioDeviceIOProcID proc=nullptr;
+        bool started=false,closed=false,ok=true;
+        std::unique_ptr<ChannelToneHal> context;
+        bool close()noexcept{
+            if(closed)return ok;closed=true;
+            if(context)context->stop();
+            if(started&&AudioDeviceStop(device,proc)!=noErr)ok=false;
+            if(proc&&AudioDeviceDestroyIOProcID(device,proc)!=noErr){
+                ok=false;(void)context.release();
+            }
+            if(!ok)route_poisoned.store(true);
+            return ok;
+        }
+        ~ToneRoute(){close();}
+    } route{identity.id};
+    route.context=std::make_unique<ChannelToneHal>();
+    auto& tone=*route.context;
+    if(!tone.prepare(static_cast<unsigned>(identity.rate),channels,slot,identity.planar,bass))return 1;
+    auto status=AudioDeviceCreateIOProcID(identity.id,&ChannelToneHal::io_proc,&tone,&route.proc);
+    if(status!=noErr||!route.proc)return error("Register channel identification",status);
+    if(!identity.matches(inspect_output(channels))){control.failure.store(3);return 1;}
+    if(stopping())return 3;
+    control.rate.store(static_cast<uint32_t>(identity.rate));control.remaining.store(1);control.state.store(2);
+    status=AudioDeviceStart(identity.id,route.proc);
+    if(status!=noErr)return error("Start channel identification",status);
+    route.started=true;
+    using Clock=std::chrono::steady_clock;
+    const auto start=Clock::now();
+    bool changed=false;
+    while(!tone.done()&&!tone.failed()&&!stopping()&&Clock::now()-start<std::chrono::seconds(3)){
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if(!identity.matches(inspect_output(channels))){changed=true;break;}
+        control.frames.store(tone.frames());
+        if(tone.frames())control.state.store(3);
+    }
+    const bool closed=route.close();
+    const auto frames=tone.frames();control.frames.store(frames);
+    if(!closed){control.failure.store(7);return 1;}
+    if(changed||!identity.matches(inspect_output(channels))){control.failure.store(3);return 1;}
+    if(stopping())return 3;
+    if(tone.failed()){control.failure.store(4);return 1;}
+    if(!tone.done()||frames!=static_cast<uint64_t>(identity.rate)){control.failure.store(2);return 1;}
+    return 0;
+}
 static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,const ljeq::hifi::Config* draft=nullptr,const std::array<unsigned,6>* slots=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
@@ -665,6 +720,27 @@ int ljroute_hifi_peaks(const LJRoute* h,float* peaks,uint32_t capacity,uint32_t*
         std::copy(c.hifi_meter.peak.begin(),c.hifi_meter.peak.end(),peaks);
         *channels=c.hifi_meter.outputs;return 1;
     }catch(...){return 0;}
+}
+LJRoute* ljroute_start_channel_tone(uint32_t channels,uint32_t slot,uint32_t bass){
+    if(channels<2||channels>6||slot>=channels||bass>1||route_poisoned.load())return nullptr;
+    bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
+    shutdown_requested.store(false);
+    try{
+        auto control=std::make_shared<LiveControl>();control->duration=1;control->hifi_check=true;
+        auto handle=std::make_unique<LJRoute>();handle->control=control;
+        std::thread worker([control,channels,slot,bass]{
+            @autoreleasepool {
+                int result=1;
+                try{result=run_channel_tone(channels,slot,bass!=0,*control);}catch(...){result=1;}
+                if(route_poisoned.load())control->failure.store(7);
+                const bool good=(result==0||result==3)&&!route_poisoned.load();
+                if(!good&&!control->failure.load())control->failure.store(1);
+                control->processed.store(result==0&&good?1:0);
+                control->remaining.store(0);route_busy.store(false);control->state.store(good?5u:6u);
+            }
+        });
+        worker.detach();return handle.release();
+    }catch(...){route_busy.store(false);return nullptr;}
 }
 uint64_t ljroute_submit(LJRoute* h,const char* bytes,uint32_t size){
     if(!h||h->control->hifi_check||h->control->solo||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;

@@ -69,6 +69,7 @@ int ljstudio_undo(LJStudio*);
 int ljstudio_redo(LJStudio*);
 double ljstudio_preamp(const LJStudio*);
 int ljstudio_set_preamp(LJStudio*,double);
+int ljstudio_set_preamp_grouped(LJStudio*,double,uint32_t record);
 uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);

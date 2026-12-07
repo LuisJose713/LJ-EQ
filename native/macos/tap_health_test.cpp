@@ -28,5 +28,20 @@ int main(){
     RevisionHealth invalid(0);check(!invalid.observe(1,2,3));
     RevisionHealth regression(0);check(regression.observe(1,5,4)&&!regression.observe(2,5,3));
     RevisionHealth clock(10);check(!clock.observe(9,0,0));
+    // Simulate eight hours of callback progress, including silent PCM.
+    // The watchdog must not confuse elapsed session time with a fault.
+    TapHealth long_run(0);RevisionHealth long_revision(0);
+    uint64_t frames=0,revision=1;
+    for(uint64_t ms=50;ms<=8ull*60*60*1000;ms+=50){
+        frames+=2400;
+        if(ms%10000==0)++revision;
+        check(long_run.observe(ms,frames,false,true)==TapFault::none);
+        check(long_revision.observe(ms,revision,revision)==true);
+    }
+    const uint64_t end=8ull*60*60*1000;
+    check(long_run.observe(end+1499,frames,false,true)==TapFault::none);
+    check(long_run.observe(end+1500,frames,false,true)==TapFault::stalled);
+    TapHealth unplug(0);check(unplug.observe(50,2400,false,true)==TapFault::none);
+    check(unplug.observe(100,4800,false,false)==TapFault::output_changed);
     std::cout<<"OK: bounded tap recovery, stalled callbacks, device change, invalid PCM, teardown and revision progress gates\n";
 }

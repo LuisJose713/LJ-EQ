@@ -22,6 +22,8 @@ LJRoute* ljroute_start_channel_tone(uint32_t channels,uint32_t slot,uint32_t bas
 LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count);
 // Internal processed PCM peaks, in candidate physical slot order.
 int ljroute_hifi_peaks(const LJRoute*,float* peaks,uint32_t capacity,uint32_t* channels);
+// Exact session-local endpoint identity, available only after successful cleanup.
+uint32_t ljroute_checked_identity(const LJRoute*,char* bytes,uint32_t capacity);
 uint64_t ljroute_submit(LJRoute*,const char* profile,uint32_t size);
 uint32_t ljroute_status(const LJRoute*);
 uint64_t ljroute_processed(const LJRoute*);

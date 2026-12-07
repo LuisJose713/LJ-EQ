@@ -256,6 +256,21 @@ import Carbon
         text += "\nEstimación de energía con ruido rosa (20 Hz–20 kHz), no medición LUFS. No cambia el volumen ni las referencias."
         return text
     }
+    func spectrumAdviceReport() -> String {
+        guard let route, routeState == 3, !soloActive else {
+            return "No hay una captura válida de música. Utiliza una ruta de medición existente. Audio sin cambios."
+        }
+        var left = [Float](repeating:-100,count:96), right = left
+        var frame: UInt64 = 0, dropped: UInt64 = 0, gaps: UInt64 = 0
+        var report = LJSpectrumAdvice()
+        guard ljroute_spectrum(route,&left,&right,96,&frame,&dropped,&gaps) != 0,
+              frame != 0, dropped == 0, gaps == 0,
+              ljstudio_spectrum_advice(left,right,96,&report) != 0 else {
+            return "No hay una captura válida sin pérdidas. Audio sin cambios."
+        }
+        guard report.signal != 0 else { return "Señal demasiado débil para describir esta captura. Audio sin cambios." }
+        return String(format:"Máximo espectral L: %.1f dBFS\nMáximo espectral R: %.1f dBFS\nIntervalo visual más destacado: %.0f–%.0f Hz\n\nÚltima captura disponible, no una medición de toda la canción. Los intervalos visuales pueden compartir bins, especialmente en graves. No es potencia integrada, pico real ni diagnóstico de balance. Ningún ajuste aplicado.",report.left_db,report.right_db,report.lo_hz,report.hi_hz)
+    }
     func audioAdviceReport() -> String {
         var report = LJAudioAdvice()
         guard let engine, ljstudio_advisor(engine,responseRate,&report) != 0 else {
@@ -1258,6 +1273,11 @@ struct StudioView: View {
                         Button("LJ Intelligence · Analizar perfil") {
                             guard !graphGestureActive else { return }
                             advisorReport = model.audioAdviceReport()
+                            showAdvisor = true
+                        }
+                        Button("LJ Intelligence · Analizar espectro") {
+                            guard !graphGestureActive else { return }
+                            advisorReport = model.spectrumAdviceReport()
                             showAdvisor = true
                         }
                     }

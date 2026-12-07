@@ -48,6 +48,7 @@ int ljstudio_set_grouped(LJStudio*,uint32_t,LJBand,uint32_t record);
 int ljstudio_stereo_get(const LJStudio*,uint32_t* mode,int32_t* balance,uint32_t* width);
 int ljstudio_stereo_set(LJStudio*,uint32_t mode,int32_t balance,uint32_t width);
 int ljstudio_headroom(LJStudio*);
+int ljstudio_headroom_at_rate(LJStudio*,uint32_t rate);
 void ljstudio_clear_history(LJStudio*);
 int ljstudio_can_undo(const LJStudio*);
 int ljstudio_can_redo(const LJStudio*);

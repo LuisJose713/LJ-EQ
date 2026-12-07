@@ -498,6 +498,10 @@ import Carbon
     private var checkCancelled = false
     private var toneRole: Int?
     @Published private(set) var audibleTrial = false
+    @Published private(set) var continuousHiFi = false
+    @Published private(set) var liveEditing = false
+    private var requestedHiFiRevision: UInt64 = 0
+    private var restoredWorkspace = false
     private var observedIdentity: Data?
     var canPlayAudible: Bool { !checking && observedIdentity != nil && confirmedRoles.count == outputCount && pendingListeningRole == nil }
     @Published private(set) var pendingListeningRole: Int?
@@ -547,13 +551,14 @@ import Carbon
         checkRoute = route; checkCancelled = false; checking = true
         checkStatus = "Comprobando dispositivo y formato…"
     }
-    func startAudibleTrial() {
+    func startAudibleTrial(continuous: Bool = false) {
         guard canPlayAudible,let identity = observedIdentity,let handle else { return }
         let map = channelMap, selectedMode = mode
         let alert = NSAlert()
-        alert.messageText = "Hi-Fi · comprobación audible"
+        alert.messageText = continuous ? "Hi-Fi · activar continuo" : "Hi-Fi · comprobación audible"
         alert.informativeText = "Baja el volumen y reproduce una fuente estéreo en los canales 1 y 2. Tras cinco segundos de comprobación silenciosa, LJ-EQ redistribuirá el audio a tus altavoces confirmados durante 30 segundos. El audio original se silencia temporalmente; la ruta termina si cambia el dispositivo o aparecen canales adicionales activos. Los ajustes permanecen fijos durante esta prueba."
-        alert.addButton(withTitle:"Iniciar prueba")
+        if continuous { alert.informativeText = "Baja el volumen. Tras cinco segundos de comprobación silenciosa, se activará Hi-Fi sin límite de tiempo. Podrás editar las bandas, preamp y bypass en vivo. Para cambiar el dispositivo o mapa, detén el motor primero. La ruta está en validación física." }
+        alert.addButton(withTitle:continuous ? "Activar" : "Iniciar prueba")
         alert.addButton(withTitle:"Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn,canPlayAudible,mode == selectedMode,channelMap == map,observedIdentity == identity else { return }
         var profile = [CChar](repeating:0,count:32768)
@@ -563,13 +568,15 @@ import Carbon
         let route = profile.withUnsafeBufferPointer { bytes in
             map.withUnsafeBufferPointer { slots in
                 identity.withUnsafeBytes { key in
-                    ljroute_start_hifi_audible(bytes.baseAddress,length,slots.baseAddress,UInt32(slots.count),
+                    if continuous { return ljroute_start_hifi_continuous(bytes.baseAddress,length,slots.baseAddress,UInt32(slots.count),key.bindMemory(to:CChar.self).baseAddress,UInt32(identity.count),mask) }
+                    return ljroute_start_hifi_audible(bytes.baseAddress,length,slots.baseAddress,UInt32(slots.count),
                         key.bindMemory(to:CChar.self).baseAddress,UInt32(identity.count),mask)
                 }
             }
         }
         guard let route else { checkStatus = "Ruta ocupada o confirmación incompatible"; return }
         checkRoute = route; checkCancelled = false; checking = true; audibleTrial = true
+        continuousHiFi = continuous; liveEditing = false; requestedHiFiRevision = 0
         toneRole = nil; checkPeaks = []; checkStatus = "Comprobando Hi-Fi antes de activar el sonido…"
     }
     func playChannel(_ role: Int) {
@@ -598,11 +605,12 @@ import Carbon
         }
     }
     func stopCheck() {
-        if let checkRoute { checkCancelled = true; ljroute_stop(checkRoute); checkStatus = "Cerrando diagnóstico…" }
+        if let checkRoute { checkCancelled = true; liveEditing = false; ljroute_stop(checkRoute); checkStatus = "Cerrando ruta…" }
     }
     func pollCheck() {
         guard let route = checkRoute else { return }
         let state = ljroute_status(route)
+        liveEditing = continuousHiFi && ljroute_hifi_edit_ready(route) != 0
         var reading = LJRouteReading()
         _ = ljroute_read(route,&reading)
         var peaks = [Float](repeating:0,count:6)
@@ -616,8 +624,10 @@ import Carbon
             if let role = toneRole {
                 checkStatus = "Identificando canal \(channelMap[role]+1)…"
             } else {
-                checkStatus = String(format:audibleTrial ? "Hi-Fi · validación en curso · %.1f kHz · %llu cuadros · %u s" : "Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
-                    Double(reading.sample_rate)/1000,reading.frames,reading.remaining_seconds)
+                if continuousHiFi && liveEditing {
+                    checkStatus = String(format:"Hi-Fi continuo · %.1f kHz · %@",Double(reading.sample_rate)/1000,reading.processed == requestedHiFiRevision ? "EQ aplicado" : "Actualizando EQ")
+                } else { checkStatus = String(format:audibleTrial ? "Hi-Fi · validación en curso · %.1f kHz · %llu cuadros · %u s" : "Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
+                    Double(reading.sample_rate)/1000,reading.frames,reading.remaining_seconds) }
             }
         case 4: checkStatus = "Cerrando diagnóstico…"
         case 5,6:
@@ -635,10 +645,10 @@ import Carbon
             } else if state == 5 {
                 pendingListeningRole = nil; checkStatus = "Diagnóstico cancelado"
             } else {
-                let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM",9:"La entrada contiene canales adicionales activos o PCM inválido; usa una fuente estéreo en canales 1 y 2"]
+                let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",6:"El DSP no confirmó el cambio de EQ",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM",9:"La entrada contiene canales adicionales activos o PCM inválido; usa una fuente estéreo en canales 1 y 2"]
                 invalidateCheck(); checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
             }
-            ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil; audibleTrial = false
+            ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil; audibleTrial = false; continuousHiFi = false; liveEditing = false
         default: break
         }
     }
@@ -652,10 +662,20 @@ import Carbon
     func selectRole(_ i: UInt32) { if let handle, ljhifi_select_role(handle,i) != 0 { refresh() } }
     func selectBand(_ i: UInt32) { if let handle, ljhifi_select_band(handle,i) != 0 { refresh() } }
     func edit(_ token: UInt64,_ field: UInt32,_ value: Double) {
-        guard !checking else { return }; if let handle, ljhifi_edit(handle,token,field,value) != 0 { refresh(); invalidateCheck() }
+        guard !checking || liveEditing else { return }; if let handle, ljhifi_edit(handle,token,field,value) != 0 { refresh(); if liveEditing { submitLiveEQ() } else { invalidateCheck() } }
     }
-    func reset() { guard !checking else { return }; if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh(); invalidateCheck() } }
+    func reset() { guard !checking || liveEditing else { return }; if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh(); if liveEditing { submitLiveEQ() } else { invalidateCheck() } } }
+    private func submitLiveEQ() {
+        guard let handle,let route = checkRoute,liveEditing else { return }
+        var profile = [CChar](repeating:0,count:32768)
+        let length = ljhifi_export(handle,&profile,UInt32(profile.count))
+        let rev = length > 0 ? ljroute_hifi_submit(route,&profile,length) : 0
+        if rev == 0 { stopCheck(); checkStatus = "Cambio no admitido · ruta detenida; borrador conservado" }
+        else { requestedHiFiRevision = rev }
+    }
     func restore() {
+        guard !restoredWorkspace, !checking else { return }
+        restoredWorkspace = true
         guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
         let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
         do {
@@ -715,8 +735,8 @@ struct HiFiWorkspaceView: View {
         VStack(alignment:.leading,spacing:16) {
             HStack { VStack(alignment:.leading,spacing:4) {
                 Text("Hi-Fi Multichannel").font(.system(size:25,weight:.semibold))
-                Text(model.audibleTrial ? "Validación física · perfil fijo" : "Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
-            }; Spacer(); Button("Cerrar") { if model.flush() { model.stopCheck(); dismiss() } } }
+                Text(model.continuousHiFi ? "Hi-Fi continuo · validación" : model.audibleTrial ? "Validación física · perfil fijo" : "Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
+            }; Spacer(); Button("Cerrar") { if model.flush() { if !model.continuousHiFi { model.stopCheck() }; dismiss() } } }
             Picker("Sistema",selection:Binding(get:{model.mode},set:model.selectMode)) {
                 ForEach(0..<6,id:\.self) { i in Text(["2.0","2.1","2.2","4.0","4.1","4.2"][i]).tag(UInt32(i)) }
             }.pickerStyle(.segmented).disabled(model.checking)
@@ -820,6 +840,7 @@ struct HiFiWorkspaceView: View {
                 }.padding(.top,8)
             }
             HStack {
+                Button("Activar Hi-Fi continuo") { model.startAudibleTrial(continuous:true) }.disabled(!model.canPlayAudible)
                 Button("Probar Hi-Fi audible") { model.startAudibleTrial() }.disabled(!model.canPlayAudible)
                 Button(model.checking ? "Detener" : "Comprobar salida") {
                     if model.checking { model.stopCheck() } else { model.startCheck() }
@@ -829,7 +850,7 @@ struct HiFiWorkspaceView: View {
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:650).preferredColorScheme(.dark)
             .onAppear { model.restore() }
-            .onDisappear { model.stopCheck(); model.flush() }
+            .onDisappear { if !model.continuousHiFi { model.stopCheck() }; model.flush() }
             .interactiveDismissDisabled(true)
     }
 }
@@ -1107,7 +1128,8 @@ struct StudioView: View {
                     if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
                     Text(startup.status)
                 }
-                Button("Hi-Fi") { showHiFi = true }
+                Button(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi") { showHiFi = true }
+                if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
                 Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
             }
             // Use the actual available logical height rather than assuming

@@ -46,6 +46,7 @@ struct LiveControl {
     uint64_t spectrum_frame=0,spectrum_dropped=0,spectrum_gaps=0;
     ljeq::macos::OutputMetrics::Reading metrics{};
     ljeq::hifi::MeterReading hifi_meter{};
+    std::string checked_identity; // immutable after successful worker completion
 };
 std::atomic<bool> route_busy{false},route_poisoned{false},shutdown_requested{false};
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
@@ -489,6 +490,12 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
 // a physical multichannel endpoint. No DSP samples are emitted.
 // A separate bounded IOProc on the existing physical device. Never changes
 // default output, rate, volume or device ownership. No process tap.
+static std::string identity_key(const ljeq::macos::OutputIdentity& i){
+    // Exact, session-local identity; do not persist or transmit the UID.
+    if(!i.valid())return {};
+    return std::to_string(i.id)+":"+std::to_string(i.stream)+":"+std::to_string(static_cast<unsigned>(i.rate))+":"+
+        std::to_string(i.channels)+":"+std::to_string(i.planar)+":"+i.uid;
+}
 static int run_channel_tone(unsigned channels,unsigned slot,bool bass,LiveControl& control){
     using namespace ljeq::macos;
     const auto stopping=[&]{return control.stop.load()||shutdown_requested.load();};
@@ -539,6 +546,7 @@ static int run_channel_tone(unsigned channels,unsigned slot,bool bass,LiveContro
     if(stopping())return 3;
     if(tone.failed()){control.failure.store(4);return 1;}
     if(!tone.done()||frames!=static_cast<uint64_t>(identity.rate)){control.failure.store(2);return 1;}
+    {std::lock_guard lock(control.analysis_mutex);control.checked_identity=identity_key(identity);}
     return 0;
 }
 static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,const ljeq::hifi::Config* draft=nullptr,const std::array<unsigned,6>* slots=nullptr){
@@ -625,6 +633,10 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
     if(control){control->frames.store(frames);if(!closed)control->failure.store(7);else if(fault!=TapFault::none)control->failure.store(static_cast<uint32_t>(fault)+1);else if(!passed&&!cancelled)control->failure.store(capture.failed()?4u:8u);}
     if(cancelled)return closed?3:1;
+    if(passed&&closed&&control){
+        if(!identity.matches(inspect_output(profile.outputs))){control->failure.store(3);return 1;}
+        std::lock_guard lock(control->analysis_mutex);control->checked_identity=identity_key(identity);
+    }
     std::cout<<"Hi-Fi silent diagnostic: "<<frames<<" PCM frames, "<<profile.outputs
         <<" output channels at "<<rate<<" Hz; "<<(passed&&closed?"PASS":"FAIL")<<"\n";
     std::cout<<"Original playback was not muted; no processed signal sent to speakers. Not a physical mapping or audible test.\n";
@@ -711,6 +723,16 @@ LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const 
         ljeq::hifi::Config mapped{};if(!plan.apply(profile,mapped))return nullptr;
         return start_hifi_check(static_cast<uint32_t>(profile.mode),profile,plan.slots);
     }catch(...){return nullptr;}
+}
+uint32_t ljroute_checked_identity(const LJRoute* h,char* bytes,uint32_t capacity){
+    if(!h||!bytes||!capacity||!h->control->hifi_check||h->control->state.load()!=5||
+       h->control->processed.load()!=1)return 0;
+    try{
+        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
+        if(c.checked_identity.empty()||c.checked_identity.size()>capacity)return 0;
+        std::memcpy(bytes,c.checked_identity.data(),c.checked_identity.size());
+        return static_cast<uint32_t>(c.checked_identity.size());
+    }catch(...){return 0;}
 }
 int ljroute_hifi_peaks(const LJRoute* h,float* peaks,uint32_t capacity,uint32_t* channels){
     if(!h||!h->control->hifi_check||!peaks||capacity<6||!channels)return 0;

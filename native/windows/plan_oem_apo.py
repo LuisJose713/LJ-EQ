@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import re
+import zipfile
 from pathlib import Path
 
 NATIVE = '{4e3b829f-02fa-4b9d-b8e3-546623f1f96c}'
@@ -78,13 +79,77 @@ def plan(raw, hardware_id):
             'blockers': ['Verify actual endpoint topology and full current FX chain, including SFX/MFX/offload.', 'Confirm OEM approval, CAPX user context provisioning and access.', 'Produce separate supported extension and signed component packages; validate WDK and rollback.', 'Run physical 16-band playback acceptance. Do not install this review plan.']}
 
 
+
+def review_backup(path, hardware_id):
+    """Inspect bounded OEM INF backups without extracting or modifying any file."""
+    require(bool(re.fullmatch(r'(?:INTELAUDIO|HDAUDIO)\\FUNC_01&VEN_10EC&DEV_[0-9A-F]{4}&SUBSYS_[0-9A-F]{8}', hardware_id, re.I)), 'exact Realtek hardware ID required')
+    rows = []
+    candidates = []
+    with zipfile.ZipFile(path) as archive:
+        entries = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith('.inf')]
+        require(0 < len(entries) <= 128, 'unsupported INF inventory size')
+        require(sum(i.file_size for i in entries) <= 64 * 1024 * 1024, 'INF inventory exceeds size limit')
+        seen = set()
+        for item in entries:
+            require(0 < item.file_size <= 8 * 1024 * 1024, 'INF exceeds review limit')
+            require(item.filename.casefold() not in seen, 'duplicate INF archive entry')
+            seen.add(item.filename.casefold())
+            raw = archive.read(item)
+            require(len(raw) == item.file_size, 'invalid archive size')
+            text = raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'cp1252')
+            lines = [line.split(';', 1)[0].strip() for line in text.splitlines()]
+            matched = [line for line in lines if '=' in line and
+                       any(token.strip().strip('"').casefold() == hardware_id.casefold()
+                           for token in line.split('=', 1)[1].split(','))]
+            if not matched:
+                continue
+            def field(name):
+                values = [line.split('=', 1)[1].strip().strip('"') for line in lines
+                          if '=' in line and line.split('=', 1)[0].strip().casefold() == name.casefold()]
+                return values[0] if len(values) == 1 else None
+            efx = any('pkey_compositefx_endpointeffectclsid' in line.casefold() or
+                      '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15' in line.casefold()
+                      for line in lines)
+            row = {'file': item.filename, 'sha256': hashlib.sha256(raw).hexdigest(),
+                   'class': field('Class'), 'extension_id': field('ExtensionId'),
+                   'driver_version': field('DriverVer'), 'matching_models': len(matched),
+                   'mentions_composite_efx': efx,
+                   'mentions_capx_association': any('fx_association' in line.casefold() for line in lines)}
+            try:
+                candidate = plan(raw, hardware_id)
+                candidates.append((row, candidate))
+                row['plan_status'] = 'review_candidate'
+            except (ValueError, UnicodeError) as exc:
+                row['plan_status'] = 'not_recognized'
+                row['reason'] = str(exc)
+            rows.append(row)
+    require(rows, 'no exact matching INF in backup')
+    # An unrecognized extension mentioning the same setting is a conflict
+    # candidate, not permission to change it. No deterministic ordering is
+    # guaranteed between separate extension INFs.
+    ids = [row['extension_id'].casefold() for row in rows if row['extension_id']]
+    conflicts = [row['file'] for row in rows if row['mentions_composite_efx'] and
+                 row['plan_status'] != 'review_candidate']
+    ambiguous = len(candidates) != 1 or len(ids) != len(set(ids)) or bool(conflicts)
+    return {'status': 'BLOCKED_AMBIGUOUS' if ambiguous else 'REVIEW_ONLY_NOT_INSTALLABLE',
+            'matching_infs': rows, 'possible_efx_conflicts': conflicts,
+            'candidate': None if ambiguous else candidates[0][1],
+            'limitations': ['This is an offline backup, not proof of current driver configuration.',
+                            'Do not create a second extension that overrides an OEM setting.',
+                            'OEM-authorized integration, signed packages and physical tests remain required.']}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inf', type=Path)
     parser.add_argument('hardware_id')
+    parser.add_argument('--backup', action='store_true', help='Review all matching INFs in a ZIP without extraction')
     args = parser.parse_args()
     try:
-        require(args.inf.stat().st_size <= 4 * 1024 * 1024, 'INF exceeds size limit')
-        print(json.dumps(plan(args.inf.read_bytes(), args.hardware_id), indent=2))
-    except (OSError, ValueError, UnicodeError) as exc:
+        if args.backup:
+            print(json.dumps(review_backup(args.inf, args.hardware_id), indent=2))
+        else:
+            require(args.inf.stat().st_size <= 4 * 1024 * 1024, 'INF exceeds size limit')
+            print(json.dumps(plan(args.inf.read_bytes(), args.hardware_id), indent=2))
+    except (OSError, ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError) as exc:
         parser.exit(2, f'BLOCKED: {exc}\n')

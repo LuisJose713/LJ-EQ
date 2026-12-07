@@ -1,0 +1,72 @@
+"""Synthetic backup tests: no OEM files, device installation or signing."""
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from plan_oem_apo import review_backup
+
+HARDWARE = r'INTELAUDIO\FUNC_01&VEN_10EC&DEV_1234&SUBSYS_12345678'
+BASE = r'''
+[Version]
+Class=Extension
+ExtensionId={11111111-1111-1111-1111-111111111111}
+DriverVer=01/01/2025,1.0.0.0
+[DeviceExtensions.NTamd64.10.0]
+%Device%=DeviceExtension_Install,HARDWARE
+[DeviceExtension_Install]
+AddReg = IntcAzAudModelAddReg
+[DeviceExtension_Install.Components]
+AddComponent = RealtekAPO,,RealtekAPO_Install
+[IntcAzAudModelAddReg]
+HKR,InterfaceSetting\SysCustomizedFx\FX\0,%PKEY_CompositeFX_EndpointEffectClsid%,%REG_MULTI_SZ%,%OEM_EFX%
+HKR,InterfaceSetting\SysCustomizedFx\FX\0\%REALTEK_APO_CONTEXT_GUID%,%PKEY_FX_Association%,,%KSNODETYPE_ANY%
+[Strings]
+PKEY_CompositeFX_EndpointEffectClsid="{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15"
+REG_MULTI_SZ=0x00010000
+OEM_EFX="{22222222-2222-2222-2222-222222222222}"
+'''.replace('HARDWARE', HARDWARE)
+OTHER = r'''
+[Version]
+Class=Extension
+ExtensionId={33333333-3333-3333-3333-333333333333}
+[Models.NTamd64]
+%Device%=Install,HARDWARE
+'''.replace('HARDWARE', HARDWARE)
+
+
+class BackupReview(unittest.TestCase):
+    def review(self, extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'backup.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('base.inf', BASE)
+                for name, content in extra:
+                    archive.writestr(name, content)
+            return review_backup(path, HARDWARE)
+
+    def test_single_candidate_with_unrelated_extension(self):
+        result = self.review([('other.inf', OTHER)])
+        self.assertEqual(result['status'], 'REVIEW_ONLY_NOT_INSTALLABLE')
+        self.assertEqual(len(result['matching_infs']), 2)
+        self.assertEqual(result['candidate']['proposed_efx_chain'][:-1],
+                         result['candidate']['original_efx_chain'])
+
+    def test_conflicting_extension_is_blocked(self):
+        result = self.review([('other.inf', OTHER + '\nHKR,FX, %PKEY_CompositeFX_EndpointEffectClsid%,0x10000,x')])
+        self.assertEqual(result['status'], 'BLOCKED_AMBIGUOUS')
+        self.assertIsNone(result['candidate'])
+
+    def test_multiple_candidates_are_blocked(self):
+        self.assertEqual(self.review([('second.inf', BASE)])['status'], 'BLOCKED_AMBIGUOUS')
+
+    def test_duplicate_archive_names_are_blocked(self):
+        with self.assertRaises(ValueError):
+            self.review([('BASE.inf', OTHER)])
+
+    def test_nonmatching_device_is_not_candidate(self):
+        result = self.review([('other.inf', OTHER.replace(HARDWARE, HARDWARE+'9'))])
+        self.assertEqual(len(result['matching_infs']), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/native-apo-tests.yml'
       - 'native/windows/apo_*'
+      - 'native/windows/plan_oem_apo.py'
+      - 'native/windows/test_plan_oem_apo.py'
       - 'native/windows/studio_native_route.hpp'
       - 'native/windows/default_output.hpp'
       - 'native/windows/profile_dialog.hpp'
@@ -67,6 +69,11 @@ jobs:
             if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
           }
           exit 0
+      - name: Verify read-only OEM backup planning
+        shell: pwsh
+        run: |
+          python native/windows/test_plan_oem_apo.py
+          if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
       - name: Confirm no distributable EXE or package
         if: always()
         shell: pwsh

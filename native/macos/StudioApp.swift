@@ -16,6 +16,10 @@ import Combine
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
     @Published private(set) var routeTelemetry = ""
     @Published var extendedTest = false
+    @Published private(set) var spectrumLeft: [Float] = []
+    @Published private(set) var spectrumRight: [Float] = []
+    @Published private(set) var spectrumStatus = "Espectro sin señal"
+    private var spectrumFrame: UInt64 = 0
     private var route: OpaquePointer?
     private var requestedRevision: UInt64 = 0
     private let engine: OpaquePointer?
@@ -52,6 +56,7 @@ import Combine
             }
             guard route != nil else { routeStatus = "Ruta no disponible · perfil incompatible o limpieza pendiente"; return }
             requestedRevision = 1
+            spectrumFrame = 0
             pollAudio()
         } catch { routeStatus = "No se pudo preparar el perfil" }
     }
@@ -68,6 +73,14 @@ import Combine
                 Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
             if reading.limited_samples > 0 { routeTelemetry += " · Reduce preamp" }
         } else { routeTelemetry = "" }
+        if routeState == 3 {
+            var left = [Float](repeating: -100, count: 96), right = left
+            var frame: UInt64 = 0, dropped: UInt64 = 0, gaps: UInt64 = 0
+            if ljroute_spectrum(route, &left, &right, 96, &frame, &dropped, &gaps) != 0 {
+                if frame != spectrumFrame { spectrumLeft = left; spectrumRight = right; spectrumFrame = frame }
+                spectrumStatus = dropped > 0 || gaps > 0 ? "Espectro de salida · pérdidas de análisis" : "Espectro de salida · L/R · dBFS"
+            } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro esperando datos" }
+        } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro sin señal" }
         switch routeState {
         case 1: routeStatus = "Comprobando salida · música original intacta"
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
@@ -361,6 +374,21 @@ struct StudioView: View {
                 }
             }.frame(minHeight: 220).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
             HStack { Text("20 Hz"); Spacer(); Text("1 kHz"); Spacer(); Text("20 kHz") }.font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Text("−100 a 0 dBFS").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Canvas { context, size in
+                guard model.spectrumLeft.count == 96, model.spectrumRight.count == 96 else { return }
+                let width = size.width / 96
+                for i in 0..<96 {
+                    let l = size.height * CGFloat((min(0,max(-100,model.spectrumLeft[i]))+100)/100)
+                    let r = size.height * CGFloat((min(0,max(-100,model.spectrumRight[i]))+100)/100)
+                    context.fill(Path(CGRect(x:CGFloat(i)*width,y:size.height-l,width:width*0.43,height:l)),with:.color(accent.opacity(0.85)))
+                    context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(.blue.opacity(0.75)))
+                }
+            }.frame(height:64).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
                 ForEach(model.bands.indices,id:\.self) { i in
                     let band = model.bands[i]

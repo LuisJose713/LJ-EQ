@@ -21,6 +21,8 @@ typedef struct LJRouteReading {
     uint32_t sample_rate,failure,remaining_seconds;
 } LJRouteReading;
 int ljroute_read(const LJRoute*,LJRouteReading*);
+// 96 logarithmic peak-dBFS buckets from post-protection PCM; returns 0 if unavailable/stale.
+int ljroute_spectrum(LJRoute*,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps);
 void ljroute_stop(LJRoute*);
 void ljroute_destroy(LJRoute*);
 // App main thread: request stop and poll; never join a HAL worker on UI.

@@ -7,6 +7,9 @@
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
 #include "output_guard.hpp"
+#include "display_spectrum.hpp"
+#include <ljeq/spectrum_tap.hpp>
+#include <mutex>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -28,6 +31,9 @@ struct LiveControl {
     std::atomic<uint64_t> processed{0},frames{0},limited_samples{0};
     std::atomic<uint32_t> rate{0},failure{0},remaining{0};
     unsigned duration=30;
+    std::mutex analysis_mutex;
+    ljeq::macos::DisplaySpectrum display{};
+    uint64_t spectrum_frame=0,spectrum_dropped=0,spectrum_gaps=0;
 };
 std::atomic<bool> route_busy{false},route_poisoned{false},shutdown_requested{false};
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
@@ -67,9 +73,11 @@ struct Capture {
     bool output_check=false,audible=false,live_profile=false; // immutable once callback starts
     std::atomic<bool> halt{false};
     ljeq::macos::OutputGuard output_guard;
+    std::unique_ptr<ljeq::SpectrumTap> analyzer;
     std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0},limited_samples{0};
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
         if(audible&&!output_guard.prepare(rate))return false;
+        if(live_profile){analyzer=std::make_unique<ljeq::SpectrumTap>();if(!analyzer->configure(rate,8192,2))return false;}
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
         if(channels==2){stereo=std::make_unique<Stereo>();return stereo->prepare(rate,settings)==LJEQ_OK;}
         return false;
@@ -141,6 +149,8 @@ struct Capture {
                     ++self.invalid;return noErr;
                 }
                 if(limited)self.limited_samples.fetch_add(limited,std::memory_order_relaxed);
+                // Actual post-protection output, not input or calculated EQ response.
+                if(self.analyzer)self.analyzer->push({dst,samples},n);
             }
             self.rendered.fetch_add(n,std::memory_order_relaxed);
         }
@@ -305,6 +315,8 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     const auto start=Clock::now();
     TapHealth health(0);RevisionHealth revision_health(0);TapFault fault=TapFault::none;
     bool cancelled=false,profile_failed=false;
+    // One analysis consumer, not the HAL audio callback or main UI thread.
+    auto fft=std::make_unique<ljeq::SpectrumTap::Result>();
     const auto duration=std::chrono::seconds(capture.live_profile?control->duration:5);
     while(Clock::now()-start<duration){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -317,6 +329,16 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             control->processed.store(revision);
             control->frames.store(capture.rendered.load());
             control->limited_samples.store(capture.limited_samples.load());
+            if(capture.analyzer){
+                bool available=false;
+                for(unsigned i=0;i<4&&capture.analyzer->poll(*fft);++i)available=true;
+                ljeq::macos::DisplaySpectrum display{};
+                if(available&&ljeq::macos::display_spectrum(fft->spectrum,display)){
+                    std::lock_guard lock(control->analysis_mutex);
+                    control->display=display;control->spectrum_frame=fft->end_frame;
+                    control->spectrum_dropped=fft->dropped;control->spectrum_gaps=fft->gaps;
+                }
+            }
             const auto remaining=std::max<int64_t>(0,static_cast<int64_t>(control->duration)-(elapsed/1000));
             control->remaining.store(static_cast<uint32_t>(remaining));
             if(revision&&capture.rendered.load())control->state.store(3);
@@ -419,6 +441,17 @@ int ljroute_read(const LJRoute* h,LJRouteReading* out){
     const auto& c=*h->control;
     *out={c.frames.load(),c.limited_samples.load(),c.processed.load(),c.rate.load(),c.failure.load(),c.remaining.load()};
     return 1;
+}
+int ljroute_spectrum(LJRoute* h,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps){
+    if(!h||!left||!right||!end_frame||!dropped||!gaps||count!=ljeq::macos::display_bins||h->control->state.load()!=3)return 0;
+    try{
+        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
+        const auto frames=c.frames.load();
+        if(!c.spectrum_frame||frames>c.spectrum_frame+c.rate.load()/2)return 0;
+        std::copy(c.display.left.begin(),c.display.left.end(),left);
+        std::copy(c.display.right.begin(),c.display.right.end(),right);
+        *end_frame=c.spectrum_frame;*dropped=c.spectrum_dropped;*gaps=c.spectrum_gaps;return 1;
+    }catch(...){return 0;}
 }
 void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}
 void ljroute_destroy(LJRoute* h){if(h){ljroute_stop(h);delete h;}}

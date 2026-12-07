@@ -51,3 +51,6 @@ The audible lab now uses linked stereo sample-peak gain reduction with a 10 ms s
 
 ## Dynamic EQ integration
 The SwiftUI editor now edits and persists the linked stereo dynamic bank. The HAL worker configures the entire bank before the first callback and keeps it immutable for that generation. Static EQ revisions still update live; changing dynamic settings or importing/resetting the complete profile requires stopping the lab. This deliberately avoids reporting a revision for a partially applied multi-slot dynamic update. Tests cover invalid input, persistence, immutable mailbox admission and synthetic -12 dB attenuation at four sample rates. New tests still require execution; no SDK/hardware validation or indefinite playback enabled.
+
+## Real output spectrum
+The live lab now feeds its actual post-protection stereo PCM into a preallocated SpectrumTap. FFT work runs on the route control worker, not HAL or SwiftUI; a bounded 96-bucket logarithmic peak-dBFS snapshot is displayed separately from the calculated response. Analysis gaps/drops are surfaced and stale or disconnected readings cleared. No audio is saved. The 8192-point FFT and 20 Hz–20 kHz display do not imply uniform low-frequency resolution. Portable mapping regressions cover four rates and channel isolation; SDK integration and real-time performance still require Mac validation.

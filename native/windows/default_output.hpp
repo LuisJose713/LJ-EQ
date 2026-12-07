@@ -72,7 +72,7 @@ struct DefaultReading {
     std::string guid;
     unsigned rate=0,channels=0;
     HRESULT status=E_PENDING;
-    bool cable=false;
+    bool cable=false,endpoint_ready=false;
     EndpointEffect effect=EndpointEffect::unknown;
     ljeq::deployment::NativePresence native=ljeq::deployment::NativePresence::unknown;
     ljeq::StudioSession::Reading audio{};
@@ -132,7 +132,7 @@ class DefaultOutput {
         if(stream.format){info.rate=stream.format->nSamplesPerSec;info.channels=stream.format->nChannels;}
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;
         const auto format=*stream.info.mix;
-        info.rate=format.rate;info.channels=format.channels;
+        info.rate=format.rate;info.channels=format.channels;info.endpoint_ready=true;
         // The endpoint APO handles audible EQ independently of loopback.
         // While minimized, keep device/format/effect metadata current but
         // don't start a capture client, DSP analysis worker, FFT or loudness.
@@ -235,7 +235,8 @@ class DefaultOutput {
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);
             // Normal capture/metadata mode changes rebuild immediately.
-            if(FAILED(hr))for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if(hr==S_FALSE)for(unsigned i=0;i<2&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            else if(FAILED(hr))for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
 public:

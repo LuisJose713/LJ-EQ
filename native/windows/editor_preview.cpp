@@ -510,7 +510,7 @@ bool number(HWND h,double& value){
 }
 constexpr unsigned music_count=static_cast<unsigned>(ljeq::music_presets.size());
 constexpr unsigned normal_presets=music_count+static_cast<unsigned>(ljeq::equipment_presets.size());
-constexpr unsigned total_presets=normal_presets+2;
+constexpr unsigned total_presets=normal_presets+4;
 bool apply_named_preset(ljeq::EditorModel& m,unsigned index){
     if(index==0||index>normal_presets)return false;
     return index<=music_count?ljeq::apply_music_preset(m,index-1):ljeq::apply_equipment_preset(m,index-1-music_count);
@@ -519,6 +519,8 @@ const wchar_t* preset_name(unsigned index){
     if(index==0||index>total_presets)return L"Personalizado";
     if(index==normal_presets+1)return L"Atenuar voz (centro)";
     if(index==normal_presets+2)return L"Enfocar voz (centro)";
+    if(index==normal_presets+3)return L"Atenuar voz · natural";
+    if(index==normal_presets+4)return L"Enfocar voz · natural";
     constexpr const wchar_t* music_es[]={L"Plano",L"Rock",L"Metal",L"Salsa",L"Hip-Hop",L"Jazz",L"Clásica",L"Electrónica",L"Reguetón",L"Blues",L"Voces / acústico",L"Contorno suave",L"Detalle de guitarra"};
     constexpr const wchar_t* equipment_es[]={L"Portátil / PC pequeño",L"Altavoces de escritorio",L"Audífonos Hi-Fi",L"Sistema 2.1 (solo EQ)",L"Exterior / PA",L"Referencia Hi-Fi"};
     static_assert(std::size(music_es)==music_count&&std::size(equipment_es)==normal_presets-music_count);
@@ -2088,8 +2090,22 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 SetWindowTextW(a->status,id==enable_id?L"Estado de banda actualizado":settings.bypass?L"EQ omitido (estéreo y limitador siguen activos)":L"EQ activo");
             }
         }else if(id==preset_id&&event==CBN_SELCHANGE){
-            cancel_solo(*a);
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
+            if(index==normal_presets+3||index==normal_presets+4){
+                // Never switch a running native laboratory or unsupported live route.
+                ljeq::AdvancedProfile p{};
+                const auto mode=index==normal_presets+3?ljeq::VocalFocus::reduce_natural:ljeq::VocalFocus::focus_natural;
+                if(a->dragging||a->native_lab||a->live.active()||(a->monitor.running()&&a->output_channels!=2)||
+                    !ljeq::vocal_preset(a->model.draft(),a->live_rate,a->selected,mode,p)){
+                    set_combo_if_changed(a->preset,a->active_preset);SetWindowTextW(a->status,L"Perfil vocal natural no disponible en esta ruta · EQ sin cambios");return 0;
+                }
+                const auto before=snapshot(*a);
+                EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
+                if(!restore(*a,next)){set_combo_if_changed(a->preset,a->active_preset);return 0;}
+                cancel_solo(*a);a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
+                SetWindowTextW(a->status,L"Perfil vocal natural M/S · medios suavizados · No separa instrumentos · Deshacer recupera el perfil");return 0;
+            }
+            cancel_solo(*a);
             const auto before=snapshot(*a);
             if(index==0){a->active_preset=0;SetWindowTextW(a->status,L"Perfil personalizado | EQ conservado");}
             else if(index==normal_presets+1||index==normal_presets+2){

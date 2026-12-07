@@ -1,4 +1,5 @@
 // Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
+#include "studio_chrome.hpp"
 #include <windows.h>
 #include <commctrl.h>
 #include <iterator>
@@ -1958,6 +1959,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
     install_main_menu(hwnd,app);
+    studio_ui::install_studio_chrome(hwnd);
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         const bool main_message=msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd);

@@ -497,7 +497,9 @@ import Carbon
     private var checkRoute: OpaquePointer?
     private var checkCancelled = false
     private var toneRole: Int?
+    @Published private(set) var audibleTrial = false
     private var observedIdentity: Data?
+    var canPlayAudible: Bool { !checking && observedIdentity != nil && confirmedRoles.count == outputCount && pendingListeningRole == nil }
     @Published private(set) var pendingListeningRole: Int?
     @Published private(set) var confirmedRoles: Set<Int> = []
     @Published private(set) var channelMap: [UInt32] = [0,1,255,255,255,255]
@@ -545,6 +547,31 @@ import Carbon
         checkRoute = route; checkCancelled = false; checking = true
         checkStatus = "Comprobando dispositivo y formato…"
     }
+    func startAudibleTrial() {
+        guard canPlayAudible,let identity = observedIdentity,let handle else { return }
+        let map = channelMap, selectedMode = mode
+        let alert = NSAlert()
+        alert.messageText = "Hi-Fi · comprobación audible"
+        alert.informativeText = "Baja el volumen y reproduce una fuente estéreo en los canales 1 y 2. Tras cinco segundos de comprobación silenciosa, LJ-EQ redistribuirá el audio a tus altavoces confirmados durante 30 segundos. El audio original se silencia temporalmente; la ruta termina si cambia el dispositivo o aparecen canales adicionales activos. Los ajustes permanecen fijos durante esta prueba."
+        alert.addButton(withTitle:"Iniciar prueba")
+        alert.addButton(withTitle:"Cancelar")
+        guard alert.runModal() == .alertFirstButtonReturn,canPlayAudible,mode == selectedMode,channelMap == map,observedIdentity == identity else { return }
+        var profile = [CChar](repeating:0,count:32768)
+        let length = ljhifi_export(handle,&profile,UInt32(profile.count))
+        guard length > 0 else { checkStatus = "Perfil Hi-Fi no válido"; return }
+        let mask = confirmedRoles.reduce(UInt32(0)) { $0 | (UInt32(1) << UInt32($1)) }
+        let route = profile.withUnsafeBufferPointer { bytes in
+            map.withUnsafeBufferPointer { slots in
+                identity.withUnsafeBytes { key in
+                    ljroute_start_hifi_audible(bytes.baseAddress,length,slots.baseAddress,UInt32(slots.count),
+                        key.bindMemory(to:CChar.self).baseAddress,UInt32(identity.count),mask)
+                }
+            }
+        }
+        guard let route else { checkStatus = "Ruta ocupada o confirmación incompatible"; return }
+        checkRoute = route; checkCancelled = false; checking = true; audibleTrial = true
+        toneRole = nil; checkPeaks = []; checkStatus = "Comprobando Hi-Fi antes de activar el sonido…"
+    }
     func playChannel(_ role: Int) {
         guard checkRoute == nil, channelMap.indices.contains(role), channelMap[role] < UInt32(outputCount) else { return }
         let selectedMode = mode, slot = channelMap[role]
@@ -584,12 +611,12 @@ import Carbon
             checkPeaks = Array(peaks.prefix(Int(channels)))
         }
         switch state {
-        case 1: checkStatus = toneRole == nil ? "Comprobando dispositivo y formato…" : "Preparando tono…"
+        case 1: checkStatus = audibleTrial ? "Hi-Fi · preparando ruta verificada…" : toneRole == nil ? "Comprobando dispositivo y formato…" : "Preparando tono…"
         case 2,3:
             if let role = toneRole {
                 checkStatus = "Identificando canal \(channelMap[role]+1)…"
             } else {
-                checkStatus = String(format:"Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
+                checkStatus = String(format:audibleTrial ? "Hi-Fi · validación en curso · %.1f kHz · %llu cuadros · %u s" : "Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
                     Double(reading.sample_rate)/1000,reading.frames,reading.remaining_seconds)
             }
         case 4: checkStatus = "Cerrando diagnóstico…"
@@ -601,7 +628,7 @@ import Carbon
                     let next = identity.withUnsafeBytes { Data($0.prefix(Int(count))) }
                     if observedIdentity != next { confirmedRoles = []; observedIdentity = next }
                     pendingListeningRole = toneRole
-                    checkStatus = toneRole == nil ? "Formato compatible · confirmados por ti: \(confirmedRoles.count)/\(outputCount)" : "¿Sonó únicamente el altavoz indicado?"
+                    checkStatus = audibleTrial ? "Prueba terminada · verifica sonido y retorno del audio original" : toneRole == nil ? "Formato compatible · confirmados por ti: \(confirmedRoles.count)/\(outputCount)" : "¿Sonó únicamente el altavoz indicado?"
                 } else {
                     invalidateCheck(); checkStatus = "No se pudo comprobar la identidad de la salida"
                 }
@@ -611,7 +638,7 @@ import Carbon
                 let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM",9:"La entrada contiene canales adicionales activos o PCM inválido; usa una fuente estéreo en canales 1 y 2"]
                 invalidateCheck(); checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
             }
-            ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil
+            ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil; audibleTrial = false
         default: break
         }
     }
@@ -688,7 +715,7 @@ struct HiFiWorkspaceView: View {
         VStack(alignment:.leading,spacing:16) {
             HStack { VStack(alignment:.leading,spacing:4) {
                 Text("Hi-Fi Multichannel").font(.system(size:25,weight:.semibold))
-                Text("Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
+                Text(model.audibleTrial ? "Validación física · perfil fijo" : "Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
             }; Spacer(); Button("Cerrar") { if model.flush() { model.stopCheck(); dismiss() } } }
             Picker("Sistema",selection:Binding(get:{model.mode},set:model.selectMode)) {
                 ForEach(0..<6,id:\.self) { i in Text(["2.0","2.1","2.2","4.0","4.1","4.2"][i]).tag(UInt32(i)) }
@@ -793,7 +820,8 @@ struct HiFiWorkspaceView: View {
                 }.padding(.top,8)
             }
             HStack {
-                Button(model.checking ? "Cancelar comprobación" : "Comprobar salida") {
+                Button("Probar Hi-Fi audible") { model.startAudibleTrial() }.disabled(!model.canPlayAudible)
+                Button(model.checking ? "Detener" : "Comprobar salida") {
                     if model.checking { model.stopCheck() } else { model.startCheck() }
                 }
                 Text(model.checkStatus).font(.caption).foregroundStyle(.secondary)

@@ -526,6 +526,13 @@ struct StudioView: View {
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
+    @State private var graphDrag: GraphDrag? = nil
+    @State private var graphGestureActive = false
+    private struct GraphDrag {
+        let token: UInt64
+        let originalGain: Double
+        let size: CGSize
+    }
     private let accent = Color(red: 0.3, green: 0.83, blue: 0.78)
     private let bandColors: [Color] = [
         Color(red:242/255.0,green:151/255.0,blue:112/255.0),
@@ -550,7 +557,7 @@ struct StudioView: View {
         let y = size.height * (1 - CGFloat((min(24,max(-24,band.gain))+24)/48))
         return CGPoint(x:min(max(8,x),max(8,size.width-8)),y:min(max(8,y),max(8,size.height-8)))
     }
-    private func selectNode(at location: CGPoint, in size: CGSize) {
+    private func nearestNode(at location: CGPoint, in size: CGSize) -> Int? {
         var closest: Int? = nil
         var distance: CGFloat = 18 * 18
         for i in model.bands.indices {
@@ -561,8 +568,21 @@ struct StudioView: View {
                 closest = i; distance = d
             }
         }
-        if let closest { model.selection = closest }
+        return closest
     }
+    private func dragNode(_ value: DragGesture.Value, in size: CGSize) {
+        if !graphGestureActive {
+            graphGestureActive = true
+            guard let i = nearestNode(at:value.startLocation,in:size) else { return }
+            model.selection = i
+            graphDrag = GraphDrag(token:model.editEpoch,originalGain:model.bands[i].gain,size:size)
+        }
+        guard let drag = graphDrag, drag.size == size, drag.token == model.editEpoch, size.height > 16 else { return }
+        guard abs(value.translation.height) >= 2 else { return }
+        let gain = min(24,max(-24,drag.originalGain - Double(value.translation.height / size.height)*48))
+        model.change(drag.token) { $0.gain = (gain*10).rounded()/10 }
+    }
+    private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
     private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
         let b = model.bands[i], selected = i == model.selection
         let color = b.enabled == 0 ? Color.secondary : bandColors[i % bandColors.count]
@@ -575,17 +595,8 @@ struct StudioView: View {
         context.fill(circle,with:.color(.black.opacity(0.85)))
         context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LJ-EQ Studio").font(.system(size: 27, weight: .semibold))
-                    Text("Editor paramétrico nativo · macOS").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
-                Button("Guardar", action: model.saveProfile)
-                Menu("Perfil: " + model.profileTitle) {
+    private var profileMenu: some View {
+        Menu("Perfil: " + model.profileTitle) {
                     Menu("Música") {
                         ForEach(StudioModel.musicNames.indices,id:\.self) { index in
                             Button(StudioModel.musicNames[index]) { model.applyPreset(0, UInt32(index)) }
@@ -597,26 +608,9 @@ struct StudioView: View {
                         }
                     }
                 }.disabled(model.routeState == 4)
-                Button("Plano", action: model.reset).disabled(model.routeState != 0)
-                Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
-            }
-            HStack {
-                Picker("Dominio", selection: Binding(get: { model.domain }, set: model.setDomain)) {
-                    Text("Estéreo").tag(UInt32(0))
-                    Text("L / R").tag(UInt32(1))
-                    Text("M / S").tag(UInt32(2))
-                }.pickerStyle(.segmented).frame(maxWidth:300)
-                if model.domain != 0 {
-                    Picker("Editar", selection: Binding(get: { model.activeDomain }, set: model.selectDomain)) {
-                        Text(model.domain == 1 ? "Izquierdo" : "Mid").tag(UInt32(0))
-                        Text(model.domain == 1 ? "Derecho" : "Side").tag(UInt32(1))
-                    }.pickerStyle(.segmented).frame(maxWidth:240)
-                }
-                Spacer()
-                Button("Hi-Fi") { showHiFi = true }
-                Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
-            }
-            Canvas { context, size in
+    }
+    private func responseGraph(compact: Bool) -> some View {
+        Canvas { context, size in
                 let w = size.width, h = size.height
                 func y(_ db: Double) -> CGFloat { h * (1 - CGFloat((min(24,max(-24,db))+24)/48)) }
                 for db in stride(from: -24, through: 24, by: 6) {
@@ -638,15 +632,70 @@ struct StudioView: View {
                 }
                 for i in model.bands.indices where i != model.selection { drawNode(context,size,i) }
                 if model.bands.indices.contains(model.selection) { drawNode(context,size,model.selection) }
-            }.frame(minHeight: 290).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
+            }.frame(minHeight: compact ? 150 : 290).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
                 .overlay {
                     GeometryReader { proxy in
                         Color.clear.contentShape(Rectangle())
-                            .gesture(SpatialTapGesture().onEnded { event in selectNode(at:event.location,in:proxy.size) })
+                            .gesture(DragGesture(minimumDistance:0)
+                                .onChanged { value in dragNode(value,in:proxy.size) }
+                                .onEnded { _ in finishGraphGesture() })
+                            .onChange(of:proxy.size) { _,_ in graphDrag = nil }
+                            .onDisappear { finishGraphGesture() }
                     }
                 }
                 .accessibilityLabel("Respuesta en frecuencia")
-                .accessibilityHint("Selecciona un punto o utiliza el selector de filtro")
+                .accessibilityHint("Selecciona y arrastra verticalmente un punto para ajustar su ganancia")
+    }
+    var body: some View {
+        GeometryReader { geometry in
+            let compact = geometry.size.width < 940 || geometry.size.height < 700
+            if compact {
+                VStack(alignment:.leading,spacing:8) {
+                    profileMenu
+                    responseGraph(compact:true)
+                }.padding(12)
+            } else {
+                fullEditor
+            }
+        }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
+            .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
+            .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio() }
+            .onDisappear { model.stopAudio(); model.flushSession(); hifi.flush() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                model.stopAudio(); model.flushSession(); hifi.flush()
+            }
+    }
+    private var fullEditor: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("LJ-EQ Studio").font(.system(size: 27, weight: .semibold))
+                    Text("Editor paramétrico nativo · macOS").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
+                Button("Guardar", action: model.saveProfile)
+                profileMenu
+                Button("Plano", action: model.reset).disabled(model.routeState != 0)
+                Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
+            }
+            HStack {
+                Picker("Dominio", selection: Binding(get: { model.domain }, set: model.setDomain)) {
+                    Text("Estéreo").tag(UInt32(0))
+                    Text("L / R").tag(UInt32(1))
+                    Text("M / S").tag(UInt32(2))
+                }.pickerStyle(.segmented).frame(maxWidth:300)
+                if model.domain != 0 {
+                    Picker("Editar", selection: Binding(get: { model.activeDomain }, set: model.selectDomain)) {
+                        Text(model.domain == 1 ? "Izquierdo" : "Mid").tag(UInt32(0))
+                        Text(model.domain == 1 ? "Derecho" : "Side").tag(UInt32(1))
+                    }.pickerStyle(.segmented).frame(maxWidth:240)
+                }
+                Spacer()
+                Button("Hi-Fi") { showHiFi = true }
+                Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
+            }
+            responseGraph(compact:false)
             HStack { Text("20 Hz"); Spacer(); Text("1 kHz"); Spacer(); Text("20 kHz") }.font(.caption).foregroundStyle(.secondary)
             HStack {
                 Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
@@ -715,13 +764,7 @@ struct StudioView: View {
                 Text(model.routeTelemetry).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)
-            .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
-            .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio() }
-            .onDisappear { model.stopAudio(); model.flushSession(); hifi.flush() }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                model.stopAudio(); model.flushSession(); hifi.flush()
-            }
+        }.padding(24)
     }
 }
 @MainActor final class StudioAppDelegate: NSObject, NSApplicationDelegate {

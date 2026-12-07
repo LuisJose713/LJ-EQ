@@ -26,6 +26,10 @@ LJRoute* ljroute_start_channel_tone(uint32_t channels,uint32_t slot,uint32_t bas
 // Check a copied draft and explicit six-slot candidate map. Unused roles=255.
 // The diagnostic never authorizes audible output or persists a device map.
 LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count);
+// Explicit 30-second audible validation after a fresh unmuted preflight.
+// The UI must supply its exact confirmed session identity and active role mask.
+LJRoute* ljroute_start_hifi_audible(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count,
+                                  const char* identity,uint32_t identity_size,uint32_t confirmed_roles);
 // Internal processed PCM peaks, in candidate physical slot order.
 int ljroute_hifi_peaks(const LJRoute*,float* peaks,uint32_t capacity,uint32_t* channels);
 // Exact session-local endpoint identity, available only after successful cleanup.

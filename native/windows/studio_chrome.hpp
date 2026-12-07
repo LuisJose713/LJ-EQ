@@ -142,6 +142,57 @@ inline LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
     return DefSubclassProc(h,msg,wp,lp);
 }
 }
+// Draw the standard vertical scroll rail and thumb using its actual
+// USER32 geometry. Keep native wheel, keyboard and thumb tracking.
+inline void paint_studio_scroll(HWND h) noexcept {
+    if(!IsWindowVisible(h)||!(GetWindowLongPtrW(h,GWL_STYLE)&WS_VSCROLL))return;
+    SCROLLBARINFO info{};info.cbSize=sizeof(info);
+    if(!GetScrollBarInfo(h,OBJID_VSCROLL,&info)||(info.rgstate[0]&0x00008000u))return; // invisible
+    RECT window{};if(!GetWindowRect(h,&window))return;
+    RECT rail=info.rcScrollBar;OffsetRect(&rail,-window.left,-window.top);
+    if(rail.right<=rail.left||rail.bottom<=rail.top)return;
+    auto dc=GetWindowDC(h);if(!dc)return;
+    const int saved=SaveDC(dc);if(!saved){ReleaseDC(h,dc);return;}
+    IntersectClipRect(dc,rail.left,rail.top,rail.right,rail.bottom);
+    chrome::fill(dc,rail,chrome::canvas);
+    const LONG inset=std::max(1,chrome::px(h,3));
+    const LONG thumb_top=std::clamp(rail.top+static_cast<LONG>(info.xyThumbTop),rail.top,rail.bottom);
+    const LONG thumb_bottom=std::clamp(rail.top+static_cast<LONG>(info.xyThumbBottom),thumb_top,rail.bottom);
+    RECT thumb{rail.left+inset,thumb_top,rail.right-inset,thumb_bottom};
+    if(thumb.right>thumb.left&&thumb.bottom>thumb.top)chrome::fill(dc,thumb,RGB(77,94,110));
+    const int button=std::min<int>(info.dxyLineButton,(rail.bottom-rail.top)/2);
+    if(button>0){
+        const int x=(rail.left+rail.right)/2,d=chrome::px(h,3);
+        if(auto p=CreatePen(PS_SOLID,1,chrome::muted)){
+            auto old=SelectObject(dc,p);
+            for(int direction:{-1,1}){
+                const int y=direction<0?rail.top+button/2:rail.bottom-button/2;
+                MoveToEx(dc,x-d,y-direction*d/2,nullptr);LineTo(dc,x,y+direction*d/2);
+                LineTo(dc,x+d,y-direction*d/2);
+            }
+            SelectObject(dc,old);DeleteObject(p);
+        }
+    }
+    RestoreDC(dc,saved);ReleaseDC(h,dc);
+}
+inline LRESULT CALLBACK studio_scroll_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_NCDESTROY){RemoveWindowSubclass(h,studio_scroll_proc,id);return DefSubclassProc(h,msg,wp,lp);}
+    const auto result=DefSubclassProc(h,msg,wp,lp);
+    if(msg==WM_PAINT||msg==WM_NCPAINT||msg==WM_VSCROLL||msg==WM_MOUSEWHEEL||
+       msg==WM_KEYDOWN||msg==WM_NCLBUTTONDOWN||msg==WM_NCLBUTTONUP||
+       msg==WM_NCMOUSEMOVE||msg==WM_SHOWWINDOW||msg==WM_SIZE)paint_studio_scroll(h);
+    return result;
+}
+inline bool install_studio_scroll(HWND h) noexcept {
+    HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
+    if(!h||(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON)))return false;
+    const bool installed=SetWindowSubclass(h,studio_scroll_proc,3,0)!=FALSE;
+    if(installed)paint_studio_scroll(h);return installed;
+}
+inline void install_combo_scroll(HWND h) noexcept {
+    COMBOBOXINFO info{};info.cbSize=sizeof(info);
+    if(GetComboBoxInfo(h,&info)&&info.hwndList)install_studio_scroll(info.hwndList);
+}
 // Preserve native keyboard, selection and accessibility behavior while
 // drawing the closed dropdown and check indicator with the Studio palette.
 inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR type){
@@ -186,7 +237,9 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
 inline bool install_studio_field(HWND h,bool combo) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
     if(!h||(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON)))return false;
-    return SetWindowSubclass(h,studio_field_proc,2,combo?1:2)!=FALSE;
+    const bool installed=SetWindowSubclass(h,studio_field_proc,2,combo?1:2)!=FALSE;
+    if(installed&&combo)install_combo_scroll(h);
+    return installed;
 }
 inline bool install_studio_chrome(HWND h) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);

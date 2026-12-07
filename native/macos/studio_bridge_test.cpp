@@ -30,5 +30,12 @@ int main(){
     check(ljstudio_select_domain(a.get(),1)&&ljstudio_preamp(a.get())==-12);
     check(ljstudio_set_domain(a.get(),0)&&!ljstudio_select_domain(a.get(),1));
     check(ljstudio_reset(b.get())&&ljstudio_count(b.get())==16&&ljstudio_preamp(b.get())==0);
-    std::cout<<"OK: editor validation, curve and transactional profile roundtrip\n";
+    LJDynamicBand dynamic{};check(ljstudio_dynamic_get(b.get(),7,&dynamic)&&dynamic.enabled==0);
+    dynamic.enabled=1;dynamic.hz=1000;dynamic.threshold=-40;dynamic.range=-12;
+    check(ljstudio_dynamic_set(b.get(),7,dynamic));auto bad=dynamic;bad.attack=0;
+    check(!ljstudio_dynamic_set(b.get(),7,bad));
+    n=ljstudio_export(b.get(),bytes.data(),bytes.size());
+    check(n&&ljstudio_import(a.get(),bytes.data(),n));
+    LJDynamicBand read{};check(ljstudio_dynamic_get(a.get(),7,&read)&&read.enabled==1&&read.range==-12&&read.threshold==-40);
+    std::cout<<"OK: editor validation, static/dynamic profile roundtrip and invalid edit rejection\n";
 }

@@ -79,8 +79,11 @@ struct Capture {
         if(stereo)return stereo->capture(input,n)&&stereo->render(result,n);
         return false;
     }
+    bool configure_dynamic(const ljeq::AdvancedProfile& p,unsigned rate)noexcept{
+        return stereo&&stereo->configure_dynamic(p.dynamic,rate)==LJEQ_OK;
+    }
     bool apply_profile(const ljeq::AdvancedProfile& p,uint64_t rev)noexcept{
-        if(!stereo||p.has_dynamic())return false;
+        if(!stereo)return false;
         const auto rc=p.domain?stereo->submit_split(p.domain,p.first,p.second,rev):stereo->submit(p.first,rev);
         return rc==LJEQ_OK;
     }
@@ -274,7 +277,9 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
         std::string raw;uint64_t revision=0;
         if(!control->profiles.next(submitted,raw,revision))return submitted!=0;
         ljeq::AdvancedProfile p{};
-        if(!ljeq::AdvancedProfileCodec::decode(raw,static_cast<unsigned>(format.mSampleRate),p)||
+        const auto rate=static_cast<unsigned>(format.mSampleRate);
+        if(!ljeq::AdvancedProfileCodec::decode(raw,rate,p)||
+           (!submitted&&!capture.configure_dynamic(p,rate))||
            !capture.apply_profile(p,revision))return false;
         submitted=revision;return true;
     };

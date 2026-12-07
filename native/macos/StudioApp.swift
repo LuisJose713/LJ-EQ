@@ -148,8 +148,44 @@ import Combine
         refresh(); saveSession()
     }
     func reset() {
+        guard route == nil else { status = "Detén la prueba antes de restablecer el perfil completo"; return }
         guard let engine, ljstudio_reset(engine) != 0 else { return }
         refresh(); saveSession()
+    }
+    func editDynamic() {
+        guard route == nil, let engine else { status = "Detén la prueba para modificar el banco dinámico"; return }
+        var band = LJDynamicBand()
+        guard ljstudio_dynamic_get(engine, UInt32(selection), &band) != 0 else { return }
+        let alert = NSAlert()
+        alert.messageText = "Ecualización dinámica · estéreo enlazado"
+        alert.informativeText = "Atenuación dependiente del nivel. Los ajustes se aplican al iniciar una nueva ruta."
+        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
+        let active = NSButton(checkboxWithTitle: "Filtro dinámico activo", target: nil, action: nil)
+        active.state = band.enabled != 0 ? .on : .off
+        stack.addArrangedSubview(active)
+        let fields = [("Frecuencia (Hz)",band.hz),("Q",band.q),("Umbral (dBFS)",band.threshold),("Rango (dB)",band.range),("Ataque (ms)",band.attack),("Liberación (ms)",band.release)]
+        var inputs: [NSTextField] = []
+        for (name,value) in fields {
+            let row = NSStackView(); row.orientation = .horizontal; row.spacing = 10
+            let label = NSTextField(labelWithString: name)
+            label.widthAnchor.constraint(equalToConstant: 145).isActive = true
+            let input = NSTextField(string: String(value))
+            input.widthAnchor.constraint(equalToConstant: 110).isActive = true
+            row.addArrangedSubview(label); row.addArrangedSubview(input)
+            stack.addArrangedSubview(row); inputs.append(input)
+        }
+        stack.frame = NSRect(x:0,y:0,width:280,height:210)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Guardar"); alert.addButton(withTitle: "Cancelar")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let values = inputs.compactMap { Double($0.stringValue.replacingOccurrences(of: ",", with: ".")) }
+        guard values.count == 6, values.allSatisfy({ $0.isFinite }) else { status = "Valores dinámicos no válidos"; return }
+        band.hz = values[0]; band.q = values[1]; band.threshold = values[2]; band.range = values[3]
+        band.attack = values[4]; band.release = values[5]; band.enabled = active.state == .on ? 1 : 0
+        guard ljstudio_dynamic_set(engine, UInt32(selection), band) != 0 else {
+            status = "Dinámica fuera de rango · ajustes anteriores conservados"; return
+        }
+        refresh(); saveSession(); status = "Filtro dinámico guardado · se aplicará en la próxima ruta"
     }
     private func encoded() throws -> Data {
         guard let engine else { throw CocoaError(.fileWriteUnknown) }
@@ -256,6 +292,7 @@ import Combine
         } catch { status = "No se pudo guardar la sesión · datos originales conservados" }
     }
     func openProfile() {
+        guard route == nil else { status = "Detén la prueba antes de abrir un perfil completo"; return }
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "ljeq") ?? .data]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -282,9 +319,9 @@ struct StudioView: View {
                     Text("Editor paramétrico nativo · macOS").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Abrir perfil", action: model.openProfile)
+                Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
                 Button("Guardar", action: model.saveProfile)
-                Button("Plano", action: model.reset)
+                Button("Plano", action: model.reset).disabled(model.routeState != 0)
                 Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
             }
             HStack {
@@ -344,6 +381,7 @@ struct StudioView: View {
                     }.frame(maxWidth:240)
                     Toggle("Banda activa", isOn: Binding(get:{band.enabled != 0},set:{v in model.change{$0.enabled=v ? 1 : 0}}))
                     Spacer()
+                    Button("Dinámica", action: model.editDynamic).disabled(model.routeState != 0)
                 }
                 HStack(spacing: 20) {
                     VStack(alignment:.leading) { Text("Frecuencia"); Slider(value: Binding(get:{log10(band.hz)},set:{v in model.change{$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }

@@ -81,5 +81,27 @@ int main(){
             uint64_t delivered=0;check(bands.processed_revision(delivered)==LJEQ_OK&&delivered==revision);
         }
     }
-    std::cout<<"OK: 16 independent filters through capture-DSP-render pipeline; latest revision, split stereo, mono, fail-safe faults\n";
+    for(unsigned fs:{44100u,48000u,96000u,192000u}){
+        PlaybackPipeline<2,2048,1,480> dyn;
+        check(dyn.prepare(fs,flat)==LJEQ_OK);
+        ljeq::DynamicBands bank{};bank[0]={sizeof(ljeq_dynamic_band_v1),1,1000,4,-40,-12,2,50};
+        auto invalid=bank;invalid[0].enabled=2;
+        check(dyn.configure_dynamic(invalid,fs)==LJEQ_INVALID);
+        check(dyn.configure_dynamic(bank,fs)==LJEQ_OK);
+        double energy=0,reference=0;
+        for(unsigned block=0;block<fs/480+40;++block){
+            for(unsigned f=0;f<480;++f){
+                float v=float(.2*std::sin(2*3.14159265358979323846*1000*(block*480.+f)/fs));
+                in[2*f]=v;in[2*f+1]=-.5f*v;
+            }
+            check(dyn.capture(in,480)&&dyn.render(out,480));
+            if(block>=fs/480+20)for(unsigned f=0;f<480;++f){
+                check(std::abs(out[2*f+1]+.5f*out[2*f])<1e-5);
+                energy+=double(out[2*f])*out[2*f];reference+=double(in[2*f])*in[2*f];
+            }
+        }
+        check(std::abs(10*std::log10(energy/reference)+12)<.1);
+        check(dyn.configure_dynamic(bank,fs)==LJEQ_INVALID);
+    }
+    std::cout<<"OK: 16 independent filters, dynamic bank at four rates, latest revision, split stereo, mono, fail-safe faults\n";
 }

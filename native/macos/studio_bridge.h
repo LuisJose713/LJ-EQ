@@ -7,6 +7,10 @@ extern "C" {
 #endif
 typedef struct LJStudio LJStudio;
 typedef struct LJBand { double hz,gain,q,slope; uint32_t kind,enabled; } LJBand;
+typedef struct LJDynamicBand { double hz,q,threshold,range,attack,release; uint32_t enabled; } LJDynamicBand;
+// Dynamic settings are linked stereo and must be edited before a live route.
+int ljstudio_dynamic_get(const LJStudio*,uint32_t,LJDynamicBand*);
+int ljstudio_dynamic_set(LJStudio*,uint32_t,LJDynamicBand);
 // UI-thread-only model. No hardware audio access or playback.
 LJStudio* ljstudio_create(void);
 void ljstudio_destroy(LJStudio*);

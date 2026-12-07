@@ -22,6 +22,22 @@ struct LJStudio {
 extern "C" {
 LJStudio* ljstudio_create(){try{auto p=std::make_unique<LJStudio>();if(!p->reset())return nullptr;return p.release();}catch(...){return nullptr;}}
 void ljstudio_destroy(LJStudio* p){delete p;}
+int ljstudio_dynamic_get(const LJStudio* p,uint32_t i,LJDynamicBand* out){
+    if(!p||!out||i>=p->profile.dynamic.size())return 0;
+    auto b=p->profile.dynamic[i];
+    if(!b.struct_size){
+        if(i>=p->model.draft().count)return 0;
+        const auto& s=p->model.draft().bands[i];b=ljeq::default_dynamic_band(s.hz,s.q);
+    }
+    *out={b.hz,b.q,b.threshold_db,b.range_db,b.attack_ms,b.release_ms,b.enabled};return 1;
+}
+int ljstudio_dynamic_set(LJStudio* p,uint32_t i,LJDynamicBand v){
+    if(!p||i>=p->profile.dynamic.size())return 0;
+    ljeq_dynamic_band_v1 b{sizeof(b),v.enabled,v.hz,v.q,v.threshold,v.range,v.attack,v.release};
+    ljeq::DynamicEq::PreparedBand prepared{};
+    if(!ljeq::DynamicEq::prepare(LJStudio::rate,i,b,prepared))return 0;
+    p->profile.dynamic[i]=b;return 1;
+}
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){
     if(!p||!out||i>=ljstudio_count(p))return 0;

@@ -15,5 +15,12 @@ int main(){
     check(m.next(0,raw,rev)&&rev==501&&raw==last&&!m.next(rev,raw,rev));
     p.dynamic[0]=default_dynamic_band();check(!m.submit(AdvancedProfileCodec::encode(p,48000)));
     check(m.next(0,raw,rev)&&rev==501&&raw==last);
-    std::cout<<"OK: latest validated profile, revision tracking, unsupported dynamic rejection\n";
+    LiveProfileMailbox advanced;
+    const auto dynamic=AdvancedProfileCodec::encode(p,48000);
+    check(advanced.submit(dynamic)==1);
+    p.first.preamp_db=-5;check(advanced.submit(AdvancedProfileCodec::encode(p,48000))==2);
+    p.dynamic[0].range_db=-12;
+    check(!advanced.submit(AdvancedProfileCodec::encode(p,48000)));
+    check(advanced.next(0,raw,rev)&&rev==2);
+    std::cout<<"OK: latest validated profile, immutable dynamic bank and revision tracking\n";
 }

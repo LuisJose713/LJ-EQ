@@ -35,6 +35,19 @@ int main(){
         // sizes are tested. Smaller windows require lower OS scaling.
         const auto w=d.extent(width-32),h=d.extent(height-100);
         if(w>=900&&h>=610)cases+=validate(w,h);
+        else if(w>=420&&h>=240){
+            StudioLayout l{w,h};check(l.compact()&&l.graph().valid());
+        }
+        if(w>=420&&h>=240){
+            const auto g=StudioLayout{w,h}.graph();
+            const auto n=response_samples((g.right-g.left)*d.factor());
+            check(n>=601&&n<=4096);
+            for(double hz:{20.,100.,1000.,10000.,20000.}){
+                const auto pixel=d.px(g.x(hz));
+                const auto logical=d.dip(pixel);
+                check(std::abs(logical-g.x(hz))<=.5/d.factor()+1e-9);
+            }
+        }
     }
     for(int w:{420,560,899,900,1280})for(int h:{240,360,609,610,900}){
         StudioLayout l{w,h};if(!l.compact())continue;

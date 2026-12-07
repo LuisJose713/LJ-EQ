@@ -258,7 +258,8 @@ struct App {
     studio_ui::BackBuffer main_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
     bool vector_rendered=false,curve_valid=false;
-    std::array<double,601> cached_curve{},cached_phase{};
+    std::array<double,4096> cached_curve{},cached_phase{};
+    unsigned curve_count=601;
     bool show_phase=false;
     std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
     ULONGLONG next_spectrum_sample=0;
@@ -677,8 +678,11 @@ void line(HDC dc,int x,int y,int x2,int y2,COLORREF c,int width=1){
 ljeq::GraphGeometry geometry(HWND hwnd){
     return studio(hwnd).graph();
 }
-bool ensure_curve(App& a){
-    if(!a.curve_valid)a.curve_valid=a.model.curve(a.cached_curve,a.cached_phase);
+bool ensure_curve(HWND hwnd,App& a){
+    const auto g=geometry(hwnd);
+    const auto n=ljeq::response_samples((g.right-g.left)*dpi(hwnd).factor());
+    if(n!=a.curve_count){a.curve_count=n;a.curve_valid=false;}
+    if(!a.curve_valid)a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),std::span(a.cached_phase).first(n));
     return a.curve_valid;
 }
 void frequency_label(wchar_t (&out)[32],double hz){
@@ -811,13 +815,14 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
             const int x=px(hz);line(dc,x,top,x,bottom,grid);if(!l.compact()){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);}
         }
-        const auto& curve=a.cached_curve;
-        if(ensure_curve(a)){
-            std::array<POINT,601> points{};for(unsigned i=0;i<points.size();++i)points[i]={left+static_cast<LONG>((right-left)*double(i)/(points.size()-1)),py(curve[i])};
+        if(ensure_curve(hwnd,a)){
+            const auto curve=std::span(a.cached_curve).first(a.curve_count);
+            std::array<POINT,4096> storage{};auto points=std::span(storage).first(curve.size());
+            for(unsigned i=0;i<points.size();++i)points[i]={left+static_cast<LONG>((right-left)*double(i)/(points.size()-1)),py(curve[i])};
             const int clip=SaveDC(dc);
             if(clip){IntersectClipRect(dc,left,top,right+1,bottom+1);
-                std::array<POINT,603> area{};std::copy(points.begin(),points.end(),area.begin());
-                area[601]={right,py(0)};area[602]={left,py(0)};
+                std::array<POINT,4098> area_storage{};auto area=std::span(area_storage).first(points.size()+2);std::copy(points.begin(),points.end(),area.begin());
+                area[points.size()]={right,py(0)};area[points.size()+1]={left,py(0)};
                 auto shade=CreateSolidBrush(tint(muted,RGB(16,21,28),10));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
                 std::array<POINT,spectrum_points> spectrum{};
@@ -833,7 +838,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 });
                 if(!l.compact()&&a.show_phase){
                     const auto yp=[&](double v){return top+static_cast<int>(std::lround((180.-v)/360.*(bottom-top)));};
-                    for(unsigned i=1;i<a.cached_phase.size();++i)if(std::abs(a.cached_phase[i]-a.cached_phase[i-1])<=180)
+                    for(unsigned i=1;i<a.curve_count;++i)if(std::abs(a.cached_phase[i]-a.cached_phase[i-1])<=180)
                         line(dc,points[i-1].x,yp(a.cached_phase[i-1]),points[i].x,yp(a.cached_phase[i]),RGB(205,159,245));
                 }
                 RestoreDC(dc,clip);
@@ -926,11 +931,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         if(!l.compact()){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
         c.label(label,xx-23,bottom+2,46,20,muted,F::caption,true);}
     }
-    const auto& curve=a.cached_curve;
-    if(ensure_curve(a)){
-        std::array<D2D1_POINT_2F,603> points{};
-        for(unsigned i=0;i<curve.size();++i)points[i]=D2D1::Point2F(left+(right-left)*i/600.f,py(curve[i]));
-        points[601]=D2D1::Point2F(right,py(0));points[602]=D2D1::Point2F(left,py(0));
+    if(ensure_curve(hwnd,a)){
+        const auto curve=std::span(a.cached_curve).first(a.curve_count);
+        std::array<D2D1_POINT_2F,4098> storage{};auto points=std::span(storage).first(curve.size()+2);
+        for(unsigned i=0;i<curve.size();++i)points[i]=D2D1::Point2F(left+(right-left)*i/static_cast<float>(curve.size()-1),py(curve[i]));
+        points[curve.size()]=D2D1::Point2F(right,py(0));points[curve.size()+1]=D2D1::Point2F(left,py(0));
         c.push_clip(left,top,right-left,bottom-top);
         std::array<D2D1_POINT_2F,spectrum_points> spectrum{};
         if(!l.compact()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
@@ -950,7 +955,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         });
         if(!l.compact()&&a.show_phase){
             const auto yp=[&](double v){return top+static_cast<float>((180.-v)/360.)*(bottom-top);};
-            std::array<D2D1_POINT_2F,601> phase{};
+            std::array<D2D1_POINT_2F,4096> phase_storage{};auto phase=std::span(phase_storage).first(curve.size());
             unsigned first=0;
             for(unsigned i=0;i<phase.size();++i){
                 phase[i]=D2D1::Point2F(points[i].x,yp(a.cached_phase[i]));
@@ -1420,7 +1425,7 @@ void monitor_tick(HWND hwnd,App& a){
     else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
     else status+=a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
-    if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.end())>0.5)status+=L" · Riesgo de saturación: baja Preamp";
+    if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.begin()+a.curve_count)>0.5)status+=L" · Riesgo de saturación: baja Preamp";
     if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}
     if(a.solo)status+=L" · SOLO temporal | -12 dB | Pulsa Solo para volver";
     if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";

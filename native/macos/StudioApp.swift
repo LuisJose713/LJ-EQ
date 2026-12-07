@@ -993,6 +993,9 @@ struct StudioView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil
     @State private var graphGestureActive = false
+    @State private var consoleDragIndex: Int? = nil
+    @State private var consoleDragToken: UInt64 = 0
+    @State private var consoleDragRecorded = false
     @State private var gainDragToken: UInt64? = nil
     @State private var gainDragRecorded = false
     private struct GraphDrag {
@@ -1089,6 +1092,119 @@ struct StudioView: View {
         let circle = Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2))
         context.fill(circle,with:.color(StudioPalette.canvas))
         context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
+    }
+    private var canEditConsoleBand: Bool {
+        !model.bypass && !model.soloActive && !graphGestureActive &&
+        (model.domain == 0 || model.routeState == 0)
+    }
+    private func endConsoleDrag() {
+        consoleDragIndex = nil; consoleDragToken = 0; consoleDragRecorded = false
+    }
+    private func consoleBandBank() -> some View {
+        HStack(spacing:4) {
+            ForEach(model.bands.indices,id:\.self) { i in
+                let b = model.bands[i]
+                let selected = model.selection == i
+                VStack(spacing:4) {
+                    Slider(value:Binding(get:{
+                        model.bands.indices.contains(i) ? model.bands[i].gain : 0
+                    },set:{ value in
+                        guard canEditConsoleBand, model.bands.indices.contains(i),
+                              model.bands[i].enabled != 0, value.isFinite,
+                              (-24.0...24.0).contains(value) else { return }
+                        if let index = consoleDragIndex {
+                            guard index == i, consoleDragToken == model.editEpoch,
+                                  model.selection == i else { return }
+                        } else {
+                            model.selection = i
+                        }
+                        guard value != model.bands[i].gain else { return }
+                        if model.change(model.editEpoch,record:consoleDragIndex == nil || !consoleDragRecorded,{$0.gain=value}),
+                           consoleDragIndex != nil { consoleDragRecorded = true }
+                    }),in:-24...24,step:0.1,onEditingChanged:{ editing in
+                        if editing {
+                            guard canEditConsoleBand, model.bands.indices.contains(i) else { return }
+                            model.selection=i; consoleDragIndex=i
+                            consoleDragToken=model.editEpoch; consoleDragRecorded=false
+                        } else { endConsoleDrag() }
+                    })
+                    .controlSize(.small)
+                    .tint(StudioPalette.accent)
+                    .frame(width:78,height:24)
+                    .rotationEffect(.degrees(-90))
+                    .frame(width:28,height:78)
+                    .accessibilityLabel(Text(String(format:"Ganancia del filtro %.0f Hz",b.hz)))
+                    .disabled(!canEditConsoleBand || b.enabled == 0)
+                    Text(showGainScale ? String(format:"%+.1f",b.gain) : "—")
+                        .font(.system(size:10,design:.monospaced))
+                        .foregroundStyle(selected ? StudioPalette.accent : .secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth:.infinity)
+                .padding(.vertical,4)
+                .background(selected ? StudioPalette.accent.opacity(0.08) : Color.clear,in:RoundedRectangle(cornerRadius:3))
+            }
+        }
+        .padding(6)
+        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
+        .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
+        .onDisappear { endConsoleDrag() }
+    }
+    private func consoleNavigation() -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text("LJ-EQ STUDIO").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.bottom,8)
+            Label("Ecualizador",systemImage:"waveform").foregroundStyle(StudioPalette.accent)
+                .padding(8)
+            Button { showHiFi=true } label: { Label("Hi-Fi",systemImage:"speaker.2") }
+            Button(action:model.editDynamic) { Label("Dinámica",systemImage:"waveform.path") }.disabled(model.routeState != 0)
+            Button(action:model.togglePhase) { Label("Fase",systemImage:"waveform.path.ecg") }
+            Button(action:model.compareReference) { Label("Comparar A/B",systemImage:"square.on.square") }
+                .disabled(!model.hasReference || model.routeState != 0)
+            Button(action:model.openProfile) { Label("Perfiles",systemImage:"folder") }.disabled(model.routeState != 0)
+            if advisorVisible {
+                Button {
+                    advisorReport=model.spectrumAdviceReport(); showAdvisor=true
+                } label: { Label("Análisis",systemImage:"chart.bar.xaxis") }
+            }
+            Spacer()
+        }
+        .buttonStyle(.plain)
+        .padding(12)
+        .frame(width:148,alignment:.leading)
+        .background(StudioPalette.panel)
+        .disabled(graphGestureActive || consoleDragIndex != nil)
+    }
+    private func consoleInspector() -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("FILTRO SELECCIONADO").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            if model.bands.indices.contains(model.selection) {
+                let b=model.bands[model.selection], token=model.editEpoch
+                Text(String(format:"%.0f Hz",b.hz)).font(.system(size:20,weight:.medium,design:.monospaced))
+                Picker("Filtro",selection:Binding(get:{b.kind},set:{v in _=model.change(token){$0.kind=v}})) {
+                    Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
+                }
+                Text(String(format:"Frecuencia · %.0f Hz",b.hz)).font(.caption)
+                Slider(value:Binding(get:{log10(b.hz)},set:{v in _=model.change(token){$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0))
+                Text(String(format:"Ganancia · %+.1f dB",b.gain)).font(.caption)
+                Slider(value:Binding(get:{b.gain},set:{v in _=model.change(token){$0.gain=v}}),in:-24...24,step:0.1)
+                if b.kind == 1 {
+                    Text(String(format:"Q · %.2f",b.q)).font(.caption)
+                    Slider(value:Binding(get:{b.q},set:{v in _=model.change(token){$0.q=v}}),in:0.25...10)
+                } else {
+                    Text(String(format:"Pendiente · %.2f",b.slope)).font(.caption)
+                    Slider(value:Binding(get:{b.slope},set:{v in _=model.change(token){$0.slope=v}}),in:0.1...1)
+                }
+                Toggle("Banda activa",isOn:Binding(get:{b.enabled != 0},set:{v in _=model.change(token){$0.enabled=v ? 1 : 0}}))
+                Button(model.soloActive ? "Salir de Solo" : "Solo") {
+                    if model.soloActive { model.stopAudio() } else { model.startSolo() }
+                }.disabled(model.soloActive ? model.routeState == 4 : (model.routeState != 0 || model.domain != 0))
+            }
+            Spacer(minLength:0)
+        }
+        .padding(12).frame(width:220,alignment:.leading)
+        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
+        .disabled(graphGestureActive || consoleDragIndex != nil)
     }
     private func masterGainSlider(compact: Bool = false) -> some View {
         let scope = model.domain == 2 ? (model.activeDomain == 0 ? "Mid" : "Side") : model.domain == 1 ? (model.activeDomain == 0 ? "L" : "R") : "Master"
@@ -1244,9 +1360,19 @@ struct StudioView: View {
                     }
                     responseGraph(compact:true)
                 }.padding(12)
+            } else if geometry.size.width >= 1360 && geometry.size.height >= 760 {
+                VStack(spacing:0) {
+                    HStack(spacing:0) {
+                        consoleNavigation()
+                        ScrollView {
+                            fullEditor(availableHeight:geometry.size.height-56,console:true)
+                        }
+                    }
+                    Divider()
+                    masterStrip().padding(.horizontal,12).padding(.vertical,6)
+                }
             } else {
-                // Keep every existing control reachable when telemetry wraps
-                // or display scaling reduces the available vertical space.
+                // Keep every existing control reachable at smaller sizes.
                 ScrollView {
                     fullEditor(availableHeight:geometry.size.height)
                         .frame(minHeight:geometry.size.height,alignment:.top)
@@ -1303,7 +1429,16 @@ struct StudioView: View {
                 model.stopAudio(); model.flushSession(); hifi.flush()
             }
     }
-    private func fullEditor(availableHeight: CGFloat) -> some View {
+    private func masterStrip() -> some View {
+        HStack(spacing:16) {
+            Text("GANANCIA DE SALIDA").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            masterGainSlider().frame(maxWidth:360)
+            Spacer(minLength:8)
+        }
+        .padding(8)
+        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
+    }
+    private func fullEditor(availableHeight: CGFloat, console: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -1407,22 +1542,20 @@ struct StudioView: View {
                 if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
                 Text(String(format:"Respuesta calculada · %.1f kHz",Double(model.responseRate)/1000)).font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing:16) {
-                VStack(alignment:.leading,spacing:3) {
-                    Text("GANANCIA DE SALIDA").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    Text(model.domain == 0 ? "Preamp · perfil estéreo" : "Preamp · canal seleccionado")
-                        .font(.caption2).foregroundStyle(.secondary)
+            if !console { masterStrip() }
+            if console {
+                HStack(alignment:.top,spacing:12) {
+                    VStack(spacing:8) {
+                        responseGraph(compact:false)
+                            .frame(height:max(290,availableHeight-570))
+                        consoleBandBank()
+                    }
+                    consoleInspector()
                 }
-                Spacer(minLength:12)
-                masterGainSlider().frame(maxWidth:360)
+            } else {
+                responseGraph(compact:false)
+                    .frame(height:max(290,availableHeight-490))
             }
-            .padding(10)
-            .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:6))
-            .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
-            // Use the actual available logical height rather than assuming
-            // a 1080p desktop. The remaining controls stay scroll-accessible.
-            responseGraph(compact:false)
-                .frame(height:max(290,availableHeight-490))
             if model.showPhase {
                 Text("Fase calculada · ±180° · curva violeta discontinua").font(.caption).foregroundStyle(.secondary)
             }
@@ -1458,7 +1591,7 @@ struct StudioView: View {
             if model.metricLoss {
                 Text("Medición incompleta · pérdidas de análisis").font(.caption).foregroundStyle(.orange)
             }
-            if model.bands.indices.contains(model.selection) {
+            if !console && model.bands.indices.contains(model.selection) {
                 let band = model.bands[model.selection], token = model.editEpoch
                 HStack {
                     // A single compact selector preserves keyboard/VoiceOver access

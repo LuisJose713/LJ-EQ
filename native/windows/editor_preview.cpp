@@ -608,8 +608,8 @@ void sync_console_bank(App& a){
     }
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
-        ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
-        if(show&&reflow){const auto n=c.navigation();place(a.console_nav[i],n.x+6,n.y+8+int(i)*40,n.w-12,32);}
+        if((IsWindowVisible(a.console_nav[i])!=FALSE)!=show)ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
+        if(c.enabled()&&reflow){const auto n=c.navigation();place(a.console_nav[i],n.x+6,n.y+8+int(i)*40,n.w-12,32);}
     }
 }
 void fields(App& a,HWND typing=nullptr){
@@ -730,11 +730,13 @@ void submit_system_profile(App& a,bool priority=false){
 void cancel_solo(App& a){
     if(!a.solo)return;a.solo=false;a.solo_deadline=0;
     if(a.gain_slider)EnableWindow(a.gain_slider,(!a.domain||!a.live.active())&&!a.model.draft().bypass&&!a.audio_probe);
+    sync_console_bank(a);
     set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a,true);
 }
 void cancel_audio_probe(App& a){
     if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;
     if(a.gain_slider)EnableWindow(a.gain_slider,(!a.domain||!a.live.active())&&!a.model.draft().bypass&&!a.solo);
+    sync_console_bank(a);
     a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
 }
 void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
@@ -1891,7 +1893,7 @@ void audio_diagnostic(HWND hwnd,App& a){
     if(studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Probar -18 dB",L"Cerrar")!=IDYES)return;
     const auto latest=a.monitor.read();
     if(latest.id!=m.id||latest.guid!=m.guid||latest.effect!=m.effect||a.output_guid!=m.guid)return;
-    a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;if(a.gain_slider)EnableWindow(a.gain_slider,FALSE);a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
+    a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;if(a.gain_slider)EnableWindow(a.gain_slider,FALSE);sync_console_bank(a);a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
     SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
 }
 void toggle_route(HWND hwnd,App& a){
@@ -2109,6 +2111,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_COMMAND:{
+        if(!a->syncing_fields&&a->band_tracking>=0&&GetCapture()==a->band_faders[static_cast<unsigned>(a->band_tracking)])return 0;
         if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;}
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(a->dragging&&!a->syncing_fields){
@@ -2126,6 +2129,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id>=console_nav_base&&id<console_nav_base+console_commands.size()&&event==BN_CLICKED){
             if(!studio(hwnd).console().enabled())return 0;
             const auto command=console_commands[id-console_nav_base];
+            if(command==advisor_cmd&&!a->advisor_visible)return 0;
             if(command)SendMessageW(hwnd,WM_COMMAND,command,0);else SetFocus(hwnd);
             return 0;
         }
@@ -2183,6 +2187,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const bool visible=!a->advisor_visible;
             if(!save_advisor_visibility(a->session_path,visible)){SetWindowTextW(a->status,L"No se pudo guardar la preferencia");return 0;}
             a->advisor_visible=visible;
+            sync_console_bank(*a);
             install_main_menu(hwnd,*a);
             return 0;
         }
@@ -2224,6 +2229,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
             a->workspace_view=candidate;
+            sync_console_bank(*a);
             install_main_menu(hwnd,*a);
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
@@ -2237,6 +2243,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else candidate.gain_labels=!candidate.gain_labels;
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
             a->workspace_view=candidate;
+            sync_console_bank(*a);
             install_main_menu(hwnd,*a);
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
@@ -2295,7 +2302,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             cancel_audio_probe(*a);
             if(a->solo){cancel_solo(*a);SetWindowTextW(a->status,L"Escucha normal restaurada");return 0;}
             if(a->live.active()||a->session.running()||!a->monitor.running()||!a->apo.linked()||a->output_guid.empty()||a->domain){SetWindowTextW(a->status,L"Solo requiere salida automática vinculada y EQ Stereo");return 0;}
-            a->solo=true;a->solo_deadline=GetTickCount64()+30000;if(a->gain_slider)EnableWindow(a->gain_slider,FALSE);set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);
+            a->solo=true;a->solo_deadline=GetTickCount64()+30000;if(a->gain_slider)EnableWindow(a->gain_slider,FALSE);sync_console_bank(*a);set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);
             SetWindowTextW(a->status,L"Solo solicitado | -12 dB | 30 s | Audición física no verificada");return 0;
         }
         if(id==dynamic_id&&event==BN_CLICKED){

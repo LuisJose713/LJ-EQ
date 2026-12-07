@@ -2,6 +2,7 @@
 #include <ljeq/api.h>
 #include <ljeq/engine.hpp>
 #include <complex>
+#include <ljeq/response_precision.hpp>
 #include <span>
 namespace ljeq {
 // UI-thread only. OK means queued, not necessarily audible.
@@ -73,13 +74,13 @@ public:
         Prepared p{};if(!rate||!coefficients(desired,rate,p))return false;
         for(std::size_t i=0;i<db.size();++i){
             const double hz=20*std::pow(1000.,double(i)/(db.size()-1));
-            const auto z=std::polar(1.,-2*std::numbers::pi*hz/rate),z2=z*z;
+            const auto point=ResponsePoint::at(2*std::numbers::pi*hz/rate);
             double gain=20*std::log10(p.gain),angle=0;
             for(unsigned j=0;j<p.count;++j){
-                const auto& c=p.stages[j];
-                const auto response=(c.b0+c.b1*z+c.b2*z2)/(1.+c.a1*z+c.a2*z2);
-                gain+=20*std::log10(std::abs(response));
-                if(!phase.empty())angle+=std::arg(response);
+                ResponseValue value{};
+                if(!evaluate_biquad(p.stages[j],point,!phase.empty(),value))return false;
+                gain+=value.db;
+                angle+=value.phase;
             }
             db[i]=gain;
             if(!phase.empty())phase[i]=std::remainder(angle*180./std::numbers::pi,360.);

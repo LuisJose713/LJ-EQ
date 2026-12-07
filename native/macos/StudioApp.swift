@@ -28,6 +28,7 @@ import Combine
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
     @Published private(set) var routeTelemetry = ""
     @Published var extendedTest = false
+    @Published private(set) var soloActive = false
     @Published private(set) var spectrumLeft: [Float] = []
     @Published private(set) var spectrumRight: [Float] = []
     @Published private(set) var spectrumStatus = "Espectro sin señal"
@@ -55,21 +56,27 @@ import Combine
         refresh()
     }
     deinit { if let route { ljroute_destroy(route) }; if let engine { ljstudio_destroy(engine) } }
-    func startAudioLab() {
-        guard route == nil else { return }
+    func startAudioLab() { startRoute(solo:false) }
+    func startSolo() { startRoute(solo:true) }
+    private func startRoute(solo: Bool) {
+        guard route == nil, !solo || (domain == 0 && bands.indices.contains(selection)) else { return }
+        let selected = UInt32(selection)
         let alert = NSAlert()
-        alert.messageText = "Prueba de audio nativo"
-        let seconds: UInt32 = extendedTest ? 300 : 30
+        alert.messageText = solo ? "Escuchar banda aislada" : "Prueba de audio nativo"
+        let seconds: UInt32 = solo ? 30 : (extendedTest ? 300 : 30)
         alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio durante un máximo de \(seconds) segundos. Es una prueba: un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura."
+        if solo { alert.informativeText += " Escucha aislada a −12 dB; no modifica el perfil guardado." }
         alert.addButton(withTitle: "Iniciar prueba")
         alert.addButton(withTitle: "Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
             let data = try encoded()
             route = data.withUnsafeBytes { bytes in
-                ljroute_start(bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count), seconds)
+                let base = bytes.bindMemory(to: CChar.self).baseAddress
+                return solo ? ljroute_start_solo(base, UInt32(data.count), selected) : ljroute_start(base, UInt32(data.count), seconds)
             }
             guard route != nil else { routeStatus = "Ruta no disponible · perfil incompatible o limpieza pendiente"; return }
+            soloActive = solo
             requestedRevision = 1
             spectrumFrame = 0
             pollAudio()
@@ -111,7 +118,7 @@ import Combine
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
         case 3:
             let rev = ljroute_processed(route)
-            routeStatus = rev == requestedRevision ? "DSP de prueba · revisión procesada " + String(rev) :
+            routeStatus = soloActive ? "Solo de banda · −12 dB · prueba" : rev == requestedRevision ? "DSP de prueba · revisión procesada " + String(rev) :
                 "DSP de prueba · actualizando filtros"
         case 4: routeStatus = "Deteniendo ruta · restaurando audio"
         case 5, 6:
@@ -125,12 +132,13 @@ import Combine
             ]
             routeStatus = routeState == 5 ? "Prueba finalizada · confirma audio original" :
                 "Ruta detenida · " + (reasons[reading.failure] ?? "Diagnóstico no disponible")
-            ljroute_destroy(route); self.route = nil; routeState = 0
+            ljroute_destroy(route); self.route = nil; routeState = 0; soloActive = false
         default: break
         }
     }
     private func submitAudioProfile() {
         guard let route, routeState <= 3 else { return }
+        if soloActive { ljroute_stop(route); routeStatus = "Edición detectada · finalizando solo"; return }
         do {
             let data = try encoded()
             let revision = data.withUnsafeBytes { bytes in
@@ -907,6 +915,9 @@ struct StudioView: View {
                     }.frame(maxWidth:240)
                     Toggle("Banda activa", isOn: Binding(get:{band.enabled != 0},set:{v in _ = model.change(token){$0.enabled=v ? 1 : 0}}))
                     Spacer()
+                    Button(model.soloActive ? "Salir de Solo" : "Solo") {
+                        if model.soloActive { model.stopAudio() } else { model.startSolo() }
+                    }.disabled(model.soloActive ? model.routeState == 4 : (model.routeState != 0 || model.domain != 0))
                     Button("Dinámica", action: model.editDynamic).disabled(model.routeState != 0)
                 }
                 HStack(spacing: 20) {

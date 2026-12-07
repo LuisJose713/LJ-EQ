@@ -260,7 +260,7 @@ OutputIdentity inspect_output(unsigned channels=2){
     NSString* label=CFBridgingRelease(uid);
     const char* utf8=label.UTF8String;
     if(!utf8||!*utf8)return {};
-    result={id,stream,rate,utf8,true,true,planar_format(format)};
+    result={id,stream,rate,utf8,true,true,planar_format(format),channels};
     AudioDeviceID current=kAudioObjectUnknown;
     AudioStreamID current_stream=kAudioObjectUnknown;
     Float64 current_rate=0;UInt32 current_alive=0;

@@ -33,7 +33,7 @@ struct StudioLayout {
         return {left,r.y+42,right-left-6,44};
     }
     bool sparse_graph_labels() const noexcept {return graph_panel().w<720;}
-    StudioRect inspector() const noexcept {return {width-290,82,270,height-(console().enabled()?218:174)};}
+    StudioRect inspector() const noexcept {if(console().enabled()){const auto r=console().inspector();return {r.x,r.y,r.w,r.h};}return {width-290,82,270,height-174};}
 
 };
 }

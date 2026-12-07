@@ -1,0 +1,57 @@
+name: Windows native APO - tests only
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-apo-tests.yml'
+      - 'native/windows/apo_*'
+      - 'native/windows/studio_native_route.hpp'
+      - 'native/windows/editor_preview.cpp'
+      - 'native/windows/native_preflight.hpp'
+      - 'native/CMakeLists.txt'
+      - 'native/src/**'
+      - 'native/include/**'
+      - 'native/tests/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-apo:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Configure native APO and test harnesses only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Checkout SHA mismatch' }
+          cmake -S native -B apo-qa -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=OFF -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+      - name: Compile native APO, Studio objects and test executables (no Studio EXE)
+        shell: pwsh
+        run: |
+          cmake --build apo-qa --config Release --parallel --target ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Verify DSP, IPC, CAPX, editor and routing policy
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --verbose --output-on-failure --no-tests=error -R '^(windows_(apo_com_smoke|apo_property|control_ipc|band_edit)|native_(live_band_edit|deployment_gate|latest_control|concurrent_audio))$'
+          if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+      - name: Verify all 16 bands through native system APO on synthetic PCM
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
+          & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
+          Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
+      - name: Confirm no distributable EXE or package
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath apo-qa/Release/ljeq_editor_preview.exe) { throw 'Unexpected Studio executable' }
+          Write-Output 'No Studio EXE, installer, release or uploaded binary. Test executables are temporary on the runner.'

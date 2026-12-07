@@ -27,6 +27,7 @@
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/studio_gain_layout.hpp>
+#include <ljeq/console_meter.hpp>
 #include <ljeq/workspace_visibility.hpp>
 #include <ljeq/workspace_presets.hpp>
 #include <ljeq/graph_geometry.hpp>
@@ -1024,6 +1025,38 @@ const wchar_t* graph_source(const App& a){
     return L"Sin señal";
 }
 COLORREF graph_source_color(const App& a){return a.live.active()?accent:a.session.running()?RGB(205,159,245):muted;}
+// Draw only the already published measurement. No extra audio capture or DSP.
+template<class Box,class Label>
+void paint_console_meter(const App& a,const ljeq::ConsoleLayout& l,Box box,Label label){
+    if(!l.meters())return;
+    const auto p=l.meter();
+    const auto& m=a.reading.meter.audio.audio;
+    const bool available=a.reading.running&&a.reading.meter_status==LJEQ_OK&&m.frames>0;
+    const ljeq::ConsoleMeter levels[]={ljeq::console_meter_linear(m.peak_l,available),ljeq::console_meter_linear(m.peak_r,available)};
+    if(!a.workspace_view.show_meter(levels[0].overload||levels[1].overload))return;
+    label(L"PICO dBFS",p.x+4,p.y+5,p.w-8,18,muted);
+    const int top=p.y+50,bottom=p.y+p.h-60,span=bottom-top;
+    for(unsigned ch=0;ch<2;++ch){
+        const int x=p.x+10+int(ch)*29;
+        label(ch?L"R":L"L",x,p.y+27,23,18,fg);
+        for(unsigned j=0;j<40;++j){
+            const int y0=bottom-span*int(j+1)/40,y1=bottom-span*int(j)/40;
+            const auto color=!levels[ch].valid||j>=levels[ch].lit?grid:j>=38?RGB(220,105,99):j>=34?RGB(211,183,95):accent;
+            box(x,y0,23,std::max(1,y1-y0-1),color);
+        }
+        wchar_t value[32]{};
+        if(!levels[ch].valid)wcscpy_s(value,L"—");
+        else if(!std::isfinite(levels[ch].db))wcscpy_s(value,L"-inf");
+        else swprintf_s(value,L"%.1f",levels[ch].db);
+        label(value,x-4,bottom+5,31,18,levels[ch].overload?RGB(220,105,99):muted);
+    }
+    for(int db:{0,-6,-12,-24,-36,-48,-60}){
+        const int y=top+span*(-db)/60;
+        wchar_t tick[12]{};swprintf_s(tick,L"%d",db);
+        label(tick,p.x+68,y-8,32,16,muted);
+    }
+    label(available?L"Medición":L"Sin datos",p.x+4,p.y+p.h-25,p.w-8,18,muted);
+}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
@@ -1041,6 +1074,15 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         surface(dc,{n.x,n.y,n.w,n.h},panel,grid);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
+        if(l.console().meters()){
+            const auto p=l.console().meter();surface(dc,{p.x,p.y,p.w,p.h},panel,grid);
+            paint_console_meter(a,l.console(),
+                [&](int x,int y,int w,int h,COLORREF color){fill_rect(dc,{x,y,x+w,y+h},color);},
+                [&](const wchar_t* value,int x,int y,int w,int h,COLORREF color){
+                    RECT r{x,y,x+w,y+h};SetTextColor(dc,color);
+                    DrawTextW(dc,value,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+                });
+        }
     }
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+16,gpanel.y+14,L"Respuesta en frecuencia",fg);
@@ -1141,6 +1183,12 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.surface(n.x,n.y,n.w,n.h,panel,grid,5);
         c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid);
         c.surface(m.x,m.y,m.w,m.h,panel,grid,4);
+        if(l.console().meters()){
+            const auto p=l.console().meter();c.surface(p.x,p.y,p.w,p.h,panel,grid,5);
+            paint_console_meter(a,l.console(),
+                [&](int x,int y,int w,int h,COLORREF color){c.box(x,y,w,h,color);},
+                [&](const wchar_t* value,int x,int y,int w,int h,COLORREF color){c.label(value,x,y,w,h,color,F::caption,true);});
+        }
     }
     const auto title_rect=l.graph_title();
     c.label(L"Respuesta en frecuencia",title_rect.x,title_rect.y,title_rect.w,title_rect.h,fg,F::body);

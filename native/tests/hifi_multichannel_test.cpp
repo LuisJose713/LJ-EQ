@@ -1,5 +1,8 @@
 #include <ljeq/hifi_multichannel.hpp>
 #include <ljeq/hifi_profile.hpp>
+#include <ljeq/hifi_storage.hpp>
+#include <chrono>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <iostream>
@@ -240,5 +243,30 @@ int main(){
         check(!decode_profile("LJEQ-HIFI 999",rate,decoded));
         check(encode_profile(decoded,rate,roundtrip)&&encoded==roundtrip);
     }
+    // Real filesystem regression in an exclusively created temporary dir.
+    namespace fs=std::filesystem;
+    auto root=fs::temp_directory_path()/("ljeq-hifi-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root));
+    struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
+    const auto path=root/"system.ljeqhifi";
+    Config saved=defaults(Mode::quad_dual),loaded{};
+    check(recover_hifi_profile(path,rate,loaded)==RecoveryState::missing);
+    check(save_hifi_profile(path,rate,saved));
+    saved.master_eq.preamp=-3;check(save_hifi_profile(path,rate,saved));
+    check(save_hifi_profile(path,rate,saved));
+    check(recover_hifi_profile(path,rate,loaded)==RecoveryState::primary&&loaded.master_eq.preamp==-3);
+    check(recover_hifi_profile(hifi_backup(path),rate,loaded)==RecoveryState::primary&&loaded.master_eq.preamp==0);
+    {std::ofstream damaged(path,std::ios::binary|std::ios::trunc);damaged<<"future or damaged format";check(bool(damaged));}
+    check(recover_hifi_profile(path,rate,loaded)==RecoveryState::backup&&loaded.master_eq.preamp==0);
+    check(!save_hifi_profile(path,rate,saved));
+    std::string original;check(storage_detail::read(path,original)==FileState::valid&&original=="future or damaged format");
+    check(save_hifi_profile(root/"recovered.ljeqhifi",rate,loaded));
+    const auto blocked=root/"directory.ljeqhifi";check(fs::create_directory(blocked));
+    check(!save_hifi_profile(blocked,rate,saved));
+#ifndef _WIN32
+    const auto link=root/"link.ljeqhifi";fs::create_symlink(path,link);
+    check(recover_hifi_profile(link,rate,loaded)==RecoveryState::blocked);
+    check(!save_hifi_profile(link,rate,saved));
+#endif
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

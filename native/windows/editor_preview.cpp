@@ -64,7 +64,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -379,6 +379,8 @@ bool install_main_menu(HWND hwnd,App& a){
         auto view=group(config,L"Personalizar espacio de trabajo");ok=view!=nullptr;
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.spectrum?MF_CHECKED:0),view_spectrum_cmd,L"Mostrar espectro")!=FALSE;
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.meters?MF_CHECKED:0),view_meters_cmd,L"Mostrar medidores")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.frequencies?MF_CHECKED:0),view_frequencies_cmd,L"Mostrar escala de frecuencias")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.gain_labels?MF_CHECKED:0),view_gain_labels_cmd,L"Mostrar escala de ganancia (dB)")!=FALSE;
     }
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
@@ -882,9 +884,9 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         RECT graph{left,top,right,bottom};fill_rect(dc,graph,RGB(16,21,28));
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
         const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
-        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(!l.compact()){wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}}
+        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(!l.compact()&&a.workspace_view.gain_labels){wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}}
         for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
-            const int x=px(hz);line(dc,x,top,x,bottom,grid);if(!l.compact()){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);}
+            const int x=px(hz);line(dc,x,top,x,bottom,grid);if(!l.compact()&&a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);}
         }
         if(ensure_curve(hwnd,a)){
             const auto curve=std::span(a.cached_curve).first(a.curve_count);
@@ -994,13 +996,13 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     for(int db=-36;db<=36;db+=6){
         const float yy=py(db);c.line(left,yy,right,yy,db?tint(grid,bg,68):muted,db?.7f:1.f);
-        if(!l.compact()&&(!l.sparse_graph_labels()||db%12==0)){
+        if(!l.compact()&&a.workspace_view.gain_labels&&(!l.sparse_graph_labels()||db%12==0)){
             wchar_t label[24]{};swprintf_s(label,L"%+d",db);c.label(label,left-42,yy-10,37,20,muted,F::caption,true);
         }
     }
     for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
         const float xx=px(hz);c.line(xx,top,xx,bottom,grid,.8f);
-        if(!l.compact()){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
+        if(!l.compact()&&a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
         c.label(label,xx-23,bottom+2,46,20,muted,F::caption,true);}
     }
     if(ensure_curve(hwnd,a)){
@@ -1858,11 +1860,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
-        if((id==view_spectrum_cmd||id==view_meters_cmd)&&lp==0){
+        if((id==view_spectrum_cmd||id==view_meters_cmd||id==view_frequencies_cmd||id==view_gain_labels_cmd)&&lp==0){
             if(a->dragging)return 0;
             auto candidate=a->workspace_view;
             if(id==view_spectrum_cmd)candidate.spectrum=!candidate.spectrum;
-            else candidate.meters=!candidate.meters;
+            else if(id==view_meters_cmd)candidate.meters=!candidate.meters;
+            else if(id==view_frequencies_cmd)candidate.frequencies=!candidate.frequencies;
+            else candidate.gain_labels=!candidate.gain_labels;
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
             a->workspace_view=candidate;
             install_main_menu(hwnd,*a);

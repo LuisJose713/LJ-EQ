@@ -52,5 +52,26 @@ int main(){
     auto bad=flat;bad.channels[sub2].eq.bands[15].q=-1;
     check(!e->configure(rate,bad,true)&&e->channels()==6);
     bad=flat;bad.channels[front_l].eq.count=15;check(!e->configure(rate,bad,true));
+    // Live snapshots preserve unrelated output state, reject invalid or old
+    // revisions, and only acknowledge after crossfade and output delay.
+    auto live=flat;live.channels[front_l].delay_ms=10;
+    check(e->configure(rate,live,true));
+    std::array<ljeq::Settings,6> edits{};
+    for(unsigned i=0;i<6;++i)edits[i]=live.channels[i].eq;
+    in={.1f,.05f};
+    for(unsigned i=0;i<24000;++i)check(e->process(in,out,1));
+    edits[front_l].preamp=-6;
+    check(e->submit_eq(edits,1)&&!e->submit_eq(edits,1));
+    check(e->process(in,out,0)&&e->processed_revision()==0);
+    for(unsigned i=0;i<7200;++i){check(e->process(in,out,1));check(e->processed_revision()==0);}
+    for(unsigned i=0;i<481;++i)check(e->process(in,out,1));
+    check(e->processed_revision()==1);
+    for(uint64_t rev=2;rev<=501;++rev){edits[sub2].preamp=rev==501?-12:-3;check(e->submit_eq(edits,rev));}
+    auto rejected=edits;rejected[sub2].bands[15].q=0;check(!e->submit_eq(rejected,502));
+    for(unsigned i=0;i<24000;++i){check(e->process(in,out,1));for(float v:out)check(std::isfinite(v));}
+    check(e->processed_revision()==501);
+    check(std::abs(out[5]/out[4]-std::pow(10.,-.6))<.0001);
+    check(!e->submit_eq(edits,500));
+    check(e->configure(rate,flat,true)&&e->processed_revision()==0);
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

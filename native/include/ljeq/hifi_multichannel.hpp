@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/crossover.hpp>
-#include <ljeq/engine.hpp>
+#include <ljeq/control.hpp>
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -69,11 +70,67 @@ class Engine {
             return x*gain;
         }
     };
-    std::array<OutputEq,6> equalizers{};
+    std::array<OutputEq,6> equalizers{},next_eq{};
+    struct EqUpdate {
+        std::array<ljeq::Prepared,6> eq{};
+        std::uint64_t revision=0;
+    };
+    ljeq::LatestSnapshot<EqUpdate> mailbox;
+    EqUpdate pending{};
+    bool has_pending=false;
+    std::array<bool,6> changed{};
+    unsigned rate_=0,warm=0,fade=0,drain=0,max_delay=0;
+    std::uint64_t last_submitted=0,transition_revision=0;
+    std::atomic<std::uint64_t> processed{0};
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    static bool same(const OutputEq& a,const OutputEq& b) noexcept {
+        return a.count==b.count&&a.gain==b.gain&&a.stages==b.stages;
+    }
+    static bool prepare_eq(const ljeq::Settings& s,unsigned rate,ljeq::Prepared& out)noexcept{
+        return s.count==16&&s.stereo.mode==ljeq::Channels::stereo&&
+            s.stereo.balance==0&&s.stereo.width==100&&ljeq::prepare(s,rate,out);
+    }
+    void take_update()noexcept{
+        EqUpdate update{};
+        if(mailbox.pop(update)){pending=update;has_pending=true;}
+        if(!has_pending||warm||fade||drain)return;
+        bool any=false;
+        for(unsigned i=0;i<6;++i){
+            next_eq[i].install(pending.eq[i]);
+            changed[i]=config.channels[i].slot!=unused&&!same(equalizers[i],next_eq[i]);
+            any|=changed[i];
+        }
+        transition_revision=pending.revision;has_pending=false;
+        // Warm the replacement filters with real incoming PCM before
+        // crossfading. Keep the current filter state on unchanged outputs.
+        if(any){warm=rate_/10;fade=rate_/20;}
+        else drain=max_delay+1;
+    }
+    double equalize(unsigned i,double x)noexcept{
+        const double old=equalizers[i].process(x);
+        if(!changed[i]||(!warm&&!fade))return old;
+        const double next=next_eq[i].process(x);
+        if(warm)return old;
+        const double mix=1.-double(fade-1)/(rate_/20);
+        return old+(next-old)*mix;
+    }
+    void advance_update()noexcept{
+        if(warm){--warm;return;}
+        if(fade){
+            if(!--fade){
+                for(unsigned i=0;i<6;++i)if(changed[i])equalizers[i]=next_eq[i];
+                changed.fill(false);
+                drain=max_delay+1;
+            }
+            return;
+        }
+        if(drain&&!--drain)processed.store(transition_revision,std::memory_order_release);
+    }
     Crossover crossover;
     Config config{};unsigned head=0,mains=0,subs=0;
     double ceiling=1,gain=1,release=0,rear=1;
-    bool ready=false;
+    std::atomic<bool> ready{false};
+    static_assert(std::atomic<bool>::is_always_lock_free);
     static bool valid(double x,double lo,double hi) noexcept{return std::isfinite(x)&&x>=lo&&x<=hi;}
 public:
     bool configure(unsigned rate,const Config& c,bool confirmed) noexcept {
@@ -89,9 +146,7 @@ public:
             const auto& p=c.channels[i];
             if(!active){if(p.slot!=unused)return false;continue;}
             if(p.slot>=c.outputs||(seen&(1u<<p.slot))||!valid(p.trim_db,-24,6)||!valid(p.delay_ms,0,30))return false;
-            if(p.eq.count!=16||p.eq.stereo.mode!=ljeq::Channels::stereo||
-                p.eq.stereo.balance!=0||p.eq.stereo.width!=100||
-                !ljeq::prepare(p.eq,rate,prepared[i]))return false;
+            if(!prepare_eq(p.eq,rate,prepared[i]))return false;
             seen|=1u<<p.slot;
         }
         Crossover next;if(!next.configure(rate,c.cutoff))return false;
@@ -100,15 +155,30 @@ public:
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
         release=-std::expm1(-1./(.1*rate));
         for(unsigned i=0;i<6;++i){const auto& p=c.channels[i];if(p.slot!=unused){trim[i]=std::pow(10.,p.trim_db/20.)*(p.invert?-1.:1.);delay[i]=unsigned(std::lround(p.delay_ms*rate/1000.));}}
-        history={};head=0;gain=1;ready=true;return true;
+        history={};head=0;gain=1;
+        rate_=rate;max_delay=0;
+        for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused)max_delay=std::max(max_delay,delay[i]);
+        mailbox.clear();has_pending=false;changed.fill(false);warm=fade=drain=0;
+        last_submitted=transition_revision=0;processed.store(0,std::memory_order_relaxed);
+        ready.store(true,std::memory_order_release);return true;
     }
-    unsigned channels()const noexcept{return ready?config.outputs:0;}
+    unsigned channels()const noexcept{return ready.load(std::memory_order_acquire)?config.outputs:0;}
+    // One producer; immutable physical routing for this generation. Entire
+    // EQ snapshot is validated before publication; obsolete edits coalesce.
+    bool submit_eq(const std::array<ljeq::Settings,6>& settings,std::uint64_t revision)noexcept{
+        if(!ready.load(std::memory_order_acquire)||!revision||revision<=last_submitted)return false;
+        EqUpdate update{};update.revision=revision;
+        for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused&&!prepare_eq(settings[i],rate_,update.eq[i]))return false;
+        mailbox.push(update);last_submitted=revision;return true;
+    }
+    std::uint64_t processed_revision()const noexcept{return processed.load(std::memory_order_acquire);}
     // No allocation, locks, device changes or logging. Separate buffers.
     bool process(std::span<const float> input,std::span<float> output,unsigned frames) noexcept {
         if(!ready||frames>8192||frames>input.size()/2||frames>output.size()/config.outputs)return false;
         if(!frames)return true;
         const auto a=reinterpret_cast<std::uintptr_t>(input.data()),b=reinterpret_cast<std::uintptr_t>(output.data());
         if(a<=b?b-a<std::size_t(frames)*2*sizeof(float):a-b<std::size_t(frames)*config.outputs*sizeof(float))return false;
+        take_update();
         const auto clean=[](float x){return std::isfinite(x)?std::clamp(double(x),-16.,16.):0.;};
         for(unsigned f=0;f<frames;++f){
             double l=clean(input[f*2]),r=clean(input[f*2+1]),bass=0;
@@ -119,9 +189,9 @@ public:
                 // EQ precedes the delay and shared peak guard. No per-output
                 // hard clipping. A numerical failure silences the frame and
                 // invalidates this generation until quiescent reconfiguration.
-                const double filtered=equalizers[i].process(v[i])*trim[i];
+                const double filtered=equalize(i,v[i])*trim[i];
                 if(!std::isfinite(filtered)){
-                    ready=false;
+                    ready.store(false,std::memory_order_release);
                     std::fill_n(dst,std::size_t(frames-f)*config.outputs,0.f);return false;
                 }
                 history[i][head]=filtered;v[i]=history[i][(head+capacity-delay[i])%capacity];
@@ -130,6 +200,7 @@ public:
             head=(head+1)%capacity;
             const double target=peak>ceiling?ceiling/peak:1.;gain=std::min(target,gain+(1.-gain)*release);
             for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)dst[config.channels[i].slot]=static_cast<float>(v[i]*gain);
+            advance_update();
         }
         return true;
     }

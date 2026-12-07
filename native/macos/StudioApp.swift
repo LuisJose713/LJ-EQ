@@ -273,6 +273,17 @@ import Combine
         refresh(); saveSession()
         status = "Perfil aplicado a la curva seleccionada"
     }
+    func applyVocalPreset(_ mode: UInt32) {
+        guard route == nil, let engine, bands.indices.contains(selection), mode <= 1 else { return }
+        let alert = NSAlert()
+        alert.messageText = mode == 0 ? "Atenuar voz (centro)" : "Enfocar voz (centro)"
+        alert.informativeText = "Cambia a Mid/Side y reemplaza el perfil actual, incluida la dinámica. No separa voces con IA; Deshacer recupera el perfil anterior."
+        alert.addButton(withTitle:"Aplicar"); alert.addButton(withTitle:"Cancelar")
+        guard alert.runModal() == .alertFirstButtonReturn,
+              ljstudio_vocal_preset(engine,mode,UInt32(selection)) != 0 else { return }
+        editEpoch &+= 1; profileTitle = mode == 0 ? "Atenuar voz" : "Enfocar voz"
+        refresh(); saveSession(); status = "Perfil Mid/Side aplicado · aislamiento aproximado del centro"
+    }
     func reset() {
         guard route == nil else { status = "Detén la prueba antes de restablecer el perfil completo"; return }
         guard let engine, ljstudio_reset(engine) != 0 else { return }
@@ -701,6 +712,10 @@ struct StudioView: View {
                             Button(StudioModel.musicNames[index]) { model.applyPreset(0, UInt32(index)) }
                         }
                     }
+                    Menu("Voz · Mid/Side") {
+                        Button("Atenuar voz") { model.applyVocalPreset(0) }
+                        Button("Enfocar voz") { model.applyVocalPreset(1) }
+                    }.disabled(model.routeState != 0)
                     Menu("Equipos") {
                         ForEach(StudioModel.equipmentNames.indices,id:\.self) { index in
                             Button(StudioModel.equipmentNames[index]) { model.applyPreset(1, UInt32(index)) }

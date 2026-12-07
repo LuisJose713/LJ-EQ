@@ -619,6 +619,8 @@ struct StudioView: View {
                             Button(StudioModel.equipmentNames[index]) { model.applyPreset(1, UInt32(index)) }
                         }
                     }
+                    Divider()
+                    Button("Abrir perfil guardado…", action:model.openProfile).disabled(model.routeState != 0)
                 }.disabled(model.routeState == 4)
     }
     private func responseGraph(compact: Bool) -> some View {
@@ -667,7 +669,11 @@ struct StudioView: View {
                     responseGraph(compact:true)
                 }.padding(12)
             } else {
-                fullEditor
+                // Keep every existing control reachable when telemetry wraps
+                // or display scaling reduces the available vertical space.
+                ScrollView {
+                    fullEditor.frame(minHeight:geometry.size.height,alignment:.top)
+                }
             }
         }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
@@ -807,5 +813,9 @@ struct StudioView: View {
 }
 @main struct LJStudioApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var delegate
-    var body: some Scene { Window("LJ-EQ Studio", id: "studio") { StudioView() } }
+    var body: some Scene {
+        Window("LJ-EQ Studio", id: "studio") { StudioView() }
+            .defaultSize(width:1100,height:820)
+            .windowResizability(.contentMinSize)
+    }
 }

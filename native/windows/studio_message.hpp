@@ -16,6 +16,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
+        install_studio_scroll(GetDlgItem(dlg,IDC_MESSAGE_BODY));
         const auto dpi=GetDpiForWindow(dlg);
         s->heading=CreateFontW(-MulDiv(22,dpi?dpi:96,96),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         if(s->heading)SendDlgItemMessageW(dlg,IDC_MESSAGE_TITLE,WM_SETFONT,reinterpret_cast<WPARAM>(s->heading),TRUE);

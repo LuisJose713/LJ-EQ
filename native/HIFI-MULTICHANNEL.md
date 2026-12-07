@@ -45,3 +45,6 @@ The isolated workspace now supports gain, frequency, Q, bell/shelf type, band en
 
 ## Safe workspace restore
 First opening restores saved layouts without changing system audio or replacing dirty drafts. Unsaved edits are tracked per layout; normal recovery refuses to overwrite them. Explicit save clears the dirty flag only on success. No automatic writes during navigation. UI reports blocked recovery; manual save remains required. Tests cover restore, dirty-state isolation and rejected recovery. No new visual modules; physical integration remains pending.
+
+## Closing and keyboard isolation
+Save only modified layouts on ordinary workspace close, leaving failed saves dirty for retry and never changing selection or writing untouched profiles. Windows blocks normal workspace/main-window close if a dirty Hi-Fi save fails; main editor shortcuts are scoped to main window messages and keyboard navigation is handled separately for the Hi-Fi window. macOS explicit workspace close requires a successful save; sheet disappearance and app termination notification also attempt dirty saves, but forced termination or a failed app-wide shutdown write is not guaranteed recoverable. Existing stereo persistence is separate. Tests cover partial write failure, retry and recovery. Platform build/visual verification pending; no new functionality or palette change.

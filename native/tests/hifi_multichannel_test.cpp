@@ -420,5 +420,19 @@ int main(){
     check(reopened.select_mode(0)&&!reopened.current_unsaved());
     check(reopened.select_mode(5)&&reopened.current_unsaved());
     check(reopened.save(root)&&!reopened.current_unsaved());
+    // Close-time persistence touches only dirty layouts and keeps failures.
+    const auto close_root=root/"close";check(fs::create_directory(close_root));
+    Workspace closing;check(closing.restore_initial(close_root));
+    check(closing.edit(closing.selection_epoch(),Field::gain,-2));
+    check(closing.select_mode(5)&&closing.select_role(sub2)&&closing.edit(closing.selection_epoch(),Field::gain,-8));
+    check(fs::create_directory(close_root/"HiFi-5.ljeqhifi"));
+    const auto close_epoch=closing.selection_epoch();
+    check(!closing.save_dirty(close_root)&&closing.has_unsaved()&&closing.current_unsaved());
+    check(fs::is_regular_file(close_root/"HiFi-0.ljeqhifi")&&!fs::exists(close_root/"HiFi-1.ljeqhifi"));
+    check(closing.selection_epoch()==close_epoch&&closing.inspect().bands[0].gain==-8);
+    check(fs::remove(close_root/"HiFi-5.ljeqhifi"));
+    check(closing.save_dirty(close_root)&&!closing.has_unsaved());
+    Workspace closed;check(closed.restore_initial(close_root)&&closed.inspect().bands[0].gain==-2);
+    check(closed.select_mode(5)&&closed.select_role(sub2)&&closed.inspect().bands[0].gain==-8);
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

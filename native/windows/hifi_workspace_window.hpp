@@ -122,12 +122,19 @@ class HiFiWorkspaceWindow {
         case WM_PAINT:self->paint();return 0;
         case WM_DRAWITEM:if(lp)return self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));break;
         case WM_COMMAND:if(HIWORD(wp)==BN_CLICKED){self->command(LOWORD(wp));return 0;}break;
-        case WM_CLOSE:ShowWindow(h,SW_HIDE);return 0;
+        case WM_CLOSE:
+            if(self->flush())ShowWindow(h,SW_HIDE);
+            else{self->status=L"No se pudieron guardar los cambios · borrador conservado";self->refresh();}
+            return 0;
         case WM_NCDESTROY:self->window=nullptr;SetWindowLongPtrW(h,GWLP_USERDATA,0);break;
         }
         return DefWindowProcW(h,msg,wp,lp);
     }
 public:
+    bool flush()noexcept{try{return model.save_dirty(directory);}catch(...){return false;}}
+    bool dialog_message(MSG& msg)const noexcept{
+        return window&&(msg.hwnd==window||IsChild(window,msg.hwnd))&&IsDialogMessageW(window,&msg);
+    }
     ~HiFiWorkspaceWindow(){if(window)DestroyWindow(window);}
     bool show(HWND owner,const std::filesystem::path& path){
         if(window){ShowWindow(window,SW_SHOW);SetForegroundWindow(window);return true;}
@@ -137,8 +144,8 @@ public:
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
         const auto dpi=GetDpiForWindow(owner);RECT r{0,0,MulDiv(652,dpi?dpi:96,96),MulDiv(542,dpi?dpi:96,96)};
         constexpr DWORD style=WS_CAPTION|WS_SYSMENU;
-        AdjustWindowRectExForDpi(&r,style,FALSE,0,dpi?dpi:96);
-        auto h=CreateWindowExW(0,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi Multichannel",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
+        AdjustWindowRectExForDpi(&r,style,FALSE,WS_EX_CONTROLPARENT,dpi?dpi:96);
+        auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi Multichannel",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
         if(!h)return false;ShowWindow(h,SW_SHOW);return true;
     }
 };

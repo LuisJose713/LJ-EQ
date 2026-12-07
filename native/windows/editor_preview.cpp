@@ -1896,6 +1896,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_ENDSESSION:if(wp){save_session(*a);if(!a->native_lab)a->apo.neutral();}return 0;
     case WM_CLOSE:
+        if(!a->hifi_workspace.flush()){SetWindowTextW(a->status,L"No se pudo guardar Hi-Fi · abre sus perfiles para conservar los cambios");return 0;}
         if(a->dependency.running()||a->dependency_prompt){SetWindowTextW(a->status,L"Finaliza el asistente de instalación antes de cerrar Studio");return 0;}
         if(!save_session(*a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
@@ -1923,6 +1924,8 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     install_main_menu(hwnd,app);
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
+        const bool main_message=msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd);
+        if(!main_message){if(!app.hifi_workspace.dialog_message(msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}continue;}
         if(msg.message==WM_KEYDOWN&&GetFocus()==hwnd&&!(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&graph_key(hwnd,app,msg.wParam))continue;
         if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&!(GetKeyState(VK_SHIFT)&0x8000)){
             wchar_t cls[32]{};GetClassNameW(GetFocus(),cls,32);

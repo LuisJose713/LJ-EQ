@@ -1,4 +1,5 @@
 #include <ljeq/hifi_multichannel.hpp>
+#include <ljeq/hifi_profile.hpp>
 #include <memory>
 #include <stdexcept>
 #include <iostream>
@@ -205,6 +206,39 @@ int main(){
         }
         check(std::abs(10*std::log10(left_energy/source)+6)<.12);
         check(std::abs(10*std::log10(right_energy/(source*.25))+6)<.12);
+    }
+    // Explicit matrix routing, without defeating the crossover.
+    auto matrix_config=defaults(Mode::quad);
+    enable_matrix(matrix_config);
+    matrix_config.matrix[front_l]={0,1};matrix_config.matrix[front_r]={1,0};
+    matrix_config.matrix[rear_l]={.5,.5};matrix_config.matrix[rear_r]={.5,-.5};
+    check(e->configure(rate,matrix_config,true));in={.2f,.1f};
+    check(e->process(in,out,1));
+    check(std::abs(out[0]-.1)<1e-6&&std::abs(out[1]-.2)<1e-6);
+    check(std::abs(out[2]-.15)<1e-6&&std::abs(out[3]-.05)<1e-6);
+    auto invalid_matrix=matrix_config;invalid_matrix.matrix[front_l]={1,1};
+    check(!e->configure(rate,invalid_matrix,true));
+    invalid_matrix=matrix_config;invalid_matrix.matrix[sub2]={1,0};
+    check(!e->configure(rate,invalid_matrix,true));
+    auto bass_matrix=defaults(Mode::quad_dual);enable_matrix(bass_matrix);
+    bass_matrix.matrix[sub1]={1,0};bass_matrix.matrix[sub2]={0,1};
+    check(e->configure(rate,bass_matrix,true));in={.2f,0};
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(out[4]>.09&&out[5]==0);
+    // Profile format is bounded, versioned and lossless for accepted values.
+    for(unsigned m=0;m<6;++m){
+        auto profile=defaults(static_cast<Mode>(m));enable_matrix(profile);
+        profile.master_eq.bands[0].gain=-3.125;
+        profile.mixer.master_db=-7;profile.channels[front_l].delay_ms=2.25;
+        profile.channels[front_l].eq.bands[15].gain=1.25;
+        std::string encoded,roundtrip;Config decoded{};
+        check(encode_profile(profile,rate,encoded)&&decode_profile(encoded,rate,decoded));
+        check(encode_profile(decoded,rate,roundtrip)&&encoded==roundtrip);
+        check(!decode_profile(encoded+"garbage",rate,decoded));
+        check(!decode_profile(encoded.substr(0,encoded.size()/2),rate,decoded));
+        check(!decode_profile(std::string(profile_limit+1,'x'),rate,decoded));
+        check(!decode_profile("LJEQ-HIFI 999",rate,decoded));
+        check(encode_profile(decoded,rate,roundtrip)&&encoded==roundtrip);
     }
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

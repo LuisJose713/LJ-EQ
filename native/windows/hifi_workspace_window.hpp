@@ -16,7 +16,8 @@ class HiFiWorkspaceWindow {
     static constexpr std::array<COLORREF,16> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
     static constexpr const wchar_t* modes[]={L"2.0",L"2.1",L"2.2",L"4.0",L"4.1",L"4.2"};
     static constexpr const wchar_t* roles[]={L"Frontal L",L"Frontal R",L"Trasero L",L"Trasero R",L"Sub 1",L"Sub 2",L"Master"};
-    static constexpr unsigned mode_base=100,role_base=120,band_base=140,minus_id=160,plus_id=161,reset_id=162,save_id=163,load_id=164;
+    static constexpr unsigned mode_base=100,role_base=120,band_base=140,minus_id=160,plus_id=161,reset_id=162,save_id=163,load_id=164,param_base=170,type_id=174,enabled_id=175,bypass_id=176;
+    unsigned parameter=0;
     int px(int n)const noexcept{auto dpi=GetDpiForWindow(window);return MulDiv(n,dpi?dpi:96,96);}
     void button(unsigned id,const wchar_t* label,int x,int y,int w,int h){
         CreateWindowExW(0,L"BUTTON",label,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
@@ -31,6 +32,15 @@ class HiFiWorkspaceWindow {
             else swprintf_s(t,L"%.0f Hz  |  %+.1f dB",b.hz,b.gain);
             SetWindowTextW(GetDlgItem(window,band_base+i),t);
         }
+        const auto& b=s.bands[model.band()];
+        wchar_t label[64]{};
+        swprintf_s(label,L"Ganancia %+.1f",b.gain);SetWindowTextW(GetDlgItem(window,param_base),label);
+        swprintf_s(label,L"Hz %.0f",b.hz);SetWindowTextW(GetDlgItem(window,param_base+1),label);
+        swprintf_s(label,L"Q %.2f",b.q);SetWindowTextW(GetDlgItem(window,param_base+2),label);
+        swprintf_s(label,L"Preamp %+.1f",s.preamp);SetWindowTextW(GetDlgItem(window,param_base+3),label);
+        SetWindowTextW(GetDlgItem(window,type_id),b.kind==ljeq::Kind::low?L"Graves":b.kind==ljeq::Kind::high?L"Agudos":L"Campana");
+        SetWindowTextW(GetDlgItem(window,enabled_id),b.enabled?L"Banda activa":L"Banda inactiva");
+        SetWindowTextW(GetDlgItem(window,bypass_id),s.bypass?L"Bypass: Sí":L"Bypass: No");
         for(HWND h=GetWindow(window,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT))InvalidateRect(h,nullptr,FALSE);
         InvalidateRect(window,nullptr,FALSE);
     }
@@ -38,18 +48,31 @@ class HiFiWorkspaceWindow {
         for(unsigned i=0;i<6;++i)button(mode_base+i,modes[i],24+int(i)*102,76,94,32);
         for(unsigned i=0;i<7;++i)button(role_base+i,roles[i],24+int(i)*88,126,82,34);
         for(unsigned i=0;i<16;++i)button(band_base+i,L"",24+int(i%4)*152,182+int(i/4)*42,144,34);
-        button(minus_id,L"−0,5 dB",24,360,95,34);button(plus_id,L"+0,5 dB",125,360,95,34);
-        button(reset_id,L"Plano · canal",226,360,130,34);
-        button(save_id,L"Guardar perfil",362,360,130,34);button(load_id,L"Recuperar",498,360,130,34);
+        for(unsigned i=0;i<4;++i)button(param_base+i,L"",24+int(i)*152,360,144,34);
+        button(minus_id,L"−",24,402,48,34);button(plus_id,L"+",78,402,48,34);
+        button(type_id,L"Campana",134,402,115,34);button(enabled_id,L"Banda activa",255,402,120,34);
+        button(bypass_id,L"Bypass: No",381,402,120,34);
+        button(reset_id,L"Plano · canal",24,454,145,34);
+        button(save_id,L"Guardar perfil",320,454,145,34);button(load_id,L"Recuperar",473,454,155,34);
         refresh();
     }
     void command(unsigned id){
         if(id>=mode_base&&id<mode_base+6)model.select_mode(id-mode_base);
         else if(id>=role_base&&id<role_base+7)model.select_role(id-role_base);
         else if(id>=band_base&&id<band_base+16)model.select_band(id-band_base);
-        else if(id==minus_id||id==plus_id){
-            const auto s=model.inspect();const auto i=model.band();
-            model.set_gain(model.mode(),model.target(),i,std::clamp(s.bands[i].gain+(id==plus_id?.5:-.5),-double(LJEQ_MAX_BAND_GAIN_DB),double(LJEQ_MAX_BAND_GAIN_DB)));
+        else if(id>=param_base&&id<param_base+4)parameter=id-param_base;
+        else if(id==minus_id||id==plus_id||id==type_id||id==enabled_id||id==bypass_id){
+            using Field=ljeq::hifi::Workspace::Field;
+            const auto s=model.inspect();const auto& b=s.bands[model.band()];
+            const double step=id==plus_id?1.:-1.;
+            const auto token=model.selection_epoch();
+            if(id==type_id)model.edit(token,Field::kind,(static_cast<unsigned>(b.kind)+1)%3);
+            else if(id==enabled_id)model.edit(token,Field::enabled,b.enabled?0:1);
+            else if(id==bypass_id)model.edit(token,Field::bypass,s.bypass?0:1);
+            else if(parameter==0)model.edit(token,Field::gain,std::clamp(b.gain+.5*step,-double(LJEQ_MAX_BAND_GAIN_DB),double(LJEQ_MAX_BAND_GAIN_DB)));
+            else if(parameter==1)model.edit(token,Field::hz,std::clamp(b.hz*std::pow(2.,step/12.),20.,20000.));
+            else if(parameter==2)model.edit(token,Field::q,std::clamp(b.q+.1*step,.25,10.));
+            else model.edit(token,Field::preamp,std::clamp(s.preamp+.5*step,-24.,0.));
         }else if(id==reset_id)model.reset_curve(model.mode(),model.target());
         else if(id==save_id||id==load_id){
             try{
@@ -74,12 +97,12 @@ class HiFiWorkspaceWindow {
         f=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         old=SelectObject(dc,f);SetTextColor(dc,muted);const wchar_t* sub=L"Perfiles independientes · 16 bandas por salida · audio físico desconectado";
         TextOutW(dc,px(24),px(48),sub,lstrlenW(sub));
-        TextOutW(dc,px(24),px(415),status.c_str(),static_cast<int>(status.size()));
+        TextOutW(dc,px(24),px(505),status.c_str(),static_cast<int>(status.size()));
         SelectObject(dc,old);DeleteObject(f);EndPaint(window,&ps);
     }
     bool draw(const DRAWITEMSTRUCT& d){
         const unsigned id=d.CtlID;const bool disabled=(d.itemState&ODS_DISABLED)!=0;
-        bool active=id==mode_base+model.mode()||id==role_base+model.target()||id==band_base+model.band();
+        bool active=id==mode_base+model.mode()||id==role_base+model.target()||id==band_base+model.band()||id==param_base+parameter;
         fill(d.hDC,d.rcItem,active?RGB(36,57,65):panel);SetBkMode(d.hDC,TRANSPARENT);
         SetTextColor(d.hDC,disabled?RGB(100,113,128):id>=band_base&&id<band_base+16?colors[id-band_base]:active?accent:fg);
         auto f=CreateFontW(-px(13),0,0,0,active?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
@@ -110,7 +133,7 @@ public:
         directory=path;
         WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"LJEQHiFiWorkspace";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-        const auto dpi=GetDpiForWindow(owner);RECT r{0,0,MulDiv(652,dpi?dpi:96,96),MulDiv(452,dpi?dpi:96,96)};
+        const auto dpi=GetDpiForWindow(owner);RECT r{0,0,MulDiv(652,dpi?dpi:96,96),MulDiv(542,dpi?dpi:96,96)};
         constexpr DWORD style=WS_CAPTION|WS_SYSMENU;
         AdjustWindowRectExForDpi(&r,style,FALSE,0,dpi?dpi:96);
         auto h=CreateWindowExW(0,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi Multichannel",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);

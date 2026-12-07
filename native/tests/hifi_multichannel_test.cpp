@@ -398,5 +398,18 @@ int main(){
     check(workspace.save(root));
     check(workspace.reset_curve(5,sub2)&&workspace.inspect().bands[5].gain==0);
     check(workspace.load(root)==RecoveryState::primary&&workspace.inspect().bands[5].gain==-4);
+    // Complete parametric fields: no stale callbacks or cross-channel edits.
+    using Field=Workspace::Field;
+    const auto old_epoch=workspace.selection_epoch();
+    check(workspace.edit(old_epoch,Field::hz,100)&&workspace.edit(old_epoch,Field::q,2.5));
+    check(workspace.edit(old_epoch,Field::kind,0)&&workspace.edit(old_epoch,Field::enabled,0));
+    check(workspace.edit(old_epoch,Field::preamp,-6)&&workspace.edit(old_epoch,Field::bypass,1));
+    check(!workspace.edit(old_epoch,Field::q,0)&&!workspace.edit(old_epoch,Field::kind,1.5));
+    check(workspace.select_role(front_l)&&workspace.inspect().preamp==0&&!workspace.inspect().bypass);
+    check(workspace.select_role(sub2)&&!workspace.edit(old_epoch,Field::gain,3));
+    auto edited_curve=workspace.inspect();
+    check(edited_curve.bands[5].hz==100&&edited_curve.bands[5].q==2.5&&!edited_curve.bands[5].enabled);
+    check(edited_curve.preamp==-6&&edited_curve.bypass&&edited_curve.bands[5].gain==-4);
+    const auto reset_epoch=workspace.selection_epoch();check(workspace.reset_curve(5,sub2)&&!workspace.edit(reset_epoch,Field::gain,2));
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

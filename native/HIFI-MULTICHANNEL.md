@@ -39,3 +39,6 @@ Single-control-owner capture combines the immutable route/setup configuration wi
 
 ## First isolated Hi-Fi workspace UI
 Separate offline drafts for each of the six layouts, with per-role band selection, scoped gain edits, per-role reset and explicit protected save/recovery in distinct files. No audio endpoint is opened and the existing stereo editor is not modified. The screen explicitly identifies disconnected physical audio. This first workspace edits band gains; full parametric controls, mixer, route, graph and device integration still require implementation. Regression coverage checks draft isolation and disk recovery. Platform builds and visual validation pending.
+
+## Essential offline parametric controls
+The isolated workspace now supports gain, frequency, Q, bell/shelf type, band enable, preamp and per-curve bypass. Field-level edits merge into the current curve and validate through the existing coefficient generator. Selection epochs invalidate delayed controls after navigation, reset or profile recovery. These are the existing essential EQ functions, not new processing modes; audio hardware remains disconnected in this workspace. Windows retains the original dark palette and uses parameter selection plus small increment/decrement controls; macOS uses native dark sliders and filter controls. Build and physical review pending.

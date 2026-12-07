@@ -10,6 +10,7 @@ import Combine
     @Published private(set) var showPhase = false
     @Published private(set) var hasReference = false
     private var curveSampleCount = 601
+    private var responseRate: UInt32 = 48000
     @Published private(set) var preamp = 0.0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -97,8 +98,10 @@ import Combine
         routeState = ljroute_status(route)
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0
+        let liveRate: UInt32 = hasReading && routeState == 3 && !soloActive && reading.sample_rate >= 44100 && reading.sample_rate <= 192000 ? reading.sample_rate : 48000
+        if responseRate != liveRate { responseRate = liveRate; rebuildCurve() }
         if hasReading && reading.sample_rate > 0 && routeState <= 4 {
-            routeTelemetry = String(format: "%.1f kHz · %llu cuadros PCM · %u s restantes",
+            routeTelemetry = String(format: "Ruta PCM Float32 · %.1f kHz · %llu cuadros · %u s restantes",
                 Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
             if reading.limited_samples > 0 { routeTelemetry += " · Reduce preamp" }
         } else { routeTelemetry = "" }
@@ -175,10 +178,10 @@ import Combine
         var next = [Double](repeating:0,count:curveSampleCount)
         if showPhase {
             var phase = next
-            if ljstudio_curve_phase(engine,&next,&phase,UInt32(next.count)) != 0 { curve = next; phaseCurve = phase }
+            if ljstudio_curve_at_rate(engine,responseRate,&next,&phase,UInt32(next.count)) != 0 { curve = next; phaseCurve = phase }
             else { phaseCurve = [] }
         } else {
-            if ljstudio_curve(engine,&next,UInt32(next.count)) != 0 { curve = next }
+            if ljstudio_curve_at_rate(engine,responseRate,&next,nil,UInt32(next.count)) != 0 { curve = next }
             phaseCurve = []
         }
     }

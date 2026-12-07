@@ -352,7 +352,7 @@ public:
             double l=equalize(6,clean(input[f*2])),r=equalize(7,clean(input[f*2+1]));
             if(!std::isfinite(l)||!std::isfinite(r)){
                 ready.store(false,std::memory_order_release);
-                std::fill_n(output.data()+std::size_t(f)*config.outputs,std::size_t(frames-f)*config.outputs,0.f);return false;
+                std::fill_n(output.data(),std::size_t(frames)*config.outputs,0.f);return false;
             }
             std::array<double,2> bass{},low{};
             if(subs){
@@ -372,12 +372,12 @@ public:
             auto* dst=output.data()+std::size_t(f)*config.outputs;std::fill_n(dst,config.outputs,0.f);
             for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused){
                 // EQ precedes the delay and shared peak guard. No per-output
-                // hard clipping. A numerical failure silences the frame and
+                // hard clipping. A numerical failure silences the entire block and
                 // invalidates this generation until quiescent reconfiguration.
                 const double filtered=equalize(i,v[i])*trim[i];
                 if(!std::isfinite(filtered)){
                     ready.store(false,std::memory_order_release);
-                    std::fill_n(dst,std::size_t(frames-f)*config.outputs,0.f);return false;
+                    std::fill_n(output.data(),std::size_t(frames)*config.outputs,0.f);return false;
                 }
                 history[i][head]=filtered;v[i]=history[i][(head+capacity-delay[i])%capacity];
                 // Peak protection evaluates the post-fader signal below.

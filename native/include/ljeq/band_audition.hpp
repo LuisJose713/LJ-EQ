@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/engine.hpp>
+#include <span>
 namespace ljeq {
 // Temporary band audition; no profile mutation or gain boost. The bell
 // uses a unity-peak bandpass, shelves use Butterworth low/high pass.
@@ -18,4 +19,28 @@ inline bool prepare_audition(const ljeq_band_v1& band,double fs,Prepared& out) n
     Prepared p{};p.rate=fs;p.count=5;p.gain=std::pow(10.,-12./20.);
     p.stages[0]={b0/d,b1/d,b2/d,-2*cs/d,(1-a)/d};out=p;return true;
 }
+// Fixed, temporary stereo audition. Coefficients are prepared off the audio
+// thread; per-channel state belongs exclusively to one PCM consumer.
+class StereoAudition {
+    Coeff c{};double gain=0;
+    std::array<double,2> z1{},z2{};
+    bool ready=false;
+public:
+    bool prepare(const ljeq_band_v1& band,double rate) noexcept {
+        Prepared p{};if(!prepare_audition(band,rate,p))return false;
+        c=p.stages[0];gain=p.gain;z1={};z2={};ready=true;return true;
+    }
+    bool process(std::span<const float> input,std::span<float> output) noexcept {
+        if(!ready||input.size()%2||output.size()!=input.size())return false;
+        for(std::size_t i=0;i<input.size();++i){
+            const auto ch=i%2;const double x=input[i];
+            if(!std::isfinite(x))return false;
+            const double y=c.b0*x+z1[ch];
+            z1[ch]=c.b1*x-c.a1*y+z2[ch];z2[ch]=c.b2*x-c.a2*y;
+            if(!std::isfinite(y))return false;
+            output[i]=static_cast<float>(y*gain);
+        }
+        return true;
+    }
+};
 }

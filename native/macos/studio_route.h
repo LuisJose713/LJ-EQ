@@ -12,6 +12,9 @@ typedef struct LJRoute LJRoute;
 LJRoute* ljroute_start(const char* profile,uint32_t size,uint32_t seconds);
 // Fixed linked-stereo audition, at most 30 seconds; profile never mutated.
 LJRoute* ljroute_start_solo(const char* profile,uint32_t size,uint32_t selected);
+// Explicit five-second silent Hi-Fi topology check; no audible replacement.
+// processed == 1 on successful completion, 0 on cancellation or failure.
+LJRoute* ljroute_start_hifi_check(uint32_t mode);
 uint64_t ljroute_submit(LJRoute*,const char* profile,uint32_t size);
 uint32_t ljroute_status(const LJRoute*);
 uint64_t ljroute_processed(const LJRoute*);

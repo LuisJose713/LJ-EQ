@@ -7,6 +7,8 @@
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
 #include "output_guard.hpp"
+#include <ljeq/band_audition.hpp>
+#include <optional>
 #include "display_spectrum.hpp"
 #include "output_metrics.hpp"
 #include <ljeq/spectrum_tap.hpp>
@@ -32,6 +34,7 @@ struct LiveControl {
     std::atomic<uint64_t> processed{0},frames{0},limited_samples{0};
     std::atomic<uint32_t> rate{0},failure{0},remaining{0};
     unsigned duration=30;
+    std::optional<ljeq_band_v1> solo;
     std::mutex analysis_mutex;
     ljeq::macos::DisplaySpectrum display{};
     uint64_t spectrum_frame=0,spectrum_dropped=0,spectrum_gaps=0;
@@ -70,6 +73,7 @@ struct Capture {
     using Stereo=ljeq::macos::PlaybackPipeline<2,16384,1,LJEQ_MAX_BLOCK_FRAMES>;
     std::unique_ptr<Mono> mono;
     std::unique_ptr<Stereo> stereo;
+    std::optional<ljeq::StereoAudition> solo;
     std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{};
     UInt32 channels=0,maximum=0;
     bool output_check=false,audible=false,live_profile=false; // immutable once callback starts
@@ -78,17 +82,19 @@ struct Capture {
     std::unique_ptr<ljeq::SpectrumTap> analyzer;
     std::unique_ptr<ljeq::macos::OutputMetrics> metrics;
     std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0},limited_samples{0};
-    bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
+    bool prepare(UInt32 rate,const ljeq_settings_v1& settings,const ljeq_band_v1* audition=nullptr){
         if(audible&&!output_guard.prepare(rate))return false;
         if(live_profile){
             analyzer=std::make_unique<ljeq::SpectrumTap>();if(!analyzer->configure(rate,8192,2))return false;
             metrics=std::make_unique<ljeq::macos::OutputMetrics>();if(!metrics->configure(rate))return false;
         }
+        if(audition){if(channels!=2)return false;solo.emplace();return solo->prepare(*audition,rate);}
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
         if(channels==2){stereo=std::make_unique<Stereo>();return stereo->prepare(rate,settings)==LJEQ_OK;}
         return false;
     }
     bool process(std::span<const float> input,std::span<float> result,UInt32 n) noexcept {
+        if(solo)return solo->process(input,result);
         if(mono)return mono->capture(input,n)&&mono->render(result,n);
         if(stereo)return stereo->capture(input,n)&&stereo->render(result,n);
         return false;
@@ -102,6 +108,7 @@ struct Capture {
         return rc==LJEQ_OK;
     }
     uint64_t processed_revision()const noexcept{
+        if(solo)return frames.load(std::memory_order_acquire)?1:0;
         uint64_t rev=0;
         if(stereo&&stereo->processed_revision(rev)==LJEQ_OK)return rev;
         return 0;
@@ -287,10 +294,12 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
     settings.preamp_db=-6;
-    if(!capture.prepare(static_cast<uint32_t>(format.mSampleRate),settings))return 1;
+    const auto* audition=capture.live_profile&&control->solo?&*control->solo:nullptr;
+    if(!capture.prepare(static_cast<uint32_t>(format.mSampleRate),settings,audition))return 1;
     uint64_t submitted=0;
     auto update_profile=[&](){
         if(!capture.live_profile)return true;
+        if(audition){submitted=1;return true;}
         std::string raw;uint64_t revision=0;
         if(!control->profiles.next(submitted,raw,revision))return submitted!=0;
         ljeq::AdvancedProfile p{};
@@ -403,12 +412,17 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
 #ifdef LJEQ_STUDIO_ROUTE
 struct LJRoute {std::shared_ptr<LiveControl> control;};
 extern "C" {
-LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){
+static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uint32_t selected){
     if(!bytes||!size||size>16384||(seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
     bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
     shutdown_requested.store(false);
     try{
         auto control=std::make_shared<LiveControl>();control->duration=seconds;
+        if(selected!=UINT32_MAX){
+            ljeq::AdvancedProfile p{};
+            if(seconds!=30||!ljeq::AdvancedProfileCodec::decode({bytes,size},48000,p)||p.domain||selected>=p.first.count){route_busy.store(false);return nullptr;}
+            control->solo=p.first.bands[selected];
+        }
         if(!control->profiles.submit({bytes,size})){route_busy.store(false);return nullptr;}
         auto handle=std::make_unique<LJRoute>();handle->control=control;
         std::thread worker([control]{
@@ -440,8 +454,10 @@ LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){
         worker.detach();return handle.release();
     }catch(...){route_busy.store(false);return nullptr;}
 }
+LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return start_route(bytes,size,seconds,UINT32_MAX);}
+LJRoute* ljroute_start_solo(const char* bytes,uint32_t size,uint32_t selected){if(selected>=LJEQ_MAX_BANDS)return nullptr;return start_route(bytes,size,30,selected);}
 uint64_t ljroute_submit(LJRoute* h,const char* bytes,uint32_t size){
-    if(!h||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;
+    if(!h||h->control->solo||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;
     try{return h->control->profiles.submit({bytes,size});}catch(...){return 0;}
 }
 uint32_t ljroute_status(const LJRoute* h){

@@ -330,5 +330,33 @@ int main(){
     check(!editor.select(front_l)&&!editor.inspect(inspected));
     editor.unbind();check(editor.bind(*e)&&!editor.select(sub2));
     editor.unbind();
+    // Independent mixer field writes preserve pending EQ and unrelated
+    // faders/masks, even before the audio callback consumes either mailbox.
+    auto protected_mix=defaults(Mode::quad_dual);
+    check(e->configure(rate,protected_mix,true));
+    check(editor.bind(*e)&&editor.select(front_l));
+    ChannelEditor::EditToken token{};
+    check(editor.begin_edit(inspected,token));
+    auto band_edit=inspected.bands[0];band_edit.gain=-3;
+    check(editor.select(sub2)&&editor.select(front_l));
+    check(!editor.set_band(token,0,band_edit)); // A -> B -> A without EQ changes
+    check(editor.begin_edit(inspected,token)&&editor.set_band(token,0,band_edit));
+    MixerSettings read_mix{};uint64_t mix_revision=0;
+    check(e->inspect_mixer(read_mix,mix_revision)&&mix_revision==0);
+    check(e->edit_mixer(Mixer::Field::fader,front_l,0,-6));
+    check(e->edit_mixer(Mixer::Field::fader,sub2,1,-12));
+    check(e->edit_mixer(Mixer::Field::mute,front_r,2,1));
+    check(!e->edit_mixer(Mixer::Field::fader,front_l,0,-20));
+    check(!e->edit_mixer(Mixer::Field::mute,front_r,3,.5));
+    check(!e->edit_mixer(Mixer::Field::master_fader,front_l,3,-2));
+    check(e->inspect_mixer(read_mix,mix_revision)&&mix_revision==3);
+    check(read_mix.fader_db[front_l]==-6&&read_mix.fader_db[sub2]==-12&&read_mix.mute_mask==(1u<<front_r));
+    check(e->accepted_eq_revision()==1&&editor.inspect(inspected)&&inspected.bands[0].gain==-3);
+    check(e->edit_mixer(Mixer::Field::master_fader,6,3,-3));
+    check(e->edit_mixer(Mixer::Field::mute,front_r,4,0));
+    in={.1f,.05f};for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(e->processed_revision()==1&&e->mixer_revision()==5);
+    check(e->inspect_mixer(read_mix,mix_revision)&&read_mix.master_db==-3&&read_mix.mute_mask==0&&read_mix.fader_db[sub2]==-12);
+    editor.unbind();
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

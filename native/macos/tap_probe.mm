@@ -11,15 +11,35 @@
 #include <memory>
 #include <thread>
 #include <array>
+#include <cstring>
+#include <string_view>
 #include <unistd.h>
 
 namespace {
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
-                              UInt32 qualifierSize=0,const void* qualifier=nullptr){
-    AudioObjectPropertyAddress address{selector,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+                              UInt32 qualifierSize=0,const void* qualifier=nullptr,
+                              AudioObjectPropertyScope scope=kAudioObjectPropertyScopeGlobal){
+    AudioObjectPropertyAddress address{selector,scope,kAudioObjectPropertyElementMain};
     UInt32 bytes=sizeof(T);
     const auto status=AudioObjectGetPropertyData(id,&address,qualifierSize,qualifier,&bytes,&value);
     return status==noErr&&bytes!=sizeof(T)?kAudioHardwareBadPropertySizeError:status;
+}
+bool single_stream(AudioObjectID device,AudioObjectPropertyScope scope,AudioStreamID& stream){
+    AudioObjectPropertyAddress address{kAudioDevicePropertyStreams,scope,kAudioObjectPropertyElementMain};
+    UInt32 size=0;
+    if(AudioObjectGetPropertyDataSize(device,&address,0,nullptr,&size)!=noErr||size!=sizeof(stream))return false;
+    return AudioObjectGetPropertyData(device,&address,0,nullptr,&size,&stream)==noErr&&
+        size==sizeof(stream)&&stream!=kAudioObjectUnknown;
+}
+bool no_input_streams(AudioObjectID device){
+    AudioObjectPropertyAddress address{kAudioDevicePropertyStreams,kAudioDevicePropertyScopeInput,kAudioObjectPropertyElementMain};
+    UInt32 size=0;
+    return AudioObjectGetPropertyDataSize(device,&address,0,nullptr,&size)==noErr&&size==0;
+}
+bool float_stereo(const AudioStreamBasicDescription& f,double rate){
+    return f.mFormatID==kAudioFormatLinearPCM&&f.mFormatFlags==kAudioFormatFlagsNativeFloatPacked&&
+        f.mChannelsPerFrame==2&&f.mBitsPerChannel==32&&f.mBytesPerFrame==8&&
+        f.mFramesPerPacket==1&&f.mBytesPerPacket==8&&f.mSampleRate==rate;
 }
 struct Capture {
     // Same-callback in-memory loop only. No physical render stream. Prime
@@ -30,7 +50,8 @@ struct Capture {
     std::unique_ptr<Stereo> stereo;
     std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{};
     UInt32 channels=0,maximum=0;
-    std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0};
+    bool output_check=false; // immutable once callback starts
+    std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0};
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
         if(channels==2){stereo=std::make_unique<Stereo>();return stereo->prepare(rate,settings)==LJEQ_OK;}
@@ -43,8 +64,17 @@ struct Capture {
     }
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     static OSStatus callback(AudioDeviceID,const AudioTimeStamp*,const AudioBufferList* input,
-        const AudioTimeStamp*,AudioBufferList*,const AudioTimeStamp*,void* opaque) noexcept {
+        const AudioTimeStamp*,AudioBufferList* output,const AudioTimeStamp*,void* opaque) noexcept {
         auto& self=*static_cast<Capture*>(opaque);
+        // Output-check NEVER forwards captured music. Silence the valid
+        // bounded output extent even if the input is missing or malformed.
+        if(self.output_check){
+            if(!output||output->mNumberBuffers!=1){++self.invalid;return noErr;}
+            auto& dst=output->mBuffers[0];
+            if(!dst.mData||dst.mDataByteSize>self.maximum*2*sizeof(float)){++self.invalid;return noErr;}
+            std::memset(dst.mData,0,dst.mDataByteSize);
+            if(dst.mNumberChannels!=2||dst.mDataByteSize%8){++self.invalid;return noErr;}
+        }
         if(!input||input->mNumberBuffers!=1){++self.invalid;return noErr;}
         const auto& buf=input->mBuffers[0];
         const auto stride=self.channels*sizeof(float);
@@ -52,6 +82,7 @@ struct Capture {
             reinterpret_cast<uintptr_t>(buf.mData)%alignof(float)){++self.invalid;return noErr;}
         const auto n=buf.mDataByteSize/stride;
         if(!n||n>self.maximum){++self.invalid;return noErr;}
+        if(self.output_check&&output->mBuffers[0].mDataByteSize!=n*2*sizeof(float)){++self.invalid;return noErr;}
         const auto samples=size_t(n)*self.channels;
         const std::span<const float> source(static_cast<const float*>(buf.mData),samples);
         auto result=std::span(self.output).first(samples);
@@ -69,6 +100,7 @@ struct Capture {
         ++self.blocks;self.frames.fetch_add(n,std::memory_order_relaxed);
         if(nonzero){++self.signal;if(verified)++self.verified;}
         if(!verified)++self.invalid;
+        if(self.output_check&&verified)self.rendered.fetch_add(n,std::memory_order_relaxed);
         return noErr;
     }
 };
@@ -99,7 +131,7 @@ struct Route {
 int error(const char* step,OSStatus status){
     std::cerr<<step<<" failed: "<<status<<". Original playback was not muted.\n";return 1;
 }
-int run(unsigned attempt){
+int run(unsigned attempt,bool output_check){
     Route route;
     AudioDeviceID original=kAudioObjectUnknown;
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,original)!=noErr||
@@ -131,21 +163,51 @@ int run(unsigned attempt){
     status=read(route.tap,kAudioTapPropertyUID,tapUid);
     if(status!=noErr||!tapUid)return error("Read tap UID",status);
     NSString* uid=CFBridgingRelease(tapUid);
-    NSDictionary* config=@{
+    NSMutableDictionary* config=[@{
         @kAudioAggregateDeviceNameKey: @"LJ-EQ private diagnostic",
         @kAudioAggregateDeviceUIDKey: [[NSUUID UUID] UUIDString],
         @kAudioAggregateDeviceIsPrivateKey: @YES,
         @kAudioAggregateDeviceTapListKey: @[@{@kAudioSubTapUIDKey:uid}],
         @kAudioAggregateDeviceTapAutoStartKey: @YES
-    };
+    } mutableCopy];
+    if(output_check){
+        // Reject duplex physical devices for now: do not accidentally
+        // treat a microphone stream as the system tap.
+        AudioStreamID physical_stream=kAudioObjectUnknown;
+        AudioStreamBasicDescription physical_format{};
+        if(!no_input_streams(original)||!single_stream(original,kAudioDevicePropertyScopeOutput,physical_stream)||
+            read(physical_stream,kAudioStreamPropertyVirtualFormat,physical_format)!=noErr||
+            !float_stereo(physical_format,original_rate)||!float_stereo(format,original_rate)){
+            std::cerr<<"Output check requires output-only interleaved stereo Float32 at matching rate. No audio changes.\n";return 1;
+        }
+        CFStringRef device_uid=nullptr;
+        if(read(original,kAudioDevicePropertyDeviceUID,device_uid)!=noErr||!device_uid)return error("Read output UID",kAudioHardwareBadDeviceError);
+        NSString* outputUID=CFBridgingRelease(device_uid);
+        config[@kAudioAggregateDeviceSubDeviceListKey]=@[@{@kAudioSubDeviceUIDKey:outputUID,@kAudioSubDeviceDriftCompensationKey:@NO}];
+        config[@kAudioAggregateDeviceMasterSubDeviceKey]=outputUID;
+        config[@kAudioAggregateDeviceTapListKey]=@[@{@kAudioSubTapUIDKey:uid,@kAudioSubTapDriftCompensationKey:@YES}];
+    }
     status=AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config,&route.aggregate);
     if(status!=noErr||route.aggregate==kAudioObjectUnknown)return error("Create private aggregate",status);
     UInt32 block=0;
     status=read(route.aggregate,kAudioDevicePropertyBufferFrameSize,block);
     if(status!=noErr||!block||block>LJEQ_MAX_BLOCK_FRAMES)return error("Inspect aggregate block size",status);
+    if(output_check){
+        AudioStreamID in=kAudioObjectUnknown,out=kAudioObjectUnknown;
+        AudioStreamBasicDescription inf{},outf{};
+        Float64 aggregate_rate=0;
+        if(!single_stream(route.aggregate,kAudioDevicePropertyScopeInput,in)||
+            !single_stream(route.aggregate,kAudioDevicePropertyScopeOutput,out)||
+            read(in,kAudioStreamPropertyVirtualFormat,inf)!=noErr||
+            read(out,kAudioStreamPropertyVirtualFormat,outf)!=noErr||
+            read(route.aggregate,kAudioDevicePropertyNominalSampleRate,aggregate_rate)!=noErr||
+            aggregate_rate!=original_rate||!float_stereo(inf,original_rate)||!float_stereo(outf,original_rate)){
+            std::cerr<<"Aggregate stream layout or clock is incompatible; no output started.\n";return 1;
+        }
+    }
     route.capture=std::make_unique<Capture>();
     auto& capture=*route.capture;
-    capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;
+    capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;capture.output_check=output_check;
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
     settings.preamp_db=-6;
@@ -182,20 +244,25 @@ int run(unsigned attempt){
     if(!capture.signal.load()||capture.verified.load()!=capture.signal.load()||capture.invalid.load()){
         std::cerr<<"No valid non-silent result or incompatible blocks; verify permission and audio.\n";return 1;
     }
+    if(output_check&&(!capture.rendered.load()||capture.rendered.load()!=capture.frames.load())){
+        std::cerr<<"Physical output callback verification incomplete.\n";return 1;
+    }
     if(!route.close())return 1;
+    if(output_check)std::cout<<"Private aggregate output callbacks validated: "<<capture.rendered.load()<<" silent output frames. Original audio was never muted.\n";
     std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
     return 0;
 }
 }
 int main(int argc,char** argv){
-    if(argc!=2||std::string_view(argv[1])!="--capture"){
-        std::cout<<"Explicit --capture required. Plays original audio normally, captures in RAM for 5 seconds.\n";return 0;
+    const bool output_check=argc==2&&std::string_view(argv[1])=="--output-check";
+    if(argc!=2||(!output_check&&std::string_view(argv[1])!="--capture")){
+        std::cout<<"Use --capture or --output-check explicitly. Original audio stays unmuted; no samples stored or replayed.\n";return 0;
     }
     @autoreleasepool {
         if(@available(macOS 14.2,*)){
             try{
                 for(unsigned attempt=1;attempt<=3;++attempt){
-                    const auto result=run(attempt);
+                    const auto result=run(attempt,output_check);
                     if(result!=2)return result;
                     std::cerr<<"Rebuilding private tap after recoverable fault, attempt "<<attempt+1<<" of 3.\n";
                     std::this_thread::sleep_for(std::chrono::milliseconds(500u<<attempt));

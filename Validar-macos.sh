@@ -16,3 +16,6 @@ echo "Optional explicit capture (requires permission, with music playing):"
 echo "native-macos-local-build/ljeq_macos_tap_probe.app/Contents/MacOS/ljeq_macos_tap_probe --capture"
 
 echo 'Editor local (sin audio conectado): open "native-macos-local-build/LJ-EQ Studio.app"'
+
+echo "Optional silent physical output callback check (music remains unmodified):"
+echo "native-macos-local-build/ljeq_macos_tap_probe.app/Contents/MacOS/ljeq_macos_tap_probe --output-check"

@@ -19,6 +19,15 @@ int main(){
     for(unsigned i=1;i<=32;++i){check(t->poll(*out)&&out->end_frame==i*1024&&out->dropped==111);}
     check(!t->poll(*out));std::fill(pcm.begin(),pcm.end(),.75f);
     check(t->push(pcm,1024)&&t->poll(*out));check(out->end_frame==17+32768+111+1024&&out->gaps==1&&std::abs(out->spectrum.left[0]-.75)<1e-7);
+    // Intentional analysis suspension is not a queue overflow. It must
+    // discard partial pre-suspension windows and retain the audio clock.
+    check(t->configure(48000,1024,2));
+    check(t->push(pcm,17)&&!t->poll(*out));
+    t->skip(48000);
+    std::fill(pcm.begin(),pcm.end(),.125f);
+    check(t->push(pcm,1024)&&t->poll(*out));
+    check(out->end_frame==17+48000+1024&&out->gaps==1&&out->dropped==0);
+    check(std::abs(out->spectrum.left[0]-.125)<1e-7);
     check(t->configure(96000,1024,1));
     constexpr unsigned blocks=1000;std::atomic<bool> done{false},valid{true};
     std::thread producer([&]{std::array<float,1024> x{};x.fill(.125f);for(unsigned i=0;i<blocks;++i){if(!t->push(x,1024))valid=false;if(i%7==0)std::this_thread::yield();}done.store(true);});

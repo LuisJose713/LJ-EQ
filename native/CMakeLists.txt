@@ -379,6 +379,19 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
     set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
     set(CPACK_NSIS_MODIFY_PATH OFF)
+    # Remove only the startup command owned by this installation and
+    # current Windows user. Preserve profiles and explicit opt-out.
+    set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS [=[
+      ClearErrors
+      ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LJ-EQ Studio"
+      IfErrors ljeq_startup_cleanup_done
+      StrCmp $0 '"$INSTDIR\ljeq_editor_preview.exe" --startup-minimized' 0 ljeq_startup_cleanup_done
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LJ-EQ Studio"
+      IfErrors ljeq_startup_cleanup_done
+      DeleteRegValue HKCU "Software\LJ-EQ\Studio" "StartupConfigured"
+      ljeq_startup_cleanup_done:
+    ]=])
+
 
     # Only interactive Studio setup offers the external engine. Silent CI and
     # unattended deployments must never download or activate audio effects.

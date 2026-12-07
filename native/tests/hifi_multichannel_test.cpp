@@ -1,6 +1,7 @@
 #include <ljeq/hifi_multichannel.hpp>
 #include <ljeq/hifi_profile.hpp>
 #include <ljeq/hifi_storage.hpp>
+#include <ljeq/hifi_compare.hpp>
 #include <chrono>
 #include <fstream>
 #include <memory>
@@ -268,5 +269,31 @@ int main(){
     check(recover_hifi_profile(link,rate,loaded)==RecoveryState::blocked);
     check(!save_hifi_profile(link,rate,saved));
 #endif
+    // A/B compares EQ only, preserving faders, speaker mapping and safety.
+    auto compare_config=defaults(Mode::quad);
+    compare_config.mixer.master_db=-6;
+    compare_config.channels[front_l].slot=1;compare_config.channels[front_r].slot=0;
+    check(e->configure(rate,compare_config,true));
+    EqComparison compare;
+    auto a=eq_settings(compare_config),b=a;
+    b.channels[front_l].preamp=-6;
+    check(compare.bind(*e,a)&&compare.status()==CompareStatus::idle);
+    check(compare.store(CompareSlot::b,b));
+    auto invalid_b=b;invalid_b.master.bands[0].q=0;
+    check(!compare.store(CompareSlot::b,invalid_b));
+    check(compare.select(CompareSlot::b)&&compare.status()==CompareStatus::pending);
+    in={.1f,.05f};
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(compare.status()==CompareStatus::applied);
+    check(std::abs(out[1]-.1*std::pow(10.,-.6))<1e-6);
+    check(std::abs(out[0]-.05*std::pow(10.,-.3))<1e-6);
+    check(compare.select(CompareSlot::a));
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(compare.status()==CompareStatus::applied&&std::abs(out[1]-.1*std::pow(10.,-.3))<1e-6);
+    check(e->submit_eq(b,e->accepted_eq_revision()+1));
+    check(compare.status()==CompareStatus::superseded);
+    check(e->configure(rate,defaults(Mode::stereo),true));
+    check(compare.status()==CompareStatus::unavailable&&!compare.select(CompareSlot::b));
+    compare.unbind();
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

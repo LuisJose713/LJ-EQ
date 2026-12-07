@@ -161,7 +161,7 @@ class Engine {
     bool has_pending=false;
     std::array<bool,8> changed{};
     unsigned rate_=0,warm=0,fade=0,drain=0,max_delay=0;
-    std::uint64_t last_submitted=0,transition_revision=0;
+    std::uint64_t last_submitted=0,transition_revision=0,generation=0;
     std::atomic<std::uint64_t> processed{0};
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     static bool same(const OutputEq& a,const OutputEq& b) noexcept {
@@ -261,9 +261,15 @@ public:
         mailbox.clear();has_pending=false;changed.fill(false);warm=fade=drain=0;
         last_submitted=transition_revision=0;processed.store(0,std::memory_order_relaxed);
         total_frames=0;meter.publish({});
+        if(++generation==0)++generation;
         ready.store(true,std::memory_order_release);return true;
     }
     unsigned channels()const noexcept{return ready.load(std::memory_order_acquire)?config.outputs:0;}
+    // Control-thread getters; configure/destroy require quiescent owners.
+    std::uint64_t control_generation()const noexcept{return generation;}
+    std::uint64_t accepted_eq_revision()const noexcept{return last_submitted;}
+    unsigned configured_rate()const noexcept{return rate_;}
+    unsigned configured_roles()const noexcept{return active_roles(config);}
     // One producer; immutable physical routing for this generation. Entire
     // EQ snapshot is validated before publication; obsolete edits coalesce.
     bool submit_eq(const EqSettings& settings,std::uint64_t revision)noexcept{

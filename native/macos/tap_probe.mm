@@ -4,6 +4,7 @@
 #import <CoreAudio/CATapDescription.h>
 #include "playback_pipeline.hpp"
 #include "tap_health.hpp"
+#include "output_identity.hpp"
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
 #include "output_guard.hpp"
@@ -199,7 +200,36 @@ struct Route {
 int error(const char* step,OSStatus status){
     std::cerr<<step<<" failed: "<<status<<". Private route cleanup will be attempted.\n";return 1;
 }
-struct OutputIdentity {AudioDeviceID id=kAudioObjectUnknown;Float64 rate=0;};
+using ljeq::macos::OutputIdentity;
+// HAL control worker only. Read the endpoint twice so a mixed snapshot
+// cannot authorize a muted route. No device mutation or input capture.
+OutputIdentity inspect_output(){
+    OutputIdentity result{};
+    AudioDeviceID id=kAudioObjectUnknown;
+    AudioStreamID stream=kAudioObjectUnknown;
+    Float64 rate=0;
+    UInt32 alive=0;
+    AudioStreamBasicDescription format{};
+    if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,id)!=noErr||
+       id==kAudioObjectUnknown||read(id,kAudioDevicePropertyDeviceIsAlive,alive)!=noErr||!alive||
+       read(id,kAudioDevicePropertyNominalSampleRate,rate)!=noErr||
+       !no_input_streams(id)||!single_stream(id,kAudioDevicePropertyScopeOutput,stream)||
+       read(stream,kAudioStreamPropertyVirtualFormat,format)!=noErr||!float_stereo(format,rate))return {};
+    CFStringRef uid=nullptr;
+    if(read(id,kAudioDevicePropertyDeviceUID,uid)!=noErr||!uid)return {};
+    NSString* label=CFBridgingRelease(uid);
+    const char* utf8=label.UTF8String;
+    if(!utf8||!*utf8)return {};
+    result={id,stream,rate,utf8,true,true};
+    AudioDeviceID current=kAudioObjectUnknown;
+    AudioStreamID current_stream=kAudioObjectUnknown;
+    Float64 current_rate=0;UInt32 current_alive=0;
+    if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,current)!=noErr||current!=id||
+       read(id,kAudioDevicePropertyNominalSampleRate,current_rate)!=noErr||current_rate!=rate||
+       read(id,kAudioDevicePropertyDeviceIsAlive,current_alive)!=noErr||!current_alive||
+       !single_stream(id,kAudioDevicePropertyScopeOutput,current_stream)||current_stream!=stream)return {};
+    return result.valid()?result:OutputIdentity{};
+}
 int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
@@ -210,22 +240,19 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     Float64 original_rate=0;
     if(read(original,kAudioDevicePropertyNominalSampleRate,original_rate)!=noErr||
        !std::isfinite(original_rate)||original_rate<=0)return error("Inspect default output rate",kAudioHardwareBadDeviceError);
-    if(audible&&(!verified_output||verified_output->id!=original||verified_output->rate!=original_rate)){
-        std::cerr<<"Output changed after silent preflight; audible test cancelled.\n";return 1;
-    }
+    OutputIdentity identity{};
     NSString* outputUID=nil;
     if(output_check){
-        AudioStreamID physical_stream=kAudioObjectUnknown;
-        AudioStreamBasicDescription physical_format{};
-        if(!no_input_streams(original)||!single_stream(original,kAudioDevicePropertyScopeOutput,physical_stream)||
-            read(physical_stream,kAudioStreamPropertyVirtualFormat,physical_format)!=noErr||
-            !float_stereo(physical_format,original_rate)){
-            std::cerr<<"Output check requires output-only interleaved stereo Float32.\n";return 1;
+        identity=inspect_output();
+        if(!identity.valid()||identity.id!=original||identity.rate!=original_rate){
+            std::cerr<<"Output requires a stable, alive, output-only interleaved stereo Float32 endpoint.\n";return 1;
         }
-        CFStringRef device_uid=nullptr;
-        if(read(original,kAudioDevicePropertyDeviceUID,device_uid)!=noErr||!device_uid)return error("Read output UID",kAudioHardwareBadDeviceError);
-        outputUID=CFBridgingRelease(device_uid);
-    }
+        if(audible&&(!verified_output||!identity.matches(*verified_output))){
+            std::cerr<<"Output changed after silent preflight; audible test cancelled.\n";return 1;
+        }
+        outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
+        if(!outputUID)return 1;
+    }else if(audible)return 1;
     const pid_t pid=getpid();
     AudioObjectID own=kAudioObjectUnknown;
     auto status=read(kAudioObjectSystemObject,kAudioHardwarePropertyTranslatePIDToProcessObject,own,sizeof(pid),&pid);
@@ -315,7 +342,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     AudioDeviceID before_start=kAudioObjectUnknown;Float64 before_rate=0;
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,before_start)!=noErr||
         before_start!=original||read(original,kAudioDevicePropertyNominalSampleRate,before_rate)!=noErr||
-        before_rate!=original_rate){
+        before_rate!=original_rate||(output_check&&!identity.matches(inspect_output()))){
         std::cerr<<"Output changed before start; test cancelled.\n";return 1;
     }
     if(stopping())return 3;
@@ -367,7 +394,8 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
         }
         AudioDeviceID current=kAudioObjectUnknown;Float64 rate=0;
         const bool same=read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,current)==noErr&&
-            current==original&&read(current,kAudioDevicePropertyNominalSampleRate,rate)==noErr&&rate==original_rate;
+            current==original&&read(current,kAudioDevicePropertyNominalSampleRate,rate)==noErr&&rate==original_rate&&
+            (!output_check||identity.matches(inspect_output()));
         const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
         fault=health.observe(static_cast<uint64_t>(elapsed),capture.frames.load(),capture.invalid.load()!=0,same);
         if(fault!=TapFault::none)break;
@@ -402,7 +430,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
         std::cerr<<"Physical output callback verification incomplete.\n";return 1;
     }
     if(!route.close())return 1;
-    if(output_check&&!audible&&verified_output)*verified_output={original,original_rate};
+    if(output_check&&!audible&&verified_output)*verified_output=identity;
     if(output_check)std::cout<<"Private aggregate callbacks: "<<capture.rendered.load()<<(audible?" processed":" silent")<<" output frames.\n";
     if(audible)std::cout<<"Bounded audible trial completed; confirm listening and restored original audio. No physical proof from counters alone.\n";
     else std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";

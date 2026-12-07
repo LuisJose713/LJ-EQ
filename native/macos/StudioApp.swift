@@ -532,6 +532,7 @@ struct StudioView: View {
         let token: UInt64
         let originalGain: Double
         let size: CGSize
+        var moved = false
     }
     private let accent = Color(red: 0.3, green: 0.83, blue: 0.78)
     private let bandColors: [Color] = [
@@ -577,10 +578,21 @@ struct StudioView: View {
             model.selection = i
             graphDrag = GraphDrag(token:model.editEpoch,originalGain:model.bands[i].gain,size:size)
         }
-        guard let drag = graphDrag, drag.size == size, drag.token == model.editEpoch, size.height > 16 else { return }
-        guard abs(value.translation.height) >= 2 else { return }
-        let gain = min(24,max(-24,drag.originalGain - Double(value.translation.height / size.height)*48))
-        model.change(drag.token) { $0.gain = (gain*10).rounded()/10 }
+        guard var drag = graphDrag, drag.size == size, drag.token == model.editEpoch,
+              size.height > 16, model.bands.indices.contains(model.selection) else { return }
+        // Ignore click jitter only until the gesture actually begins.
+        // Once moving, returning to the starting point restores the exact
+        // original gain, even for imported values with fractional precision.
+        if !drag.moved {
+            guard abs(value.translation.height) >= 2 else { return }
+            drag.moved = true
+            graphDrag = drag
+        }
+        let delta = Double(value.translation.height / size.height)*48
+        let candidate = min(24,max(-24,drag.originalGain - delta))
+        let gain = abs(delta) < 0.05 ? drag.originalGain : (candidate*10).rounded()/10
+        guard abs(model.bands[model.selection].gain-gain) > 0.000001 else { return }
+        model.change(drag.token) { $0.gain = gain }
     }
     private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
     private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {

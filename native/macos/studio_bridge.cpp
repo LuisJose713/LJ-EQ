@@ -4,6 +4,7 @@
 #include <ljeq/edit_history.hpp>
 #include <ljeq/headroom.hpp>
 #include <ljeq/dpi_geometry.hpp>
+#include <ljeq/graph_geometry.hpp>
 #include <new>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
@@ -127,6 +128,22 @@ int ljstudio_set_preamp(LJStudio* p,double gain){if(!p)return 0;auto s=p->model.
 uint32_t ljstudio_bypass(const LJStudio* p){return p?p->model.draft().bypass:0;}
 int ljstudio_set_bypass(LJStudio* p,uint32_t value){if(!p)return 0;auto s=p->model.draft();s.bypass=value;return p->change(s);}
 uint32_t ljstudio_curve_samples(double physical_width){return ljeq::response_samples(physical_width);}
+LJGraphPlot ljstudio_graph_plot(double width,double height){
+    if(!std::isfinite(width)||!std::isfinite(height)||width<=28||height<=28)return {};
+    return {14,14,width-14,height-14};
+}
+double ljstudio_graph_x(LJGraphPlot p,double hz){
+    const ljeq::GraphGeometry g{p.left,p.top,p.right,p.bottom};
+    return g.valid()&&std::isfinite(hz)?g.x(hz):0;
+}
+double ljstudio_graph_y(LJGraphPlot p,double db){
+    const ljeq::GraphGeometry g{p.left,p.top,p.right,p.bottom};
+    return g.valid()&&std::isfinite(db)?g.y(db):0;
+}
+double ljstudio_graph_drag_delta(LJGraphPlot p,double dy){
+    const ljeq::GraphGeometry g{p.left,p.top,p.right,p.bottom};
+    return g.valid()&&std::isfinite(dy)?dy*(2*ljeq::GraphGeometry::range)/(g.bottom-g.top):0;
+}
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
 int ljstudio_reset(LJStudio* p){if(!p)return 0;const auto before=p->profile;if(!p->reset())return 0;p->history.record(before);return 1;}
 uint32_t ljstudio_domain(const LJStudio* p){return p?p->profile.domain:0;}

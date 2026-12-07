@@ -57,6 +57,12 @@ uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);
 uint32_t ljstudio_curve_samples(double physical_width);
+// Logical plot coordinates, with a common inset for curve, nodes and hit test.
+typedef struct LJGraphPlot { double left,top,right,bottom; } LJGraphPlot;
+LJGraphPlot ljstudio_graph_plot(double width,double height);
+double ljstudio_graph_x(LJGraphPlot,double hz);
+double ljstudio_graph_y(LJGraphPlot,double db);
+double ljstudio_graph_drag_delta(LJGraphPlot,double dy);
 int ljstudio_reset(LJStudio*);
 // 0 linked, 1 L/R, 2 M/S. Clone linked curve on entry; preserve both
 // curves across LR/MS; linking retains primary, with UI confirmation.

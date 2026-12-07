@@ -21,6 +21,18 @@ int main(){
     const auto displayB=ljstudio_curve_samples(1920*1.);
     check(displayA==displayB&&displayA==1921);
     check(ljstudio_curve_samples(2560*2.)==4096);
+    for(double w:{420.,960.,1920.,3840.,6016.})for(double h:{150.,290.,1080.,2160.}){
+        const auto p=ljstudio_graph_plot(w,h);
+        check(p.left==14&&p.right==w-14&&p.top==14&&p.bottom==h-14);
+        check(std::abs(ljstudio_graph_x(p,20)-p.left)<1e-9);
+        check(std::abs(ljstudio_graph_x(p,20000)-p.right)<1e-9);
+        check(std::abs(ljstudio_graph_y(p,0)-h/2)<1e-9);
+        check(std::abs(ljstudio_graph_y(p,36)-p.top)<1e-9);
+        check(std::abs(ljstudio_graph_y(p,-36)-p.bottom)<1e-9);
+        check(std::abs(ljstudio_graph_drag_delta(p,(p.bottom-p.top)/6)-12)<1e-9);
+    }
+    const auto invalid_plot=ljstudio_graph_plot(20,20);
+    check(ljstudio_graph_drag_delta(invalid_plot,10)==0);
     std::array<char,16384> bytes{},again{};auto n=ljstudio_export(a.get(),bytes.data(),bytes.size());
     check(n&&ljstudio_import(b.get(),bytes.data(),n));check(ljstudio_export(b.get(),again.data(),again.size())==n);
     check(std::equal(bytes.begin(),bytes.begin()+n,again.begin()));

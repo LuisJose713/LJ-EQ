@@ -612,10 +612,12 @@ struct StudioView: View {
         Color(red:160/255.0,green:225/255.0,blue:113/255.0),
         Color(red:184/255.0,green:163/255.0,blue:255/255.0)
     ]
+    private func plot(_ size: CGSize) -> LJGraphPlot {
+        ljstudio_graph_plot(Double(size.width),Double(size.height))
+    }
     private func nodePosition(_ band: LJBand, in size: CGSize) -> CGPoint {
-        let x = size.width * CGFloat(log(min(20000,max(20,band.hz))/20)/log(1000))
-        let y = size.height * (1 - CGFloat((min(24,max(-24,band.gain))+24)/48))
-        return CGPoint(x:min(max(8,x),max(8,size.width-8)),y:min(max(8,y),max(8,size.height-8)))
+        let p = plot(size)
+        return CGPoint(x:CGFloat(ljstudio_graph_x(p,band.hz)),y:CGFloat(ljstudio_graph_y(p,band.gain)))
     }
     private func nearestNode(at location: CGPoint, in size: CGSize) -> Int? {
         var closest: Int? = nil
@@ -638,7 +640,7 @@ struct StudioView: View {
             graphDrag = GraphDrag(token:model.editEpoch,originalGain:model.bands[i].gain,size:size)
         }
         guard var drag = graphDrag, drag.size == size, drag.token == model.editEpoch,
-              size.height > 16, model.bands.indices.contains(model.selection) else { return }
+              size.height > 28, size.width > 28, model.bands.indices.contains(model.selection) else { return }
         // Ignore click jitter only until the gesture actually begins.
         // Once moving, returning to the starting point restores the exact
         // original gain, even for imported values with fractional precision.
@@ -647,7 +649,7 @@ struct StudioView: View {
             drag.moved = true
             graphDrag = drag
         }
-        let delta = Double(value.translation.height / size.height)*48
+        let delta = ljstudio_graph_drag_delta(plot(size),Double(value.translation.height))
         let candidate = min(24,max(-24,drag.originalGain - delta))
         let gain = abs(delta) < 0.05 ? drag.originalGain : (candidate*10).rounded()/10
         guard abs(model.bands[model.selection].gain-gain) > 0.000001 else { return }
@@ -686,21 +688,23 @@ struct StudioView: View {
     }
     private func responseGraph(compact: Bool) -> some View {
         Canvas { context, size in
-                let w = size.width, h = size.height
-                func y(_ db: Double) -> CGFloat { h * (1 - CGFloat((min(24,max(-24,db))+24)/48)) }
-                for db in stride(from: -24, through: 24, by: 6) {
-                    var line = Path(); line.move(to: CGPoint(x: 0,y: y(Double(db)))); line.addLine(to: CGPoint(x:w,y:y(Double(db))))
+                let p = plot(size)
+                guard p.right > p.left, p.bottom > p.top else { return }
+                let left = CGFloat(p.left), right = CGFloat(p.right), top = CGFloat(p.top), bottom = CGFloat(p.bottom)
+                func y(_ db: Double) -> CGFloat { CGFloat(ljstudio_graph_y(p,db)) }
+                for db in stride(from: -36, through: 36, by: 6) {
+                    var line = Path(); line.move(to: CGPoint(x:left,y:y(Double(db)))); line.addLine(to: CGPoint(x:right,y:y(Double(db))))
                     context.stroke(line, with: .color(.white.opacity(db == 0 ? 0.28 : 0.09)), lineWidth: 1)
                 }
                 for hz in [20.0,50,100,200,500,1000,2000,5000,10000,20000] {
-                    let x = w * CGFloat(log(hz/20)/log(1000))
-                    var line = Path(); line.move(to: CGPoint(x:x,y:0)); line.addLine(to:CGPoint(x:x,y:h))
+                    let x = CGFloat(ljstudio_graph_x(p,hz))
+                    var line = Path(); line.move(to: CGPoint(x:x,y:top)); line.addLine(to:CGPoint(x:x,y:bottom))
                     context.stroke(line,with:.color(.white.opacity(0.09)),lineWidth:1)
                 }
                 if model.curve.count > 1 {
                     var line = Path()
                     for (i,db) in model.curve.enumerated() {
-                        let point = CGPoint(x:w*CGFloat(i)/CGFloat(model.curve.count-1),y:y(db))
+                        let point = CGPoint(x:left+(right-left)*CGFloat(i)/CGFloat(model.curve.count-1),y:y(db))
                         if i == 0 {line.move(to:point)} else {line.addLine(to:point)}
                     }
                     context.stroke(line, with:.color(accent),style:StrokeStyle(lineWidth:2.5,lineCap:.round,lineJoin:.round))

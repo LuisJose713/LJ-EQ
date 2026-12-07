@@ -107,10 +107,10 @@ int ljstudio_preset(LJStudio* p,uint32_t family,uint32_t index){
     return p->change(s);
 }
 int ljstudio_vocal_preset(LJStudio* p,uint32_t mode,uint32_t selected){
-    if(!p||mode>1)return 0;
+    if(!p||mode>3)return 0;
+    const ljeq::VocalFocus modes[]={ljeq::VocalFocus::reduce_center,ljeq::VocalFocus::focus_center,ljeq::VocalFocus::reduce_natural,ljeq::VocalFocus::focus_natural};
     ljeq::AdvancedProfile next{};
-    if(!ljeq::vocal_preset(p->model.draft(),LJStudio::rate,selected,
-        mode==0?ljeq::VocalFocus::reduce_center:ljeq::VocalFocus::focus_center,next))return 0;
+    if(!ljeq::vocal_preset(p->model.draft(),LJStudio::rate,selected,modes[mode],next))return 0;
     const auto before=p->profile;
     if(!p->restore(next))return 0;
     p->history.record(before);return 1;

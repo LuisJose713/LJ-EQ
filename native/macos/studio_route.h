@@ -29,7 +29,8 @@ uint32_t ljroute_status(const LJRoute*);
 uint64_t ljroute_processed(const LJRoute*);
 // Cumulative counters for this audible generation, not a claim of physical sound.
 // Failure codes: 0 none, 1 setup/permission/format, 2 stalled PCM, 3 output changed,
-// 4 invalid PCM, 5 clock, 6 profile rejected/stalled, 7 cleanup, 8 no signal.
+// 4 invalid PCM, 5 clock, 6 profile rejected/stalled, 7 cleanup, 8 no signal,
+// 9 source cannot be treated as stereo without losing discrete channels.
 typedef struct LJRouteReading {
     uint64_t frames,limited_samples,processed;
     uint32_t sample_rate,failure,remaining_seconds;

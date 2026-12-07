@@ -32,7 +32,7 @@ struct HiFiOutputPlan {
 class HiFiRenderAdapter {
     std::unique_ptr<hifi::Engine> engine;
     unsigned channels_=0;
-    bool fault_=false;
+    std::atomic<bool> fault_{false};
 public:
     bool prepare(const hifi::Config& profile,const HiFiOutputPlan& plan){
         if(engine)return false;
@@ -40,20 +40,20 @@ public:
         try{
             auto next=std::make_unique<hifi::Engine>();
             if(!next->configure(plan.rate,mapped,true))return false;
-            channels_=mapped.outputs;engine=std::move(next);return true;
+            channels_=mapped.outputs;engine=std::move(next);fault_.store(false,std::memory_order_release);return true;
         }catch(...){return false;}
     }
     unsigned channels()const noexcept{return channels_;}
     bool process(std::span<const float> input,std::span<float> output,unsigned frames)noexcept{
-        if(!engine||fault_||frames>8192||input.size()!=std::size_t(frames)*2||
+        if(!engine||fault_.load(std::memory_order_acquire)||frames>8192||input.size()!=std::size_t(frames)*2||
            output.size()!=std::size_t(frames)*channels_||
            !engine->process(input,output,frames)){
-            std::fill(output.begin(),output.end(),0.f);fault_=true;return false;
+            std::fill(output.begin(),output.end(),0.f);fault_.store(true,std::memory_order_release);return false;
         }
         return true;
     }
     bool submit_eq(const hifi::EqSettings& eq,std::uint64_t revision)noexcept{
-        return engine&&engine->submit_eq(eq,revision);
+        return engine&&!fault_.load(std::memory_order_acquire)&&engine->submit_eq(eq,revision);
     }
     std::uint64_t processed_revision()const noexcept{return engine?engine->processed_revision():0;}
     bool read_meter(hifi::MeterReading& out)const noexcept{return engine&&engine->read_meter(out);}

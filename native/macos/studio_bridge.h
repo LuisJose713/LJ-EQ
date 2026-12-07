@@ -39,6 +39,8 @@ void ljstudio_destroy(LJStudio*);
 // 0 music, 1 equipment. Changes only the selected static curve; preserves dynamic bank.
 uint32_t ljstudio_preset_count(uint32_t family);
 int ljstudio_preset(LJStudio*,uint32_t family,uint32_t index);
+// M/S center focus/reduction, not AI stem separation. Full profile change.
+int ljstudio_vocal_preset(LJStudio*,uint32_t mode,uint32_t selected);
 uint32_t ljstudio_count(const LJStudio*);
 int ljstudio_get(const LJStudio*,uint32_t,LJBand*);
 int ljstudio_set(LJStudio*,uint32_t,LJBand);

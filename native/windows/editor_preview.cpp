@@ -26,6 +26,7 @@
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/workspace_visibility.hpp>
+#include <ljeq/workspace_presets.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
 #include <ljeq/edit_history.hpp>
@@ -64,7 +65,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -147,6 +148,22 @@ bool save_workspace_view(const std::filesystem::path& session,const ljeq::Worksp
     try{
         const auto path=workspace_view_path(session);
         return !path.empty()&&studio_ui::save_profile(path,std::string(view.encode()));
+    }catch(...){return false;}
+}
+std::filesystem::path saved_workspace_path(std::filesystem::path session){
+    if(!session.empty())session+=L".workspace-custom";
+    return session;
+}
+bool read_saved_workspace(const std::filesystem::path& session,ljeq::WorkspaceVisibility& view){
+    try{
+        std::string raw;const auto path=saved_workspace_path(session);
+        return !path.empty()&&studio_ui::read_profile_bytes(path,raw)&&ljeq::decode_saved_workspace(raw,view);
+    }catch(...){return false;}
+}
+bool write_saved_workspace(const std::filesystem::path& session,const ljeq::WorkspaceVisibility& view){
+    try{
+        const auto path=saved_workspace_path(session);
+        return !path.empty()&&studio_ui::save_profile(path,view.encode());
     }catch(...){return false;}
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
@@ -381,6 +398,13 @@ bool install_main_menu(HWND hwnd,App& a){
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.meters?MF_CHECKED:0),view_meters_cmd,L"Mostrar medidores")!=FALSE;
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.frequencies?MF_CHECKED:0),view_frequencies_cmd,L"Mostrar escala de frecuencias")!=FALSE;
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.gain_labels?MF_CHECKED:0),view_gain_labels_cmd,L"Mostrar escala de ganancia (dB)")!=FALSE;
+        const auto mask=ljeq::workspace_mask(a.workspace_view);
+        if(ok)ok=AppendMenuW(view,MF_SEPARATOR,0,nullptr)!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(mask==ljeq::workspace_minimal?MF_CHECKED:0),view_minimal_cmd,L"Minimalista")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(mask==ljeq::workspace_balanced?MF_CHECKED:0),view_balanced_cmd,L"Equilibrado")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(mask==ljeq::workspace_professional?MF_CHECKED:0),view_professional_cmd,L"Profesional")!=FALSE;
+        if(ok)ok=item(view,view_save_cmd,L"Guardar mi espacio");
+        if(ok)ok=item(view,view_restore_cmd,L"Restaurar mi espacio");
     }
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
@@ -1856,6 +1880,25 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!save_uniform_bands(a->session_path,uniform)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
             a->uniform_bands=uniform;
             a->hifi_workspace.set_uniform_bands(uniform);
+            install_main_menu(hwnd,*a);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
+        if(id>=view_minimal_cmd&&id<=view_restore_cmd&&lp==0){
+            if(a->dragging)return 0;
+            if(id==view_save_cmd){
+                SetWindowTextW(a->status,write_saved_workspace(a->session_path,a->workspace_view)?L"Mi espacio guardado":L"No se pudo guardar mi espacio");
+                return 0;
+            }
+            auto candidate=a->workspace_view;
+            if(id==view_restore_cmd){
+                if(!read_saved_workspace(a->session_path,candidate)){SetWindowTextW(a->status,L"No hay un espacio guardado válido");return 0;}
+            }else{
+                const auto mask=id==view_minimal_cmd?ljeq::workspace_minimal:id==view_balanced_cmd?ljeq::workspace_balanced:ljeq::workspace_professional;
+                candidate=ljeq::workspace_from_mask(mask);
+            }
+            if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            a->workspace_view=candidate;
             install_main_menu(hwnd,*a);
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;

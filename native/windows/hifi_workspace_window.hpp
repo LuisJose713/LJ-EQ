@@ -139,7 +139,16 @@ class HiFiWorkspaceWindow {
         auto* self=reinterpret_cast<HiFiWorkspaceWindow*>(GetWindowLongPtrW(h,GWLP_USERDATA));
         if(!self)return DefWindowProcW(h,msg,wp,lp);
         switch(msg){
-        case WM_CREATE:{BOOL dark=TRUE;DwmSetWindowAttribute(h,20,&dark,sizeof(dark));self->controls();return 0;}
+        case WM_CREATE:{
+            BOOL dark=TRUE;DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
+            // Windows 11 DWM caption uses the exact workspace canvas color.
+            // Keep native dragging, system menu, close and accessibility.
+            const COLORREF caption=bg,caption_text=fg,border=0xFFFFFFFEu;
+            DwmSetWindowAttribute(h,35,&caption,sizeof(caption));
+            DwmSetWindowAttribute(h,36,&caption_text,sizeof(caption_text));
+            DwmSetWindowAttribute(h,34,&border,sizeof(border));
+            self->controls();return 0;
+        }
         case WM_ERASEBKGND:return 1;
         case WM_PAINT:self->paint();return 0;
         case WM_DRAWITEM:if(lp)return self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));break;

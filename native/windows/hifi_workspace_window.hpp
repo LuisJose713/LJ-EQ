@@ -35,7 +35,7 @@ class HiFiWorkspaceWindow {
         const auto& b=s.bands[model.band()];
         wchar_t label[64]{};
         swprintf_s(label,L"Ganancia %+.1f",b.gain);SetWindowTextW(GetDlgItem(window,param_base),label);
-        swprintf_s(label,L"Hz %.0f",b.hz);SetWindowTextW(GetDlgItem(window,param_base+1),label);
+        swprintf_s(label,L"Frec. %.0f Hz",b.hz);SetWindowTextW(GetDlgItem(window,param_base+1),label);
         swprintf_s(label,L"Q %.2f",b.q);SetWindowTextW(GetDlgItem(window,param_base+2),label);
         swprintf_s(label,L"Preamp %+.1f",s.preamp);SetWindowTextW(GetDlgItem(window,param_base+3),label);
         SetWindowTextW(GetDlgItem(window,type_id),b.kind==ljeq::Kind::low?L"Graves":b.kind==ljeq::Kind::high?L"Agudos":L"Campana");
@@ -107,8 +107,30 @@ class HiFiWorkspaceWindow {
         fill(d.hDC,d.rcItem,active?RGB(36,57,65):panel);SetBkMode(d.hDC,TRANSPARENT);
         SetTextColor(d.hDC,disabled?RGB(100,113,128):id>=band_base&&id<band_base+16?colors[id-band_base]:active?accent:fg);
         auto f=CreateFontW(-px(13),0,0,0,active?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-        auto old=SelectObject(d.hDC,f);wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);RECT r=d.rcItem;
-        DrawTextW(d.hDC,label,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+        auto old=SelectObject(d.hDC,f);RECT r=d.rcItem;
+        if(id>=band_base&&id<band_base+16){
+            const unsigned i=id-band_base;const auto s=model.inspect();const auto& b=s.bands[i];
+            const COLORREF color=b.enabled?colors[i]:RGB(100,113,128);
+            const int mid=(r.top+r.bottom)/2;
+            const int left=r.left+px(12),right=r.right-px(12);
+            // A short colored marker identifies the band without repeated labels.
+            fill(d.hDC,RECT{left,mid-px(6),left+px(3),mid+px(6)},color);
+            const bool adjusted=std::abs(b.gain)>=.05;
+            if(adjusted){
+                wchar_t value[32]{};swprintf_s(value,L"%+.1f dB",b.gain);
+                SetTextColor(d.hDC,color);RECT label{left+px(10),r.top,right,r.bottom};
+                DrawTextW(d.hDC,value,-1,&label,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+            }else{
+                const int center=(left+right)/2;
+                fill(d.hDC,RECT{center-px(11),mid-px(1),center+px(11),mid+px(1)},color);
+            }
+            if(id==band_base+model.band()){
+                fill(d.hDC,RECT{r.left,r.bottom-px(2),r.right,r.bottom},color);
+            }
+        }else{
+            wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);
+            DrawTextW(d.hDC,label,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+        }
         if(d.itemState&ODS_FOCUS)DrawFocusRect(d.hDC,&r);
         SelectObject(d.hDC,old);DeleteObject(f);return true;
     }

@@ -878,6 +878,7 @@ struct StudioView: View {
     @AppStorage("LJEQ.ShowMeters.v1") private var showMeters = true
     @AppStorage("LJEQ.ShowFrequencyScale.v1") private var showFrequencyScale = false
     @AppStorage("LJEQ.ShowGainScale.v1") private var showGainScale = false
+    @AppStorage("LJEQ.SavedWorkspace.v1") private var savedWorkspace = -1
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
@@ -1012,6 +1013,18 @@ struct StudioView: View {
                         if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
                     }
                 }.disabled(model.routeState == 4)
+    }
+    // Visual state only; no audio or route model mutations.
+    private var workspaceMask: Int {
+        (showSpectrum ? 1 : 0) | (showMeters ? 2 : 0) |
+        (showFrequencyScale ? 4 : 0) | (showGainScale ? 8 : 0)
+    }
+    private func applyWorkspace(_ mask: Int) {
+        guard (0...15).contains(mask), !graphGestureActive else { return }
+        showSpectrum = (mask & 1) != 0
+        showMeters = (mask & 2) != 0
+        showFrequencyScale = (mask & 4) != 0
+        showGainScale = (mask & 8) != 0
     }
     private func responseGraph(compact: Bool) -> some View {
         Canvas { context, size in
@@ -1185,6 +1198,22 @@ struct StudioView: View {
                         Toggle("Mostrar medidores", isOn: $showMeters)
                         Toggle("Mostrar escala de frecuencias", isOn: $showFrequencyScale)
                         Toggle("Mostrar escala de ganancia (dB)", isOn: $showGainScale)
+                        Divider()
+                        Button { applyWorkspace(0) } label: {
+                            if workspaceMask == 0 { Label("Minimalista", systemImage: "checkmark") }
+                            else { Text("Minimalista") }
+                        }
+                        Button { applyWorkspace(1) } label: {
+                            if workspaceMask == 1 { Label("Equilibrado", systemImage: "checkmark") }
+                            else { Text("Equilibrado") }
+                        }
+                        Button { applyWorkspace(15) } label: {
+                            if workspaceMask == 15 { Label("Profesional", systemImage: "checkmark") }
+                            else { Text("Profesional") }
+                        }
+                        Button("Guardar mi espacio") { if !graphGestureActive { savedWorkspace = workspaceMask } }
+                        Button("Restaurar mi espacio") { applyWorkspace(savedWorkspace) }
+                            .disabled(!(0...15).contains(savedWorkspace))
                     }
                     Divider()
                     Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }

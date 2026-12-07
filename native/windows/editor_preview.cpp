@@ -34,6 +34,7 @@
 #include <ljeq/equipment_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
 #include <ljeq/crossfeed_profile.hpp>
+#include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
@@ -67,7 +68,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -391,7 +392,7 @@ bool install_main_menu(HWND hwnd,App& a){
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi Multichannel · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
-        item(tools,compare_cmd,L"Comparar A/B")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
+        item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
         (!a.advisor_visible||item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil"))&&
@@ -1939,6 +1940,26 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             refresh(hwnd,*a);
             SetWindowTextW(a->status,L"Crossfeed · Perfil M/S preparado · EQ conservado · Deshacer antes de cambiar intensidad");
             return 0;
+        }
+        if(id==ab_level_cmd&&lp==0){
+            if(a->dragging)return 0;
+            if(!a->compare_slot){SetWindowTextW(a->status,L"Guarda primero la referencia A");return 0;}
+            const auto& saved=*a->compare_slot;
+            ljeq::AdvancedProfile reference{};
+            reference.domain=saved.domain;reference.active=saved.active;
+            reference.first=saved.active?saved.other:saved.settings;
+            reference.second=saved.active?saved.settings:saved.other;
+            reference.dynamic=saved.dynamic;
+            ljeq::ABLevel report{};
+            if(!ljeq::estimate_ab_profiles(reference,advanced(*a),a->live_rate,report)){
+                studio_ui::message(hwnd,L"A/B · Nivel estimado",L"Requiere dos perfiles estéreo enlazados, EQ activo, controles estéreo neutros y sin dinámica activa. No se cambió ningún ajuste.");return 0;
+            }
+            wchar_t line[320]{};
+            swprintf_s(line,L"Diferencia B - A: %+.2f dB\nPreamp sugerido A: %+.2f dB\nPreamp sugerido B: %+.2f dB\n",report.b_db-report.a_db,report.a_preamp,report.b_preamp);
+            std::wstring body=line;
+            if(!report.feasible)body+=L"\nFuera del rango de preamp: no aplicar estos valores.";
+            body+=L"\nEstimación de energía con ruido rosa (20 Hz–20 kHz), no medición LUFS. No cambia el volumen ni las referencias.";
+            studio_ui::message(hwnd,L"A/B · Nivel estimado",body.c_str());return 0;
         }
         if(id==advisor_visibility_cmd&&lp==0){
             if(a->dragging)return 0;

@@ -21,7 +21,8 @@ exe="$app/Contents/MacOS/LJEQStudio"
 dylib="$app/Contents/Frameworks/libljeq_native.dylib"
 [[ -x "$exe" && -f "$dylib" ]] || { echo "Studio bundle incomplete"; exit 1; }
 plutil -lint "$app/Contents/Info.plist"
-xcrun lipo -verify_arch arm64 "$exe" "$dylib"
+xcrun lipo "$exe" -verify_arch arm64
+xcrun lipo "$dylib" -verify_arch arm64
 # Sign nested code first; local ad-hoc signature only, never Developer ID.
 codesign --force --sign - "$dylib"
 codesign --force --sign - "$app"

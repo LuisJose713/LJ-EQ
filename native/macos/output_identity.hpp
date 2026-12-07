@@ -10,12 +10,13 @@ struct OutputIdentity {
     double rate=0;
     std::string uid;
     bool alive=false,format_ok=false,planar=false;
+    unsigned channels=2;
     bool valid() const noexcept {
         return id&&stream&&alive&&format_ok&&!uid.empty()&&std::isfinite(rate)
-            &&rate>=44100&&rate<=192000&&std::floor(rate)==rate;
+            &&channels>=2&&channels<=6&&rate>=44100&&rate<=192000&&std::floor(rate)==rate;
     }
     bool matches(const OutputIdentity& other) const noexcept {
-        return valid()&&other.valid()&&id==other.id&&stream==other.stream&&rate==other.rate&&uid==other.uid&&planar==other.planar;
+        return valid()&&other.valid()&&id==other.id&&stream==other.stream&&rate==other.rate&&uid==other.uid&&planar==other.planar&&channels==other.channels;
     }
 };
 }

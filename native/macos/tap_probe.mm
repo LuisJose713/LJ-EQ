@@ -4,6 +4,7 @@
 #import <CoreAudio/CATapDescription.h>
 #include "playback_pipeline.hpp"
 #include "tap_health.hpp"
+#include "continuous_recovery.hpp"
 #include "output_identity.hpp"
 #include "hifi_hal_render.hpp"
 #include "channel_tone_hal.hpp"
@@ -40,6 +41,8 @@ struct LiveControl {
     std::atomic<uint64_t> processed{0},frames{0},limited_samples{0};
     std::atomic<uint32_t> rate{0},failure{0},remaining{0};
     unsigned duration=30;
+    bool reconnect_same_device=false;
+    std::atomic<unsigned> recoveries{0};
     bool hifi_check=false;
     std::optional<ljeq_band_v1> solo;
     std::mutex analysis_mutex;
@@ -288,7 +291,7 @@ OutputIdentity inspect_output(unsigned channels=2){
     return result.valid()?result:OutputIdentity{};
     }
 }
-int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr){
+int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr,const OutputIdentity* recovery_anchor=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
     Route route;
@@ -309,6 +312,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             if(control)control->failure.store(3);
             std::cerr<<"Output changed after silent preflight; audible test cancelled.\n";return 1;
         }
+        if(recovery_anchor&&!ljeq::macos::ContinuousRecovery::accepts(*recovery_anchor,identity)){if(control)control->failure.store(3);return 1;}
         outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
         if(!outputUID)return 1;
     }else if(audible)return 1;
@@ -480,7 +484,9 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
         std::cerr<<"Tap health fault "<<static_cast<unsigned>(fault)<<"; stopping private route.\n";
         if(control)control->failure.store(static_cast<uint32_t>(fault)+1);
         const bool closed=route.close();
-        // Never silently re-mute after an audible failure.
+        // Only the explicitly consented continuous worker may consider a
+        // fresh generation after a clean device-change teardown.
+        if(continuous&&control->reconnect_same_device&&closed&&fault==TapFault::output_changed)return 4;
         return !audible&&retry_tap(fault,closed,attempt)?2:1;
     }
     std::cout<<"DSP blocks: "<<capture.blocks.load()<<", frames: "<<capture.frames.load()
@@ -665,12 +671,12 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
 #ifdef LJEQ_STUDIO_ROUTE
 struct LJRoute {std::shared_ptr<LiveControl> control;};
 extern "C" {
-static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uint32_t selected){
+static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uint32_t selected,bool reconnect=false){
     if(!bytes||!size||size>16384||(seconds!=0&&seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
     bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
     shutdown_requested.store(false);
     try{
-        auto control=std::make_shared<LiveControl>();control->duration=seconds;
+        auto control=std::make_shared<LiveControl>();control->duration=seconds;control->reconnect_same_device=seconds==0&&reconnect;
         if(selected!=UINT32_MAX){
             ljeq::AdvancedProfile p{};
             if(seconds!=30||!ljeq::AdvancedProfileCodec::decode({bytes,size},48000,p)||p.domain||selected>=p.first.count){route_busy.store(false);return nullptr;}
@@ -682,18 +688,39 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
             @autoreleasepool {
                 int result=1;
                 try{
-                    OutputIdentity verified{};
+                    OutputIdentity verified{},anchor{};
+                    ljeq::macos::ContinuousRecovery recovery;
+                    const auto stopping=[&]{return control->stop.load()||shutdown_requested.load();};
                     if(@available(macOS 14.2,*)){
-                        // Retry only unmuted preflight, never the audible route.
-                        for(unsigned attempt=1;attempt<=3;++attempt){
-                            control->failure.store(0);
-                            result=run(attempt,true,false,&verified,control.get());
-                            if(result!=2||control->stop.load()||shutdown_requested.load())break;
-                            for(unsigned wait=0;wait<10*attempt&&!control->stop.load()&&!shutdown_requested.load();++wait)
+                        for(;;){
+                            // A fresh preflight is required for every generation.
+                            for(unsigned attempt=1;attempt<=3;++attempt){
+                                control->failure.store(0);
+                                result=run(attempt,true,false,&verified,control.get(),anchor.valid()?&anchor:nullptr);
+                                if(result!=2||stopping())break;
+                                for(unsigned wait=0;wait<10*attempt&&!stopping();++wait)
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                            }
+                            if(result==0&&!stopping()){
+                                if(!anchor.valid())anchor=verified;
+                                result=run(1,true,true,&verified,control.get(),&anchor);
+                            }
+                            if(stopping()&&!route_poisoned.load()){result=3;break;}
+                            if(result!=4||!recovery.begin(control->reconnect_same_device,ljeq::macos::TapFault::output_changed,!route_poisoned.load(),stopping())){if(result==4)result=1;break;}
+                            // Old callback detached. Wait unmuted for the same UID.
+                            control->state.store(1);control->recoveries.store(recovery.attempts());
+                            control->processed.store(0);control->frames.store(0);control->limited_samples.store(0);control->rate.store(0);
+                            {std::lock_guard lock(control->analysis_mutex);control->display={};control->spectrum_frame=0;control->spectrum_dropped=0;control->spectrum_gaps=0;control->metrics={};}
+                            bool found=false;
+                            using Clock=std::chrono::steady_clock;
+                            const auto deadline=Clock::now()+std::chrono::milliseconds(ljeq::macos::ContinuousRecovery::wait_ms);
+                            while(!stopping()&&Clock::now()<deadline){
+                                if(ljeq::macos::ContinuousRecovery::accepts(anchor,inspect_output())){found=true;break;}
                                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                            }
+                            if(stopping()){result=3;break;}
+                            if(!found){control->failure.store(3);result=1;break;}
                         }
-                        if(result==0&&!control->stop.load()&&!shutdown_requested.load())result=run(1,true,true,&verified,control.get());
-                        else if((control->stop.load()||shutdown_requested.load())&&!route_poisoned.load())result=3;
                     }
                 }catch(...){result=1;}
                 const bool good=(result==0||result==3)&&!route_poisoned.load();
@@ -709,6 +736,8 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
 }
 LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return seconds?start_route(bytes,size,seconds,UINT32_MAX):nullptr;}
 LJRoute* ljroute_start_continuous(const char* bytes,uint32_t size){return start_route(bytes,size,0,UINT32_MAX);}
+LJRoute* ljroute_start_continuous_recovering(const char* bytes,uint32_t size){return start_route(bytes,size,0,UINT32_MAX,true);}
+uint32_t ljroute_recoveries(const LJRoute* h){return h?h->control->recoveries.load():0;}
 LJRoute* ljroute_start_solo(const char* bytes,uint32_t size,uint32_t selected){if(selected>=LJEQ_MAX_BANDS)return nullptr;return start_route(bytes,size,30,selected);}
 static LJRoute* start_hifi_check(uint32_t mode,std::optional<ljeq::hifi::Config> profile,std::optional<std::array<unsigned,6>> slots){
     if(mode>=ljeq::hifi::layouts.size()||route_poisoned.load())return nullptr;

@@ -1,5 +1,6 @@
 // Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
 #include "studio_chrome.hpp"
+#include "gain_fader_paint.hpp"
 #include "startup_preferences.hpp"
 #include <windows.h>
 #include <commctrl.h>
@@ -511,6 +512,7 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    if(a.gain_caption)SendMessageW(a.gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(32));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(26));}
     SendMessageW(a.preset,CB_SETDROPPEDWIDTH,d.px(264),0);SendMessageW(a.kind,CB_SETDROPPEDWIDTH,d.px(180),0);
@@ -584,9 +586,10 @@ void fields(App& a,HWND typing=nullptr){
     if(a.gain_slider&&a.gain_caption){
         const auto pos=ljeq::gain_slider_position(s.preamp_db);
         if(SendMessageW(a.gain_slider,TBM_GETPOS,0,0)!=pos)SendMessageW(a.gain_slider,TBM_SETPOS,TRUE,pos);
-        EnableWindow(a.gain_slider,!a.domain&&!s.bypass&&!a.solo&&!a.audio_probe);
-        wchar_t caption[32]{};
-        swprintf_s(caption,L"%+.1f dB",s.preamp_db);
+        EnableWindow(a.gain_slider,(!a.domain||!a.live.active())&&!s.bypass&&!a.solo&&!a.audio_probe);
+        const wchar_t* scope=a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"R":L"L"):L"Master";
+        wchar_t caption[48]{};
+        swprintf_s(caption,L"%ls %+.1f dB",scope,s.preamp_db);
         set_text_if_changed(a.gain_caption,caption);
     }
     set_text_if_changed(a.edit_hint,edit_hint(a));
@@ -684,12 +687,12 @@ void submit_system_profile(App& a,bool priority=false){
 }
 void cancel_solo(App& a){
     if(!a.solo)return;a.solo=false;a.solo_deadline=0;
-    if(a.gain_slider)EnableWindow(a.gain_slider,!a.domain&&!a.model.draft().bypass&&!a.audio_probe);
+    if(a.gain_slider)EnableWindow(a.gain_slider,(!a.domain||!a.live.active())&&!a.model.draft().bypass&&!a.audio_probe);
     set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a,true);
 }
 void cancel_audio_probe(App& a){
     if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;
-    if(a.gain_slider)EnableWindow(a.gain_slider,!a.domain&&!a.model.draft().bypass&&!a.solo);
+    if(a.gain_slider)EnableWindow(a.gain_slider,(!a.domain||!a.live.active())&&!a.model.draft().bypass&&!a.solo);
     a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
 }
 void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
@@ -753,7 +756,7 @@ bool create(HWND hwnd,App& a){
     // Optional control: if common controls are unavailable, keep numeric preamp.
     INITCOMMONCONTROLSEX gain_controls{sizeof(INITCOMMONCONTROLSEX),ICC_BAR_CLASSES};
     if(InitCommonControlsEx(&gain_controls)){
-        a.gain_slider=control(hwnd,TRACKBAR_CLASSW,L"Ganancia global (preamp)",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,gain_slider_id);
+        a.gain_slider=control(hwnd,TRACKBAR_CLASSW,L"Ganancia del canal o perfil seleccionado (preamp)",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,gain_slider_id);
         if(a.gain_slider){
             a.gain_caption=control(hwnd,L"STATIC",L"+0.0 dB",SS_CENTER|SS_CENTERIMAGE);
             if(!a.gain_caption){DestroyWindow(a.gain_slider);a.gain_slider=nullptr;}
@@ -806,9 +809,9 @@ void layout(HWND hwnd,App& a){
     if(compact){
         const auto p=s.compact_profile();
         if(a.gain_slider&&a.gain_caption){
-            place(a.preset,p.x,p.y,p.w-164,p.h);
-            place(a.gain_slider,s.width-170,10,100,30);
-            place(a.gain_caption,s.width-68,10,56,30);
+            place(a.preset,p.x,p.y,p.w-202,p.h);
+            place(a.gain_slider,s.width-208,10,92,30);
+            place(a.gain_caption,s.width-114,10,102,30);
         }else place(a.preset,p.x,p.y,p.w,p.h);
         return;
     }
@@ -830,8 +833,8 @@ void layout(HWND hwnd,App& a){
     place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
     place(a.edit_hint,x,y+224,240,19);
     if(a.gain_slider&&a.gain_caption){
-        place(a.gain_slider,x,y+250,178,30);
-        place(a.gain_caption,x+180,y+250,60,30);
+        place(a.gain_slider,x,y+250,136,30);
+        place(a.gain_caption,x+138,y+250,102,30);
     }
     const int toolbar_y=s.band_toolbar_y();
     place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
@@ -1964,9 +1967,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;
+    case WM_NOTIFY:{
+        const auto* n=reinterpret_cast<const NMHDR*>(lp);
+        if(n&&n->hwndFrom==a->gain_slider&&n->code==NM_CUSTOMDRAW)return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),panel);
+        break;
+    }
     case WM_HSCROLL:{
         if(!a->gain_slider||reinterpret_cast<HWND>(lp)!=a->gain_slider)break;
-        if(a->syncing_fields||!a->session_ready||a->domain||a->model.draft().bypass||a->dragging||a->solo||a->audio_probe){a->gain_tracking=false;fields(*a);return 0;}
+        if(a->syncing_fields||!a->session_ready||(a->domain&&a->live.active())||a->model.draft().bypass||a->dragging||a->solo||a->audio_probe){a->gain_tracking=false;fields(*a);return 0;}
         const auto code=LOWORD(wp);
         if(code==TB_ENDTRACK){a->gain_tracking=false;submit_system_profile(*a,true);return 0;}
         if(code>TB_ENDTRACK)return 0;
@@ -1982,6 +1990,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_COMMAND:{
+        a->gain_tracking=false;
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(a->dragging&&!a->syncing_fields){
             // A captured gesture owns its original curve until release.

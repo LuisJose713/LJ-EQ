@@ -40,6 +40,10 @@ struct Config {
     std::array<double,2> bass_phase_deg{},subsonic_hz{};
     MixerSettings mixer{};
     ljeq::Settings master_eq=flat_eq();
+    // Signed stereo weights per logical output. Mains receive the high
+    // branch when subs are active; subs receive only the low branch.
+    bool custom_matrix=false;
+    std::array<std::array<double,2>,6> matrix{};
 };
 inline Config defaults(Mode mode) noexcept {
     Config c{};c.mode=mode;
@@ -97,6 +101,19 @@ inline unsigned active_roles(const Config& c)noexcept{
     unsigned mask=0;
     for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused)mask|=1u<<i;
     return mask;
+}
+// Start editing from the effective default matrix, not six silent rows.
+inline void enable_matrix(Config& c)noexcept{
+    if(c.custom_matrix)return;
+    const double rear=std::pow(10.,c.rear_db/20.);
+    c.matrix={};
+    if(c.channels[front_l].slot!=unused)c.matrix[front_l]={1,0};
+    if(c.channels[front_r].slot!=unused)c.matrix[front_r]={0,1};
+    if(c.channels[rear_l].slot!=unused)c.matrix[rear_l]={rear,0};
+    if(c.channels[rear_r].slot!=unused)c.matrix[rear_r]={0,rear};
+    if(c.channels[sub1].slot!=unused)c.matrix[sub1]=c.bass_feed==BassFeed::stereo_pair?std::array<double,2>{1,0}:std::array<double,2>{.5,.5};
+    if(c.channels[sub2].slot!=unused)c.matrix[sub2]=c.bass_feed==BassFeed::stereo_pair?std::array<double,2>{0,1}:std::array<double,2>{.5,.5};
+    c.custom_matrix=true;
 }
 inline bool group_band_gain(EqSettings& s,const Config& route,unsigned mask,unsigned band,double db)noexcept{
     if(!mask||(mask&~active_roles(route))||band>=16||!std::isfinite(db)||std::abs(db)>LJEQ_MAX_BAND_GAIN_DB)return false;
@@ -222,6 +239,9 @@ public:
         for(unsigned i=0;i<6;++i){
             const bool active=i<main_count||(i>=sub1&&i<sub1+sub_count);
             const auto& p=c.channels[i];
+            const auto& row=c.matrix[i];
+            if(!std::isfinite(row[0])||!std::isfinite(row[1])||std::abs(row[0])+std::abs(row[1])>1.||
+               (!active&&(row[0]!=0||row[1]!=0)))return false;
             if(!active){if(p.slot!=unused)return false;continue;}
             if(p.slot>=c.outputs||(seen&(1u<<p.slot))||!valid(p.trim_db,-24,6)||!valid(p.delay_ms,0,30))return false;
             if(!prepare_eq(p.eq,rate,prepared[i]))return false;
@@ -280,14 +300,21 @@ public:
                 ready.store(false,std::memory_order_release);
                 std::fill_n(output.data()+std::size_t(f)*config.outputs,std::size_t(frames-f)*config.outputs,0.f);return false;
             }
-            std::array<double,2> bass{};
+            std::array<double,2> bass{},low{};
             if(subs){
-                const auto s=crossover.process(l,r);l=s.main[0];r=s.main[1];
-                if(config.bass_feed==BassFeed::stereo_pair)bass=s.bass;
-                else bass.fill(.5*(s.bass[0]+s.bass[1]));
-                for(unsigned i=0;i<subs;++i)bass[i]=phase[i].process(subsonic[i].process(bass[i]));
+                const auto s=crossover.process(l,r);l=s.main[0];r=s.main[1];low=s.bass;
+                if(config.bass_feed==BassFeed::stereo_pair)bass=low;
+                else bass.fill(.5*(low[0]+low[1]));
             }
-            std::array<double,6> v{l,r,l*rear,r*rear,bass[0],bass[1]};double peak=0;
+            std::array<double,6> v{l,r,l*rear,r*rear,bass[0],bass[1]};
+            if(config.custom_matrix){
+                for(unsigned i=0;i<6;++i){
+                    const auto& row=config.matrix[i];
+                    v[i]=i<sub1?row[0]*l+row[1]*r:row[0]*low[0]+row[1]*low[1];
+                }
+            }
+            for(unsigned i=0;i<subs;++i)v[sub1+i]=phase[i].process(subsonic[i].process(v[sub1+i]));
+            double peak=0;
             auto* dst=output.data()+std::size_t(f)*config.outputs;std::fill_n(dst,config.outputs,0.f);
             for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused){
                 // EQ precedes the delay and shared peak guard. No per-output

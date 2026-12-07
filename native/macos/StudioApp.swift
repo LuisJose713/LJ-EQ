@@ -17,7 +17,12 @@ import Combine
     @Published private(set) var domain: UInt32 = 0
     @Published private(set) var activeDomain: UInt32 = 0
     @Published var selection = 0 {
-        didSet { if oldValue != selection { editEpoch &+= 1 } }
+        didSet {
+            if oldValue != selection {
+                editEpoch &+= 1
+                if soloActive, let route { ljroute_stop(route) }
+            }
+        }
     }
     @Published private(set) var editEpoch: UInt64 = 1
     @Published private(set) var profileTitle = "Personalizado"
@@ -61,6 +66,7 @@ import Combine
     private func startRoute(solo: Bool) {
         guard route == nil, !solo || (domain == 0 && bands.indices.contains(selection)) else { return }
         let selected = UInt32(selection)
+        let token = editEpoch
         let alert = NSAlert()
         alert.messageText = solo ? "Escuchar banda aislada" : "Prueba de audio nativo"
         let seconds: UInt32 = solo ? 30 : (extendedTest ? 300 : 30)
@@ -68,7 +74,8 @@ import Combine
         if solo { alert.informativeText += " Escucha aislada a −12 dB; no modifica el perfil guardado." }
         alert.addButton(withTitle: "Iniciar prueba")
         alert.addButton(withTitle: "Cancelar")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, route == nil,
+              !solo || (token == editEpoch && domain == 0) else { return }
         do {
             let data = try encoded()
             route = data.withUnsafeBytes { bytes in

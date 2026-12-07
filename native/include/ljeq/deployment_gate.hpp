@@ -115,6 +115,10 @@ inline Preference preferred_engine(const Inventory& i,const HandoffEvidence& e) 
 // verified and currently healthy native route may outrank external EQ.
 // A native fault never authorizes changing OEM registrations or enabling
 // effects; the existing external route must already be usable.
+enum class NativePresence { unknown, absent_in_inspected_slots, present };
+inline bool allow_external_profile(NativePresence presence) noexcept {
+    return presence==NativePresence::absent_in_inspected_slots;
+}
 enum class RuntimeEngine { passthrough, external, native };
 struct RuntimeEvidence {
     bool native_authorized=false;

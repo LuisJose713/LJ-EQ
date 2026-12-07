@@ -6,6 +6,7 @@ on:
       - '.github/workflows/native-apo-tests.yml'
       - 'native/windows/apo_*'
       - 'native/windows/studio_native_route.hpp'
+      - 'native/windows/default_output.hpp'
       - 'native/windows/editor_preview.cpp'
       - 'native/windows/native_preflight.hpp'
       - 'native/CMakeLists.txt'

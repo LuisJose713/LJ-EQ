@@ -3,6 +3,7 @@
 #include <ljeq/system_profile.hpp>
 #include <filesystem>
 #include <ljeq/effect_registry.hpp>
+#include <ljeq/deployment_gate.hpp>
 
 namespace studio_ui {
 enum class EndpointEffect { unknown, absent, disabled, pre_mix, post_mix };
@@ -40,6 +41,32 @@ inline EndpointEffect endpoint_effect(const std::string& guid){
     }
     return post?EndpointEffect::post_mix:pre?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
 }
+// Read separately from the external DLL discovery: native COM class
+// references can exist without an HKLM Classes registration. Never infer
+// absence from a failed DLL lookup or an unreadable FX property.
+inline ljeq::deployment::NativePresence native_presence(const std::string& guid){
+    using namespace ljeq::deployment;
+    if(!ljeq::endpoint_guid(guid))return NativePresence::unknown;
+    const std::wstring key=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\"+
+        std::wstring(guid.begin(),guid.end())+L"\\FxProperties";
+    HKEY raw=nullptr;
+    if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&raw)!=ERROR_SUCCESS)
+        return NativePresence::unknown;
+    struct Close{HKEY h;~Close(){RegCloseKey(h);}} close{raw};
+    Inventory inv;
+    for(const auto slot:ljeq::effects::slots){
+        const auto name=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(slot.id);
+        std::array<wchar_t,4096> data{};DWORD type=0,bytes=sizeof(data);
+        const auto rc=RegQueryValueExW(raw,name.c_str(),nullptr,&type,reinterpret_cast<BYTE*>(data.data()),&bytes);
+        if(rc==ERROR_FILE_NOT_FOUND)continue;
+        if(rc!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(data)||bytes%sizeof(wchar_t)){
+            inv.record(SlotRead::unknown);continue;
+        }
+        inv.record(SlotRead::present,std::span(data).first(bytes/sizeof(wchar_t)),slot.composite);
+    }
+    if(inv.native)return NativePresence::present;
+    return inv.complete?NativePresence::absent_in_inspected_slots:NativePresence::unknown;
+}
 struct DefaultReading {
     std::wstring id,name;
     std::string guid;
@@ -47,6 +74,7 @@ struct DefaultReading {
     HRESULT status=E_PENDING;
     bool cable=false;
     EndpointEffect effect=EndpointEffect::unknown;
+    ljeq::deployment::NativePresence native=ljeq::deployment::NativePresence::unknown;
     ljeq::StudioSession::Reading audio{};
 };
 inline HRESULT default_render_id(IMMDeviceEnumerator* enumerator,std::wstring& id){
@@ -97,6 +125,7 @@ class DefaultOutput {
         }
         info.cable=known_virtual(info.name);
         info.effect=endpoint_effect(info.guid);
+        info.native=native_presence(info.guid);
         // Keep the actual channel count even when the loopback PCM parser
         // rejects the format. The editor must not assume an unsupported
         // multichannel device is stereo and publish split EQ to it.
@@ -128,7 +157,7 @@ class DefaultOutput {
                 if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
                 last_check=now;
             }
-            if(now-last_effect>=3000){info.effect=endpoint_effect(info.guid);last_effect=now;}
+            if(now-last_effect>=3000){info.effect=endpoint_effect(info.guid);info.native=native_presence(info.guid);last_effect=now;}
             if(event==WAIT_OBJECT_0)for(unsigned packet=0;packet<16;++packet){
                 UINT32 available=0;hr=client->GetNextPacketSize(&available);
                 if(FAILED(hr))return hr;

@@ -237,6 +237,7 @@ struct App {
     std::string output_guid;
     std::wstring output_id;
     unsigned output_channels=0;
+    ljeq::deployment::NativePresence output_native=ljeq::deployment::NativePresence::unknown;
     ljeq::ApoStage output_stage=ljeq::ApoStage::post_mix;
     ULONGLONG next_profile_retry=0,next_update_check=0,next_apo_discovery=0,next_monitor_retry=0;
     unsigned live_rate=48000;
@@ -504,6 +505,11 @@ void submit_system_profile(App& a,bool priority=false){
     }
 #endif
     if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
+    if(!ljeq::deployment::allow_external_profile(a.output_native)){
+        // Clear only LJ-EQ's owned profile, not unrelated Equalizer APO filters.
+        a.apo.publish(std::string(ljeq::system_profile_header),true);
+        a.system_dirty=false;return;
+    }
     auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -1204,6 +1210,7 @@ void profile_file(HWND hwnd,App& a,bool save){
 void start_default(App& a){
     if(!a.background_services||a.live.active()||a.session.running())return;
     if(a.monitor.running())return;
+    a.output_native=ljeq::deployment::NativePresence::unknown;
     a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;
     a.monitor.start();
 }
@@ -1270,15 +1277,21 @@ void monitor_tick(HWND hwnd,App& a){
         a.next_monitor_retry=now+2000;start_default(a);
         if(!a.monitor.running()){set_text_if_changed(a.status,L"No se pudo iniciar el monitor de Windows; reintentando");return;}
     }
+    const auto m=a.monitor.read();
+    // Update admission before any profile submission, including cancellation of
+    // temporary audition on a changed endpoint. A stale device must not authorize writes.
+    const auto presence=m.id.empty()?ljeq::deployment::NativePresence::unknown:m.native;
+    if(presence!=a.output_native){a.output_native=presence;a.system_dirty=true;a.next_profile_retry=0;}
     if(!a.native_lab&&now>=a.next_apo_discovery){
         a.next_apo_discovery=now+5000;
         // Re-read the root configuration even when previously linked.
         const bool linked=a.apo.linked();
-        if(a.apo.connect_existing()&&!linked){a.system_dirty=true;a.next_profile_retry=0;}
+        if(ljeq::deployment::allow_external_profile(a.output_native)){
+            if(a.apo.connect_existing()&&!linked){a.system_dirty=true;a.next_profile_retry=0;}
+        }else a.apo.discover();
         // Also recover a previously published profile after external changes.
         if(a.apo.linked())a.system_dirty=true;
     }
-    const auto m=a.monitor.read();
 #ifdef LJEQ_NATIVE_PREFLIGHT
     native_scan_tick(a,m.id);
 #endif
@@ -1339,6 +1352,8 @@ void monitor_tick(HWND hwnd,App& a){
     std::wstring status=L"Salida de Windows";
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
+    else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; perfil externo de LJ-EQ neutralizado o pendiente. Activación no verificada";
+    else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
@@ -1422,8 +1437,11 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
 void audio_diagnostic(HWND hwnd,App& a){
     if(a.native_lab)return;
     cancel_audio_probe(a);cancel_solo(a);
-    a.apo.connect_existing();
     const auto m=a.monitor.read();
+    if(!ljeq::deployment::allow_external_profile(m.native)){
+        SetWindowTextW(a.status,L"No se autoriza una prueba del APO externo mientras el APO propio esté presente o sin clasificar.");return;
+    }
+    a.apo.connect_existing();
     using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
     const wchar_t* effect=m.effect==E::post_mix?L"Post-mix registrado":m.effect==E::pre_mix?L"Pre-mix registrado":m.effect==E::disabled?L"Mejoras desactivadas":m.effect==E::absent?L"No registrado":L"No determinado";
     const auto state=a.apo.state();
@@ -1466,6 +1484,9 @@ void toggle_route(HWND hwnd,App& a){
         if(result==IDC_NATIVE_STATUS){native_status_dialog(hwnd,a);return;}
 #endif
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
+            if(!ljeq::deployment::allow_external_profile(a.monitor.read().native)){
+                SetWindowTextW(a.status,L"Respaldo no autorizado: comprueba el inventario del APO propio.");return;
+            }
             if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
                 studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
                 return;

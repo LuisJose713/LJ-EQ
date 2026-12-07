@@ -55,6 +55,9 @@ int main(){
         evidence.*member=false;check(preferred_engine(verified,evidence)==Preference::preserve_current);evidence.*member=true;
     }
     verified.record(SlotRead::unknown);check(preferred_engine(verified,evidence)==Preference::preserve_current);
+    check(!allow_external_profile(NativePresence::unknown));
+    check(!allow_external_profile(NativePresence::present));
+    check(allow_external_profile(NativePresence::absent_in_inspected_slots));
     RuntimeEvidence runtime{};
     check(runtime_engine(runtime)==RuntimeEngine::passthrough);
     runtime.external_usable=true;runtime.native_neutral_or_absent=true;

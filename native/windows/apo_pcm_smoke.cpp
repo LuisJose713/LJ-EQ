@@ -1,3 +1,4 @@
+#include <memory>
 // SDK test with synthetic PCM, explicit DLL loading and a minimal test media type.
 // No registry, real devices or service activation.
 #define WIN32_LEAN_AND_MEAN
@@ -226,6 +227,33 @@ bool worker_test(){
         return !recovered_final.running&&recovered_final.requested==1&&recovered_final.stored==1&&
             recovered_final.revision==1&&recovered_final.status==S_OK;
     };
+    // Loss of authorization after a successful publication must preserve
+    // the last confirmed revision and reject every subsequent edit.
+    {
+        ApoControlWorker interrupted(primary_id);
+        auto attempts=std::make_shared<std::atomic<unsigned>>(0);
+        if(!interrupted.start([resolver,attempts](ComPtr<IMMDevice>& out) mutable ->HRESULT{
+            if(attempts->fetch_add(1)!=0)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+            return resolver(out);
+        })||!interrupted.submit(48000,2,0,first,second))return false;
+        auto until=GetTickCount64()+5000;
+        auto before=interrupted.snapshot();
+        while(before.running&&before.stored!=1&&GetTickCount64()<until){
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));before=interrupted.snapshot();
+        }
+        if(!before.running||before.stored!=1||before.status!=S_OK||!before.revision)return false;
+        auto changed=first;changed.preamp_db=-12;
+        if(!interrupted.submit(48000,2,0,changed,second))return false;
+        until=GetTickCount64()+5000;
+        auto after=interrupted.snapshot();
+        while(after.running&&GetTickCount64()<until){
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));after=interrupted.snapshot();
+        }
+        interrupted.request_stop();interrupted.join();
+        if(after.running||after.requested!=2||after.stored!=1||after.revision!=before.revision||
+           after.status!=HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)||
+           interrupted.submit(48000,2,0,first,second))return false;
+    }
     // Studio's adapter must not start on inventory alone. All evidence here
     // is deliberately synthetic; the resolver owns only a memory store.
     ljeq::deployment::Inventory inventory{};
@@ -374,6 +402,9 @@ bool system_test(GetFactory get){
     notification_endpoint->set_state(DEVICE_STATE_UNPLUGGED);
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     notification_endpoint->set_state(DEVICE_STATE_ACTIVE);
+    p.endpoint=capture.Get(); // same textual ID, but an input, not a render device
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    p.endpoint=device.Get();
     notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
     m.sequence=2;m.domain=0;m.first.preamp_db=-9;
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;

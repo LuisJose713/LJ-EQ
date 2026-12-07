@@ -320,6 +320,10 @@ public:
         if(hr!=S_OK||!raw||context.endpoint_id!=raw)return;
         DWORD state=0;
         if(p.endpoint->GetState(&state)!=S_OK||state!=DEVICE_STATE_ACTIVE)return;
+        Microsoft::WRL::ComPtr<IMMEndpoint> direction;
+        if(p.endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()))!=S_OK||!direction)return;
+        EDataFlow flow=eAll;
+        if(direction->GetDataFlow(&flow)!=S_OK||flow!=eRender)return;
         const auto size=context.endpoint_id.size();
         if(!size||size>ljeq::wire::endpoint_limit)return;
         std::array<char16_t,ljeq::wire::endpoint_limit> id{};

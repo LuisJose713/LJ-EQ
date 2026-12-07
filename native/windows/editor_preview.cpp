@@ -26,6 +26,7 @@
 #endif
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
+#include <ljeq/studio_gain_layout.hpp>
 #include <ljeq/workspace_visibility.hpp>
 #include <ljeq/workspace_presets.hpp>
 #include <ljeq/graph_geometry.hpp>
@@ -130,8 +131,8 @@ std::filesystem::path band_appearance_path(std::filesystem::path session){
 bool load_uniform_bands(const std::filesystem::path& session){
     try{
         std::string raw;const auto path=band_appearance_path(session);
-        return !path.empty()&&studio_ui::read_profile_bytes(path,raw)&&raw=="LJEQ-BANDS-1\nuniform\n";
-    }catch(...){return false;}
+        return path.empty()||!studio_ui::read_profile_bytes(path,raw)||raw!="LJEQ-BANDS-1\nmulticolor\n";
+    }catch(...){return true;}
 }
 bool save_uniform_bands(const std::filesystem::path& session,bool uniform){
     try{
@@ -190,7 +191,7 @@ bool save_advisor_visibility(const std::filesystem::path& session,bool visible){
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
-constexpr COLORREF bg=RGB(13,16,22), panel=RGB(23,28,37), grid=RGB(49,59,72), fg=RGB(240,244,249), muted=RGB(161,175,193), accent=RGB(83,224,196);
+constexpr COLORREF bg=RGB(16,18,22), panel=RGB(25,28,33), grid=RGB(48,53,59), fg=RGB(228,231,235), muted=RGB(160,168,176), accent=RGB(128,203,183);
 constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
 HFONT font(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");}
 COLORREF tint(COLORREF c,COLORREF base,int percent){
@@ -300,7 +301,7 @@ struct App {
     std::filesystem::path session_path;
     Shortcuts shortcuts=default_shortcuts();
     Preferences preferences;
-    bool uniform_bands=false;
+    bool uniform_bands=true;
     bool advisor_visible=true;
     ljeq::WorkspaceVisibility workspace_view;
     MenuPaintItems menu_paint_items;
@@ -800,6 +801,8 @@ ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto 
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
     const bool compact=s.compact();
+    const bool fader=a.gain_slider&&a.gain_caption;
+    const auto gain_layout=ljeq::studio_gain_layout(s.width,compact);
     // Resize is presentation-only. Move focus before hiding the active editor.
     if(compact&&GetFocus()!=hwnd&&GetFocus()!=a.preset&&GetFocus()!=a.gain_slider&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
     const int visibility=compact?SW_HIDE:SW_SHOWNA;
@@ -809,13 +812,14 @@ void layout(HWND hwnd,App& a){
     if(compact){
         const auto p=s.compact_profile();
         if(a.gain_slider&&a.gain_caption){
-            place(a.preset,p.x,p.y,p.w-202,p.h);
-            place(a.gain_slider,s.width-208,10,92,30);
-            place(a.gain_caption,s.width-114,10,102,30);
+            const auto q=gain_layout.profile,t=gain_layout.fader,v=gain_layout.value;
+            place(a.preset,q.x,q.y,q.w,p.h);
+            place(a.gain_slider,t.x,t.y,t.w,t.h);
+            place(a.gain_caption,v.x,v.y,v.w,v.h);
         }else place(a.preset,p.x,p.y,p.w,p.h);
         return;
     }
-    const int x=panel_rect.x+14,y=panel_rect.y+64,col=115;
+    const int x=panel_rect.x+14,y=fader?gain_layout.editor_y:panel_rect.y+64,col=115;
     place(a.count,s.width-134,23,114,440);
     place(a.preset,s.width-568,23,224,440);
     place(a.save,s.width-334,23,76,30);
@@ -833,8 +837,9 @@ void layout(HWND hwnd,App& a){
     place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
     place(a.edit_hint,x,y+224,240,19);
     if(a.gain_slider&&a.gain_caption){
-        place(a.gain_slider,x,y+250,136,30);
-        place(a.gain_caption,x+138,y+250,102,30);
+        const auto t=gain_layout.fader,v=gain_layout.value;
+        place(a.gain_slider,t.x,t.y,t.w,t.h);
+        place(a.gain_caption,v.x,v.y,v.w,v.h);
     }
     const int toolbar_y=s.band_toolbar_y();
     place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
@@ -976,13 +981,18 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
+    if(a.gain_slider&&a.gain_caption){
+        const auto section=ljeq::studio_gain_layout(l.width,false).section;
+        line(dc,section.x,section.y+section.h,section.x+section.w,section.y+section.h,grid);
+        text(dc,section.x+4,section.y+4,L"GANANCIA DE SALIDA · PREAMP",muted);
+    }
     text(dc,20,l.band_toolbar_y()+3,L"Filtros",muted);
     line(dc,20,l.height-43,l.width-20,l.height-43,grid);
     }else surface(dc,l.graph_panel(),panel,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     if(right>left&&bottom>top){
-        RECT graph{left,top,right,bottom};fill_rect(dc,graph,RGB(16,21,28));
+        RECT graph{left,top,right,bottom};fill_rect(dc,graph,RGB(16,18,22));
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
         const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
         for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(!l.compact()&&a.workspace_view.gain_labels){wchar_t label[24]{};swprintf_s(label,L"%+d",db);text(dc,left-37,y-7,label,muted);}}
@@ -997,13 +1007,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             if(clip){IntersectClipRect(dc,left,top,right+1,bottom+1);
                 std::array<POINT,4098> area_storage{};auto area=std::span(area_storage).first(points.size()+2);std::copy(points.begin(),points.end(),area.begin());
                 area[points.size()]={right,py(0)};area[points.size()+1]={left,py(0)};
-                auto shade=CreateSolidBrush(tint(muted,RGB(16,21,28),10));
+                auto shade=CreateSolidBrush(tint(muted,RGB(16,18,22),10));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
                 std::array<POINT,spectrum_points> spectrum{};
                 if(!l.compact()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
                     spectrum[k]={px(hz),bottom-static_cast<LONG>(std::lround(level*(bottom-top)))};
                 })){
-                    auto pen=CreatePen(PS_SOLID,1,RGB(108,158,220));
+                    auto pen=CreatePen(PS_SOLID,1,RGB(111,138,164));
                     if(pen){auto previous=SelectObject(dc,pen);Polyline(dc,spectrum.data(),static_cast<int>(spectrum.size()));SelectObject(dc,previous);DeleteObject(pen);}
                 }
                 response_color_runs(g,a.model.draft(),static_cast<unsigned>(points.size()),[&](unsigned first,unsigned last,COLORREF color){
@@ -1026,7 +1036,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
             text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
         }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
-            const COLORREF fft_color=RGB(108,158,220);
+            const COLORREF fft_color=RGB(111,138,164);
             text(dc,right+3,top-7,L"0",fft_color);
             text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
             text(dc,right+3,bottom-7,L"-100",fft_color);
@@ -1060,7 +1070,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(source.w>=116){
         const auto source_color=graph_source_color(a);
         const float width=static_cast<float>(std::min(source.w,206));
-        c.surface(source.x,source.y+2,width,26,RGB(16,21,28),grid,7);
+        c.surface(source.x,source.y+2,width,26,RGB(16,18,22),grid,7);
         c.circle(source.x+12,source.y+15,3.5f,source_color,source_color,1.f);
         c.label(graph_source(a),source.x+23,source.y+2,width-29,26,source_color,F::caption);
     }
@@ -1069,7 +1079,14 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
     c.line(inspector.x+14,inspector.y+59,inspector.x+inspector.w-14,inspector.y+59,grid);
-    const int x=inspector.x+14,y=inspector.y+64;
+    const bool fader=a.gain_slider&&a.gain_caption;
+    const auto gain_layout=ljeq::studio_gain_layout(l.width,false);
+    if(fader){
+        const auto section=gain_layout.section;
+        c.surface(section.x,section.y,section.w,section.h,RGB(20,23,27),grid,5);
+        c.label(L"GANANCIA DE SALIDA · PREAMP",section.x+4,section.y+1,section.w-8,20,muted,F::caption);
+    }
+    const int x=inspector.x+14,y=fader?gain_layout.editor_y:inspector.y+64;
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
     c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
@@ -1084,7 +1101,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         const bool overload=i==0&&valid[i]&&values[i]>=0.;
         if(!a.workspace_view.show_meter(overload))continue;
         const auto meter_color=overload?RGB(248,115,112):valid[i]?fg:muted;
-        c.surface(cell.x,cell.y,cell.w,cell.h,RGB(16,21,28),overload?meter_color:grid,7);
+        c.surface(cell.x,cell.y,cell.w,cell.h,RGB(16,18,22),overload?meter_color:grid,7);
         c.label(names[i],cell.x+3,cell.y+2,cell.w-6,17,muted,F::caption,true);
         wchar_t val[32]{};metric_value(val,valid[i],values[i]);
         c.label(val,cell.x+4,cell.y+18,cell.w-8,24,meter_color,F::value,true);
@@ -1092,7 +1109,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     }else{const auto p=l.graph_panel();c.surface(p.x,p.y,p.w,p.h,panel,grid);}
     const auto g=geometry(hwnd);if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
-    c.box(left,top,right-left,bottom-top,RGB(16,21,28));
+    c.box(left,top,right-left,bottom-top,RGB(16,18,22));
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     for(int db=-36;db<=36;db+=6){
@@ -1120,8 +1137,8 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             std::copy(spectrum.begin(),spectrum.end(),area.begin());
             area[spectrum_points]=D2D1::Point2F(right,bottom);
             area[spectrum_points+1]=D2D1::Point2F(left,bottom);
-            c.path(area,RGB(108,158,220),true,1.f,.09f);
-            c.path(spectrum,RGB(108,158,220),false,1.3f,.84f);
+            c.path(area,RGB(111,138,164),true,1.f,.09f);
+            c.path(spectrum,RGB(111,138,164),false,1.3f,.84f);
         }
         c.path(points,muted,true,1.f,.10f);
         const auto& s=a.model.draft();
@@ -1144,10 +1161,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.line(px(s.bands[a.selected].hz),top,px(s.bands[a.selected].hz),bottom,tint(a.uniform_bands?accent:colors[a.selected],grid,38),1.f);c.pop_clip();
         const auto draw_node=[&](unsigned i){
             const auto& b=s.bands[i];const bool selected=i==a.selected;
-            const float xx=px(b.hz),yy=py(b.gain_db),radius=selected?8.f:5.f;const auto edge=b.enabled?(a.uniform_bands?accent:colors[i]):muted;
-            if(selected)c.circle(xx,yy,radius+5,tint(edge,panel,12),tint(edge,panel,48),1.f);
-            c.circle(xx,yy,radius,b.enabled?edge:bg,edge,selected?2.f:1.4f);
-            if(selected&&b.enabled)c.circle(xx,yy,3.f,bg,bg,1.f);
+            const float xx=px(b.hz),yy=py(b.gain_db),radius=selected?6.5f:4.f;const auto edge=b.enabled?(a.uniform_bands?accent:colors[i]):muted;
+            if(selected)c.circle(xx,yy,radius+3,tint(edge,panel,10),tint(edge,panel,40),1.f);
+            c.circle(xx,yy,radius,bg,edge,selected?2.f:1.2f);
+            if(selected&&b.enabled)c.circle(xx,yy,2.f,edge,edge,1.f);
         };
         for(unsigned i=0;i<s.count;++i)if(i!=a.selected)draw_node(i);
         draw_node(a.selected);
@@ -1159,9 +1176,9 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"-180°",right+3,bottom-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"EQ (dB) / Fase teórica (°), no latencia",left,bottom+22,right-left,18,muted,F::caption);
     }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
-        c.label(L"0",right+3,top-9,37,18,RGB(108,158,220),F::caption);
-        c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
-        c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
+        c.label(L"0",right+3,top-9,37,18,RGB(111,138,164),F::caption);
+        c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(111,138,164),F::caption);
+        c.label(L"-100",right+3,bottom-9,37,18,RGB(111,138,164),F::caption);
         c.label(a.frozen_spectrum?L"FFT CONGELADA · EQ y medidores en directo":L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,a.frozen_spectrum?accent:muted,F::caption);
     }else c.label(a.workspace_view.spectrum&&r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",left,bottom+22,right-left,18,muted,F::caption);
 }

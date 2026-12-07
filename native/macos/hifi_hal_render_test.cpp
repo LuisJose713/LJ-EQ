@@ -71,7 +71,7 @@ int main(){
             output.fill(.7f);check(render->process(in.list(),out.list()));
             check(std::all_of(output.begin(),output.end(),[](float v){return v==0;}));
         }
-        MeterReading meter{};check(render->read_meter(meter)&&meter.peak[0]>0);
+        MeterReading meter{};check(render->read_meter(meter)&&meter.peak[plan.slots[sub1]]>.01f);
         check(render->frames()==100*n);
         render->stop();output.fill(.7f);
         check(!render->process(in.list(),out.list()));

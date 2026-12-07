@@ -2,6 +2,7 @@
 #include <ljeq/editor_model.hpp>
 #include <ljeq/response_peak.hpp>
 #include <array>
+#include <limits>
 namespace ljeq {
 // Static frequency-response estimate, not a time-domain or true-peak limiter.
 // Evaluate the combined EQ (not the sum of individual positive gains).
@@ -15,11 +16,12 @@ inline bool estimate_headroom(const ljeq_settings_v1& settings,unsigned rate,Hea
     for(unsigned fs:std::array<unsigned,5>{rate,44100,48000,96000,192000}){
         if(!EditorModel::coefficients(neutral,fs,p))return false;
         auto sample=[&](double hz){
-            const auto z=std::polar(1.,-2*std::numbers::pi*hz/fs),z2=z*z;
+            const auto point=ResponsePoint::at(2*std::numbers::pi*hz/fs);
             double db=0;
             for(unsigned j=0;j<p.count;++j){
-                const auto& c=p.stages[j];
-                db+=20*std::log10(std::abs((c.b0+c.b1*z+c.b2*z2)/(1.+c.a1*z+c.a2*z2)));
+                ResponseValue value{};
+                if(!evaluate_biquad(p.stages[j],point,false,value))return std::numeric_limits<double>::quiet_NaN();
+                db+=value.db;
             }
             return db;
         };

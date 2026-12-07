@@ -42,14 +42,23 @@ int ljstudio_preset(LJStudio*,uint32_t family,uint32_t index);
 uint32_t ljstudio_count(const LJStudio*);
 int ljstudio_get(const LJStudio*,uint32_t,LJBand*);
 int ljstudio_set(LJStudio*,uint32_t,LJBand);
+int ljstudio_set_grouped(LJStudio*,uint32_t,LJBand,uint32_t record);
+int ljstudio_stereo_get(const LJStudio*,uint32_t* mode,int32_t* balance,uint32_t* width);
+int ljstudio_stereo_set(LJStudio*,uint32_t mode,int32_t balance,uint32_t width);
+int ljstudio_headroom(LJStudio*);
+void ljstudio_clear_history(LJStudio*);
+int ljstudio_can_undo(const LJStudio*);
+int ljstudio_can_redo(const LJStudio*);
+int ljstudio_undo(LJStudio*);
+int ljstudio_redo(LJStudio*);
 double ljstudio_preamp(const LJStudio*);
 int ljstudio_set_preamp(LJStudio*,double);
 uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);
 int ljstudio_reset(LJStudio*);
-// 0 linked, 1 L/R, 2 M/S. Domain changes copy the current curve;
-// switching back to linked retains the selected curve, with UI confirmation.
+// 0 linked, 1 L/R, 2 M/S. Clone linked curve on entry; preserve both
+// curves across LR/MS; linking retains primary, with UI confirmation.
 uint32_t ljstudio_domain(const LJStudio*);
 uint32_t ljstudio_active(const LJStudio*);
 int ljstudio_set_domain(LJStudio*,uint32_t);

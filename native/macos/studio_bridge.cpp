@@ -1,6 +1,8 @@
 #include "studio_bridge.h"
 #include <ljeq/hifi_workspace.hpp>
 #include <ljeq/advanced_profile.hpp>
+#include <ljeq/edit_history.hpp>
+#include <ljeq/headroom.hpp>
 #include <new>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
@@ -9,17 +11,23 @@
 struct LJStudio {
     ljeq::AdvancedProfile profile{};
     ljeq::EditorModel model;
+    ljeq::EditHistory<ljeq::AdvancedProfile> history;
     static constexpr unsigned rate=48000;
     bool reset(){
         ljeq_settings_v1 settings{};
         if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK||!model.bind(rate,settings)||!model.new_flat_layout(16))return false;
         profile={};profile.first=profile.second=model.draft();return true;
     }
-    bool change(const ljeq_settings_v1& settings){
+    bool change(const ljeq_settings_v1& settings,bool record=true){
         if(!model.edit(settings))return false;
+        if(record)history.record(profile);
         if(profile.domain&&profile.active)profile.second=settings;
         else profile.first=settings;
         return true;
+    }
+    bool restore(const ljeq::AdvancedProfile& next){
+        if(!model.bind(rate,next.domain&&next.active?next.second:next.first))return false;
+        profile=next;return true;
     }
 };
 struct LJHiFiWorkspace {ljeq::hifi::Workspace model;};
@@ -71,7 +79,7 @@ int ljstudio_dynamic_set(LJStudio* p,uint32_t i,LJDynamicBand v){
     ljeq_dynamic_band_v1 b{sizeof(b),v.enabled,v.hz,v.q,v.threshold,v.range,v.attack,v.release};
     ljeq::DynamicEq::PreparedBand prepared{};
     if(!ljeq::DynamicEq::prepare(LJStudio::rate,i,b,prepared))return 0;
-    p->profile.dynamic[i]=b;return 1;
+    p->history.record(p->profile);p->profile.dynamic[i]=b;return 1;
 }
 uint32_t ljstudio_preset_count(uint32_t family){
     return family==0?ljeq::music_presets.size():family==1?ljeq::equipment_presets.size():0;
@@ -80,7 +88,7 @@ int ljstudio_preset(LJStudio* p,uint32_t family,uint32_t index){
     if(!p||index>=ljstudio_preset_count(family))return 0;
     auto candidate=p->model;
     if(!(family==0?ljeq::apply_music_preset(candidate,index):ljeq::apply_equipment_preset(candidate,index)))return 0;
-    auto s=candidate.draft();s.bypass=0;
+    auto s=candidate.draft(); // Preserve explicit bypass, as Windows does.
     // Preserve routing, dynamic bank and the other independently edited curve.
     return p->change(s);
 }
@@ -89,28 +97,53 @@ int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){
     if(!p||!out||i>=ljstudio_count(p))return 0;
     const auto& b=p->model.draft().bands[i];*out={b.hz,b.gain_db,b.q,b.slope,b.kind,b.enabled};return 1;
 }
-int ljstudio_set(LJStudio* p,uint32_t i,LJBand band){
-    if(!p||i>=ljstudio_count(p))return 0;
-    auto s=p->model.draft();s.bands[i]={band.hz,band.gain,band.q,band.slope,band.kind,band.enabled};return p->change(s);
+int ljstudio_set_grouped(LJStudio* p,uint32_t i,LJBand band,uint32_t record){
+    if(!p||i>=ljstudio_count(p)||record>1)return 0;
+    auto s=p->model.draft();s.bands[i]={band.hz,band.gain,band.q,band.slope,band.kind,band.enabled};return p->change(s,record!=0);
 }
+int ljstudio_set(LJStudio* p,uint32_t i,LJBand band){return ljstudio_set_grouped(p,i,band,1);}
+int ljstudio_stereo_get(const LJStudio* p,uint32_t* mode,int32_t* balance,uint32_t* width){
+    if(!p||!mode||!balance||!width||p->profile.domain)return 0;
+    const auto& s=p->model.draft();*mode=s.mode;*balance=s.balance;*width=s.width;return 1;
+}
+int ljstudio_stereo_set(LJStudio* p,uint32_t mode,int32_t balance,uint32_t width){
+    if(!p||p->profile.domain)return 0;
+    auto s=p->model.draft();s.mode=mode;s.balance=balance;s.width=width;return p->change(s);
+}
+int ljstudio_headroom(LJStudio* p){
+    if(!p)return 0;auto s=p->model.draft();ljeq::Headroom h{};
+    if(!ljeq::estimate_headroom(s,LJStudio::rate,h))return 0;
+    if(s.preamp_db==h.preamp_db)return 1;
+    s.preamp_db=h.preamp_db;return p->change(s);
+}
+void ljstudio_clear_history(LJStudio* p){if(p)p->history={};}
+int ljstudio_can_undo(const LJStudio* p){return p&&p->history.can_undo();}
+int ljstudio_can_redo(const LJStudio* p){return p&&p->history.can_redo();}
+int ljstudio_undo(LJStudio* p){if(!p)return 0;auto next=p->history.undo(p->profile);return next&&p->restore(*next);}
+int ljstudio_redo(LJStudio* p){if(!p)return 0;auto next=p->history.redo(p->profile);return next&&p->restore(*next);}
 double ljstudio_preamp(const LJStudio* p){return p?p->model.draft().preamp_db:0;}
 int ljstudio_set_preamp(LJStudio* p,double gain){if(!p)return 0;auto s=p->model.draft();s.preamp_db=gain;return p->change(s);}
 uint32_t ljstudio_bypass(const LJStudio* p){return p?p->model.draft().bypass:0;}
 int ljstudio_set_bypass(LJStudio* p,uint32_t value){if(!p)return 0;auto s=p->model.draft();s.bypass=value;return p->change(s);}
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
-int ljstudio_reset(LJStudio* p){return p&&p->reset();}
+int ljstudio_reset(LJStudio* p){if(!p)return 0;const auto before=p->profile;if(!p->reset())return 0;p->history.record(before);return 1;}
 uint32_t ljstudio_domain(const LJStudio* p){return p?p->profile.domain:0;}
 uint32_t ljstudio_active(const LJStudio* p){return p?p->profile.active:0;}
 int ljstudio_set_domain(LJStudio* p,uint32_t domain){
     if(!p||domain>LJEQ_EQ_MS)return 0;
     if(domain==p->profile.domain)return 1;
     auto next=p->profile;
-    auto s=p->model.draft();
-    if(domain){s.mode=LJEQ_STEREO;s.balance=0;s.width=100;}
-    if(!p->model.bind(LJStudio::rate,s))return 0;
-    next.domain=domain;next.active=0;next.first=next.second=s;
-    next.first_selected=next.second_selected=0;
-    p->profile=next;return 1;
+    // Match Windows: clone the linked curve on entry, retain both independent
+    // curves when switching LR/MS, and retain the primary when linking.
+    if(!next.domain&&domain){
+        next.first.mode=LJEQ_STEREO;next.first.balance=0;next.first.width=100;
+        next.second=next.first;next.second_selected=next.first_selected;
+    }
+    next.domain=domain;next.active=0;
+    if(!domain){next.second=next.first;next.second_selected=next.first_selected;}
+    const auto before=p->profile;
+    if(!p->restore(next))return 0;
+    p->history.record(before);return 1;
 }
 int ljstudio_select_domain(LJStudio* p,uint32_t index){
     if(!p||index>1||(!p->profile.domain&&index))return 0;
@@ -125,7 +158,7 @@ uint32_t ljstudio_export(const LJStudio* p,char* out,uint32_t cap){
 int ljstudio_import(LJStudio* p,const char* bytes,uint32_t n){
     if(!p||!bytes||!n||n>ljeq::AdvancedProfileCodec::max_bytes)return 0;
     try{ljeq::AdvancedProfile next{};if(!ljeq::AdvancedProfileCodec::decode({bytes,n},LJStudio::rate,next))return 0;
-        if(!p->model.bind(LJStudio::rate,next.domain&&next.active?next.second:next.first))return 0;
-        p->profile=next;return 1;}catch(...){return 0;}
+        const auto before=p->profile;if(!p->restore(next))return 0;
+        p->history.record(before);return 1;}catch(...){return 0;}
 }
 }

@@ -60,3 +60,6 @@ Post-protection PCM now feeds a separate bounded SPSC analysis buffer. Its consu
 
 ## Shared listening presets
 SwiftUI exposes 13 music and six equipment curves using the shared native preset algorithms. Selection edits only the active static curve, preserves the dynamic bank and other split curve, and submits through the existing live revision mailbox. Equipment curves are generic starting points, not measured calibration. New bridge regression cases require execution. No Windows files changed.
+
+## Windows editor parity
+The macOS bridge now shares the bounded 64-snapshot edit history and static headroom estimator, exposes linked stereo mode/balance/width, preserves bypass on preset selection, and retains independent primary/secondary curves across LR/MS changes. The full editor exposes these controls and shelf slope; the compact editor remains graph + profile. A graph drag records one undo step; undo/redo is deliberately offline until live dynamic-bank transactions are validated. New bridge tests cover isolation, grouped history, stereo validation and bypass. Native SwiftUI/Core Audio build and physical validation remain required; no Actions or release package.

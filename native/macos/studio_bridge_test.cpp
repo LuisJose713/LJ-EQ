@@ -48,6 +48,24 @@ int main(){
         check(ljstudio_select_domain(a.get(),0));
     }
     check(!ljstudio_preset(a.get(),0,13)&&!ljstudio_preset(a.get(),2,0));
+    check(ljstudio_reset(b.get()));ljstudio_clear_history(b.get());
+    uint32_t mode=0,width=0;int32_t balance=0;
+    check(ljstudio_stereo_set(b.get(),4,20,120)&&ljstudio_stereo_get(b.get(),&mode,&balance,&width));
+    check(mode==4&&balance==20&&width==120&&!ljstudio_stereo_set(b.get(),4,101,120));
+    check(ljstudio_can_undo(b.get())&&ljstudio_undo(b.get())&&ljstudio_stereo_get(b.get(),&mode,&balance,&width)&&mode==0&&balance==0&&width==100);
+    check(ljstudio_redo(b.get())&&ljstudio_stereo_get(b.get(),&mode,&balance,&width)&&mode==4&&width==120);
+    check(ljstudio_set_bypass(b.get(),1)&&ljstudio_preset(b.get(),0,2)&&ljstudio_bypass(b.get())==1);
+    check(ljstudio_set_bypass(b.get(),0)&&ljstudio_headroom(b.get())&&ljstudio_preamp(b.get())<=-1);
+    check(ljstudio_set_domain(b.get(),1)&&!ljstudio_stereo_set(b.get(),0,0,100));
+    check(ljstudio_set_preamp(b.get(),-3)&&ljstudio_select_domain(b.get(),1)&&ljstudio_set_preamp(b.get(),-9));
+    check(ljstudio_set_domain(b.get(),2)&&ljstudio_preamp(b.get())==-3);
+    check(ljstudio_select_domain(b.get(),1)&&ljstudio_preamp(b.get())==-9);
+    ljstudio_clear_history(b.get());
+    LJBand moving{};check(ljstudio_get(b.get(),3,&moving));const auto original=moving.gain;
+    moving.gain=-7;check(ljstudio_set_grouped(b.get(),3,moving,1));
+    moving.gain=-8;check(ljstudio_set_grouped(b.get(),3,moving,0));
+    check(ljstudio_undo(b.get())&&ljstudio_get(b.get(),3,&moving)&&moving.gain==original&&!ljstudio_can_undo(b.get()));
+    check(ljstudio_redo(b.get())&&ljstudio_get(b.get(),3,&moving)&&moving.gain==-8);
     std::unique_ptr<LJHiFiWorkspace,decltype(&ljhifi_destroy)> hifi(ljhifi_create(),ljhifi_destroy);
     check(hifi&&ljhifi_select_mode(hifi.get(),5)&&ljhifi_select_role(hifi.get(),5));
     auto token=ljhifi_epoch(hifi.get());

@@ -20,6 +20,8 @@ import Combine
     @Published private(set) var spectrumRight: [Float] = []
     @Published private(set) var spectrumStatus = "Espectro sin señal"
     private var spectrumFrame: UInt64 = 0
+    @Published private(set) var metricLabels = ["—","—","—","—"]
+    @Published private(set) var metricLoss = false
     private var route: OpaquePointer?
     private var requestedRevision: UInt64 = 0
     private let engine: OpaquePointer?
@@ -81,6 +83,16 @@ import Combine
                 spectrumStatus = dropped > 0 || gaps > 0 ? "Espectro de salida · pérdidas de análisis" : "Espectro de salida · L/R · dBFS"
             } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro esperando datos" }
         } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro sin señal" }
+        var metrics = LJRouteMetrics()
+        if routeState == 3 && ljroute_metrics(route, &metrics) != 0 {
+            func reading(_ flag: UInt32, _ value: Double) -> String {
+                guard metrics.flags & flag != 0 else { return "—" }
+                return value.isFinite ? String(format: "%.1f", value) : "−∞"
+            }
+            metricLabels = [reading(1, metrics.momentary), reading(2, metrics.short_term),
+                reading(4, metrics.integrated), reading(8, max(metrics.peak_l, metrics.peak_r))]
+            metricLoss = metrics.flags & 48 != 0
+        } else { metricLabels = ["—","—","—","—"]; metricLoss = false }
         switch routeState {
         case 1: routeStatus = "Comprobando salida · música original intacta"
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
@@ -389,6 +401,19 @@ struct StudioView: View {
                     context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(.blue.opacity(0.75)))
                 }
             }.frame(height:64).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
+            HStack(spacing:12) {
+                ForEach(0..<4, id: \.self) { i in
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(["LUFS M","LUFS S","LUFS I","Pico 4× · dBTP est."][i])
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Text(model.metricLabels[i]).font(.system(.headline,design:.monospaced))
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(8).background(.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                }
+            }
+            if model.metricLoss {
+                Text("Medición incompleta · pérdidas de análisis").font(.caption).foregroundStyle(.orange)
+            }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
                 ForEach(model.bands.indices,id:\.self) { i in
                     let band = model.bands[i]

@@ -8,6 +8,7 @@
 #include "studio_route.h"
 #include "output_guard.hpp"
 #include "display_spectrum.hpp"
+#include "output_metrics.hpp"
 #include <ljeq/spectrum_tap.hpp>
 #include <mutex>
 #include <atomic>
@@ -34,6 +35,7 @@ struct LiveControl {
     std::mutex analysis_mutex;
     ljeq::macos::DisplaySpectrum display{};
     uint64_t spectrum_frame=0,spectrum_dropped=0,spectrum_gaps=0;
+    ljeq::macos::OutputMetrics::Reading metrics{};
 };
 std::atomic<bool> route_busy{false},route_poisoned{false},shutdown_requested{false};
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
@@ -74,10 +76,14 @@ struct Capture {
     std::atomic<bool> halt{false};
     ljeq::macos::OutputGuard output_guard;
     std::unique_ptr<ljeq::SpectrumTap> analyzer;
+    std::unique_ptr<ljeq::macos::OutputMetrics> metrics;
     std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0},limited_samples{0};
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
         if(audible&&!output_guard.prepare(rate))return false;
-        if(live_profile){analyzer=std::make_unique<ljeq::SpectrumTap>();if(!analyzer->configure(rate,8192,2))return false;}
+        if(live_profile){
+            analyzer=std::make_unique<ljeq::SpectrumTap>();if(!analyzer->configure(rate,8192,2))return false;
+            metrics=std::make_unique<ljeq::macos::OutputMetrics>();if(!metrics->configure(rate))return false;
+        }
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
         if(channels==2){stereo=std::make_unique<Stereo>();return stereo->prepare(rate,settings)==LJEQ_OK;}
         return false;
@@ -151,6 +157,7 @@ struct Capture {
                 if(limited)self.limited_samples.fetch_add(limited,std::memory_order_relaxed);
                 // Actual post-protection output, not input or calculated EQ response.
                 if(self.analyzer)self.analyzer->push({dst,samples},n);
+                if(self.metrics)self.metrics->push({dst,samples},n);
             }
             self.rendered.fetch_add(n,std::memory_order_relaxed);
         }
@@ -339,6 +346,12 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
                     control->spectrum_dropped=fft->dropped;control->spectrum_gaps=fft->gaps;
                 }
             }
+            if(capture.metrics){
+                ljeq::macos::OutputMetrics::Reading reading{};
+                if(capture.metrics->poll(reading)){
+                    std::lock_guard lock(control->analysis_mutex);control->metrics=reading;
+                }
+            }
             const auto remaining=std::max<int64_t>(0,static_cast<int64_t>(control->duration)-(elapsed/1000));
             control->remaining.store(static_cast<uint32_t>(remaining));
             if(revision&&capture.rendered.load())control->state.store(3);
@@ -451,6 +464,16 @@ int ljroute_spectrum(LJRoute* h,float* left,float* right,uint32_t count,uint64_t
         std::copy(c.display.left.begin(),c.display.left.end(),left);
         std::copy(c.display.right.begin(),c.display.right.end(),right);
         *end_frame=c.spectrum_frame;*dropped=c.spectrum_dropped;*gaps=c.spectrum_gaps;return 1;
+    }catch(...){return 0;}
+}
+int ljroute_metrics(LJRoute* h,LJRouteMetrics* out){
+    if(!h||!out||h->control->state.load()!=3)return 0;
+    try{
+        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
+        const auto& m=c.metrics;
+        if(!m.end_frame||c.frames.load()>m.end_frame+c.rate.load()/2)return 0;
+        *out={m.end_frame,m.dropped,m.gaps,m.flags,m.momentary,m.short_term,m.integrated,m.peak_l,m.peak_r};
+        return 1;
     }catch(...){return 0;}
 }
 void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}

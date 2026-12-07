@@ -11,6 +11,7 @@
 #include <ljeq/music_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
 #include <ljeq/crossfeed_profile.hpp>
+#include <ljeq/ab_profile_level.hpp>
 #include <ljeq/equipment_presets.hpp>
 #include <memory>
 #include <cstring>
@@ -206,6 +207,13 @@ int ljstudio_curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* ph
 }
 int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}
 int ljstudio_has_reference(const LJStudio* p){return p&&p->reference.has_value();}
+int ljstudio_estimate_ab(const LJStudio* p,uint32_t rate,LJABLevel* out){
+    if(!p||!p->reference||!out)return 0;
+    ljeq::ABLevel report{};
+    if(!ljeq::estimate_ab_profiles(*p->reference,p->profile,rate,report))return 0;
+    *out={report.b_db-report.a_db,report.a_preamp,report.b_preamp,report.feasible?1u:0u};
+    return 1;
+}
 int ljstudio_compare_reference(LJStudio* p){
     if(!p||!p->reference)return 0;
     const auto before=p->profile;

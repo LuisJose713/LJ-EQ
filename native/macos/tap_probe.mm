@@ -409,8 +409,12 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     bool cancelled=false,profile_failed=false;
     // One analysis consumer, not the HAL audio callback or main UI thread.
     auto fft=std::make_unique<ljeq::SpectrumTap::Result>();
+    // Duration zero is an explicitly requested continuous stereo session.
+    // Silent preflight and solo audition remain bounded. All health and
+    // cancellation checks remain active throughout continuous processing.
+    const bool continuous=capture.live_profile&&control->duration==0&&!control->solo;
     const auto duration=std::chrono::seconds(capture.live_profile?control->duration:5);
-    while(Clock::now()-start<duration){
+    while(continuous||Clock::now()-start<duration){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         if(stopping()){cancelled=true;break;}
         if(!update_profile()){profile_failed=true;break;}
@@ -437,7 +441,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
                     std::lock_guard lock(control->analysis_mutex);control->metrics=reading;
                 }
             }
-            const auto remaining=std::max<int64_t>(0,static_cast<int64_t>(control->duration)-(elapsed/1000));
+            const auto remaining=continuous?0:std::max<int64_t>(0,static_cast<int64_t>(control->duration)-(elapsed/1000));
             control->remaining.store(static_cast<uint32_t>(remaining));
             if(revision&&capture.rendered.load())control->state.store(3);
         }
@@ -649,7 +653,7 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
 struct LJRoute {std::shared_ptr<LiveControl> control;};
 extern "C" {
 static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uint32_t selected){
-    if(!bytes||!size||size>16384||(seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
+    if(!bytes||!size||size>16384||(seconds!=0&&seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
     bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
     shutdown_requested.store(false);
     try{
@@ -690,7 +694,8 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
         worker.detach();return handle.release();
     }catch(...){route_busy.store(false);return nullptr;}
 }
-LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return start_route(bytes,size,seconds,UINT32_MAX);}
+LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return seconds?start_route(bytes,size,seconds,UINT32_MAX):nullptr;}
+LJRoute* ljroute_start_continuous(const char* bytes,uint32_t size){return start_route(bytes,size,0,UINT32_MAX);}
 LJRoute* ljroute_start_solo(const char* bytes,uint32_t size,uint32_t selected){if(selected>=LJEQ_MAX_BANDS)return nullptr;return start_route(bytes,size,30,selected);}
 static LJRoute* start_hifi_check(uint32_t mode,std::optional<ljeq::hifi::Config> profile,std::optional<std::array<unsigned,6>> slots){
     if(mode>=ljeq::hifi::layouts.size()||route_poisoned.load())return nullptr;

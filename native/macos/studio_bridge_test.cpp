@@ -114,5 +114,12 @@ int main(){
     check(!ljstudio_curve_phase(b.get(),magnitude.data(),magnitude.data(),magnitude.size()));
     check(ljstudio_reset(b.get())&&ljstudio_curve_phase(b.get(),magnitude.data(),phase.data(),phase.size()));
     for(double angle:phase)check(std::abs(angle)<1e-8);
-    std::cout<<"OK: editor validation, static/dynamic profile roundtrip, A/B reference and phase response\n";
+    check(ljstudio_reset(b.get())&&ljstudio_vocal_preset(b.get(),0,7));
+    check(ljstudio_domain(b.get())==2&&ljstudio_active(b.get())==1&&ljstudio_preamp(b.get())==0);
+    check(ljstudio_select_domain(b.get(),0)&&ljstudio_preamp(b.get())==-24);
+    check(ljstudio_vocal_preset(b.get(),1,7)&&ljstudio_active(b.get())==0&&ljstudio_preamp(b.get())==0);
+    check(ljstudio_select_domain(b.get(),1)&&ljstudio_preamp(b.get())==-24);
+    check(!ljstudio_vocal_preset(b.get(),2,7)&&!ljstudio_vocal_preset(b.get(),0,16));
+    check(ljstudio_undo(b.get())&&ljstudio_domain(b.get())==2);
+    std::cout<<"OK: editor validation, A/B reference, phase response and vocal focus\n";
 }

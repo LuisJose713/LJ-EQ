@@ -45,6 +45,8 @@ int ljstudio_preset(LJStudio*,uint32_t family,uint32_t index);
 int ljstudio_vocal_preset(LJStudio*,uint32_t mode,uint32_t selected);
 // Natural modes 2/3 only, intensity 1..100. No route activation.
 int ljstudio_vocal_intensity(LJStudio*,uint32_t mode,uint32_t selected,uint32_t intensity);
+// Prepare a reversible crossfeed profile from linked stereo; never starts audio.
+int ljstudio_crossfeed(LJStudio*,uint32_t level,uint32_t selected,uint32_t* side_selected);
 uint32_t ljstudio_count(const LJStudio*);
 int ljstudio_get(const LJStudio*,uint32_t,LJBand*);
 int ljstudio_set(LJStudio*,uint32_t,LJBand);

@@ -323,7 +323,7 @@ import Carbon
     }
     @discardableResult
     func editMasterGain(_ token: UInt64, _ gain: Double, record: Bool) -> Bool {
-        guard token == editEpoch, domain == 0, !bypass, !soloActive, let engine,
+        guard token == editEpoch, (domain == 0 || route == nil), !bypass, !soloActive, let engine,
               gain.isFinite, (-24.0...0.0).contains(gain), gain != preamp,
               ljstudio_set_preamp_grouped(engine,gain,record ? 1 : 0) != 0 else { return false }
         profileTitle = "Personalizado"; refresh(); saveSession()
@@ -787,6 +787,31 @@ import Carbon
         } catch { status = "Almacenamiento no disponible" }
     }
 }
+// Same labeled fader in main, compact and Hi-Fi. Native Slider retains
+// accessibility, keyboard input and normal interaction; only style is shared.
+private struct StudioGainFader: View {
+    let scope: String
+    @Binding var value: Double
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    var compact: Bool = false
+    private let accent = Color(red:83/255.0,green:224/255.0,blue:196/255.0)
+    var body: some View {
+        HStack(spacing:6) {
+            Text(scope).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Slider(value:$value,in:-24...0,step:0.1,onEditingChanged:onEditingChanged)
+                .tint(accent)
+                .controlSize(.small)
+                .accessibilityLabel(Text("Ganancia · " + scope))
+            Text(String(format:"%+.1f dB",value))
+                .font(.system(.caption,design:.monospaced))
+                .foregroundStyle(accent).lineLimit(1)
+                .fixedSize(horizontal:true,vertical:false)
+        }
+        .padding(.horizontal,8).padding(.vertical,5)
+        .background(Color(red:23/255.0,green:28/255.0,blue:37/255.0),in:RoundedRectangle(cornerRadius:7))
+        .frame(maxWidth:compact ? 210 : .infinity)
+    }
+}
 struct HiFiWorkspaceView: View {
     @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
     @ObservedObject var model: HiFiWorkspaceModel
@@ -877,8 +902,12 @@ struct HiFiWorkspaceView: View {
                         Slider(value:Binding(get:{b.q},set:{model.edit(token,2,$0)}),in:0.25...10)
                     }
                     VStack(alignment:.leading) {
-                        Text(String(format:"Preamp · %+.1f dB",model.preamp))
-                        Slider(value:Binding(get:{model.preamp},set:{model.edit(token,5,$0)}),in:-24...0,step:0.5)
+                        Text("Ganancia · Preamp")
+                        StudioGainFader(scope:names[Int(model.role)],value:Binding(get:{model.preamp},set:{ value in
+                            guard !model.bypass, model.epoch == token, value != model.preamp else { return }
+                            model.edit(token,5,value)
+                        })).disabled(model.bypass || (model.checking && !model.liveEditing))
+                        .id(token)
                     }
                 }
                 HStack {
@@ -1054,21 +1083,17 @@ struct StudioView: View {
         context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
     }
     private func masterGainSlider(compact: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName:"speaker.wave.2").foregroundStyle(.secondary)
-            Slider(value: Binding(get:{model.preamp},set:{ value in
-                let token = gainDragToken ?? model.editEpoch
-                guard !graphGestureActive else { return }
-                if model.editMasterGain(token,value,record:gainDragToken == nil || !gainDragRecorded),
-                   gainDragToken != nil { gainDragRecorded = true }
-            }),in:-24...0,step:0.1,onEditingChanged:{ editing in
-                gainDragToken = editing ? model.editEpoch : nil
-                gainDragRecorded = false
-            }).accessibilityLabel("Ganancia global (preamp)")
-            Text(String(format:"%+.1f dB",model.preamp)).monospacedDigit().font(.caption)
-        }
-        .frame(maxWidth:compact ? 180 : .infinity)
-        .disabled(model.domain != 0 || model.bypass || model.soloActive || graphGestureActive)
+        let scope = model.domain == 2 ? (model.activeDomain == 0 ? "Mid" : "Side") : model.domain == 1 ? (model.activeDomain == 0 ? "L" : "R") : "Master"
+        return StudioGainFader(scope:scope,value:Binding(get:{model.preamp},set:{ value in
+            let token = gainDragToken ?? model.editEpoch
+            guard !graphGestureActive else { return }
+            if model.editMasterGain(token,value,record:gainDragToken == nil || !gainDragRecorded),
+               gainDragToken != nil { gainDragRecorded = true }
+        }),onEditingChanged:{ editing in
+            gainDragToken = editing ? model.editEpoch : nil
+            gainDragRecorded = false
+        },compact:compact)
+        .disabled((model.domain != 0 && model.routeState != 0) || model.bypass || model.soloActive || graphGestureActive)
         .onDisappear { gainDragToken = nil; gainDragRecorded = false }
     }
     private func profileMenu(compact: Bool = false) -> some View {
@@ -1446,13 +1471,8 @@ struct StudioView: View {
                         }
                     }
                     VStack(alignment:.leading) {
-                        if model.domain == 0 {
-                            Text("Ganancia global · Preamp")
-                            masterGainSlider()
-                        } else {
-                            Text(String(format:"Preamp · %+.1f dB",model.preamp))
-                            Slider(value:Binding(get:{model.preamp},set:{model.editPreamp(token,$0)}),in:-24...0)
-                        }
+                        Text(model.domain == 0 ? "Ganancia global · Preamp" : "Ganancia del canal · Preamp")
+                        masterGainSlider()
                     }
                 }
             }

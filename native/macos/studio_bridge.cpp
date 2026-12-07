@@ -1,4 +1,5 @@
 #include "studio_bridge.h"
+#include <ljeq/hifi_workspace.hpp>
 #include <ljeq/advanced_profile.hpp>
 #include <new>
 #include <ljeq/music_presets.hpp>
@@ -21,7 +22,30 @@ struct LJStudio {
         return true;
     }
 };
+struct LJHiFiWorkspace {ljeq::hifi::Workspace model;};
 extern "C" {
+LJHiFiWorkspace* ljhifi_create(){try{return new LJHiFiWorkspace;}catch(...){return nullptr;}}
+void ljhifi_destroy(LJHiFiWorkspace* p){delete p;}
+int ljhifi_select_mode(LJHiFiWorkspace* p,uint32_t i){return p&&p->model.select_mode(i);}
+int ljhifi_select_role(LJHiFiWorkspace* p,uint32_t i){return p&&p->model.select_role(i);}
+int ljhifi_select_band(LJHiFiWorkspace* p,uint32_t i){return p&&p->model.select_band(i);}
+uint32_t ljhifi_mode(const LJHiFiWorkspace* p){return p?p->model.mode():0;}
+uint32_t ljhifi_role(const LJHiFiWorkspace* p){return p?p->model.target():6;}
+uint32_t ljhifi_roles(const LJHiFiWorkspace* p){return p?p->model.roles():0;}
+uint32_t ljhifi_band(const LJHiFiWorkspace* p){return p?p->model.band():0;}
+int ljhifi_get(const LJHiFiWorkspace* p,uint32_t i,LJBand* out){
+    if(!p||!out||i>=16)return 0;auto s=p->model.inspect();const auto& b=s.bands[i];
+    *out={b.hz,b.gain,b.q,b.slope,static_cast<uint32_t>(b.kind),unsigned(b.enabled)};return 1;
+}
+int ljhifi_gain(LJHiFiWorkspace* p,uint32_t m,uint32_t r,uint32_t i,double db){return p&&p->model.set_gain(m,r,i,db);}
+int ljhifi_reset(LJHiFiWorkspace* p,uint32_t m,uint32_t r){return p&&p->model.reset_curve(m,r);}
+int ljhifi_save(LJHiFiWorkspace* p,const char* directory){try{return p&&directory&&*directory&&p->model.save(directory);}catch(...){return 0;}}
+int ljhifi_load(LJHiFiWorkspace* p,const char* directory){try{
+    if(!p||!directory||!*directory)return 0;
+    const auto s=p->model.load(directory);
+    return s==ljeq::hifi::RecoveryState::primary?1:s==ljeq::hifi::RecoveryState::backup?2:0;
+}catch(...){return 0;}}
+
 LJStudio* ljstudio_create(){try{auto p=std::make_unique<LJStudio>();if(!p->reset())return nullptr;return p.release();}catch(...){return nullptr;}}
 void ljstudio_destroy(LJStudio* p){delete p;}
 int ljstudio_dynamic_get(const LJStudio* p,uint32_t i,LJDynamicBand* out){

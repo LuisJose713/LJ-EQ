@@ -6,7 +6,22 @@
 extern "C" {
 #endif
 typedef struct LJStudio LJStudio;
+typedef struct LJHiFiWorkspace LJHiFiWorkspace;
+LJHiFiWorkspace* ljhifi_create(void);
+void ljhifi_destroy(LJHiFiWorkspace*);
+int ljhifi_select_mode(LJHiFiWorkspace*,uint32_t);
+int ljhifi_select_role(LJHiFiWorkspace*,uint32_t);
+int ljhifi_select_band(LJHiFiWorkspace*,uint32_t);
+uint32_t ljhifi_mode(const LJHiFiWorkspace*);
+uint32_t ljhifi_role(const LJHiFiWorkspace*);
+uint32_t ljhifi_roles(const LJHiFiWorkspace*);
+uint32_t ljhifi_band(const LJHiFiWorkspace*);
+int ljhifi_gain(LJHiFiWorkspace*,uint32_t,uint32_t,uint32_t,double);
+int ljhifi_reset(LJHiFiWorkspace*,uint32_t,uint32_t);
+int ljhifi_save(LJHiFiWorkspace*,const char*);
+int ljhifi_load(LJHiFiWorkspace*,const char*);
 typedef struct LJBand { double hz,gain,q,slope; uint32_t kind,enabled; } LJBand;
+int ljhifi_get(const LJHiFiWorkspace*,uint32_t,LJBand*);
 typedef struct LJDynamicBand { double hz,q,threshold,range,attack,release; uint32_t enabled; } LJDynamicBand;
 // Dynamic settings are linked stereo and must be edited before a live route.
 int ljstudio_dynamic_get(const LJStudio*,uint32_t,LJDynamicBand*);

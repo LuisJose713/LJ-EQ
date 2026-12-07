@@ -340,8 +340,83 @@ import Combine
     }
 }
 
+@MainActor final class HiFiWorkspaceModel: ObservableObject {
+    private let handle = ljhifi_create()
+    @Published private(set) var mode: UInt32 = 0
+    @Published private(set) var role: UInt32 = 6
+    @Published private(set) var roles: UInt32 = 3
+    @Published private(set) var band: UInt32 = 0
+    @Published private(set) var bands: [LJBand] = []
+    @Published var status = "Editor de perfiles · audio físico desconectado"
+    init() { refresh() }
+    deinit { if let handle { ljhifi_destroy(handle) } }
+    private func refresh() {
+        guard let handle else { status = "Editor no disponible"; return }
+        mode = ljhifi_mode(handle); role = ljhifi_role(handle); roles = ljhifi_roles(handle); band = ljhifi_band(handle)
+        bands = (0..<16).compactMap { i in var b = LJBand(); return ljhifi_get(handle, UInt32(i), &b) != 0 ? b : nil }
+    }
+    func selectMode(_ i: UInt32) { if let handle, ljhifi_select_mode(handle,i) != 0 { refresh() } }
+    func selectRole(_ i: UInt32) { if let handle, ljhifi_select_role(handle,i) != 0 { refresh() } }
+    func selectBand(_ i: UInt32) { if let handle, ljhifi_select_band(handle,i) != 0 { refresh() } }
+    func gain(_ m: UInt32,_ r: UInt32,_ b: UInt32,_ db: Double) {
+        if let handle, ljhifi_gain(handle,m,r,b,db) != 0 { refresh() }
+    }
+    func reset() { if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh() } }
+    func file(_ save: Bool) {
+        guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
+        let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
+        do { try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            let result = directory.path.withCString { save ? ljhifi_save(handle,$0) : ljhifi_load(handle,$0) }
+            status = result == 0 ? "No se pudo completar · ajustes conservados" : result == 2 ? "Copia de seguridad recuperada" : save ? "Perfil guardado · audio sin cambios" : "Perfil recuperado · audio sin cambios"
+            refresh()
+        } catch { status = "Almacenamiento no disponible" }
+    }
+}
+struct HiFiWorkspaceView: View {
+    @ObservedObject var model: HiFiWorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    private let accent = Color(red:0.3,green:0.83,blue:0.78)
+    private let names = ["Frontal L","Frontal R","Trasero L","Trasero R","Sub 1","Sub 2","Master"]
+    var body: some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack { VStack(alignment:.leading,spacing:4) {
+                Text("Hi-Fi Multichannel").font(.system(size:25,weight:.semibold))
+                Text("Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
+            }; Spacer(); Button("Cerrar") { dismiss() } }
+            Picker("Sistema",selection:Binding(get:{model.mode},set:model.selectMode)) {
+                ForEach(0..<6,id:\.self) { i in Text(["2.0","2.1","2.2","4.0","4.1","4.2"][i]).tag(UInt32(i)) }
+            }.pickerStyle(.segmented)
+            HStack(spacing:8) { ForEach(0..<7,id:\.self) { i in
+                Button(names[i]) { model.selectRole(UInt32(i)) }
+                    .buttonStyle(.plain).padding(8)
+                    .background(model.role == UInt32(i) ? accent.opacity(0.15) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:7))
+                    .disabled(i<6 && (model.roles & (UInt32(1) << UInt32(i))) == 0)
+            }}
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:8) {
+                ForEach(model.bands.indices,id:\.self) { i in
+                    let b = model.bands[i]
+                    Button { model.selectBand(UInt32(i)) } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(b.hz >= 1000 ? String(format:"%.2f kHz",b.hz/1000) : String(format:"%.0f Hz",b.hz)).font(.caption)
+                            Text(String(format:"%+.1f dB",b.gain)).font(.system(.body,design:.monospaced)).foregroundStyle(accent)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+                        .background(model.band == UInt32(i) ? accent.opacity(0.15) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                    }.buttonStyle(.plain)
+                }
+            }
+            if model.bands.indices.contains(Int(model.band)) {
+                let m = model.mode, r = model.role, i = model.band
+                HStack { Text("Ganancia"); Slider(value:Binding(get:{model.bands.indices.contains(Int(i)) ? model.bands[Int(i)].gain : 0},set:{model.gain(m,r,i,$0)}),in:-24...24,step:0.5) }
+            }
+            HStack { Button("Plano · canal",action:model.reset); Spacer(); Button("Recuperar"){model.file(false)}; Button("Guardar perfil"){model.file(true)} }
+            Text(model.status).font(.caption).foregroundStyle(.secondary)
+        }.padding(24).frame(minWidth:650).preferredColorScheme(.dark)
+    }
+}
 struct StudioView: View {
     @StateObject private var model = StudioModel()
+    @StateObject private var hifi = HiFiWorkspaceModel()
+    @State private var showHiFi = false
     private let accent = Color(red: 0.3, green: 0.83, blue: 0.78)
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -381,6 +456,7 @@ struct StudioView: View {
                     }.pickerStyle(.segmented).frame(maxWidth:240)
                 }
                 Spacer()
+                Button("Hi-Fi") { showHiFi = true }
                 Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
             }
             Canvas { context, size in
@@ -477,6 +553,7 @@ struct StudioView: View {
             }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)
+            .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
             .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio() }
             .onDisappear { model.stopAudio(); model.flushSession() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

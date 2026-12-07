@@ -49,6 +49,8 @@ typedef struct LJRouteMetrics {
     double momentary,short_term,integrated,peak_l,peak_r;
 } LJRouteMetrics;
 int ljroute_metrics(const LJRoute*,LJRouteMetrics*);
+// Suspend optional analysis only; DSP and safety supervision remain active.
+void ljroute_set_analysis(LJRoute*,uint32_t enabled);
 void ljroute_stop(LJRoute*);
 void ljroute_destroy(LJRoute*);
 // App main thread: request stop and poll; never join a HAL worker on UI.

@@ -486,7 +486,7 @@ if(LJEQ_MACOS_STUDIO)
     COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
       -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
-      -framework CoreAudio -framework Foundation
+      -framework CoreAudio -framework Foundation -framework ServiceManagement -framework Carbon
       -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++
       -Xlinker -rpath -Xlinker @executable_path/../Frameworks
       -o "${LJEQ_STUDIO_APP}/Contents/MacOS/LJEQStudio"

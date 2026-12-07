@@ -588,6 +588,7 @@ struct StudioView: View {
     @State private var graphGestureActive = false
     private struct GraphDrag {
         let token: UInt64
+        let bandIndex: Int
         let originalGain: Double
         let size: CGSize
         var moved = false
@@ -637,10 +638,11 @@ struct StudioView: View {
             graphGestureActive = true
             guard let i = nearestNode(at:value.startLocation,in:size) else { return }
             model.selection = i
-            graphDrag = GraphDrag(token:model.editEpoch,originalGain:model.bands[i].gain,size:size)
+            graphDrag = GraphDrag(token:model.editEpoch,bandIndex:i,originalGain:model.bands[i].gain,size:size)
         }
         guard var drag = graphDrag, drag.size == size, drag.token == model.editEpoch,
-              size.height > 28, size.width > 28, model.bands.indices.contains(model.selection) else { return }
+              size.height > 28, size.width > 28, model.selection == drag.bandIndex,
+              model.bands.indices.contains(drag.bandIndex) else { return }
         // Ignore click jitter only until the gesture actually begins.
         // Once moving, returning to the starting point restores the exact
         // original gain, even for imported values with fractional precision.
@@ -652,7 +654,7 @@ struct StudioView: View {
         let delta = ljstudio_graph_drag_delta(plot(size),Double(value.translation.height))
         let candidate = min(24,max(-24,drag.originalGain - delta))
         let gain = abs(delta) < 0.05 ? drag.originalGain : (candidate*10).rounded()/10
-        guard abs(model.bands[model.selection].gain-gain) > 0.000001 else { return }
+        guard abs(model.bands[drag.bandIndex].gain-gain) > 0.000001 else { return }
         if model.change(drag.token,record:!drag.recorded,{$0.gain = gain}) {
             drag.recorded = true; graphDrag = drag
         }
@@ -797,7 +799,6 @@ struct StudioView: View {
             // a 1080p desktop. The remaining controls stay scroll-accessible.
             responseGraph(compact:false)
                 .frame(height:max(290,availableHeight-440))
-            HStack { Text("20 Hz"); Spacer(); Text("1 kHz"); Spacer(); Text("20 kHz") }.font(.caption).foregroundStyle(.secondary)
             HStack {
                 Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
                 Spacer()

@@ -124,9 +124,10 @@ int ljstudio_stereo_set(LJStudio* p,uint32_t mode,int32_t balance,uint32_t width
     if(!p||p->profile.domain)return 0;
     auto s=p->model.draft();s.mode=mode;s.balance=balance;s.width=width;return p->change(s);
 }
-int ljstudio_headroom(LJStudio* p){
-    if(!p)return 0;auto s=p->model.draft();ljeq::Headroom h{};
-    if(!ljeq::estimate_headroom(s,LJStudio::rate,h))return 0;
+int ljstudio_headroom(LJStudio* p){return ljstudio_headroom_at_rate(p,LJStudio::rate);}
+int ljstudio_headroom_at_rate(LJStudio* p,uint32_t rate){
+    if(!p||rate<44100||rate>192000)return 0;auto s=p->model.draft();ljeq::Headroom h{};
+    if(!ljeq::estimate_headroom(s,rate,h))return 0;
     if(s.preamp_db==h.preamp_db)return 1;
     s.preamp_db=h.preamp_db;return p->change(s);
 }

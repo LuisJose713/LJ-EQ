@@ -3,6 +3,7 @@
 #include <ljeq/hifi_storage.hpp>
 #include <ljeq/hifi_compare.hpp>
 #include <ljeq/hifi_channel_editor.hpp>
+#include <ljeq/hifi_workspace.hpp>
 #include <chrono>
 #include <fstream>
 #include <memory>
@@ -387,5 +388,15 @@ int main(){
     check(e->configure(rate,defaults(Mode::stereo),true));
     check(save_hifi_session(live_path,*e,generation)==SessionSave::unavailable);
     check(recover_hifi_profile(live_path,rate,loaded)==RecoveryState::primary&&loaded.channels[sub2].eq.preamp==-8);
+    // Offline workspace cannot modify a running stereo or multichannel engine.
+    Workspace workspace;check(workspace.select_mode(5)&&workspace.select_role(sub2)&&workspace.select_band(5));
+    check(workspace.set_gain(5,sub2,5,-4));
+    check(workspace.select_role(front_l)&&workspace.inspect().bands[5].gain==0);
+    check(!workspace.set_gain(5,sub2,5,-8));
+    check(workspace.select_mode(0)&&workspace.inspect().bands[5].gain==0);
+    check(workspace.select_mode(5)&&workspace.select_role(sub2)&&workspace.band()==5&&workspace.inspect().bands[5].gain==-4);
+    check(workspace.save(root));
+    check(workspace.reset_curve(5,sub2)&&workspace.inspect().bands[5].gain==0);
+    check(workspace.load(root)==RecoveryState::primary&&workspace.inspect().bands[5].gain==-4);
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

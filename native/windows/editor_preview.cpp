@@ -48,7 +48,7 @@
 #include <vector>
 
 namespace {
-constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,band_id=200;
+constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43;
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 // Shortcuts are application-local, never global OS hooks.
@@ -257,7 +257,6 @@ struct App {
     bool audio_probe=false;ULONGLONG probe_deadline=0;
     studio_ui::BackBuffer main_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
-    unsigned laid_out_count=0;
     bool vector_rendered=false,curve_valid=false;
     std::array<double,601> cached_curve{},cached_phase{};
     bool show_phase=false;
@@ -268,7 +267,6 @@ struct App {
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
     std::array<HWND,4> history_buttons{};
-    std::array<HWND,LJEQ_MAX_BANDS> cards{};
     HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),caption_font=font(12);
     HFONT native_body=nullptr,native_caption=nullptr;
     bool edit_enabled=true,edit_bypass=false,syncing_fields=false;
@@ -398,7 +396,6 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
-    for(auto h:a.cards)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(32));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(26));}
     SendMessageW(a.preset,CB_SETDROPPEDWIDTH,d.px(264),0);SendMessageW(a.kind,CB_SETDROPPEDWIDTH,d.px(180),0);
@@ -570,17 +567,6 @@ void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
         SendMessageW(a.preset,CB_INSERTSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));a.custom_label=label;
     }
     set_combo_if_changed(a.preset,a.active_preset);
-    const bool layout_changed=a.laid_out_count!=s.count;
-    if(layout_changed){
-        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)ShowWindow(a.cards[i],i<s.count?SW_SHOWNA:SW_HIDE);
-        layout(hwnd,a);a.laid_out_count=s.count;
-    }
-    for(unsigned i=0;i<s.count;++i){
-        if(selected_only&&!layout_changed&&i!=a.selected)continue;
-        wchar_t label[100]{};swprintf_s(label,L"%ls, %.0f Hz, %+.1f dB%ls",zone_name(s.bands[i].hz),s.bands[i].hz,s.bands[i].gain_db,s.bands[i].enabled?L"":L", inactiva");
-        set_text_if_changed(a.cards[i],label);
-        InvalidateRect(a.cards[i],nullptr,FALSE);
-    }
     fields(a,typing);update_history_buttons(a);InvalidateRect(hwnd,nullptr,FALSE);queue_session(hwnd,a);
 }
 bool create(HWND hwnd,App& a){
@@ -616,7 +602,6 @@ bool create(HWND hwnd,App& a){
         const auto name=(i<=music_count||i>normal_presets?std::wstring{}:std::wstring(L"Equipo: "))+preset_name(i);
         SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
     }
-    for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)a.cards[i]=control(hwnd,L"BUTTON",L"Banda",BS_OWNERDRAW|WS_TABSTOP,band_id+i);
     a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id);};
     a.hz=edit(hz_id);a.gain=edit(gain_id);a.q=edit(q_id);a.slope=edit(slope_id);a.preamp=edit(preamp_id);
@@ -636,14 +621,13 @@ bool create(HWND hwnd,App& a){
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
     for(auto h:a.labels)if(!h)return false;
-    for(auto h:a.cards)if(!h)return false;
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
     for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
     for(auto h:{a.count,a.kind,a.preset})if(!SetWindowSubclass(h,combo_face,1,0))return false;
-    sync_fonts(hwnd,a);refresh(hwnd,a);a.session_ready=true;
+    sync_fonts(hwnd,a);layout(hwnd,a);refresh(hwnd,a);a.session_ready=true;
     if(a.session_recovery==studio_ui::Recovery::backup){SetWindowTextW(a.status,L"Sesión recuperada desde copia de seguridad");queue_session(hwnd,a);}
     if(a.session_recovery==studio_ui::Recovery::unavailable)SetWindowTextW(a.status,L"Sesión no recuperable | Archivos conservados; guarda un perfil manual");
 
@@ -669,7 +653,6 @@ void layout(HWND hwnd,App& a){
     place(a.phase,panel_rect.x+164,panel_rect.y+10,92,27);
     place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
     place(a.edit_hint,x,y+224,240,19);
-    for(unsigned i=0;i<a.model.draft().count;++i){const auto r=s.band(i,a.model.draft().count);place(a.cards[i],r.x,r.y,r.w,r.h);}
     const int toolbar_y=s.band_toolbar_y();
     place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
     place(a.status,20,s.height-35,s.width-225,20);
@@ -858,7 +841,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
             text(dc,right+3,bottom-7,L"-100",fft_color);
             text(dc,left,bottom+23,a.frozen_spectrum?L"FFT CONGELADA · EQ en directo":L"EQ (dB) / FFT (dBFS, azul)",a.frozen_spectrum?accent:muted);
-        }else text(dc,left,bottom+23,a.reading.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",muted);
+        }else text(dc,left,bottom+23,a.reading.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",muted);
     }
     SelectObject(dc,oldfont);
 }
@@ -985,7 +968,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
         c.label(a.frozen_spectrum?L"FFT CONGELADA · EQ y medidores en directo":L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,a.frozen_spectrum?accent:muted,F::caption);
-    }else c.label(r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra · Shift: ganancia · Ctrl: frecuencia · Doble clic: 0 dB",left,bottom+22,right-left,18,muted,F::caption);
+    }else c.label(r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",left,bottom+22,right-left,18,muted,F::caption);
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
 void logical_dc(HDC dc,unsigned dpi_value){
@@ -1060,7 +1043,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     if(hit==s.count)return;
     SetFocus(hwnd);
     a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
-    fields(a);for(auto h:a.cards)InvalidateRect(h,nullptr,FALSE);
+    fields(a);
     // Choose the constraint at mouse-down, so releasing a key mid-gesture
     // cannot make the band jump to a different frequency or gain.
     a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:App::DragAxis::free;
@@ -1073,12 +1056,19 @@ void reset_node(HWND hwnd,App& a,double x,double y){
     auto s=a.model.draft();if(hit>=s.count)return;
     SetFocus(hwnd);a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}
     if(s.bands[hit].gain_db!=0){s.bands[hit].gain_db=0;commit_band_edit(hwnd,a,s,true);}
-    fields(a);for(unsigned i=0;i<s.count;++i)InvalidateRect(a.cards[i],nullptr,FALSE);
+    fields(a);
     InvalidateRect(hwnd,nullptr,FALSE);
     set_text_if_changed(a.status,L"Ganancia de la banda restablecida a 0 dB");
 }
 bool graph_key(HWND hwnd,App& a,WPARAM key){
     if(a.dragging)return false;
+    if(key==VK_PRIOR||key==VK_NEXT){
+        const auto count=a.model.draft().count;
+        if(!count)return false;
+        a.selected=(a.selected+count+(key==VK_NEXT?1:count-1))%count;
+        if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}
+        fields(a);InvalidateRect(hwnd,nullptr,FALSE);return true;
+    }
     auto s=a.model.draft();auto& b=s.bands[a.selected];const bool fine=(GetKeyState(VK_SHIFT)&0x8000)!=0;
     if(key==VK_UP||key==VK_DOWN)b.gain_db=std::clamp(b.gain_db+(key==VK_UP?1.:-1.)*(fine?.1:1.),-LJEQ_MAX_BAND_GAIN_DB,LJEQ_MAX_BAND_GAIN_DB);
     else if(key==VK_LEFT||key==VK_RIGHT)b.hz=std::clamp(b.hz*std::pow(2.,(key==VK_RIGHT?1.:-1.)/(fine?120.:12.)),20.,20000.);
@@ -1127,21 +1117,6 @@ void drag(HWND hwnd,App& a,double x,double y){
     drag_visual_tick(hwnd,a);
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
-    if(d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS){
-        const unsigned i=d.CtlID-band_id;const auto& s=a.model.draft();if(i>=s.count)return true;
-        const auto& b=s.bands[i];const auto c=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
-        const auto r=d.rcItem;const auto dc=d.hDC;
-        fill_rect(dc,r,bg);surface(dc,{r.left,r.top,r.right-r.left,r.bottom-r.top},selected?tint(c,panel,12):panel,selected?c:grid);
-        RECT bar{r.left+3,r.top+8,r.left+5,r.bottom-8};fill_rect(dc,bar,c);
-        auto old=SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-        wchar_t label[40]{};swprintf_s(label,L"%ls",b.enabled?zone_name(b.hz):L"Desactivado");RECT heading{r.left+10,r.top+3,r.right-7,r.top+20};SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);DrawTextW(dc,label,-1,&heading,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
-        wchar_t freq[32]{};frequency_label(freq,b.hz);
-        SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));text(dc,r.left+10,r.top+21,freq,b.enabled?fg:muted);
-        SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));swprintf_s(label,L"%+.1f dB",b.gain_db);text(dc,r.left+10,r.top+40,label,b.enabled&&std::abs(b.gain_db)>.05?c:muted);
-        SelectObject(dc,old);
-        if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
-        return true;
-    }
     if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
@@ -1165,26 +1140,18 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 }
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
-    const bool card=d.CtlID>=band_id&&d.CtlID<band_id+LJEQ_MAX_BANDS,toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!card&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
+    const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
+    if(!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
-    wchar_t label[128]{};const unsigned i=card?d.CtlID-band_id:0;const auto& s=a.model.draft();
-    if(card&&i>=s.count)return false;
+    wchar_t label[128]{};
     if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Banda":L"Omitir EQ",on?L"SÍ":L"NO");
     else if(button)GetWindowTextW(d.hwndItem,label,128);
     else if(d.itemID!=static_cast<UINT>(-1)){const auto n=SendMessageW(d.hwndItem,CB_GETLBTEXTLEN,d.itemID,0);if(n>=0&&n<128)SendMessageW(d.hwndItem,CB_GETLBTEXT,d.itemID,reinterpret_cast<LPARAM>(label));}
     const auto dscale=dpi(d.hwndItem);const auto r=d.rcItem;
     const float w=static_cast<float>(dscale.dip(r.right-r.left)),height=static_cast<float>(dscale.dip(r.bottom-r.top));
     auto& c=a.control_canvas;if(!c.begin(d.hDC,r,dscale.dpi))return false;
-    c.clear(card?bg:panel);
-    if(card){
-        const auto& b=s.bands[i];const auto edge=b.enabled?colors[i]:muted;const bool selected=i==a.selected;
-        c.surface(0,0,w,height,selected?tint(edge,panel,13):panel,selected?edge:grid,8.f);
-        c.box(4,10,2,height-20,edge);
-        c.label(b.enabled?zone_name(b.hz):L"Desactivado",10,2,w-17,19,edge,F::caption);
-        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,11,18,w-18,23,b.enabled?fg:muted,w<123?F::body:F::value);
-        wchar_t str[64]{};swprintf_s(str,L"%+.1f dB",b.gain_db);c.label(str,10,40,w-17,16,b.enabled&&std::abs(b.gain_db)>.05?edge:muted,F::caption);
-    }else{
+    c.clear(panel);
+    {
         const auto fill=highlighted?RGB(35,83,80):toggle&&on?RGB(25,55,52):panel;
         if(button)c.surface(0,0,w,height,fill,toggle&&on?accent:grid,7);
         else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
@@ -1823,8 +1790,6 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 settings.bands[a->selected].kind=static_cast<uint32_t>(kind);
                 commit_band_edit(hwnd,*a,settings,true);
             }
-        }else if(id>=band_id&&id<band_id+a->model.draft().count&&event==BN_CLICKED){
-            a->selected=id-band_id;if(a->solo){a->system_dirty=true;submit_system_profile(*a,true);}fields(*a);for(auto h:a->cards)InvalidateRect(h,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a->status,L"Banda seleccionada | Ajusta la ganancia para escuchar el cambio");
         }else if((id==enable_id||id==bypass_id)&&event==BN_CLICKED){
             auto settings=a->model.draft();
             if(id==enable_id)settings.bands[a->selected].enabled=!settings.bands[a->selected].enabled;

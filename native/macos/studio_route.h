@@ -10,6 +10,8 @@ typedef struct LJRoute LJRoute;
 // 1 preflight, 2 starting, 3 processing, 4 stopping, 5 stopped, 6 failed.
 // Duration is deliberately restricted to 30 or 300 seconds until hardware validation.
 LJRoute* ljroute_start(const char* profile,uint32_t size,uint32_t seconds);
+// Fixed linked-stereo audition, at most 30 seconds; profile never mutated.
+LJRoute* ljroute_start_solo(const char* profile,uint32_t size,uint32_t selected);
 uint64_t ljroute_submit(LJRoute*,const char* profile,uint32_t size);
 uint32_t ljroute_status(const LJRoute*);
 uint64_t ljroute_processed(const LJRoute*);

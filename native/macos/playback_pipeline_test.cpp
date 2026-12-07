@@ -48,5 +48,38 @@ int main(){
     check(mono.submit_split(LJEQ_EQ_LR,left,right,1)==LJEQ_INVALID);
     check(mono.capture({},64,true)&&mono.render(std::span(dest).first(64),64));
     for(unsigned i=0;i<64;++i)check(dest[i]==0);
-    std::cout<<"OK: capture-DSP-render pipeline, latest revision, split stereo, mono, fail-safe faults\n";
+    // Every parametric filter must independently modify samples delivered
+    // through the same capture-to-render pipeline, not merely the UI curve.
+    constexpr std::array<double,16> frequencies{20,30,50,80,125,200,315,500,800,1250,2000,3150,5000,8000,12500,20000};
+    ljeq_settings_v1 sixteen=flat;sixteen.count=16;
+    for(unsigned i=0;i<16;++i)sixteen.bands[i]={frequencies[i],0,1,.85,LJEQ_BELL,1};
+    PlaybackPipeline<2,2048,1,480> bands;
+    check(bands.prepare(48000,sixteen)==LJEQ_OK);
+    std::array<float,960> in{},out{};
+    uint64_t revision=0;
+    for(unsigned band=0;band<16;++band){
+        auto l=sixteen,r=sixteen;l.bands[band].gain_db=6;r.bands[band].gain_db=-6;
+        for(bool enabled:{false,true}){
+            check(bands.submit_split(LJEQ_EQ_LR,enabled?l:sixteen,enabled?r:sixteen,++revision)==LJEQ_OK);
+            double phase=0,energy[2]{},reference=0;
+            const double step=2*3.14159265358979323846*frequencies[band]/48000.;
+            for(unsigned block=0;block<200;++block){
+                for(unsigned f=0;f<480;++f){
+                    const float v=static_cast<float>(.1*std::sin(phase));phase+=step;
+                    if(phase>=2*3.14159265358979323846)phase-=2*3.14159265358979323846;
+                    in[2*f]=in[2*f+1]=v;
+                }
+                check(bands.capture(in,480)&&bands.render(out,480));
+                if(block>=150)for(unsigned f=0;f<480;++f){
+                    reference+=double(in[2*f])*in[2*f];
+                    for(unsigned ch=0;ch<2;++ch)energy[ch]+=double(out[2*f+ch])*out[2*f+ch];
+                }
+            }
+            check(reference>0);
+            for(unsigned ch=0;ch<2;++ch)
+                check(std::abs(10*std::log10(energy[ch]/reference)-(enabled?(ch?-6.:6.):0.))<.12);
+            uint64_t delivered=0;check(bands.processed_revision(delivered)==LJEQ_OK&&delivered==revision);
+        }
+    }
+    std::cout<<"OK: 16 independent filters through capture-DSP-render pipeline; latest revision, split stereo, mono, fail-safe faults\n";
 }

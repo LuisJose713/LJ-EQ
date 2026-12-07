@@ -24,3 +24,6 @@ The local SwiftUI editor now edits linked, L/R and M/S domains; switching betwee
 
 ## Capture → DSP → render pipeline
 `playback_pipeline.hpp` composes the existing DirectEffect with the same-clock render bridge. It exposes a single immutable generation, preallocated capture processing, latest profile delivery and latched failure protection; synthetic tests cover L/R, mono, fast edits, underrun and device loss. The pipeline has not yet been attached to HAL callbacks or compiled on macOS. Do not mute original playback before a verified live route and rollback mechanism. Windows main is unchanged.
+
+## Private tap pipeline diagnostic
+The opt-in `--capture` diagnostic now processes real captured PCM through the same playback pipeline and immediately drains the render FIFO in memory. It checks a known -6 dB attenuation on every non-silent block, keeps the original stream unmuted and does not replay or record any samples. The synthetic suite additionally exercises all 16 filters with independent L/R gains. These changes still require a local macOS SDK build and permission-granted hardware run; the diagnostic uses one callback, not an independent output clock, and is not system-wide audible EQ.

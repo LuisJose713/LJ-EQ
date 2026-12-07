@@ -2,14 +2,14 @@
 #import <Foundation/Foundation.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/CATapDescription.h>
-#include <ljeq/direct_effect.hpp>
+#include "playback_pipeline.hpp"
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <iostream>
 #include <memory>
 #include <thread>
-#include <vector>
+#include <array>
 #include <unistd.h>
 
 namespace {
@@ -21,10 +21,25 @@ template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector sel
     return status==noErr&&bytes!=sizeof(T)?kAudioHardwareBadPropertySizeError:status;
 }
 struct Capture {
-    ljeq::DirectEffect dsp;
-    std::vector<float> output;
+    // Same-callback in-memory loop only. No physical render stream. Prime
+    // one frame because this diagnostic consumes each captured block itself.
+    using Mono=ljeq::macos::PlaybackPipeline<1,16384,1,LJEQ_MAX_BLOCK_FRAMES>;
+    using Stereo=ljeq::macos::PlaybackPipeline<2,16384,1,LJEQ_MAX_BLOCK_FRAMES>;
+    std::unique_ptr<Mono> mono;
+    std::unique_ptr<Stereo> stereo;
+    std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{};
     UInt32 channels=0,maximum=0;
-    std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0};
+    std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0};
+    bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
+        if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
+        if(channels==2){stereo=std::make_unique<Stereo>();return stereo->prepare(rate,settings)==LJEQ_OK;}
+        return false;
+    }
+    bool process(std::span<const float> input,std::span<float> result,UInt32 n) noexcept {
+        if(mono)return mono->capture(input,n)&&mono->render(result,n);
+        if(stereo)return stereo->capture(input,n)&&stereo->render(result,n);
+        return false;
+    }
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     static OSStatus callback(AudioDeviceID,const AudioTimeStamp*,const AudioBufferList* input,
         const AudioTimeStamp*,AudioBufferList*,const AudioTimeStamp*,void* opaque) noexcept {
@@ -37,11 +52,22 @@ struct Capture {
         const auto n=buf.mDataByteSize/stride;
         if(!n||n>self.maximum){++self.invalid;return noErr;}
         const auto samples=size_t(n)*self.channels;
-        const auto result=self.dsp.process({static_cast<const float*>(buf.mData),samples},
-            std::span(self.output).first(samples),static_cast<uint32_t>(n));
-        if(result.status<0){++self.invalid;return noErr;}
+        const std::span<const float> source(static_cast<const float*>(buf.mData),samples);
+        auto result=std::span(self.output).first(samples);
+        if(!self.process(source,result,n)){++self.invalid;return noErr;}
+        // Confirm the actual diagnostic signal traversed the DSP and FIFO.
+        // No logging, file writes or allocation inside the callback.
+        constexpr float expected_gain=0.5011872336f; // -6 dB
+        bool nonzero=false,verified=true;
+        for(size_t i=0;i<samples;++i){
+            const float expected=source[i]*expected_gain;
+            if(!std::isfinite(expected)||!std::isfinite(result[i])||
+                std::abs(result[i]-expected)>0.0001f+0.001f*std::abs(expected))verified=false;
+            nonzero=nonzero||std::abs(expected)>0.00001f;
+        }
         ++self.blocks;self.frames.fetch_add(n,std::memory_order_relaxed);
-        if(!result.silent)++self.signal;
+        if(nonzero){++self.signal;if(verified)++self.verified;}
+        if(!verified)++self.invalid;
         return noErr;
     }
 };
@@ -108,11 +134,10 @@ int run(){
     route.capture=std::make_unique<Capture>();
     auto& capture=*route.capture;
     capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;
-    capture.output.resize(size_t(capture.maximum)*capture.channels);
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
     settings.preamp_db=-6;
-    if(capture.dsp.lock(static_cast<uint32_t>(format.mSampleRate),capture.channels,capture.maximum,settings)!=LJEQ_OK)return 1;
+    if(!capture.prepare(static_cast<uint32_t>(format.mSampleRate),settings))return 1;
     status=AudioDeviceCreateIOProcID(route.aggregate,&Capture::callback,&capture,&route.proc);
     if(status!=noErr||!route.proc)return error("Create diagnostic callback",status);
     status=AudioDeviceStart(route.aggregate,route.proc);
@@ -123,11 +148,12 @@ int run(){
     if(status!=noErr)return error("Stop diagnostic",status);
     route.started=false;
     std::cout<<"DSP blocks: "<<capture.blocks.load()<<", frames: "<<capture.frames.load()
-        <<", non-silent blocks: "<<capture.signal.load()<<", rejected blocks: "<<capture.invalid.load()<<"\n";
-    if(!capture.signal.load()||capture.invalid.load()){
+        <<", non-silent blocks: "<<capture.signal.load()<<", verified -6 dB blocks: "<<capture.verified.load()
+        <<", rejected blocks: "<<capture.invalid.load()<<"\n";
+    if(!capture.signal.load()||capture.verified.load()!=capture.signal.load()||capture.invalid.load()){
         std::cerr<<"No valid non-silent result or incompatible blocks; verify permission and audio.\n";return 1;
     }
-    std::cout<<"Captured PCM processed in memory. No replay, no recording, no system-wide EQ claim.\n";
+    std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
     return 0;
 }
 }

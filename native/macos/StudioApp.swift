@@ -374,6 +374,33 @@ struct StudioView: View {
             }
     }
 }
+@MainActor final class StudioAppDelegate: NSObject, NSApplicationDelegate {
+    private var waitingForAudio = false
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if waitingForAudio { return .terminateLater }
+        ljroute_request_shutdown()
+        if ljroute_shutdown_pending() == 0 { return .terminateNow }
+        waitingForAudio = true
+        Task { @MainActor in
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while ljroute_shutdown_pending() != 0 && ProcessInfo.processInfo.systemUptime < deadline {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            waitingForAudio = false
+            let ready = ljroute_shutdown_pending() == 0
+            sender.reply(toApplicationShouldTerminate: ready)
+            if !ready {
+                let alert = NSAlert()
+                alert.messageText = "Core Audio todavía está cerrando la ruta"
+                alert.informativeText = "El cierre normal se canceló para evitar interrumpir la limpieza. Vuelve a cerrar LJ-EQ cuando termine."
+                alert.addButton(withTitle: "Entendido")
+                alert.runModal()
+            }
+        }
+        return .terminateLater
+    }
+}
 @main struct LJStudioApp: App {
+    @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var delegate
     var body: some Scene { Window("LJ-EQ Studio", id: "studio") { StudioView() } }
 }

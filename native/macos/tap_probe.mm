@@ -6,6 +6,7 @@
 #include "tap_health.hpp"
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
+#include "output_guard.hpp"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -28,7 +29,7 @@ struct LiveControl {
     std::atomic<uint32_t> rate{0},failure{0},remaining{0};
     unsigned duration=30;
 };
-std::atomic<bool> route_busy{false},route_poisoned{false};
+std::atomic<bool> route_busy{false},route_poisoned{false},shutdown_requested{false};
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
                               UInt32 qualifierSize=0,const void* qualifier=nullptr,
                               AudioObjectPropertyScope scope=kAudioObjectPropertyScopeGlobal){
@@ -65,8 +66,10 @@ struct Capture {
     UInt32 channels=0,maximum=0;
     bool output_check=false,audible=false,live_profile=false; // immutable once callback starts
     std::atomic<bool> halt{false};
+    ljeq::macos::OutputGuard output_guard;
     std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0},limited_samples{0};
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
+        if(audible&&!output_guard.prepare(rate))return false;
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}
         if(channels==2){stereo=std::make_unique<Stereo>();return stereo->prepare(rate,settings)==LJEQ_OK;}
         return false;
@@ -127,13 +130,12 @@ struct Capture {
         if(!verified)++self.invalid;
         if(self.output_check&&verified){
             if(self.audible&&!self.halt.load(std::memory_order_acquire)){
-                // The DSP output has passed finite/gain validation. Clamp
-                // the test output, never amplify the original signal.
+                // Linked gain reduction preserves the stereo image. The
+                // guard operates only on this laboratory playback path.
                 auto* dst=static_cast<float*>(output->mBuffers[0].mData);
                 uint64_t limited=0;
-                for(size_t i=0;i<samples;++i){
-                    const float value=std::clamp(result[i],-.8f,.8f);
-                    limited+=value!=result[i];dst[i]=value;
+                if(!self.output_guard.process(result,{dst,samples},limited)){
+                    ++self.invalid;return noErr;
                 }
                 if(limited)self.limited_samples.fetch_add(limited,std::memory_order_relaxed);
             }
@@ -172,7 +174,8 @@ int error(const char* step,OSStatus status){
 }
 struct OutputIdentity {AudioDeviceID id=kAudioObjectUnknown;Float64 rate=0;};
 int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr){
-    if(control&&control->stop.load())return 3;
+    const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
+    if(stopping())return 3;
     Route route;
     AudioDeviceID original=kAudioObjectUnknown;
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,original)!=noErr||
@@ -284,7 +287,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
         before_rate!=original_rate){
         std::cerr<<"Output changed before start; test cancelled.\n";return 1;
     }
-    if(control&&control->stop.load())return 3;
+    if(stopping())return 3;
     if(capture.live_profile){
         control->rate.store(static_cast<uint32_t>(format.mSampleRate));
         control->remaining.store(control->duration);control->state.store(2);
@@ -300,7 +303,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     const auto duration=std::chrono::seconds(capture.live_profile?control->duration:5);
     while(Clock::now()-start<duration){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        if(control&&control->stop.load()){cancelled=true;break;}
+        if(stopping()){cancelled=true;break;}
         if(!update_profile()){profile_failed=true;break;}
         if(capture.live_profile){
             const auto revision=capture.processed_revision();
@@ -363,6 +366,7 @@ extern "C" {
 LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){
     if(!bytes||!size||size>16384||(seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
     bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
+    shutdown_requested.store(false);
     try{
         auto control=std::make_shared<LiveControl>();control->duration=seconds;
         if(!control->profiles.submit({bytes,size})){route_busy.store(false);return nullptr;}
@@ -377,12 +381,12 @@ LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){
                         for(unsigned attempt=1;attempt<=3;++attempt){
                             control->failure.store(0);
                             result=run(attempt,true,false,&verified,control.get());
-                            if(result!=2||control->stop.load())break;
-                            for(unsigned wait=0;wait<10*attempt&&!control->stop.load();++wait)
+                            if(result!=2||control->stop.load()||shutdown_requested.load())break;
+                            for(unsigned wait=0;wait<10*attempt&&!control->stop.load()&&!shutdown_requested.load();++wait)
                                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                         }
-                        if(result==0&&!control->stop.load())result=run(1,true,true,&verified,control.get());
-                        else if(control->stop.load()&&!route_poisoned.load())result=3;
+                        if(result==0&&!control->stop.load()&&!shutdown_requested.load())result=run(1,true,true,&verified,control.get());
+                        else if((control->stop.load()||shutdown_requested.load())&&!route_poisoned.load())result=3;
                     }
                 }catch(...){result=1;}
                 const bool good=(result==0||result==3)&&!route_poisoned.load();
@@ -413,6 +417,9 @@ int ljroute_read(const LJRoute* h,LJRouteReading* out){
 }
 void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}
 void ljroute_destroy(LJRoute* h){if(h){ljroute_stop(h);delete h;}}
+void ljroute_request_shutdown(){shutdown_requested.store(true);}
+int ljroute_shutdown_pending(){return route_busy.load()?1:0;}
+int ljroute_cleanup_failed(){return route_poisoned.load()?1:0;}
 }
 #else
 int main(int argc,char** argv){

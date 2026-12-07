@@ -23,6 +23,10 @@ typedef struct LJRouteReading {
 int ljroute_read(const LJRoute*,LJRouteReading*);
 void ljroute_stop(LJRoute*);
 void ljroute_destroy(LJRoute*);
+// App main thread: request stop and poll; never join a HAL worker on UI.
+void ljroute_request_shutdown(void);
+int ljroute_shutdown_pending(void);
+int ljroute_cleanup_failed(void);
 #ifdef __cplusplus
 }
 #endif

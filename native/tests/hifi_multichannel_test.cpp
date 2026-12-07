@@ -167,5 +167,44 @@ int main(){
     for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
     check(out[5]>.02&&out[5]<.03);
     for(unsigned i=0;i<5;++i)check(out[i]==0);
+    // Master is before crossover; identical coefficients but independent
+    // histories for left and right. Channel-only submissions keep master.
+    auto master_config=defaults(Mode::quad_dual);
+    master_config.master_eq.preamp=-6;
+    check(e->configure(rate,master_config,true)&&baseline->configure(rate,flat,true));
+    in={.1f,.05f};
+    for(unsigned i=0;i<rate/2;++i){check(e->process(in,out,1)&&baseline->process(in,reference,1));}
+    check(std::abs(out[4]/reference[4]-std::pow(10.,-.3))<.0001);
+    auto full=eq_settings(master_config);
+    check(group_band_gain(full,master_config,(1u<<front_l)|(1u<<front_r),5,-3));
+    check(full.channels[front_l].bands[5].gain==-3&&full.channels[front_r].bands[5].gain==-3&&full.channels[sub1].bands[5].gain==0);
+    check(!group_band_gain(full,master_config,64,5,-6));
+    check(!group_band_gain(full,master_config,1,16,-6));
+    check(!group_band_gain(full,defaults(Mode::stereo),1u<<sub2,5,-6));
+    full.master.preamp=-12;
+    check(e->submit_eq(full,1));
+    auto invalid_full=full;invalid_full.master.bands[0].q=0;
+    check(!e->submit_eq(invalid_full,2));
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(e->processed_revision()==1&&std::abs(out[4]/reference[4]-std::pow(10.,-.6))<.0001);
+    check(e->submit_eq(full.channels,2));
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(e->processed_revision()==2&&std::abs(out[4]/reference[4]-std::pow(10.,-.6))<.0001);
+    // Measure all sixteen master bands, both stereo histories, before
+    // bass splitting. Low amplitude prevents limiter from masking response.
+    auto stereo=defaults(Mode::stereo);
+    for(unsigned band=0;band<16;++band){
+        auto edited=stereo;const double hz=200.+band*100;
+        edited.master_eq.bands[band].hz=hz;edited.master_eq.bands[band].gain=-6;
+        check(e->configure(rate,edited,true));
+        double left_energy=0,right_energy=0,source=0;
+        for(unsigned i=0;i<12000;++i){
+            const float x=.02f*std::sin(2*std::numbers::pi*hz*i/rate);
+            in={x,x*.5f};check(e->process(in,out,1));
+            if(i>=8000){left_energy+=double(out[0])*out[0];right_energy+=double(out[1])*out[1];source+=double(x)*x;}
+        }
+        check(std::abs(10*std::log10(left_energy/source)+6)<.12);
+        check(std::abs(10*std::log10(right_energy/(source*.25))+6)<.12);
+    }
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

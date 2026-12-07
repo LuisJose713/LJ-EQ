@@ -17,5 +17,16 @@ int main(){
     TapHealth d(100);check(d.observe(99,0,false,true)==TapFault::clock_regressed);
     TapHealth e(0);check(e.observe(100,480,false,true)==TapFault::none);
     check(e.observe(200,479,false,true)==TapFault::clock_regressed);
-    std::cout<<"OK: bounded tap recovery, stalled callbacks, device change, invalid PCM and teardown gate\n";
+    RevisionHealth r(0);
+    check(r.observe(0,1,0)&&r.observe(1000,30,0)&&r.observe(1999,100,0));
+    check(!r.observe(2000,101,0)&&!r.observe(2001,101,101));
+    RevisionHealth active(0);
+    check(active.observe(0,1,0)&&active.observe(1500,50,1));
+    check(active.observe(3000,100,50)&&active.observe(4500,100,100));
+    check(active.observe(10000,100,100)&&active.observe(20000,101,100));
+    check(active.observe(21999,102,100)&&!active.observe(22000,102,100));
+    RevisionHealth invalid(0);check(!invalid.observe(1,2,3));
+    RevisionHealth regression(0);check(regression.observe(1,5,4)&&!regression.observe(2,5,3));
+    RevisionHealth clock(10);check(!clock.observe(9,0,0));
+    std::cout<<"OK: bounded tap recovery, stalled callbacks, device change, invalid PCM, teardown and revision progress gates\n";
 }

@@ -14,6 +14,8 @@ import Combine
     @Published var status = "Editor · sin reproducción conectada"
     @Published private(set) var routeState: UInt32 = 0
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
+    @Published private(set) var routeTelemetry = ""
+    @Published var extendedTest = false
     private var route: OpaquePointer?
     private var requestedRevision: UInt64 = 0
     private let engine: OpaquePointer?
@@ -38,14 +40,15 @@ import Combine
         guard route == nil else { return }
         let alert = NSAlert()
         alert.messageText = "Prueba de audio nativo"
-        alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio durante un máximo de 30 segundos. Es una prueba: un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura."
+        let seconds: UInt32 = extendedTest ? 300 : 30
+        alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio durante un máximo de \(seconds) segundos. Es una prueba: un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura."
         alert.addButton(withTitle: "Iniciar prueba")
         alert.addButton(withTitle: "Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
             let data = try encoded()
             route = data.withUnsafeBytes { bytes in
-                ljroute_start(bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count))
+                ljroute_start(bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count), seconds)
             }
             guard route != nil else { routeStatus = "Ruta no disponible · perfil incompatible o limpieza pendiente"; return }
             requestedRevision = 1
@@ -58,6 +61,13 @@ import Combine
     func pollAudio() {
         guard let route else { return }
         routeState = ljroute_status(route)
+        var reading = LJRouteReading()
+        let hasReading = ljroute_read(route, &reading) != 0
+        if hasReading && reading.sample_rate > 0 && routeState <= 4 {
+            routeTelemetry = String(format: "%.1f kHz · %llu cuadros PCM · %u s restantes",
+                Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
+            if reading.limited_samples > 0 { routeTelemetry += " · Reduce preamp" }
+        } else { routeTelemetry = "" }
         switch routeState {
         case 1: routeStatus = "Comprobando salida · música original intacta"
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
@@ -67,8 +77,16 @@ import Combine
                 "DSP de prueba · actualizando filtros"
         case 4: routeStatus = "Deteniendo ruta · restaurando audio"
         case 5, 6:
+            let reasons: [UInt32: String] = [
+                1: "Permiso, formato o inicio no disponible",
+                2: "Captura interrumpida", 3: "Dispositivo o frecuencia cambiaron",
+                4: "PCM incompatible", 5: "Reloj de audio inconsistente",
+                6: "Perfil rechazado o DSP sin aplicar cambios",
+                7: "Limpieza incompleta · reinicia LJ-EQ",
+                8: "Sin señal de audio"
+            ]
             routeStatus = routeState == 5 ? "Prueba finalizada · confirma audio original" :
-                "Ruta detenida · verifica permisos, formato o limpieza"
+                "Ruta detenida · " + (reasons[reading.failure] ?? "Diagnóstico no disponible")
             ljroute_destroy(route); self.route = nil; routeState = 0
         default: break
         }
@@ -338,9 +356,14 @@ struct StudioView: View {
                 Label(model.routeStatus, systemImage: model.routeState == 3 ? "waveform" : "speaker.wave.2")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Toggle("Prueba 5 min", isOn: $model.extendedTest).toggleStyle(.checkbox)
+                    .disabled(model.routeState != 0)
                 Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener prueba") {
                     if model.routeState == 0 { model.startAudioLab() } else { model.stopAudio() }
                 }.disabled(model.routeState == 4)
+            }
+            if !model.routeTelemetry.isEmpty {
+                Text(model.routeTelemetry).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)

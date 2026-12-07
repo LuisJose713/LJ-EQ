@@ -8,10 +8,19 @@ typedef struct LJRoute LJRoute;
 // Explicit, bounded audible laboratory session. No automatic startup.
 // Profile bytes copied synchronously; HAL work runs on a private worker.
 // 1 preflight, 2 starting, 3 processing, 4 stopping, 5 stopped, 6 failed.
-LJRoute* ljroute_start(const char* profile,uint32_t size);
+// Duration is deliberately restricted to 30 or 300 seconds until hardware validation.
+LJRoute* ljroute_start(const char* profile,uint32_t size,uint32_t seconds);
 uint64_t ljroute_submit(LJRoute*,const char* profile,uint32_t size);
 uint32_t ljroute_status(const LJRoute*);
 uint64_t ljroute_processed(const LJRoute*);
+// Cumulative counters for this audible generation, not a claim of physical sound.
+// Failure codes: 0 none, 1 setup/permission/format, 2 stalled PCM, 3 output changed,
+// 4 invalid PCM, 5 clock, 6 profile rejected/stalled, 7 cleanup, 8 no signal.
+typedef struct LJRouteReading {
+    uint64_t frames,limited_samples,processed;
+    uint32_t sample_rate,failure,remaining_seconds;
+} LJRouteReading;
+int ljroute_read(const LJRoute*,LJRouteReading*);
 void ljroute_stop(LJRoute*);
 void ljroute_destroy(LJRoute*);
 #ifdef __cplusplus

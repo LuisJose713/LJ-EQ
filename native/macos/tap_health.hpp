@@ -19,6 +19,23 @@ public:
         last_=now;return fault_;
     }
 };
+// Detect an unresponsive DSP control plane even while audio callbacks continue.
+// New UI submissions do not extend the deadline unless processing advances.
+class RevisionHealth {
+    std::uint64_t last_,progress_,submitted_=0,processed_=0;
+    bool pending_=false,failed_=false;
+public:
+    explicit RevisionHealth(std::uint64_t now):last_(now),progress_(now){}
+    bool observe(std::uint64_t now,std::uint64_t submitted,std::uint64_t processed)noexcept{
+        if(failed_)return false;
+        if(now<last_||submitted<submitted_||processed<processed_||processed>submitted)
+            {failed_=true;return false;}
+        if(processed==submitted){pending_=false;progress_=now;}
+        else if(!pending_||processed>processed_){pending_=true;progress_=now;}
+        else if(now-progress_>=2000){failed_=true;return false;}
+        last_=now;submitted_=submitted;processed_=processed;return true;
+    }
+};
 inline bool retry_tap(TapFault fault,bool teardown_ok,unsigned attempts)noexcept{
     return teardown_ok&&attempts<3&&(fault==TapFault::stalled||fault==TapFault::output_changed);
 }

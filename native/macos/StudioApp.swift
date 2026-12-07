@@ -478,7 +478,26 @@ import Combine
     @Published private(set) var checkStatus = "Comprueba la salida antes de usar Hi-Fi"
     private var checkRoute: OpaquePointer?
     private var checkCancelled = false
-    init() { refresh() }
+    @Published private(set) var channelMap: [UInt32] = [0,1,255,255,255,255]
+    @Published private(set) var checkPeaks: [Float] = []
+    var outputCount: Int { [2,3,4,4,5,6][Int(mode)] }
+    private func resetMap() {
+        let active = (0..<6).filter { roles & (UInt32(1) << UInt32($0)) != 0 }
+        channelMap = Array(repeating:255,count:6)
+        for (slot,role) in active.enumerated() { channelMap[role] = UInt32(slot) }
+        invalidateCheck()
+    }
+    private func invalidateCheck() {
+        checkPeaks = []
+        checkStatus = "Comprueba la salida para esta configuración"
+    }
+    func assignChannel(_ role: Int,_ slot: UInt32) {
+        guard !checking,channelMap.indices.contains(role),channelMap[role] != 255,slot < UInt32(outputCount),
+              let other = channelMap.firstIndex(of:slot) else { return }
+        channelMap.swapAt(role,other)
+        invalidateCheck()
+    }
+    init() { refresh(); resetMap() }
     deinit { if let checkRoute { ljroute_destroy(checkRoute) }; if let handle { ljhifi_destroy(handle) } }
     func startCheck() {
         guard checkRoute == nil else { return }
@@ -488,7 +507,17 @@ import Combine
         alert.addButton(withTitle: "Comprobar")
         alert.addButton(withTitle: "Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn, checkRoute == nil else { return }
-        guard let route = ljroute_start_hifi_check(mode) else { checkStatus = "Ruta ocupada o no disponible · detén otra prueba"; return }
+        guard let handle else { return }
+        var profile = [CChar](repeating:0,count:32768)
+        let length = ljhifi_export(handle,&profile,UInt32(profile.count))
+        guard length > 0 else { checkStatus = "Perfil Hi-Fi no válido"; return }
+        let route = profile.withUnsafeBufferPointer { bytes in
+            channelMap.withUnsafeBufferPointer { slots in
+                ljroute_start_hifi_profile_check(bytes.baseAddress,length,slots.baseAddress,UInt32(slots.count))
+            }
+        }
+        guard let route else { checkStatus = "Ruta ocupada, perfil o asignación no disponible"; return }
+        checkPeaks = []
         checkRoute = route; checkCancelled = false; checking = true
         checkStatus = "Comprobando dispositivo y formato…"
     }
@@ -500,6 +529,11 @@ import Combine
         let state = ljroute_status(route)
         var reading = LJRouteReading()
         _ = ljroute_read(route,&reading)
+        var peaks = [Float](repeating:0,count:6)
+        var channels: UInt32 = 0
+        if ljroute_hifi_peaks(route,&peaks,6,&channels) != 0 && channels <= 6 {
+            checkPeaks = Array(peaks.prefix(Int(channels)))
+        }
         switch state {
         case 1: checkStatus = "Comprobando dispositivo y formato…"
         case 2,3:
@@ -525,20 +559,20 @@ import Combine
         epoch = ljhifi_epoch(handle); preamp = ljhifi_preamp(handle); bypass = ljhifi_bypass(handle) != 0
         bands = (0..<16).compactMap { i in var b = LJBand(); return ljhifi_get(handle, UInt32(i), &b) != 0 ? b : nil }
     }
-    func selectMode(_ i: UInt32) { guard !checking else { return }; if let handle, ljhifi_select_mode(handle,i) != 0 { refresh(); checkStatus = "Comprueba la salida para este sistema" } }
+    func selectMode(_ i: UInt32) { guard !checking else { return }; if let handle, ljhifi_select_mode(handle,i) != 0 { refresh(); resetMap() } }
     func selectRole(_ i: UInt32) { if let handle, ljhifi_select_role(handle,i) != 0 { refresh() } }
     func selectBand(_ i: UInt32) { if let handle, ljhifi_select_band(handle,i) != 0 { refresh() } }
     func edit(_ token: UInt64,_ field: UInt32,_ value: Double) {
-        if let handle, ljhifi_edit(handle,token,field,value) != 0 { refresh() }
+        guard !checking else { return }; if let handle, ljhifi_edit(handle,token,field,value) != 0 { refresh(); invalidateCheck() }
     }
-    func reset() { if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh() } }
+    func reset() { guard !checking else { return }; if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh(); invalidateCheck() } }
     func restore() {
         guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
         let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
         do {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
             if directory.path.withCString({ljhifi_restore(handle,$0)}) == 0 { status = "Revisa el almacenamiento · perfiles válidos recuperados" }
-            refresh()
+            refresh(); resetMap()
         } catch { status = "Almacenamiento no disponible" }
     }
     @discardableResult func flush() -> Bool {
@@ -553,13 +587,14 @@ import Combine
         return result != 0
     }
     func file(_ save: Bool) {
+        guard !checking else { return }
         guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
         let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
         if !save && ljhifi_dirty(handle) != 0 { status = "Hay cambios sin guardar · Guarda antes de recuperar"; return }
         do { try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
             let result = directory.path.withCString { save ? ljhifi_save(handle,$0) : ljhifi_load(handle,$0) }
             status = result == 0 ? "No se pudo completar · ajustes conservados" : result == 2 ? "Copia de seguridad recuperada" : save ? "Perfil guardado · audio sin cambios" : "Perfil recuperado · audio sin cambios"
-            refresh()
+            refresh(); if !save { resetMap() }
         } catch { status = "Almacenamiento no disponible" }
     }
 }
@@ -666,6 +701,28 @@ struct HiFiWorkspaceView: View {
                 }.id(token)
             }
             HStack { Button("Plano · canal",action:model.reset); Spacer(); Button("Recuperar"){model.file(false)}; Button("Guardar perfil"){model.file(true)} }
+            DisclosureGroup("Asignación de salidas · comprobación interna") {
+                VStack(alignment:.leading,spacing:6) {
+                    Text("Selecciona el canal candidato de cada altavoz. No confirma el cableado físico.").font(.caption).foregroundStyle(.secondary)
+                    ForEach(0..<6,id:\.self) { role in
+                        if model.channelMap[role] != 255 {
+                            HStack {
+                                Text(names[role]).frame(width:100,alignment:.leading)
+                                Picker("",selection:Binding(get:{model.channelMap[role]},set:{model.assignChannel(role,$0)})) {
+                                    ForEach(0..<model.outputCount,id:\.self) { slot in
+                                        Text("Canal \(slot+1)").tag(UInt32(slot))
+                                    }
+                                }.labelsHidden().frame(width:110).disabled(model.checking)
+                                let slot = Int(model.channelMap[role])
+                                if model.checkPeaks.indices.contains(slot) {
+                                    ProgressView(value:Double(min(1,max(0,model.checkPeaks[slot])))).tint(accent)
+                                    Text("DSP").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }.padding(.top,8)
+            }
             HStack {
                 Button(model.checking ? "Cancelar comprobación" : "Comprobar salida") {
                     if model.checking { model.stopCheck() } else { model.startCheck() }

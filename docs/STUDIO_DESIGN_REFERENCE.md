@@ -14,7 +14,7 @@ Approved visual direction: 2026-12-07. Both Windows and macOS must use the same 
 - Persistent bottom master gain strip, with horizontal fader and live dB value. Reuse existing preamp range -24 to 0 dB, smoothing/publication and persistence. In L/R, M/S and Hi-Fi, explicitly identify the edited component or selected output. Master in Hi-Fi refers to the existing master EQ. Do not silently change independent channels or system volume.
 - Compact mode for VirtualDJ: profile selector, gain fader, and EQ bands/graph only. No redundant toolbars or side navigation. Preserve keyboard access, high DPI and resize behavior.
 - All audio editor windows share the design language. Keep Hi-Fi profiles independent, and retain device/route guards. Diagnostic and settings dialogs need not introduce an audio gain control unrelated to their purpose.
-- Footer: real route/format and status; CPU/RAM only when measured with low overhead. No hard-coded telemetry. No new analysis while minimized or when disabled.
+- Footer: **one unified master-gain and audio-status strip, not a second navigation menu**, as explicitly approved on 2026-12-07. Keep filter-local Solo and domain/channel controls in the inspector; preserve history, analysis and settings in the navigation/command menus. In wide mode, remove the old bottom navigation/action row. Real route/format and status only; CPU/RAM only when measured with low overhead. No hard-coded telemetry. No new analysis while minimized or when disabled. Compact and intermediate layouts must retain access to necessary controls.
 - Spanish interface; retain product branding LJ-EQ Studio. The word PRO in the mockup is visual inspiration, not a paid tier.
 
 ## Implementation order

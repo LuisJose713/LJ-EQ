@@ -204,6 +204,7 @@ using ljeq::macos::OutputIdentity;
 // HAL control worker only. Read the endpoint twice so a mixed snapshot
 // cannot authorize a muted route. No device mutation or input capture.
 OutputIdentity inspect_output(){
+    @autoreleasepool {
     OutputIdentity result{};
     AudioDeviceID id=kAudioObjectUnknown;
     AudioStreamID stream=kAudioObjectUnknown;
@@ -229,6 +230,7 @@ OutputIdentity inspect_output(){
        read(id,kAudioDevicePropertyDeviceIsAlive,current_alive)!=noErr||!current_alive||
        !single_stream(id,kAudioDevicePropertyScopeOutput,current_stream)||current_stream!=stream)return {};
     return result.valid()?result:OutputIdentity{};
+    }
 }
 int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
@@ -248,6 +250,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             std::cerr<<"Output requires a stable, alive, output-only interleaved stereo Float32 endpoint.\n";return 1;
         }
         if(audible&&(!verified_output||!identity.matches(*verified_output))){
+            if(control)control->failure.store(3);
             std::cerr<<"Output changed after silent preflight; audible test cancelled.\n";return 1;
         }
         outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
@@ -343,7 +346,10 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,before_start)!=noErr||
         before_start!=original||read(original,kAudioDevicePropertyNominalSampleRate,before_rate)!=noErr||
         before_rate!=original_rate||(output_check&&!identity.matches(inspect_output()))){
-        std::cerr<<"Output changed before start; test cancelled.\n";return 1;
+        std::cerr<<"Output changed before start; test cancelled.\n";
+        if(control)control->failure.store(3);
+        const bool closed=route.close();
+        return !audible&&ljeq::macos::retry_tap(ljeq::macos::TapFault::output_changed,closed,attempt)?2:1;
     }
     if(stopping())return 3;
     if(capture.live_profile){

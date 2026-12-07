@@ -49,6 +49,7 @@
 #include <memory>
 #include <vector>
 #include <chrono>
+#include <cstring>
 
 namespace {
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125;
@@ -62,7 +63,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -320,7 +321,7 @@ bool install_main_menu(HWND hwnd,App& a){
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0),spectrum_hold_cmd,L"Congelar espectro")&&
-        item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,update_id,L"Buscar actualizaciones");
+        item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(ok)ok=item(audio,native_advanced_cmd,L"APO propio · Configuración de laboratorio");
 #endif
@@ -1528,6 +1529,40 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
     SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
 }
+// Manual, read-only diagnostic. No GUIDs, device names, paths, account
+// names, profile values or captured samples are included in the clipboard.
+bool copy_engine_diagnostic(HWND hwnd,App& a){
+    try{
+        const auto m=a.monitor.read();
+        using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
+        const auto presence=m.native==ljeq::deployment::NativePresence::present?L"present":m.native==ljeq::deployment::NativePresence::absent?L"absent":L"unknown";
+        const auto effect=m.effect==E::post_mix?L"post-mix":m.effect==E::pre_mix?L"pre-mix":m.effect==E::disabled?L"disabled":m.effect==E::absent?L"absent":L"unknown";
+        const auto w=a.apo.state();
+        std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";
+        report+=L"Native APO: ";report+=presence;report+=L"\r\nExternal effect: ";report+=effect;
+        report+=L"\r\nPCM rate / channels: "+std::to_wstring(m.rate)+L" / "+std::to_wstring(m.channels);
+        report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
+        report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
+        report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
+        report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
+        report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        if(a.native_route){
+            const auto n=a.native_route->snapshot();
+            report+=L"\r\nNative requested / stored / revision: "+std::to_wstring(n.requested)+L" / "+std::to_wstring(n.stored)+L" / "+std::to_wstring(n.revision);
+            report+=L"\r\nNative HRESULT: "+std::to_wstring(static_cast<unsigned long>(n.status));
+        }
+#endif
+        report+=L"\r\nStored revisions are not physical listening verification.\r\n";
+        const auto bytes=(report.size()+1)*sizeof(wchar_t);
+        auto memory=GlobalAlloc(GMEM_MOVEABLE,bytes);if(!memory)return false;
+        void* dst=GlobalLock(memory);if(!dst){GlobalFree(memory);return false;}
+        std::memcpy(dst,report.c_str(),bytes);GlobalUnlock(memory);
+        if(!OpenClipboard(hwnd)){GlobalFree(memory);return false;}
+        const bool ok=EmptyClipboard()&&SetClipboardData(CF_UNICODETEXT,memory)!=nullptr;
+        CloseClipboard();if(!ok)GlobalFree(memory);return ok;
+    }catch(...){return false;}
+}
 void audio_diagnostic(HWND hwnd,App& a){
     if(a.native_lab)return;
     cancel_audio_probe(a);cancel_solo(a);
@@ -1750,6 +1785,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id==copy_diagnostics_cmd&&lp==0){
+            SetWindowTextW(a->status,copy_engine_diagnostic(hwnd,*a)?L"Diagnóstico técnico copiado · sin datos personales":L"No se pudo copiar el diagnóstico");return 0;
         }
         if(id==startup_cmd&&a->background_services&&!a->native_lab){
             const bool enable=!studio_ui::startup::enabled();

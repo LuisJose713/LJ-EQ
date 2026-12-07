@@ -12,6 +12,8 @@
 #include <ljeq/music_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
 #include <ljeq/crossfeed_profile.hpp>
+#include <ljeq/precision_dial.hpp>
+#include <limits>
 #include <ljeq/ab_profile_level.hpp>
 #include <ljeq/equipment_presets.hpp>
 #include <memory>
@@ -133,6 +135,14 @@ int ljstudio_crossfeed(LJStudio* p,uint32_t level,uint32_t selected,uint32_t* si
     const auto before=p->profile;
     if(!p->restore(next))return 0;
     p->history.record(before);*side_selected=next.second_selected;return 1;
+}
+int32_t ljstudio_dial_position(uint32_t kind,double value){
+    if(kind>3||!std::isfinite(value))return -1;
+    return ljeq::dial_position(static_cast<ljeq::DialKind>(kind),value);
+}
+double ljstudio_dial_value(uint32_t kind,int32_t tick){
+    if(kind>3)return std::numeric_limits<double>::quiet_NaN();
+    return ljeq::dial_value(static_cast<ljeq::DialKind>(kind),tick);
 }
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){

@@ -6,6 +6,7 @@
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <new>
+#include <optional>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
 #include <memory>
@@ -14,6 +15,7 @@ struct LJStudio {
     ljeq::AdvancedProfile profile{};
     ljeq::EditorModel model;
     ljeq::EditHistory<ljeq::AdvancedProfile> history;
+    std::optional<ljeq::AdvancedProfile> reference;
     static constexpr unsigned rate=48000;
     bool reset(){
         ljeq_settings_v1 settings{};
@@ -145,6 +147,15 @@ double ljstudio_graph_drag_delta(LJGraphPlot p,double dy){
     return g.valid()&&std::isfinite(dy)?dy*(2*ljeq::GraphGeometry::range)/(g.bottom-g.top):0;
 }
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
+int ljstudio_curve_phase(const LJStudio* p,double* db,double* phase,uint32_t n){return p&&db&&phase&&db!=phase&&n>=2&&n<=4096&&p->model.curve({db,n},{phase,n});}
+int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}
+int ljstudio_has_reference(const LJStudio* p){return p&&p->reference.has_value();}
+int ljstudio_compare_reference(LJStudio* p){
+    if(!p||!p->reference)return 0;
+    const auto before=p->profile;
+    if(!p->restore(*p->reference))return 0;
+    p->history.record(before);p->reference=before;return 1;
+}
 int ljstudio_reset(LJStudio* p){if(!p)return 0;const auto before=p->profile;if(!p->reset())return 0;p->history.record(before);return 1;}
 uint32_t ljstudio_domain(const LJStudio* p){return p?p->profile.domain:0;}
 uint32_t ljstudio_active(const LJStudio* p){return p?p->profile.active:0;}

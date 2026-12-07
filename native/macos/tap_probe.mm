@@ -5,6 +5,7 @@
 #include "playback_pipeline.hpp"
 #include "tap_health.hpp"
 #include "output_identity.hpp"
+#include "hifi_hal_render.hpp"
 #include "stereo_layout.hpp"
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
@@ -66,10 +67,10 @@ bool no_input_streams(AudioObjectID device){
 bool planar_format(const AudioStreamBasicDescription& f) noexcept {
     return (f.mFormatFlags&kAudioFormatFlagIsNonInterleaved)!=0;
 }
-bool float_pcm(const AudioStreamBasicDescription& f) noexcept {
+bool float_pcm(const AudioStreamBasicDescription& f,unsigned maximum_channels=2) noexcept {
     const auto flags=kAudioFormatFlagsNativeFloatPacked|(planar_format(f)?kAudioFormatFlagIsNonInterleaved:0);
     return f.mFormatID==kAudioFormatLinearPCM&&f.mFormatFlags==flags&&
-        f.mChannelsPerFrame>=1&&f.mChannelsPerFrame<=2&&f.mBitsPerChannel==32&&
+        f.mChannelsPerFrame>=1&&f.mChannelsPerFrame<=maximum_channels&&f.mBitsPerChannel==32&&
         f.mBytesPerFrame==sizeof(float)*(planar_format(f)?1:f.mChannelsPerFrame)&&
         f.mFramesPerPacket==1&&f.mBytesPerPacket==f.mBytesPerFrame&&
         std::isfinite(f.mSampleRate)&&f.mSampleRate>=44100&&f.mSampleRate<=192000&&
@@ -210,6 +211,7 @@ struct Route {
     AudioDeviceIOProcID proc=nullptr;
     bool started=false;
     std::unique_ptr<Capture> capture;
+    std::unique_ptr<ljeq::macos::HiFiHalRender> hifi_capture;
     // No mutation of a physical endpoint. Keep callback memory alive if HAL
     // refuses to remove an active callback, until this diagnostic process exits.
     bool cleanup_attempted=false,cleanup_ok=false;
@@ -217,13 +219,14 @@ struct Route {
         if(cleanup_attempted)return cleanup_ok;
         cleanup_attempted=true;
         if(capture)capture->halt.store(true,std::memory_order_release);
+        if(hifi_capture)hifi_capture->stop();
         bool ok=true;
         if(started){if(AudioDeviceStop(aggregate,proc)!=noErr)ok=false;else started=false;}
         bool detached=true;
         if(proc&&AudioDeviceDestroyIOProcID(aggregate,proc)!=noErr){detached=false;ok=false;}
         if(aggregate!=kAudioObjectUnknown&&AudioHardwareDestroyAggregateDevice(aggregate)!=noErr)ok=false;
         if(tap!=kAudioObjectUnknown&&AudioHardwareDestroyProcessTap(tap)!=noErr)ok=false;
-        if(!detached){(void)capture.release();std::cerr<<"Callback cleanup failed; retaining context until exit.\n";}
+        if(!detached){(void)capture.release();(void)hifi_capture.release();std::cerr<<"Callback cleanup failed; retaining context until exit.\n";}
         cleanup_ok=ok;
         if(!ok){route_poisoned.store(true);std::cerr<<"HAL cleanup incomplete; automatic restart blocked.\n";}
         return ok;
@@ -236,7 +239,7 @@ int error(const char* step,OSStatus status){
 using ljeq::macos::OutputIdentity;
 // HAL control worker only. Read the endpoint twice so a mixed snapshot
 // cannot authorize a muted route. No device mutation or input capture.
-OutputIdentity inspect_output(){
+OutputIdentity inspect_output(unsigned channels=2){
     @autoreleasepool {
     OutputIdentity result{};
     AudioDeviceID id=kAudioObjectUnknown;
@@ -248,7 +251,7 @@ OutputIdentity inspect_output(){
        id==kAudioObjectUnknown||read(id,kAudioDevicePropertyDeviceIsAlive,alive)!=noErr||!alive||
        read(id,kAudioDevicePropertyNominalSampleRate,rate)!=noErr||
        !no_input_streams(id)||!single_stream(id,kAudioDevicePropertyScopeOutput,stream)||
-       read(stream,kAudioStreamPropertyVirtualFormat,format)!=noErr||!float_stereo(format,rate))return {};
+       read(stream,kAudioStreamPropertyVirtualFormat,format)!=noErr||(!float_pcm(format,channels)||format.mChannelsPerFrame!=channels||format.mSampleRate!=rate))return {};
     CFStringRef uid=nullptr;
     if(read(id,kAudioDevicePropertyDeviceUID,uid)!=noErr||!uid)return {};
     NSString* label=CFBridgingRelease(uid);
@@ -263,7 +266,7 @@ OutputIdentity inspect_output(){
        read(id,kAudioDevicePropertyNominalSampleRate,current_rate)!=noErr||current_rate!=rate||
        read(id,kAudioDevicePropertyDeviceIsAlive,current_alive)!=noErr||!current_alive||
        !single_stream(id,kAudioDevicePropertyScopeOutput,current_stream)||current_stream!=stream||
-       read(current_stream,kAudioStreamPropertyVirtualFormat,current_format)!=noErr||!float_stereo(current_format,rate)||
+       read(current_stream,kAudioStreamPropertyVirtualFormat,current_format)!=noErr||(!float_pcm(current_format,channels)||current_format.mChannelsPerFrame!=channels||current_format.mSampleRate!=rate)||
        planar_format(current_format)!=result.planar)return {};
     return result.valid()?result:OutputIdentity{};
     }
@@ -540,7 +543,7 @@ int ljroute_read(const LJRoute* h,LJRouteReading* out){
     *out={c.frames.load(),c.limited_samples.load(),c.processed.load(),c.rate.load(),c.failure.load(),c.remaining.load()};
     return 1;
 }
-int ljroute_spectrum(LJRoute* h,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps){
+int ljroute_spectrum(const LJRoute* h,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps){
     if(!h||!left||!right||!end_frame||!dropped||!gaps||count!=ljeq::macos::display_bins||h->control->state.load()!=3)return 0;
     try{
         auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
@@ -551,7 +554,7 @@ int ljroute_spectrum(LJRoute* h,float* left,float* right,uint32_t count,uint64_t
         *end_frame=c.spectrum_frame;*dropped=c.spectrum_dropped;*gaps=c.spectrum_gaps;return 1;
     }catch(...){return 0;}
 }
-int ljroute_metrics(LJRoute* h,LJRouteMetrics* out){
+int ljroute_metrics(const LJRoute* h,LJRouteMetrics* out){
     if(!h||!out||h->control->state.load()!=3)return 0;
     try{
         auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
@@ -568,11 +571,104 @@ int ljroute_shutdown_pending(){return route_busy.load()?1:0;}
 int ljroute_cleanup_failed(){return route_poisoned.load()?1:0;}
 }
 #else
+// Explicit, unmuted five-second topology diagnostic. The global stereo tap
+// can include other playback devices. Never use it to authorize muting
+// a physical multichannel endpoint. No DSP samples are emitted.
+static int run_hifi_output_check(unsigned mode){
+    using namespace ljeq::macos;
+    namespace hf=ljeq::hifi;
+    if(mode>=hf::layouts.size()||route_poisoned.load())return 1;
+    const auto profile=hf::defaults(static_cast<hf::Mode>(mode));
+    const auto identity=inspect_output(profile.outputs);
+    if(!identity.valid()){std::cerr<<"Default output does not match required Float32 channel layout.\n";return 1;}
+    Route route;
+    const pid_t pid=getpid();AudioObjectID own=kAudioObjectUnknown;
+    auto status=read(kAudioObjectSystemObject,kAudioHardwarePropertyTranslatePIDToProcessObject,own,sizeof(pid),&pid);
+    if(status!=noErr||own==kAudioObjectUnknown)return error("Resolve diagnostic process",status);
+    CATapDescription* desc=[[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(own)]];
+    if(!desc)return 1;
+    desc.name=@"LJ-EQ Hi-Fi silent topology check";desc.privateTap=YES;desc.muteBehavior=CATapUnmuted;
+    status=AudioHardwareCreateProcessTap(desc,&route.tap);
+    if(status!=noErr||route.tap==kAudioObjectUnknown)return error("Create unmuted stereo tap",status);
+    AudioStreamBasicDescription tap_format{};
+    if(read(route.tap,kAudioTapPropertyFormat,tap_format)!=noErr||!float_stereo(tap_format,identity.rate)){
+        std::cerr<<"Stereo tap does not match output clock.\n";return 1;
+    }
+    CFStringRef tap_uid=nullptr;
+    status=read(route.tap,kAudioTapPropertyUID,tap_uid);
+    if(status!=noErr||!tap_uid)return error("Read Hi-Fi tap UID",status);
+    NSString* uid=CFBridgingRelease(tap_uid);
+    NSString* outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
+    if(!outputUID)return 1;
+    NSDictionary* config=@{
+        @kAudioAggregateDeviceNameKey:@"LJ-EQ Hi-Fi silent diagnostic",
+        @kAudioAggregateDeviceUIDKey:[[NSUUID UUID] UUIDString],
+        @kAudioAggregateDeviceIsPrivateKey:@YES,
+        @kAudioAggregateDeviceSubDeviceListKey:@[@{@kAudioSubDeviceUIDKey:outputUID,@kAudioSubDeviceDriftCompensationKey:@NO}],
+        @kAudioAggregateDeviceMasterSubDeviceKey:outputUID,
+        @kAudioAggregateDeviceTapListKey:@[@{@kAudioSubTapUIDKey:uid,@kAudioSubTapDriftCompensationKey:@YES}],
+        @kAudioAggregateDeviceTapAutoStartKey:@YES
+    };
+    status=AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config,&route.aggregate);
+    if(status!=noErr||route.aggregate==kAudioObjectUnknown)return error("Create Hi-Fi private aggregate",status);
+    AudioStreamID in=kAudioObjectUnknown,out=kAudioObjectUnknown;
+    AudioStreamBasicDescription inf{},outf{};Float64 rate=0;UInt32 block=0;
+    if(!single_stream(route.aggregate,kAudioDevicePropertyScopeInput,in)||
+       !single_stream(route.aggregate,kAudioDevicePropertyScopeOutput,out)||
+       read(in,kAudioStreamPropertyVirtualFormat,inf)!=noErr||
+       read(out,kAudioStreamPropertyVirtualFormat,outf)!=noErr||
+       read(route.aggregate,kAudioDevicePropertyNominalSampleRate,rate)!=noErr||rate!=identity.rate||
+       read(route.aggregate,kAudioDevicePropertyBufferFrameSize,block)!=noErr||!block||block>8192){
+        std::cerr<<"Unsupported Hi-Fi aggregate topology.\n";return 1;
+    }
+    HiFiOutputPlan plan{};plan.rate=static_cast<unsigned>(rate);plan.physical_channels=profile.outputs;
+    // Confirm only the synthetic diagnostic mapping; it is never persisted
+    // or presented as a verified physical speaker assignment.
+    for(unsigned i=0;i<6;++i)plan.slots[i]=profile.channels[i].slot;
+    plan.confirmed=true;
+    route.hifi_capture=std::make_unique<HiFiHalRender>();
+    auto& capture=*route.hifi_capture;
+    if(!capture.prepare(inf,outf,8192,profile,plan,true))return 1;
+    status=AudioDeviceCreateIOProcID(route.aggregate,&HiFiHalRender::io_proc,&capture,&route.proc);
+    if(status!=noErr||!route.proc)return error("Register Hi-Fi silent callback",status);
+    if(!identity.matches(inspect_output(profile.outputs))){std::cerr<<"Output changed before start.\n";return 1;}
+    status=AudioDeviceStart(route.aggregate,route.proc);
+    if(status!=noErr)return error("Start Hi-Fi silent diagnostic",status);
+    route.started=true;
+    using Clock=std::chrono::steady_clock;
+    const auto start=Clock::now();TapHealth health(0);TapFault fault=TapFault::none;
+    while(Clock::now()-start<std::chrono::seconds(5)){
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+        fault=health.observe(static_cast<uint64_t>(elapsed),capture.frames(),capture.failed(),
+            identity.matches(inspect_output(profile.outputs)));
+        if(fault!=TapFault::none)break;
+    }
+    const auto frames=capture.frames();
+    const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
+    const bool closed=route.close();
+    std::cout<<"Hi-Fi silent diagnostic: "<<frames<<" PCM frames, "<<profile.outputs
+        <<" output channels at "<<rate<<" Hz; "<<(passed&&closed?"PASS":"FAIL")<<"\n";
+    std::cout<<"Original playback was not muted; no processed signal sent to speakers. Not a physical mapping or audible test.\n";
+    return passed&&closed?0:1;
+}
 int main(int argc,char** argv){
+    if(argc==3&&std::string_view(argv[1])=="--hifi-output-check"){
+        constexpr std::array<std::string_view,6> modes{"2.0","2.1","2.2","4.0","4.1","4.2"};
+        const auto found=std::find(modes.begin(),modes.end(),std::string_view(argv[2]));
+        if(found==modes.end()){std::cerr<<"Invalid Hi-Fi layout.\n";return 1;}
+        @autoreleasepool {
+            if(@available(macOS 14.2,*)){
+                try{return run_hifi_output_check(static_cast<unsigned>(found-modes.begin()));}
+                catch(...){std::cerr<<"Hi-Fi diagnostic setup failed.\n";return 1;}
+            }
+        }
+        return 1;
+    }
     const bool audible=argc==2&&std::string_view(argv[1])=="--audible-lab";
     const bool output_check=audible||(argc==2&&std::string_view(argv[1])=="--output-check");
     if(argc!=2||(!output_check&&std::string_view(argv[1])!="--capture")){
-        std::cout<<"Use --capture, --output-check or --audible-lab explicitly. No samples stored.\n";return 0;
+        std::cout<<"Use --capture, --output-check, --audible-lab or --hifi-output-check <layout> explicitly. No samples stored.\n";return 0;
     }
     if(audible){
         std::cout<<"Experimental five-second audio replacement at -6 dB after silent preflight. Lower volume first. "

@@ -2,6 +2,8 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import Combine
+import ServiceManagement
+import Carbon
 
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
@@ -93,19 +95,19 @@ import Combine
     func stopAudio() {
         if let route { ljroute_stop(route); pollAudio() }
     }
-    func pollAudio() {
+    func pollAudio(visual: Bool = true) {
         guard let route else { return }
         routeState = ljroute_status(route)
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0
         let liveRate: UInt32 = hasReading && routeState == 3 && !soloActive && reading.sample_rate >= 44100 && reading.sample_rate <= 192000 ? reading.sample_rate : 48000
-        if responseRate != liveRate { responseRate = liveRate; rebuildCurve() }
+        if visual && responseRate != liveRate { responseRate = liveRate; rebuildCurve() }
         if hasReading && reading.sample_rate > 0 && routeState <= 4 {
             routeTelemetry = String(format: "Ruta PCM Float32 · %.1f kHz · %llu cuadros · %u s restantes",
                 Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
             if reading.limited_samples > 0 { routeTelemetry += " · Reduce preamp" }
         } else { routeTelemetry = "" }
-        if routeState == 3 {
+        if visual && routeState == 3 {
             var left = [Float](repeating: -100, count: 96), right = left
             var frame: UInt64 = 0, dropped: UInt64 = 0, gaps: UInt64 = 0
             if ljroute_spectrum(route, &left, &right, 96, &frame, &dropped, &gaps) != 0 {
@@ -114,7 +116,7 @@ import Combine
             } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro esperando datos" }
         } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro sin señal" }
         var metrics = LJRouteMetrics()
-        if routeState == 3 && ljroute_metrics(route, &metrics) != 0 {
+        if visual && routeState == 3 && ljroute_metrics(route, &metrics) != 0 {
             func reading(_ flag: UInt32, _ value: Double) -> String {
                 guard metrics.flags & flag != 0 else { return "—" }
                 return value.isFinite ? String(format: "%.1f", value) : "−∞"
@@ -760,6 +762,8 @@ struct StudioView: View {
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
+    @StateObject private var startup = StudioStartup.shared
+    @State private var minimized = false
     @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil
     @State private var graphGestureActive = false
@@ -954,7 +958,29 @@ struct StudioView: View {
             }
         }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
-            .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio(); hifi.pollCheck() }
+            .task(id: model.routeState != 0 || hifi.checking) {
+                // No periodic wakeups at all when no route is active.
+                guard model.routeState != 0 || hifi.checking else { return }
+                while !Task.isCancelled {
+                    let hidden = minimized || NSApp.isHidden
+                    model.pollAudio(visual:!hidden)
+                    hifi.pollCheck()
+                    do { try await Task.sleep(nanoseconds:hidden ? 1_000_000_000 : 200_000_000) }
+                    catch { return }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
+                if (note.object as? NSWindow)?.title == "LJ-EQ Studio" {
+                    minimized = true; model.flushSession(); hifi.flush()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didDeminiaturizeNotification)) { note in
+                if (note.object as? NSWindow)?.title == "LJ-EQ Studio" { minimized = false; model.pollAudio() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                startup.refresh()
+            }
+            .onAppear { hifi.restore(); startup.refresh() }
             .onDisappear { model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 model.stopAudio(); model.flushSession(); hifi.flush()
@@ -996,6 +1022,11 @@ struct StudioView: View {
                     Button("Guardar referencia A",action:model.storeReference)
                     Button("Comparar A/B",action:model.compareReference).disabled(!model.hasReference || model.routeState != 0)
                     Button(model.showPhase ? "Ocultar fase" : "Mostrar fase",action:model.togglePhase)
+                }
+                Menu("Configuración") {
+                    Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }
+                    if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
+                    Text(startup.status)
                 }
                 Button("Hi-Fi") { showHiFi = true }
                 Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
@@ -1088,8 +1119,66 @@ struct StudioView: View {
         }.padding(24)
     }
 }
+@MainActor final class StudioStartup: ObservableObject {
+    static let shared = StudioStartup()
+    @Published private(set) var enabled = false
+    @Published private(set) var approvalRequired = false
+    @Published private(set) var status = "Inicio con macOS"
+    private let configured = "LJEQ.LoginItemConfigured.v1"
+    func refresh() {
+        let state = SMAppService.mainApp.status
+        enabled = state == .enabled
+        approvalRequired = state == .requiresApproval
+        status = enabled ? "Inicio automático activado" : approvalRequired ? "Pendiente de autorización en macOS" : "Inicio automático desactivado"
+    }
+    func setEnabled(_ on: Bool) {
+        do {
+            if on {
+                if SMAppService.mainApp.status == .notRegistered { try SMAppService.mainApp.register() }
+                else if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            } else if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
+                try SMAppService.mainApp.unregister()
+            }
+            UserDefaults.standard.set(true,forKey:configured)
+            refresh()
+        } catch { refresh(); status = "No se pudo cambiar el inicio automático" }
+    }
+    func initializeOnce() {
+        refresh()
+        guard !UserDefaults.standard.bool(forKey:configured) else { return }
+        // Do not override later approval/disable choices in System Settings.
+        UserDefaults.standard.set(true,forKey:configured)
+        if SMAppService.mainApp.status == .notRegistered { setEnabled(true) }
+    }
+}
 @MainActor final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private var waitingForAudio = false
+    private var launchedAtLogin = false
+    private func inspectLaunchEvent() {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return }
+        if event.paramDescriptor(forKeyword:AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) ||
+            event.attributeDescriptor(forKeyword:AEKeyword(keyAELaunchedAsLogInItem)) != nil {
+            launchedAtLogin = true
+        }
+    }
+    func applicationWillFinishLaunching(_ notification:Notification) { inspectLaunchEvent() }
+    func applicationDidFinishLaunching(_ notification:Notification) {
+        inspectLaunchEvent()
+        if launchedAtLogin {
+            StudioStartup.shared.refresh()
+            // SwiftUI may create the main window after this delegate callback.
+            // Minimize once, not on subsequent manual Dock activation.
+            Task { @MainActor in
+                for _ in 0..<20 {
+                    if let window = NSApp.windows.first(where: { $0.title == "LJ-EQ Studio" && $0.isVisible }) {
+                        if !window.isMiniaturized { window.miniaturize(nil) }
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds:100_000_000)
+                }
+            }
+        } else { StudioStartup.shared.initializeOnce() }
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if waitingForAudio { return .terminateLater }
         ljroute_request_shutdown()

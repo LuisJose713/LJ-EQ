@@ -135,5 +135,37 @@ int main(){
         Config preset{};check(listening_preset(static_cast<Mode>(m),static_cast<ListeningPreset>(p),preset));
         check(e->configure(rate,preset,true));
     }
+    // Live mixer, independent of EQ revisions. Logical roles are independent
+    // of physical slot order; mute wins over solo, including muted solo.
+    auto mix=defaults(Mode::quad);
+    mix.channels[front_l].slot=1;mix.channels[front_r].slot=0;
+    check(e->configure(rate,mix,true));in={.1f,.05f};
+    check(e->process(in,out,1)&&out[1]==in[0]&&out[0]==in[1]);
+    MixerSettings faders{};faders.solo_mask=1u<<rear_l;
+    check(e->submit_mixer(faders,1)&&!e->submit_mixer(faders,1));
+    check(e->process(in,out,0)&&e->mixer_revision()==0);
+    for(unsigned i=0;i<rate/50-1;++i){check(e->process(in,out,1));check(e->mixer_revision()==0);}
+    check(e->process(in,out,1)&&e->mixer_revision()==1);
+    check(out[0]==0&&out[1]==0&&out[3]==0&&out[2]>.04);
+    faders.mute_mask=faders.solo_mask;check(e->submit_mixer(faders,2));
+    for(unsigned i=0;i<rate/50;++i)check(e->process(in,out,1));
+    for(unsigned i=0;i<4;++i)check(out[i]==0);
+    faders={};faders.master_db=-6;faders.fader_db[front_r]=-6;
+    for(uint64_t rev=3;rev<=503;++rev)check(e->submit_mixer(faders,rev));
+    auto invalid_mixer=faders;invalid_mixer.solo_mask=1u<<sub2;
+    check(!e->submit_mixer(invalid_mixer,504));
+    invalid_mixer=faders;invalid_mixer.master_db=NAN;check(!e->submit_mixer(invalid_mixer,504));
+    for(unsigned i=0;i<rate/50;++i)check(e->process(in,out,1));
+    check(e->mixer_revision()==503&&std::abs(out[1]-.1*std::pow(10.,-.3))<1e-6);
+    check(std::abs(out[0]-.05*std::pow(10.,-.6))<1e-6);
+    faders.master_mute=true;check(e->submit_mixer(faders,504));
+    for(unsigned i=0;i<rate/50;++i)check(e->process(in,out,1));
+    for(unsigned i=0;i<4;++i)check(out[i]==0);
+    check(e->configure(rate,flat,true)&&e->mixer_revision()==0);
+    MixerSettings subs_only{};subs_only.solo_mask=1u<<sub2;subs_only.fader_db[sub2]=-6;
+    check(e->submit_mixer(subs_only,1));in={.1f,.1f};
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(out[5]>.02&&out[5]<.03);
+    for(unsigned i=0;i<5;++i)check(out[i]==0);
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

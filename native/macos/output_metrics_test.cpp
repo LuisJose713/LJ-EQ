@@ -20,6 +20,12 @@ int main(){
         for(unsigned i=0;i<80;++i)check(m->push(pcm,480));
         check(m->poll(r)&&(r.flags&16)&&!(r.flags&12));
         check(m->push(pcm,480)&&m->poll(r)&&r.gaps==1&&!(r.flags&12));
+        check(m->configure(fs));
+        check(m->push(pcm,480)&&m->poll(r));
+        m->skip(fs*2);
+        check(!m->poll(r));
+        check(m->push(pcm,480)&&m->poll(r));
+        check(r.end_frame==960+fs*2&&r.gaps==1&&r.dropped==0&&!(r.flags&7));
     }
     std::cout<<"OK: output LUFS M/S/I, reconstructed stereo peaks, four rates and loss invalidation\n";
 }

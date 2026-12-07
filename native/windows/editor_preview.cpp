@@ -1354,6 +1354,9 @@ void monitor_tick(HWND hwnd,App& a){
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
     const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
+        // Do not carry drag coordinates or a selected-band edit across a
+        // device/format rebind. Any already accepted settings remain intact.
+        if(a.dragging){a.dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
         cancel_audio_probe(a);cancel_solo(a);
         clear_spectrum_hold(hwnd,a);
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;a.output_stage=stage;
@@ -1666,6 +1669,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
+        if(a->dragging&&!a->syncing_fields){
+            // A captured gesture owns its original curve until release.
+            // Reject menus, shortcuts and synthetic combo changes that might
+            // replace the profile or active domain under the pointer.
+            if(id==preset_id&&event==CBN_SELCHANGE)
+                set_combo_if_changed(a->preset,a->active_preset);
+            if(id==count_id&&event==CBN_SELCHANGE)
+                set_combo_if_changed(a->count,a->model.draft().count-5);
+            if(id==kind_id&&event==CBN_SELCHANGE)
+                set_combo_if_changed(a->kind,a->model.draft().bands[a->selected].kind);
+            return 0;
+        }
         if(id==hifi_workspace_cmd&&lp==0){try{a->hifi_workspace.show(hwnd,studio_ui::profiles_directory());}catch(...){}return 0;}
         if(id==shortcut_reset||(id>=shortcut_base&&id<shortcut_base+shortcut_actions.size()*27)){
             if(a->dragging)return 0;

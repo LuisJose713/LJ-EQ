@@ -182,6 +182,10 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto end=point(1100,5);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,point(630,-6.5));
         check(GetCapture()==window,"band captures mouse");
+        const auto held_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
+        select(window,113,5); // Synthetic menu/combobox event during capture.
+        check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==held_preset&&value(hz)==initial_hz&&value(gain)==initial_gain,
+              "profile selection cannot replace the captured curve");
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(900,1));
         RECT pending{};
         // No message pump runs between these synchronous messages. The first

@@ -15,6 +15,8 @@ LJRoute* ljroute_start_solo(const char* profile,uint32_t size,uint32_t selected)
 // Explicit five-second silent Hi-Fi topology check; no audible replacement.
 // processed == 1 on successful completion, 0 on cancellation or failure.
 LJRoute* ljroute_start_hifi_check(uint32_t mode);
+// One second, -40 dBFS peak, explicit physical slot; no capture.
+LJRoute* ljroute_start_channel_tone(uint32_t channels,uint32_t slot,uint32_t bass);
 // Check a copied draft and explicit six-slot candidate map. Unused roles=255.
 // The diagnostic never authorizes audible output or persists a device map.
 LJRoute* ljroute_start_hifi_profile_check(const char* bytes,uint32_t size,const uint32_t* slots,uint32_t count);

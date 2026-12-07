@@ -21,3 +21,6 @@ The optional tap diagnostic is deliberately unmuted, private and opt-in. Run the
 
 ## Editor and render handoff
 The local SwiftUI editor now edits linked, L/R and M/S domains; switching between split domains asks for confirmation before replacing one curve. Filter type and enable state are editable. The new portable RenderBridge provides preallocated single-producer/single-consumer PCM transfer, startup priming, latched overflow/underrun and device-loss faults, and silence on invalid or stale blocks. Its synthetic regression passed locally on Linux with GCC AddressSanitizer and UndefinedBehaviorSanitizer. It is not yet connected to Core Audio playback. Use a common clock or a separately validated drift compensation strategy before routing live playback; never mute the original on the basis of this test. No GitHub Actions, release or installer.
+
+## Capture → DSP → render pipeline
+`playback_pipeline.hpp` composes the existing DirectEffect with the same-clock render bridge. It exposes a single immutable generation, preallocated capture processing, latest profile delivery and latched failure protection; synthetic tests cover L/R, mono, fast edits, underrun and device loss. The pipeline has not yet been attached to HAL callbacks or compiled on macOS. Do not mute original playback before a verified live route and rollback mechanism. Windows main is unchanged.

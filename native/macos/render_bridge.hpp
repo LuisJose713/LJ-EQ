@@ -6,7 +6,7 @@ namespace ljeq::macos {
 // Producer = capture callback; consumer = render callback. No I/O or locks.
 // Faults latch until both callbacks stop and a fresh route is constructed.
 // Not a resampler: independent physical clocks need a separate drift solution.
-enum class RenderFault : std::uint32_t { none, invalid_buffer, overflow, underrun, device_lost };
+enum class RenderFault : std::uint32_t { none, invalid_buffer, overflow, underrun, device_lost, dsp_failure };
 template<std::size_t Capacity=16384,std::size_t Channels=2,std::size_t Prime=512,std::size_t MaxBlock=8192>
 class RenderBridge {
     static_assert(Prime>0&&Prime<=Capacity&&MaxBlock>0&&MaxBlock<=Capacity);
@@ -23,6 +23,8 @@ public:
     RenderFault fault() const noexcept {return fault_.load(std::memory_order_acquire);}
     bool ready() const noexcept {return fault()==RenderFault::none&&primed.load(std::memory_order_acquire);}
     void device_lost() noexcept {fail(RenderFault::device_lost);}
+    void invalid_buffer() noexcept {fail(RenderFault::invalid_buffer);}
+    void dsp_failed() noexcept {fail(RenderFault::dsp_failure);}
     bool push(std::span<const float> pcm,std::size_t frames) noexcept {
         if(fault()!=RenderFault::none)return false;
         if(frames>MaxBlock||frames>pcm.size()/Channels){fail(RenderFault::invalid_buffer);return false;}

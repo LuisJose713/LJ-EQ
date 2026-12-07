@@ -36,6 +36,7 @@ import Carbon
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
     @Published private(set) var routeTelemetry = ""
     @Published var extendedTest = false
+    @Published private(set) var continuousAudio = false
     @Published private(set) var soloActive = false
     @Published private(set) var spectrumLeft: [Float] = []
     @Published private(set) var spectrumRight: [Float] = []
@@ -64,18 +65,20 @@ import Carbon
         refresh()
     }
     deinit { if let route { ljroute_destroy(route) }; if let engine { ljstudio_destroy(engine) } }
-    func startAudioLab() { startRoute(solo:false) }
-    func startSolo() { startRoute(solo:true) }
-    private func startRoute(solo: Bool) {
+    func startAudioLab() { startRoute(solo:false,continuous:false) }
+    func startContinuousAudio() { startRoute(solo:false,continuous:true) }
+    func startSolo() { startRoute(solo:true,continuous:false) }
+    private func startRoute(solo: Bool,continuous: Bool) {
         guard route == nil, !solo || (domain == 0 && bands.indices.contains(selection)) else { return }
         let selected = UInt32(selection)
         let token = editEpoch
         let alert = NSAlert()
-        alert.messageText = solo ? "Escuchar banda aislada" : "Prueba de audio nativo"
+        alert.messageText = solo ? "Escuchar banda aislada" : continuous ? "Activar EQ continuo · prueba de estabilidad" : "Prueba de audio nativo"
         let seconds: UInt32 = solo ? 30 : (extendedTest ? 300 : 30)
         alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio durante un máximo de \(seconds) segundos. Es una prueba: un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura."
         if solo { alert.informativeText += " Escucha aislada a −12 dB; no modifica el perfil guardado." }
-        alert.addButton(withTitle: "Iniciar prueba")
+        if continuous { alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio estéreo sin límite de tiempo hasta que lo detengas o se detecte un fallo. Es una ruta en validación; un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura." }
+        alert.addButton(withTitle: continuous ? "Activar" : "Iniciar prueba")
         alert.addButton(withTitle: "Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn, route == nil,
               !solo || (token == editEpoch && domain == 0) else { return }
@@ -83,10 +86,11 @@ import Carbon
             let data = try encoded()
             route = data.withUnsafeBytes { bytes in
                 let base = bytes.bindMemory(to: CChar.self).baseAddress
+                if continuous { return ljroute_start_continuous(base, UInt32(data.count)) }
                 return solo ? ljroute_start_solo(base, UInt32(data.count), selected) : ljroute_start(base, UInt32(data.count), seconds)
             }
             guard route != nil else { routeStatus = "Ruta no disponible · perfil incompatible o limpieza pendiente"; return }
-            soloActive = solo
+            soloActive = solo; continuousAudio = continuous
             requestedRevision = 1
             spectrumFrame = 0
             pollAudio()
@@ -105,6 +109,7 @@ import Carbon
         if hasReading && reading.sample_rate > 0 && routeState <= 4 {
             routeTelemetry = String(format: "Ruta PCM Float32 · %.1f kHz · %llu cuadros · %u s restantes",
                 Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
+            if continuousAudio { routeTelemetry = String(format:"PCM Float32 · %.1f kHz · %llu cuadros · continuo",Double(reading.sample_rate)/1000,reading.frames) }
             if reading.limited_samples > 0 { routeTelemetry += " · Reduce preamp" }
         } else { routeTelemetry = "" }
         if visual && routeState == 3 {
@@ -130,8 +135,7 @@ import Carbon
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
         case 3:
             let rev = ljroute_processed(route)
-            routeStatus = soloActive ? "Solo de banda · −12 dB · prueba" : rev == requestedRevision ? "DSP de prueba · revisión procesada " + String(rev) :
-                "DSP de prueba · actualizando filtros"
+            routeStatus = soloActive ? "Solo de banda · −12 dB · prueba" : (continuousAudio ? "DSP continuo · " : "DSP de prueba · ") + (rev == requestedRevision ? "revisión procesada " + String(rev) : "actualizando filtros")
         case 4: routeStatus = "Deteniendo ruta · restaurando audio"
         case 5, 6:
             let reasons: [UInt32: String] = [
@@ -144,7 +148,7 @@ import Carbon
             ]
             routeStatus = routeState == 5 ? "Prueba finalizada · confirma audio original" :
                 "Ruta detenida · " + (reasons[reading.failure] ?? "Diagnóstico no disponible")
-            ljroute_destroy(route); self.route = nil; routeState = 0; soloActive = false
+            ljroute_destroy(route); self.route = nil; routeState = 0; soloActive = false; continuousAudio = false
         default: break
         }
     }
@@ -905,6 +909,7 @@ struct StudioView: View {
                     if compact {
                         Divider()
                         if model.routeState == 0 {
+                            Button("Activar EQ continuo",action:model.startContinuousAudio)
                             Button("Probar audio del sistema",action:model.startAudioLab)
                         } else {
                             Button("Detener prueba de audio",action:model.stopAudio).disabled(model.routeState == 4)
@@ -1139,7 +1144,8 @@ struct StudioView: View {
                 Spacer()
                 Toggle("Prueba 5 min", isOn: $model.extendedTest).toggleStyle(.checkbox)
                     .disabled(model.routeState != 0)
-                Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener prueba") {
+                if model.routeState == 0 { Button("Activar EQ continuo",action:model.startContinuousAudio) }
+                Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener audio") {
                     if model.routeState == 0 { model.startAudioLab() } else { model.stopAudio() }
                 }.disabled(model.routeState == 4)
             }

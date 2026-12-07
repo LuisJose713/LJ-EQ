@@ -1,6 +1,7 @@
 #include <ljeq/drift_resampler.hpp>
 #include <iostream>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 using namespace ljeq;
@@ -27,5 +28,22 @@ int main(){
     bool starved=false;for(int i=0;i<20;++i){const auto got=r->render(y,64);if(got<64){starved=true;for(std::size_t k=got;k<64;++k)check(y[k]==0);break;}}
     check(starved&&!r->stats().primed);std::vector<float> refill(256,.25f);check(r->push(refill,256)==256&&r->render(y,64)==64);for(float v:y)check(std::abs(v-.25f)<1e-6);
     check(r->push({},1)==0);check(r->render({},1)==0);
+    constexpr float max=std::numeric_limits<float>::max();
+    auto extreme=std::make_unique<DriftResampler<2,1024>>(128);
+    std::vector<float> hostile(192*2,0.f);float result[2]{};
+    for(std::size_t k=0;k<48;++k){
+        const double a=.94*std::numbers::pi*(double(k)-23.);
+        const double sinc=std::abs(a)<1e-12?1.:std::sin(a)/a;
+        hostile[2*k]=std::copysign(max,sinc);hostile[2*k+1]=-hostile[2*k];
+    }
+    check(extreme->push(hostile,192)==192);check(extreme->render(result,1)==1);
+    std::cout<<"Extreme output: "<<result[0]<<", "<<result[1]<<std::endl;
+    check(std::isfinite(result[0])&&std::isfinite(result[1]));
+    check(result[0]==max&&result[1]==-max);
+    auto normal=std::make_unique<DriftResampler<2,1024>>(128);
+    for(std::size_t k=0;k<192;++k){hostile[2*k]=1.5f;hostile[2*k+1]=-.25f;}
+    check(normal->push(hostile,192)==192);check(normal->render(result,1)==1);
+    check(std::abs(result[0]-1.5f)<1e-6f&&std::abs(result[1]+.25f)<1e-6f);
+    std::cout<<"OK: extreme finite PCM saturation and normal headroom preserved\n";
     std::cout<<"OK: simulated 3 x 60 seconds, clock correction, stereo isolation, level, overflow and startup silence\n";
 }

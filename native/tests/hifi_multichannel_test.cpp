@@ -397,7 +397,8 @@ int main(){
     check(workspace.select_mode(5)&&workspace.select_role(sub2)&&workspace.band()==5&&workspace.inspect().bands[5].gain==-4);
     check(workspace.save(root));
     check(workspace.reset_curve(5,sub2)&&workspace.inspect().bands[5].gain==0);
-    check(workspace.load(root)==RecoveryState::primary&&workspace.inspect().bands[5].gain==-4);
+    check(workspace.load(root)==RecoveryState::blocked&&workspace.inspect().bands[5].gain==0);
+    check(workspace.load(root,true)==RecoveryState::primary&&workspace.inspect().bands[5].gain==-4);
     // Complete parametric fields: no stale callbacks or cross-channel edits.
     using Field=Workspace::Field;
     const auto old_epoch=workspace.selection_epoch();
@@ -411,5 +412,13 @@ int main(){
     check(edited_curve.bands[5].hz==100&&edited_curve.bands[5].q==2.5&&!edited_curve.bands[5].enabled);
     check(edited_curve.preamp==-6&&edited_curve.bypass&&edited_curve.bands[5].gain==-4);
     const auto reset_epoch=workspace.selection_epoch();check(workspace.reset_curve(5,sub2)&&!workspace.edit(reset_epoch,Field::gain,2));
+    // First-open restore is read-only and cannot overwrite unsaved drafts.
+    Workspace reopened;check(reopened.restore_initial(root)&&reopened.select_mode(5)&&reopened.select_role(sub2)&&reopened.select_band(5));
+    check(reopened.inspect().bands[5].gain==-4&&!reopened.current_unsaved());
+    check(reopened.edit(reopened.selection_epoch(),Field::gain,-7)&&reopened.current_unsaved());
+    check(reopened.load(root)==RecoveryState::blocked&&reopened.inspect().bands[5].gain==-7);
+    check(reopened.select_mode(0)&&!reopened.current_unsaved());
+    check(reopened.select_mode(5)&&reopened.current_unsaved());
+    check(reopened.save(root)&&!reopened.current_unsaved());
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

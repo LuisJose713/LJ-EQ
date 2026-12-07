@@ -79,6 +79,7 @@ class HiFiWorkspaceWindow {
                 if(directory.empty()){status=L"Almacenamiento no disponible";refresh();return;}
                 if(id==save_id)status=model.save(directory)?L"Perfil guardado · audio sin cambios":L"No se pudo guardar · original conservado";
                 else{
+                    if(model.current_unsaved()){status=L"Hay cambios sin guardar · Guarda antes de recuperar";refresh();return;}
                     auto r=model.load(directory);
                     status=r==ljeq::hifi::RecoveryState::primary?L"Perfil recuperado · audio sin cambios":
                         r==ljeq::hifi::RecoveryState::backup?L"Copia de seguridad recuperada":L"No hay perfil válido · ajustes conservados";
@@ -131,6 +132,7 @@ public:
     bool show(HWND owner,const std::filesystem::path& path){
         if(window){ShowWindow(window,SW_SHOW);SetForegroundWindow(window);return true;}
         directory=path;
+        try{if(!model.restore_initial(directory))status=L"Revisa el almacenamiento · perfiles válidos recuperados";}catch(...){status=L"No se pudo recuperar el almacenamiento";}
         WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"LJEQHiFiWorkspace";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
         const auto dpi=GetDpiForWindow(owner);RECT r{0,0,MulDiv(652,dpi?dpi:96,96),MulDiv(542,dpi?dpi:96,96)};

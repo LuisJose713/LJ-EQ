@@ -42,3 +42,6 @@ Separate offline drafts for each of the six layouts, with per-role band selectio
 
 ## Essential offline parametric controls
 The isolated workspace now supports gain, frequency, Q, bell/shelf type, band enable, preamp and per-curve bypass. Field-level edits merge into the current curve and validate through the existing coefficient generator. Selection epochs invalidate delayed controls after navigation, reset or profile recovery. These are the existing essential EQ functions, not new processing modes; audio hardware remains disconnected in this workspace. Windows retains the original dark palette and uses parameter selection plus small increment/decrement controls; macOS uses native dark sliders and filter controls. Build and physical review pending.
+
+## Safe workspace restore
+First opening restores saved layouts without changing system audio or replacing dirty drafts. Unsaved edits are tracked per layout; normal recovery refuses to overwrite them. Explicit save clears the dirty flag only on success. No automatic writes during navigation. UI reports blocked recovery; manual save remains required. Tests cover restore, dirty-state isolation and rejected recovery. No new visual modules; physical integration remains pending.

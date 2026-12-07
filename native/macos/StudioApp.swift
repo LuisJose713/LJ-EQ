@@ -366,9 +366,19 @@ import Combine
         if let handle, ljhifi_edit(handle,token,field,value) != 0 { refresh() }
     }
     func reset() { if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh() } }
+    func restore() {
+        guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
+        let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
+        do {
+            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            if directory.path.withCString({ljhifi_restore(handle,$0)}) == 0 { status = "Revisa el almacenamiento · perfiles válidos recuperados" }
+            refresh()
+        } catch { status = "Almacenamiento no disponible" }
+    }
     func file(_ save: Bool) {
         guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
         let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
+        if !save && ljhifi_dirty(handle) != 0 { status = "Hay cambios sin guardar · Guarda antes de recuperar"; return }
         do { try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
             let result = directory.path.withCString { save ? ljhifi_save(handle,$0) : ljhifi_load(handle,$0) }
             status = result == 0 ? "No se pudo completar · ajustes conservados" : result == 2 ? "Copia de seguridad recuperada" : save ? "Perfil guardado · audio sin cambios" : "Perfil recuperado · audio sin cambios"
@@ -440,6 +450,7 @@ struct HiFiWorkspaceView: View {
             HStack { Button("Plano · canal",action:model.reset); Spacer(); Button("Recuperar"){model.file(false)}; Button("Guardar perfil"){model.file(true)} }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:650).preferredColorScheme(.dark)
+            .onAppear { model.restore() }
     }
 }
 struct StudioView: View {

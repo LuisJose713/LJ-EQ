@@ -46,6 +46,8 @@ int ljhifi_edit(LJHiFiWorkspace* p,uint64_t token,uint32_t field,double value){
 }
 int ljhifi_reset(LJHiFiWorkspace* p,uint32_t m,uint32_t r){return p&&p->model.reset_curve(m,r);}
 int ljhifi_save(LJHiFiWorkspace* p,const char* directory){try{return p&&directory&&*directory&&p->model.save(directory);}catch(...){return 0;}}
+int ljhifi_restore(LJHiFiWorkspace* p,const char* directory){try{return p&&directory&&*directory&&p->model.restore_initial(directory);}catch(...){return 0;}}
+uint32_t ljhifi_dirty(const LJHiFiWorkspace* p){return p&&p->model.current_unsaved();}
 int ljhifi_load(LJHiFiWorkspace* p,const char* directory){try{
     if(!p||!directory||!*directory)return 0;
     const auto s=p->model.load(directory);

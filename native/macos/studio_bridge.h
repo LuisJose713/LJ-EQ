@@ -24,6 +24,8 @@ int ljhifi_edit(LJHiFiWorkspace*,uint64_t,uint32_t,double);
 int ljhifi_reset(LJHiFiWorkspace*,uint32_t,uint32_t);
 int ljhifi_save(LJHiFiWorkspace*,const char*);
 int ljhifi_load(LJHiFiWorkspace*,const char*);
+int ljhifi_restore(LJHiFiWorkspace*,const char*);
+uint32_t ljhifi_dirty(const LJHiFiWorkspace*);
 typedef struct LJBand { double hz,gain,q,slope; uint32_t kind,enabled; } LJBand;
 int ljhifi_get(const LJHiFiWorkspace*,uint32_t,LJBand*);
 typedef struct LJDynamicBand { double hz,q,threshold,range,attack,release; uint32_t enabled; } LJDynamicBand;

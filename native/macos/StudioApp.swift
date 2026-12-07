@@ -12,7 +12,7 @@ import Carbon
     @Published private(set) var showPhase = false
     @Published private(set) var hasReference = false
     private var curveSampleCount = 601
-    private var responseRate: UInt32 = 48000
+    @Published private(set) var responseRate: UInt32 = 48000
     @Published private(set) var preamp = 0.0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false

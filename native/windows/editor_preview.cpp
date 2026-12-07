@@ -1402,11 +1402,13 @@ void monitor_tick(HWND hwnd,App& a){
     }
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.native_lab){
+        // Optional loopback may restart or fail without affecting playback.
+        // The native route independently revalidates endpoint and format.
         if(a.native_route&&!a.native_lab_failed&&
-           (!ready||m.cable||!format_known||!a.native_route->observe(m.id,m.rate,m.channels))){
+           (!m.endpoint_ready||m.cable||!format_known||!a.native_route->observe(m.id,m.rate,m.channels))){
             a.native_route->stop();a.native_lab_failed=true;
         }
-        if(!a.native_route&&!a.native_lab_failed&&ready&&!m.cable&&format_known&&identified){
+        if(!a.native_route&&!a.native_lab_failed&&m.endpoint_ready&&!m.cable&&format_known&&identified){
             try{
                 a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(m.id,m.rate,m.channels);
                 if(!a.native_route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint))
@@ -1541,6 +1543,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";
         report+=L"Native APO: ";report+=presence;report+=L"\r\nExternal effect: ";report+=effect;
         report+=L"\r\nPCM rate / channels: "+std::to_wstring(m.rate)+L" / "+std::to_wstring(m.channels);
+        report+=L"\r\nEndpoint metadata verified: ";report+=m.endpoint_ready?L"yes":L"no";
         report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
         report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";

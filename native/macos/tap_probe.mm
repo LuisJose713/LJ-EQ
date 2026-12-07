@@ -37,6 +37,7 @@ struct LiveControl {
     std::atomic<uint64_t> processed{0},frames{0},limited_samples{0};
     std::atomic<uint32_t> rate{0},failure{0},remaining{0};
     unsigned duration=30;
+    bool hifi_check=false;
     std::optional<ljeq_band_v1> solo;
     std::mutex analysis_mutex;
     ljeq::macos::DisplaySpectrum display{};
@@ -480,101 +481,12 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     else std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
     return 0;
 }
-}
-#ifdef LJEQ_STUDIO_ROUTE
-struct LJRoute {std::shared_ptr<LiveControl> control;};
-extern "C" {
-static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uint32_t selected){
-    if(!bytes||!size||size>16384||(seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
-    bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
-    shutdown_requested.store(false);
-    try{
-        auto control=std::make_shared<LiveControl>();control->duration=seconds;
-        if(selected!=UINT32_MAX){
-            ljeq::AdvancedProfile p{};
-            if(seconds!=30||!ljeq::AdvancedProfileCodec::decode({bytes,size},48000,p)||p.domain||selected>=p.first.count){route_busy.store(false);return nullptr;}
-            control->solo=p.first.bands[selected];
-        }
-        if(!control->profiles.submit({bytes,size})){route_busy.store(false);return nullptr;}
-        auto handle=std::make_unique<LJRoute>();handle->control=control;
-        std::thread worker([control]{
-            @autoreleasepool {
-                int result=1;
-                try{
-                    OutputIdentity verified{};
-                    if(@available(macOS 14.2,*)){
-                        // Retry only unmuted preflight, never the audible route.
-                        for(unsigned attempt=1;attempt<=3;++attempt){
-                            control->failure.store(0);
-                            result=run(attempt,true,false,&verified,control.get());
-                            if(result!=2||control->stop.load()||shutdown_requested.load())break;
-                            for(unsigned wait=0;wait<10*attempt&&!control->stop.load()&&!shutdown_requested.load();++wait)
-                                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                        }
-                        if(result==0&&!control->stop.load()&&!shutdown_requested.load())result=run(1,true,true,&verified,control.get());
-                        else if((control->stop.load()||shutdown_requested.load())&&!route_poisoned.load())result=3;
-                    }
-                }catch(...){result=1;}
-                const bool good=(result==0||result==3)&&!route_poisoned.load();
-                if(route_poisoned.load())control->failure.store(7);
-                else if(!good&&!control->failure.load())control->failure.store(1);
-                control->remaining.store(0);
-                route_busy.store(false);
-                control->state.store(good?5u:6u);
-            }
-        });
-        worker.detach();return handle.release();
-    }catch(...){route_busy.store(false);return nullptr;}
-}
-LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return start_route(bytes,size,seconds,UINT32_MAX);}
-LJRoute* ljroute_start_solo(const char* bytes,uint32_t size,uint32_t selected){if(selected>=LJEQ_MAX_BANDS)return nullptr;return start_route(bytes,size,30,selected);}
-uint64_t ljroute_submit(LJRoute* h,const char* bytes,uint32_t size){
-    if(!h||h->control->solo||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;
-    try{return h->control->profiles.submit({bytes,size});}catch(...){return 0;}
-}
-uint32_t ljroute_status(const LJRoute* h){
-    if(!h)return 0;const auto state=h->control->state.load();
-    return h->control->stop.load()&&state<=3?4:state;
-}
-uint64_t ljroute_processed(const LJRoute* h){return h?h->control->processed.load():0;}
-int ljroute_read(const LJRoute* h,LJRouteReading* out){
-    if(!h||!out)return 0;
-    const auto& c=*h->control;
-    *out={c.frames.load(),c.limited_samples.load(),c.processed.load(),c.rate.load(),c.failure.load(),c.remaining.load()};
-    return 1;
-}
-int ljroute_spectrum(const LJRoute* h,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps){
-    if(!h||!left||!right||!end_frame||!dropped||!gaps||count!=ljeq::macos::display_bins||h->control->state.load()!=3)return 0;
-    try{
-        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
-        const auto frames=c.frames.load();
-        if(!c.spectrum_frame||frames>c.spectrum_frame+c.rate.load()/2)return 0;
-        std::copy(c.display.left.begin(),c.display.left.end(),left);
-        std::copy(c.display.right.begin(),c.display.right.end(),right);
-        *end_frame=c.spectrum_frame;*dropped=c.spectrum_dropped;*gaps=c.spectrum_gaps;return 1;
-    }catch(...){return 0;}
-}
-int ljroute_metrics(const LJRoute* h,LJRouteMetrics* out){
-    if(!h||!out||h->control->state.load()!=3)return 0;
-    try{
-        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
-        const auto& m=c.metrics;
-        if(!m.end_frame||c.frames.load()>m.end_frame+c.rate.load()/2)return 0;
-        *out={m.end_frame,m.dropped,m.gaps,m.flags,m.momentary,m.short_term,m.integrated,m.peak_l,m.peak_r};
-        return 1;
-    }catch(...){return 0;}
-}
-void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}
-void ljroute_destroy(LJRoute* h){if(h){ljroute_stop(h);delete h;}}
-void ljroute_request_shutdown(){shutdown_requested.store(true);}
-int ljroute_shutdown_pending(){return route_busy.load()?1:0;}
-int ljroute_cleanup_failed(){return route_poisoned.load()?1:0;}
-}
-#else
 // Explicit, unmuted five-second topology diagnostic. The global stereo tap
 // can include other playback devices. Never use it to authorize muting
 // a physical multichannel endpoint. No DSP samples are emitted.
-static int run_hifi_output_check(unsigned mode){
+static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr){
+    const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
+    if(stopping())return 3;
     using namespace ljeq::macos;
     namespace hf=ljeq::hifi;
     if(mode>=hf::layouts.size()||route_poisoned.load())return 1;
@@ -632,26 +544,146 @@ static int run_hifi_output_check(unsigned mode){
     status=AudioDeviceCreateIOProcID(route.aggregate,&HiFiHalRender::io_proc,&capture,&route.proc);
     if(status!=noErr||!route.proc)return error("Register Hi-Fi silent callback",status);
     if(!identity.matches(inspect_output(profile.outputs))){std::cerr<<"Output changed before start.\n";return 1;}
+    if(stopping())return 3;
+    if(control){control->rate.store(static_cast<uint32_t>(rate));control->remaining.store(5);control->state.store(2);}
     status=AudioDeviceStart(route.aggregate,route.proc);
     if(status!=noErr)return error("Start Hi-Fi silent diagnostic",status);
     route.started=true;
     using Clock=std::chrono::steady_clock;
     const auto start=Clock::now();TapHealth health(0);TapFault fault=TapFault::none;
+    bool cancelled=false;
     while(Clock::now()-start<std::chrono::seconds(5)){
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if(stopping()){cancelled=true;break;}
         const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
         fault=health.observe(static_cast<uint64_t>(elapsed),capture.frames(),capture.failed(),
             identity.matches(inspect_output(profile.outputs)));
+        if(control){control->frames.store(capture.frames());control->remaining.store(static_cast<uint32_t>(std::max<int64_t>(0,5-elapsed/1000)));if(capture.frames())control->state.store(3);}
         if(fault!=TapFault::none)break;
     }
     const bool closed=route.close();
     const auto frames=capture.frames();
     const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
+    if(control){control->frames.store(frames);if(!closed)control->failure.store(7);else if(fault!=TapFault::none)control->failure.store(static_cast<uint32_t>(fault)+1);else if(!passed&&!cancelled)control->failure.store(capture.failed()?4u:8u);}
+    if(cancelled)return closed?3:1;
     std::cout<<"Hi-Fi silent diagnostic: "<<frames<<" PCM frames, "<<profile.outputs
         <<" output channels at "<<rate<<" Hz; "<<(passed&&closed?"PASS":"FAIL")<<"\n";
     std::cout<<"Original playback was not muted; no processed signal sent to speakers. Not a physical mapping or audible test.\n";
     return passed&&closed?0:1;
 }
+}
+#ifdef LJEQ_STUDIO_ROUTE
+struct LJRoute {std::shared_ptr<LiveControl> control;};
+extern "C" {
+static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uint32_t selected){
+    if(!bytes||!size||size>16384||(seconds!=30&&seconds!=300)||route_poisoned.load())return nullptr;
+    bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
+    shutdown_requested.store(false);
+    try{
+        auto control=std::make_shared<LiveControl>();control->duration=seconds;
+        if(selected!=UINT32_MAX){
+            ljeq::AdvancedProfile p{};
+            if(seconds!=30||!ljeq::AdvancedProfileCodec::decode({bytes,size},48000,p)||p.domain||selected>=p.first.count){route_busy.store(false);return nullptr;}
+            control->solo=p.first.bands[selected];
+        }
+        if(!control->profiles.submit({bytes,size})){route_busy.store(false);return nullptr;}
+        auto handle=std::make_unique<LJRoute>();handle->control=control;
+        std::thread worker([control]{
+            @autoreleasepool {
+                int result=1;
+                try{
+                    OutputIdentity verified{};
+                    if(@available(macOS 14.2,*)){
+                        // Retry only unmuted preflight, never the audible route.
+                        for(unsigned attempt=1;attempt<=3;++attempt){
+                            control->failure.store(0);
+                            result=run(attempt,true,false,&verified,control.get());
+                            if(result!=2||control->stop.load()||shutdown_requested.load())break;
+                            for(unsigned wait=0;wait<10*attempt&&!control->stop.load()&&!shutdown_requested.load();++wait)
+                                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        }
+                        if(result==0&&!control->stop.load()&&!shutdown_requested.load())result=run(1,true,true,&verified,control.get());
+                        else if((control->stop.load()||shutdown_requested.load())&&!route_poisoned.load())result=3;
+                    }
+                }catch(...){result=1;}
+                const bool good=(result==0||result==3)&&!route_poisoned.load();
+                if(route_poisoned.load())control->failure.store(7);
+                else if(!good&&!control->failure.load())control->failure.store(1);
+                control->remaining.store(0);
+                route_busy.store(false);
+                control->state.store(good?5u:6u);
+            }
+        });
+        worker.detach();return handle.release();
+    }catch(...){route_busy.store(false);return nullptr;}
+}
+LJRoute* ljroute_start(const char* bytes,uint32_t size,uint32_t seconds){return start_route(bytes,size,seconds,UINT32_MAX);}
+LJRoute* ljroute_start_solo(const char* bytes,uint32_t size,uint32_t selected){if(selected>=LJEQ_MAX_BANDS)return nullptr;return start_route(bytes,size,30,selected);}
+LJRoute* ljroute_start_hifi_check(uint32_t mode){
+    if(mode>=ljeq::hifi::layouts.size()||route_poisoned.load())return nullptr;
+    bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
+    shutdown_requested.store(false);
+    try{
+        auto control=std::make_shared<LiveControl>();control->duration=5;control->hifi_check=true;
+        auto handle=std::make_unique<LJRoute>();handle->control=control;
+        std::thread worker([control,mode]{
+            @autoreleasepool {
+                int result=1;
+                try{if(@available(macOS 14.2,*))result=run_hifi_output_check(mode,control.get());}catch(...){result=1;}
+                if(route_poisoned.load())control->failure.store(7);
+                const bool good=(result==0||result==3)&&!route_poisoned.load();
+                if(!good&&!control->failure.load())control->failure.store(1);
+                // A cancelled diagnostic is a distinct result, not a PASS.
+                control->processed.store(result==0&&good?1:0);
+                control->remaining.store(0);route_busy.store(false);control->state.store(good?5u:6u);
+            }
+        });
+        worker.detach();return handle.release();
+    }catch(...){route_busy.store(false);return nullptr;}
+}
+uint64_t ljroute_submit(LJRoute* h,const char* bytes,uint32_t size){
+    if(!h||h->control->hifi_check||h->control->solo||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;
+    try{return h->control->profiles.submit({bytes,size});}catch(...){return 0;}
+}
+uint32_t ljroute_status(const LJRoute* h){
+    if(!h)return 0;const auto state=h->control->state.load();
+    return h->control->stop.load()&&state<=3?4:state;
+}
+uint64_t ljroute_processed(const LJRoute* h){return h?h->control->processed.load():0;}
+int ljroute_read(const LJRoute* h,LJRouteReading* out){
+    if(!h||!out)return 0;
+    const auto& c=*h->control;
+    *out={c.frames.load(),c.limited_samples.load(),c.processed.load(),c.rate.load(),c.failure.load(),c.remaining.load()};
+    return 1;
+}
+int ljroute_spectrum(const LJRoute* h,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps){
+    if(!h||!left||!right||!end_frame||!dropped||!gaps||count!=ljeq::macos::display_bins||h->control->state.load()!=3)return 0;
+    try{
+        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
+        const auto frames=c.frames.load();
+        if(!c.spectrum_frame||frames>c.spectrum_frame+c.rate.load()/2)return 0;
+        std::copy(c.display.left.begin(),c.display.left.end(),left);
+        std::copy(c.display.right.begin(),c.display.right.end(),right);
+        *end_frame=c.spectrum_frame;*dropped=c.spectrum_dropped;*gaps=c.spectrum_gaps;return 1;
+    }catch(...){return 0;}
+}
+int ljroute_metrics(const LJRoute* h,LJRouteMetrics* out){
+    if(!h||!out||h->control->state.load()!=3)return 0;
+    try{
+        auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
+        const auto& m=c.metrics;
+        if(!m.end_frame||c.frames.load()>m.end_frame+c.rate.load()/2)return 0;
+        *out={m.end_frame,m.dropped,m.gaps,m.flags,m.momentary,m.short_term,m.integrated,m.peak_l,m.peak_r};
+        return 1;
+    }catch(...){return 0;}
+}
+void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}
+void ljroute_destroy(LJRoute* h){if(h){ljroute_stop(h);delete h;}}
+void ljroute_request_shutdown(){shutdown_requested.store(true);}
+int ljroute_shutdown_pending(){return route_busy.load()?1:0;}
+int ljroute_cleanup_failed(){return route_poisoned.load()?1:0;}
+}
+#else
 int main(int argc,char** argv){
     if(argc==3&&std::string_view(argv[1])=="--hifi-output-check"){
         constexpr std::array<std::string_view,6> modes{"2.0","2.1","2.2","4.0","4.1","4.2"};

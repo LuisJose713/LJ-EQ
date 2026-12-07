@@ -859,6 +859,7 @@ struct StudioView: View {
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
     @StateObject private var startup = StudioStartup.shared
+    @StateObject private var updates = StudioUpdates()
     @State private var minimized = false
     @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil

@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/hifi_crossover.hpp>
 #include <ljeq/hifi_meter.hpp>
+#include <ljeq/hifi_mixer.hpp>
 #include <ljeq/hifi_bass_phase.hpp>
 #include <ljeq/control.hpp>
 #include <atomic>
@@ -37,6 +38,7 @@ struct Config {
     unsigned crossover_slope=24;
     BassFeed bass_feed=BassFeed::summed_mono;
     std::array<double,2> bass_phase_deg{},subsonic_hz{};
+    MixerSettings mixer{};
 };
 inline Config defaults(Mode mode) noexcept {
     Config c{};c.mode=mode;
@@ -167,6 +169,7 @@ class Engine {
     std::array<BassPhase,2> phase{};
     std::array<Subsonic,2> subsonic{};
     OutputMeter meter;
+    Mixer mixer;
     std::uint64_t total_frames=0;
     Config config{};unsigned head=0,mains=0,subs=0;
     double ceiling=1,gain=1,release=0,rear=1;
@@ -187,7 +190,7 @@ public:
             if(i>=sub_count&&(c.bass_phase_deg[i]!=0||c.subsonic_hz[i]!=0))return false;
             if(!next_phase[i].configure(rate,c.cutoff,c.bass_phase_deg[i])||!next_subsonic[i].configure(rate,c.subsonic_hz[i]))return false;
         }
-        unsigned seen=0;
+        unsigned seen=0,active_mask=0;
         std::array<ljeq::Prepared,6> prepared{};
         for(unsigned i=0;i<6;++i){
             const bool active=i<main_count||(i>=sub1&&i<sub1+sub_count);
@@ -195,9 +198,10 @@ public:
             if(!active){if(p.slot!=unused)return false;continue;}
             if(p.slot>=c.outputs||(seen&(1u<<p.slot))||!valid(p.trim_db,-24,6)||!valid(p.delay_ms,0,30))return false;
             if(!prepare_eq(p.eq,rate,prepared[i]))return false;
-            seen|=1u<<p.slot;
+            seen|=1u<<p.slot;active_mask|=1u<<i;
         }
         HiFiCrossover next;if(!next.configure(rate,c.cutoff,c.crossover_slope))return false;
+        if(!mixer.configure(rate,active_mask,c.mixer))return false;
         config=c;crossover=next;phase=next_phase;subsonic=next_subsonic;mains=main_count;subs=sub_count;
         for(unsigned i=0;i<6;++i)equalizers[i].install(prepared[i]);
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
@@ -221,6 +225,10 @@ public:
         mailbox.push(update);last_submitted=revision;return true;
     }
     std::uint64_t processed_revision()const noexcept{return processed.load(std::memory_order_acquire);}
+    bool submit_mixer(const MixerSettings& settings,std::uint64_t revision)noexcept{
+        return ready.load(std::memory_order_acquire)&&mixer.submit(settings,revision);
+    }
+    std::uint64_t mixer_revision()const noexcept{return mixer.processed_revision();}
     bool read_meter(MeterReading& out)const noexcept{return ready.load(std::memory_order_acquire)&&meter.read(out);}
     // No allocation, locks, device changes or logging. Separate buffers.
     bool process(std::span<const float> input,std::span<float> output,unsigned frames) noexcept {
@@ -228,7 +236,7 @@ public:
         if(!frames)return true;
         const auto a=reinterpret_cast<std::uintptr_t>(input.data()),b=reinterpret_cast<std::uintptr_t>(output.data());
         if(a<=b?b-a<std::size_t(frames)*2*sizeof(float):a-b<std::size_t(frames)*config.outputs*sizeof(float))return false;
-        take_update();
+        take_update();mixer.begin_block();
         MeterReading reading{};reading.outputs=config.outputs;
         std::array<double,6> energy{};
         const auto clean=[](float x){return std::isfinite(x)?std::clamp(double(x),-16.,16.):0.;};
@@ -253,9 +261,11 @@ public:
                     std::fill_n(dst,std::size_t(frames-f)*config.outputs,0.f);return false;
                 }
                 history[i][head]=filtered;v[i]=history[i][(head+capacity-delay[i])%capacity];
-                peak=std::max(peak,std::abs(v[i]));
+                // Peak protection evaluates the post-fader signal below.
             }
             head=(head+1)%capacity;
+            mixer.process(v);
+            for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)peak=std::max(peak,std::abs(v[i]));
             const double target=peak>ceiling?ceiling/peak:1.;gain=std::min(target,gain+(1.-gain)*release);
             for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)dst[config.channels[i].slot]=static_cast<float>(v[i]*gain);
             for(unsigned i=0;i<config.outputs;++i){
@@ -267,7 +277,7 @@ public:
         }
         total_frames+=frames;reading.frames=total_frames;
         for(unsigned i=0;i<config.outputs;++i)reading.rms[i]=static_cast<float>(std::sqrt(energy[i]/frames));
-        meter.publish(reading);return true;
+        meter.publish(reading);mixer.finish_block();return true;
     }
 };
 }

@@ -158,6 +158,12 @@ double ljstudio_graph_drag_delta(LJGraphPlot p,double dy){
 }
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
 int ljstudio_curve_phase(const LJStudio* p,double* db,double* phase,uint32_t n){return p&&db&&phase&&db!=phase&&n>=2&&n<=4096&&p->model.curve({db,n},{phase,n});}
+int ljstudio_curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* phase,uint32_t n){
+    if(!p||!db||db==phase||n<2||n>4096||rate<44100||rate>192000)return 0;
+    ljeq::EditorModel response;
+    if(!response.bind(rate,p->model.draft()))return 0;
+    return response.curve({db,n},phase?std::span<double>{phase,n}:std::span<double>{});
+}
 int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}
 int ljstudio_has_reference(const LJStudio* p){return p&&p->reference.has_value();}
 int ljstudio_compare_reference(LJStudio* p){

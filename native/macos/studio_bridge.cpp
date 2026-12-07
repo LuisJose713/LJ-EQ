@@ -178,7 +178,8 @@ int ljstudio_can_redo(const LJStudio* p){return p&&p->history.can_redo();}
 int ljstudio_undo(LJStudio* p){if(!p)return 0;auto next=p->history.undo(p->profile);return next&&p->restore(*next);}
 int ljstudio_redo(LJStudio* p){if(!p)return 0;auto next=p->history.redo(p->profile);return next&&p->restore(*next);}
 double ljstudio_preamp(const LJStudio* p){return p?p->model.draft().preamp_db:0;}
-int ljstudio_set_preamp(LJStudio* p,double gain){if(!p)return 0;auto s=p->model.draft();s.preamp_db=gain;return p->change(s);}
+int ljstudio_set_preamp_grouped(LJStudio* p,double gain,uint32_t record){if(!p||record>1)return 0;auto s=p->model.draft();if(s.preamp_db==gain)return 1;s.preamp_db=gain;return p->change(s,record!=0);}
+int ljstudio_set_preamp(LJStudio* p,double gain){return ljstudio_set_preamp_grouped(p,gain,1);}
 uint32_t ljstudio_bypass(const LJStudio* p){return p?p->model.draft().bypass:0;}
 int ljstudio_set_bypass(LJStudio* p,uint32_t value){if(!p)return 0;auto s=p->model.draft();s.bypass=value;return p->change(s);}
 uint32_t ljstudio_curve_samples(double physical_width){return ljeq::response_samples(physical_width);}

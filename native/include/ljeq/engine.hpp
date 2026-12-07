@@ -159,11 +159,17 @@ public:
             for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
             if(channels==1)routed[1]=routed[0];
             dynamic.process(routed[0],routed[1]);
+            // Keep nonfinite dynamic-EQ output out of limiter history and gain state.
+            for(double& sample:routed)if(!std::isfinite(sample)){sample=0;over=true;}
             if(channels==1)routed[1]=0;
             if(use_guard)guard.process(routed[0],routed[1]);
             else if(use_lookahead)lookahead.process(routed[0],routed[1]);
             else limiter.process(routed[0],routed[1]);
-            block_min_gain=std::min(block_min_gain,end_gain());
+            // Validate again after the selected limiter, before PCM conversion.
+            for(double& sample:routed)if(!std::isfinite(sample)){sample=0;over=true;}
+            const double gain=end_gain();
+            if(std::isfinite(gain)&&gain>=0&&gain<=1)block_min_gain=std::min(block_min_gain,gain);
+            else {block_min_gain=0;over=true;}
             for(std::size_t ch=0;ch<channels;++ch){const double y=routed[ch];over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
             advance(head);if(filled<history_size)++filled;
             if(changing&&!fading)++replay_pending; // live frame joins the history backlog

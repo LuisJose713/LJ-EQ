@@ -977,6 +977,7 @@ struct StudioView: View {
                             Button("Detener prueba de audio",action:model.stopAudio).disabled(model.routeState == 4)
                         }
                         Text(model.routeStatus)
+                        if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
                     }
                 }.disabled(model.routeState == 4)
     }
@@ -1078,7 +1079,15 @@ struct StudioView: View {
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
                 startup.refresh()
             }
-            .onAppear { hifi.restore(); startup.refresh() }
+            .onAppear { hifi.restore(); startup.refresh(); if !NSApp.isHidden && !minimized { updates.tick() } }
+            .task(id: minimized) {
+                guard !minimized else { return }
+                // Check on visibility and at a low-frequency cadence only.
+                while !Task.isCancelled {
+                    if !NSApp.isHidden { updates.tick() }
+                    do { try await Task.sleep(nanoseconds:60_000_000_000) } catch { return }
+                }
+            }
             .onDisappear { model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
             .onReceive(NotificationCenter.default.publisher(for:Notification.Name("LJEQSystemWillSleep"))) { _ in
                 model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush()
@@ -1128,6 +1137,17 @@ struct StudioView: View {
                     Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }
                     if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
                     Text(startup.status)
+                    Divider()
+                    Toggle("Buscar actualizaciones automáticamente",isOn:$updates.automatic)
+                    Button(updates.available == nil ? "Buscar actualizaciones" : "Descargar nueva versión") {
+                        if let release = updates.available {
+                            let alert = NSAlert(); alert.messageText = "LJ-EQ Studio " + release.version
+                            alert.informativeText = release.notes + "\n\nSe abrirá la descarga del ZIP para Mac. Tus perfiles permanecen en Application Support."
+                            alert.addButton(withTitle:"Abrir descarga"); alert.addButton(withTitle:"Cancelar")
+                            if alert.runModal() == .alertFirstButtonReturn { model.flushSession(); if hifi.flush() { updates.openDownload() } }
+                        } else { updates.start() }
+                    }.disabled(updates.checking)
+                    Text(updates.status)
                 }
                 Button(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi") { showHiFi = true }
                 if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }

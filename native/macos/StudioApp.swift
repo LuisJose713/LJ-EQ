@@ -474,15 +474,58 @@ import Combine
     @Published private(set) var bypass = false
     @Published private(set) var bands: [LJBand] = []
     @Published var status = "Editor de perfiles · audio físico desconectado"
+    @Published private(set) var checking = false
+    @Published private(set) var checkStatus = "Comprueba la salida antes de usar Hi-Fi"
+    private var checkRoute: OpaquePointer?
+    private var checkCancelled = false
     init() { refresh() }
-    deinit { if let handle { ljhifi_destroy(handle) } }
+    deinit { if let checkRoute { ljroute_destroy(checkRoute) }; if let handle { ljhifi_destroy(handle) } }
+    func startCheck() {
+        guard checkRoute == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Comprobar salida Hi-Fi"
+        alert.informativeText = "La prueba procesa audio durante cinco segundos, sin enviar la señal procesada a los altavoces ni silenciar la reproducción original. macOS puede solicitar permiso de captura. El resultado no confirma la asignación física de altavoces."
+        alert.addButton(withTitle: "Comprobar")
+        alert.addButton(withTitle: "Cancelar")
+        guard alert.runModal() == .alertFirstButtonReturn, checkRoute == nil else { return }
+        guard let route = ljroute_start_hifi_check(mode) else { checkStatus = "Ruta ocupada o no disponible · detén otra prueba"; return }
+        checkRoute = route; checkCancelled = false; checking = true
+        checkStatus = "Comprobando dispositivo y formato…"
+    }
+    func stopCheck() {
+        if let checkRoute { checkCancelled = true; ljroute_stop(checkRoute); checkStatus = "Cerrando diagnóstico…" }
+    }
+    func pollCheck() {
+        guard let route = checkRoute else { return }
+        let state = ljroute_status(route)
+        var reading = LJRouteReading()
+        _ = ljroute_read(route,&reading)
+        switch state {
+        case 1: checkStatus = "Comprobando dispositivo y formato…"
+        case 2,3:
+            checkStatus = String(format:"Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
+                Double(reading.sample_rate)/1000,reading.frames,reading.remaining_seconds)
+        case 4: checkStatus = "Cerrando diagnóstico…"
+        case 5,6:
+            if state == 5 && reading.processed == 1 && !checkCancelled {
+                checkStatus = "Formato y callback compatibles · salida física aún sin validar"
+            } else if state == 5 {
+                checkStatus = "Diagnóstico cancelado"
+            } else {
+                let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM"]
+                checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
+            }
+            ljroute_destroy(route); checkRoute = nil; checking = false
+        default: break
+        }
+    }
     private func refresh() {
         guard let handle else { status = "Editor no disponible"; return }
         mode = ljhifi_mode(handle); role = ljhifi_role(handle); roles = ljhifi_roles(handle); band = ljhifi_band(handle)
         epoch = ljhifi_epoch(handle); preamp = ljhifi_preamp(handle); bypass = ljhifi_bypass(handle) != 0
         bands = (0..<16).compactMap { i in var b = LJBand(); return ljhifi_get(handle, UInt32(i), &b) != 0 ? b : nil }
     }
-    func selectMode(_ i: UInt32) { if let handle, ljhifi_select_mode(handle,i) != 0 { refresh() } }
+    func selectMode(_ i: UInt32) { guard !checking else { return }; if let handle, ljhifi_select_mode(handle,i) != 0 { refresh(); checkStatus = "Comprueba la salida para este sistema" } }
     func selectRole(_ i: UInt32) { if let handle, ljhifi_select_role(handle,i) != 0 { refresh() } }
     func selectBand(_ i: UInt32) { if let handle, ljhifi_select_band(handle,i) != 0 { refresh() } }
     func edit(_ token: UInt64,_ field: UInt32,_ value: Double) {
@@ -549,10 +592,10 @@ struct HiFiWorkspaceView: View {
             HStack { VStack(alignment:.leading,spacing:4) {
                 Text("Hi-Fi Multichannel").font(.system(size:25,weight:.semibold))
                 Text("Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
-            }; Spacer(); Button("Cerrar") { if model.flush() { dismiss() } } }
+            }; Spacer(); Button("Cerrar") { if model.flush() { model.stopCheck(); dismiss() } } }
             Picker("Sistema",selection:Binding(get:{model.mode},set:model.selectMode)) {
                 ForEach(0..<6,id:\.self) { i in Text(["2.0","2.1","2.2","4.0","4.1","4.2"][i]).tag(UInt32(i)) }
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.segmented).disabled(model.checking)
             HStack(spacing:8) { ForEach(0..<7,id:\.self) { i in
                 Button(names[i]) { model.selectRole(UInt32(i)) }
                     .buttonStyle(.plain).padding(8)
@@ -623,10 +666,16 @@ struct HiFiWorkspaceView: View {
                 }.id(token)
             }
             HStack { Button("Plano · canal",action:model.reset); Spacer(); Button("Recuperar"){model.file(false)}; Button("Guardar perfil"){model.file(true)} }
+            HStack {
+                Button(model.checking ? "Cancelar comprobación" : "Comprobar salida") {
+                    if model.checking { model.stopCheck() } else { model.startCheck() }
+                }
+                Text(model.checkStatus).font(.caption).foregroundStyle(.secondary)
+            }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:650).preferredColorScheme(.dark)
             .onAppear { model.restore() }
-            .onDisappear { model.flush() }
+            .onDisappear { model.stopCheck(); model.flush() }
             .interactiveDismissDisabled(true)
     }
 }
@@ -828,8 +877,8 @@ struct StudioView: View {
             }
         }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
-            .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio() }
-            .onDisappear { model.stopAudio(); model.flushSession(); hifi.flush() }
+            .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio(); hifi.pollCheck() }
+            .onDisappear { model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 model.stopAudio(); model.flushSession(); hifi.flush()
             }

@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_chrome.hpp"
 #include "stereo_dialog.hpp"
 #include <ljeq/advanced_profile.hpp>
 #include <cerrno>
@@ -52,6 +53,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        studio_ui::install_studio_chrome(dlg);
         for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
             wchar_t label[32]{};swprintf_s(label,L"Banda dinámica %u",i+1);
             SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));

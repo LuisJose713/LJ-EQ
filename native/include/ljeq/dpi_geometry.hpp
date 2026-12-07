@@ -8,6 +8,15 @@ inline unsigned response_samples(double pixels) noexcept {
     if(!std::isfinite(pixels)||pixels<=0)return 601;
     return static_cast<unsigned>(std::clamp(std::ceil(pixels/128.)*128.+1.,601.,4096.));
 }
+// Display refresh is a presentation hint only. Do not derive DSP, audio
+// analysis or timer periods from it. Bound interactive paint requests to 240
+// per second; the compositor, workload and OS determine actual frame rate.
+inline unsigned display_paint_hz(unsigned reported) noexcept {
+    return reported>=24&&reported<=1000?std::min(reported,240u):60u;
+}
+inline double display_paint_interval_ms(unsigned reported) noexcept {
+    return 1000./display_paint_hz(reported);
+}
 // All studio layout coordinates are 96-DPI logical units (DIPs).
 struct DpiGeometry {
     unsigned dpi=96;

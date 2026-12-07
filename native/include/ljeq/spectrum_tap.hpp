@@ -25,6 +25,9 @@ public:
         n=size;channels=ch;filled=0;source=expected=gaps=0;
         write.store(0);read.store(0);dropped.store(0);return true;
     }
+    // Producer only: advance the source clock without queuing PCM.
+    // The consumer detects the gap and resets analysis after resuming.
+    void skip(unsigned frames) noexcept {source+=frames;}
     bool push(std::span<const float> pcm,unsigned frames) noexcept {
         if(!channels||frames>8192||frames>pcm.size()/channels)return false;
         const auto w=write.load(std::memory_order_relaxed),r=read.load(std::memory_order_acquire);

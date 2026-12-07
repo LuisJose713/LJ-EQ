@@ -6,6 +6,9 @@ import Combine
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
     @Published private(set) var curve: [Double] = []
+    @Published private(set) var phaseCurve: [Double] = []
+    @Published private(set) var showPhase = false
+    @Published private(set) var hasReference = false
     private var curveSampleCount = 601
     @Published private(set) var preamp = 0.0
     @Published private(set) var canUndo = false
@@ -155,7 +158,14 @@ import Combine
     private func rebuildCurve() {
         guard let engine else { return }
         var next = [Double](repeating:0,count:curveSampleCount)
-        if ljstudio_curve(engine,&next,UInt32(next.count)) != 0 { curve = next }
+        if showPhase {
+            var phase = next
+            if ljstudio_curve_phase(engine,&next,&phase,UInt32(next.count)) != 0 { curve = next; phaseCurve = phase }
+            else { phaseCurve = [] }
+        } else {
+            if ljstudio_curve(engine,&next,UInt32(next.count)) != 0 { curve = next }
+            phaseCurve = []
+        }
     }
     // Presentation only: Retina backing-scale changes never publish a profile.
     func graphResolution(_ physicalWidth: Double) {
@@ -178,6 +188,18 @@ import Combine
         guard route == nil, let engine else { return }
         guard (undo ? ljstudio_undo(engine) : ljstudio_redo(engine)) != 0 else { return }
         editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession()
+    }
+    func togglePhase() { showPhase.toggle(); rebuildCurve() }
+    func storeReference() {
+        guard let engine, ljstudio_store_reference(engine) != 0 else { return }
+        hasReference = ljstudio_has_reference(engine) != 0
+        status = "Referencia A guardada en esta sesión"
+    }
+    func compareReference() {
+        // Complete snapshots may alter immutable dynamic settings; switch offline.
+        guard route == nil, let engine, ljstudio_compare_reference(engine) != 0 else { return }
+        editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession()
+        status = "Referencias A/B intercambiadas"
     }
     func autoHeadroom() {
         guard let engine, ljstudio_headroom(engine) != 0 else { status = "Desactiva Bypass para calcular el margen"; return }
@@ -720,6 +742,17 @@ struct StudioView: View {
                     }
                     context.stroke(line, with:.color(accent),style:StrokeStyle(lineWidth:2.5,lineCap:.round,lineJoin:.round))
                 }
+                if !compact && model.showPhase && model.phaseCurve.count > 1 {
+                    var phase = Path()
+                    for (i,angle) in model.phaseCurve.enumerated() {
+                        let x = left+(right-left)*CGFloat(i)/CGFloat(model.phaseCurve.count-1)
+                        let y = top+(bottom-top)*CGFloat((180-angle)/360)
+                        let point = CGPoint(x:x,y:y)
+                        if i == 0 || abs(angle-model.phaseCurve[i-1]) > 180 { phase.move(to:point) }
+                        else { phase.addLine(to:point) }
+                    }
+                    context.stroke(phase,with:.color(.purple.opacity(0.9)),style:StrokeStyle(lineWidth:1.5,dash:[5,3]))
+                }
                 for i in model.bands.indices where i != model.selection { drawNode(context,size,i) }
                 if model.bands.indices.contains(model.selection) { drawNode(context,size,model.selection) }
             }.frame(minHeight: compact ? 150 : 290).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
@@ -800,6 +833,10 @@ struct StudioView: View {
                     Button("Deshacer") { model.historyStep(true) }.disabled(!model.canUndo || model.routeState != 0)
                     Button("Rehacer") { model.historyStep(false) }.disabled(!model.canRedo || model.routeState != 0)
                     Button("Preamp automático",action:model.autoHeadroom)
+                    Divider()
+                    Button("Guardar referencia A",action:model.storeReference)
+                    Button("Comparar A/B",action:model.compareReference).disabled(!model.hasReference || model.routeState != 0)
+                    Button(model.showPhase ? "Ocultar fase" : "Mostrar fase",action:model.togglePhase)
                 }
                 Button("Hi-Fi") { showHiFi = true }
                 Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
@@ -808,6 +845,9 @@ struct StudioView: View {
             // a 1080p desktop. The remaining controls stay scroll-accessible.
             responseGraph(compact:false)
                 .frame(height:max(290,availableHeight-440))
+            if model.showPhase {
+                Text("Fase calculada · ±180° · curva violeta discontinua").font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
                 Spacer()

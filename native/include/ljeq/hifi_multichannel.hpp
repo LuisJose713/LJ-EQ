@@ -384,9 +384,18 @@ public:
             }
             head=(head+1)%capacity;
             mixer.process(v);
-            for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)peak=std::max(peak,std::abs(v[i]));
+            for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused){
+                // A nonfinite post-mixer sample must never reach a physical
+                // channel or contaminate the linked limiter's state.
+                if(!std::isfinite(v[i])){
+                    ready.store(false,std::memory_order_release);
+                    std::fill_n(output.data(),std::size_t(frames)*config.outputs,0.f);return false;
+                }
+                peak=std::max(peak,std::abs(v[i]));
+            }
             const double target=peak>ceiling?ceiling/peak:1.;gain=std::min(target,gain+(1.-gain)*release);
-            for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)dst[config.channels[i].slot]=static_cast<float>(v[i]*gain);
+            for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)
+                dst[config.channels[i].slot]=static_cast<float>(std::clamp(v[i]*gain,-ceiling,ceiling));
             for(unsigned i=0;i<config.outputs;++i){
                 reading.peak[i]=std::max(reading.peak[i],std::abs(dst[i]));
                 energy[i]+=double(dst[i])*dst[i];

@@ -49,6 +49,19 @@ int main(){
             }
         }
     }
+    // Realistic desktop sizes include non-16:9, portrait and ultrawide
+    // displays; compact layout is chosen in logical units, not by mode name.
+    struct Screen{int w,h;};
+    for(const auto screen:{Screen{1280,720},Screen{1366,768},Screen{1600,900},Screen{1920,1080},Screen{1920,1200},Screen{2048,1080},Screen{2560,1440},Screen{3440,1440},Screen{3840,2160},Screen{5120,1440},Screen{5120,2880},Screen{6016,3384},Screen{7680,4320},Screen{1080,1920},Screen{2160,3840}}){
+        for(unsigned dpi:{96u,120u,144u,192u,240u,288u,384u,480u}){
+            const DpiGeometry d{dpi};const auto w=d.extent(screen.w-32),h=d.extent(screen.h-100);
+            if(w<420||h<240)continue;
+            StudioLayout l{w,h};const auto graph=l.graph();check(graph.valid());
+            check(graph.left>=0&&graph.top>=0&&graph.right<=w&&graph.bottom<=h);
+            if(!l.compact())cases+=validate(w,h);
+            else {const auto selector=l.compact_profile();check(selector.x+selector.w<=w&&selector.y+30<graph.top);}
+        }
+    }
     for(int w:{420,560,899,900,1280})for(int h:{240,360,609,610,900}){
         StudioLayout l{w,h};if(!l.compact())continue;
         const auto p=l.graph_panel(),selector=l.compact_profile();

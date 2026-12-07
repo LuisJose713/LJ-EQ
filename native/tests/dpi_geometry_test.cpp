@@ -18,5 +18,9 @@ int main(){
     check(response_samples(1920)==1921&&response_samples(3840)==3841&&response_samples(7680)==4096);
     check(response_samples(1000)==response_samples(1010));
     check(response_samples(DpiGeometry{192}.px(1800))==3713);
+    for(unsigned hz:{24u,30u,50u,60u,75u,90u,100u,120u,144u,165u,180u,200u,240u})
+        check(display_paint_hz(hz)==hz&&std::abs(display_paint_interval_ms(hz)*hz-1000.)<1e-9);
+    check(display_paint_hz(0)==60&&display_paint_hz(1)==60&&display_paint_hz(360)==240);
+    check(display_paint_interval_ms(120)<display_paint_interval_ms(60));
     std::cout<<"OK: "<<cases<<" signed coordinate round trips at eight DPI settings\n";
 }

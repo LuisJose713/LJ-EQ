@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <memory>
 #include <vector>
+#include <chrono>
 
 namespace {
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125;
@@ -278,7 +279,10 @@ struct App {
     enum class DragAxis { free, gain, frequency };
     DragAxis drag_axis=DragAxis::free;
     bool dragging=false;
-    ULONGLONG next_drag_visual=0;
+    std::chrono::steady_clock::time_point next_drag_visual{};
+    ULONGLONG next_drag_meter=0;
+    HMONITOR display_monitor=nullptr;
+    unsigned display_hz=60;
     double offset_x=0,offset_y=0,drag_start_x=0,drag_start_y=0;
     bool drag_moved=false;
     ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
@@ -501,6 +505,19 @@ void update_history_buttons(App& a){
     }
 }
 void layout(HWND hwnd,App& a);
+// Query the current desktop mode only on monitor/desktop transitions, not
+// inside paint or the audio callback. Variable refresh remains OS-managed.
+void update_display_mode(HWND hwnd,App& a,bool force=false){
+    const auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    if(!force&&monitor==a.display_monitor)return;
+    a.display_monitor=monitor;a.display_hz=60;
+    MONITORINFOEXW info{};info.cbSize=sizeof(info);
+    DEVMODEW mode{};mode.dmSize=sizeof(mode);
+    if(monitor&&GetMonitorInfoW(monitor,reinterpret_cast<MONITORINFO*>(&info))&&
+       EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode))
+        a.display_hz=ljeq::display_paint_hz(mode.dmDisplayFrequency);
+    a.next_drag_visual={};
+}
 void submit_system_profile(App& a,bool priority=false){
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.native_lab){
@@ -1067,7 +1084,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     // Choose the constraint at mouse-down, so releasing a key mid-gesture
     // cannot make the band jump to a different frequency or gain.
     a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:studio(hwnd).compact()?App::DragAxis::gain:App::DragAxis::free;
-    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual=0;
+    SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual={};a.next_drag_meter=0;
     a.drag_start_x=x;a.drag_start_y=y;a.drag_moved=false;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,a.drag_axis==App::DragAxis::gain?L"Solo ganancia · Frecuencia bloqueada":a.drag_axis==App::DragAxis::frequency?L"Solo frecuencia · Ganancia bloqueada":L"Arrastre libre · Shift: ganancia · Ctrl: frecuencia (antes de arrastrar)");
 }
@@ -1102,16 +1119,21 @@ bool graph_key(HWND hwnd,App& a,WPARAM key){
 // snapshot at a bounded cadence; never run FFT, route discovery or restart
 // the audio stream from a mouse handler.
 void drag_visual_tick(HWND hwnd,App& a){
-    const auto now=GetTickCount64();
-    if(now<a.next_drag_visual)return;
-    a.next_drag_visual=now+50;
-    if(a.live.active())publish_reading(a,a.live.read());
-    else if(a.monitor.running()&&!a.session.running()){
-        const auto current=a.monitor.read();
-        // Do not show old-device samples against a different endpoint curve.
-        publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate?
-            current.audio:ljeq::StudioSession::Reading{});
+    const auto now=std::chrono::steady_clock::now();
+    const auto meter_now=GetTickCount64();
+    if(meter_now>=a.next_drag_meter){
+        a.next_drag_meter=meter_now+50;
+        if(a.live.active())publish_reading(a,a.live.read());
+        else if(a.monitor.running()&&!a.session.running()){
+            const auto current=a.monitor.read();
+            // Do not show old-device samples against a different endpoint curve.
+            publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate?
+                current.audio:ljeq::StudioSession::Reading{});
+        }
     }
+    if(now<a.next_drag_visual)return;
+    a.next_drag_visual=now+std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double,std::milli>(ljeq::display_paint_interval_ms(a.display_hz)));
     InvalidateRect(hwnd,nullptr,FALSE);
     UpdateWindow(hwnd);
 }
@@ -1622,6 +1644,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
     case WM_CREATE:
         if(!create(hwnd,*a))return -1;
+        update_display_mode(hwnd,*a,true);
         if(a->background_services){
             start_default(*a);update_tick(*a);
             if(!SetTimer(hwnd,system_timer,50,nullptr))return -1;
@@ -1632,8 +1655,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();
         const auto* r=reinterpret_cast<const RECT*>(lp);sync_fonts(hwnd,*a);
         SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
+        update_display_mode(hwnd,*a,true);
         if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     }
+    case WM_DISPLAYCHANGE:
+        update_display_mode(hwnd,*a,true);a->curve_valid=false;
+        if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
+        if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);return 0;
+    case WM_MOVE:update_display_mode(hwnd,*a);break;
     case WM_SIZE:if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);}InvalidateRect(hwnd,nullptr,TRUE);return 0;
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lp)==a->status?a->background:a->field_background);}

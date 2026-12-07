@@ -584,7 +584,7 @@ void fields(App& a,HWND typing=nullptr){
     if(a.gain_slider&&a.gain_caption){
         const auto pos=ljeq::gain_slider_position(s.preamp_db);
         if(SendMessageW(a.gain_slider,TBM_GETPOS,0,0)!=pos)SendMessageW(a.gain_slider,TBM_SETPOS,TRUE,pos);
-        EnableWindow(a.gain_slider,!a.domain&&!s.bypass);
+        EnableWindow(a.gain_slider,!a.domain&&!s.bypass&&!a.solo&&!a.audio_probe);
         wchar_t caption[32]{};
         swprintf_s(caption,L"%+.1f dB",s.preamp_db);
         set_text_if_changed(a.gain_caption,caption);
@@ -684,10 +684,13 @@ void submit_system_profile(App& a,bool priority=false){
 }
 void cancel_solo(App& a){
     if(!a.solo)return;a.solo=false;a.solo_deadline=0;
+    if(a.gain_slider)EnableWindow(a.gain_slider,!a.domain&&!a.model.draft().bypass&&!a.audio_probe);
     set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a,true);
 }
 void cancel_audio_probe(App& a){
-    if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
+    if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;
+    if(a.gain_slider)EnableWindow(a.gain_slider,!a.domain&&!a.model.draft().bypass&&!a.solo);
+    a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
 }
 void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
     cancel_audio_probe(a);
@@ -795,7 +798,7 @@ void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
     const bool compact=s.compact();
     // Resize is presentation-only. Move focus before hiding the active editor.
-    if(compact&&GetFocus()!=hwnd&&GetFocus()!=a.preset&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
+    if(compact&&GetFocus()!=hwnd&&GetFocus()!=a.preset&&GetFocus()!=a.gain_slider&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
     const int visibility=compact?SW_HIDE:SW_SHOWNA;
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
     for(auto h:a.labels)if(h)ShowWindow(h,visibility);
@@ -1791,7 +1794,7 @@ void audio_diagnostic(HWND hwnd,App& a){
     if(studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Probar -18 dB",L"Cerrar")!=IDYES)return;
     const auto latest=a.monitor.read();
     if(latest.id!=m.id||latest.guid!=m.guid||latest.effect!=m.effect||a.output_guid!=m.guid)return;
-    a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
+    a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;if(a.gain_slider)EnableWindow(a.gain_slider,FALSE);a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
     SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
 }
 void toggle_route(HWND hwnd,App& a){
@@ -1963,7 +1966,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_HSCROLL:{
         if(!a->gain_slider||reinterpret_cast<HWND>(lp)!=a->gain_slider)break;
-        if(a->syncing_fields||!a->session_ready||a->domain||a->model.draft().bypass||a->dragging){a->gain_tracking=false;return 0;}
+        if(a->syncing_fields||!a->session_ready||a->domain||a->model.draft().bypass||a->dragging||a->solo||a->audio_probe){a->gain_tracking=false;fields(*a);return 0;}
         const auto code=LOWORD(wp);
         if(code==TB_ENDTRACK){a->gain_tracking=false;submit_system_profile(*a,true);return 0;}
         if(code>TB_ENDTRACK)return 0;
@@ -2158,7 +2161,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             cancel_audio_probe(*a);
             if(a->solo){cancel_solo(*a);SetWindowTextW(a->status,L"Escucha normal restaurada");return 0;}
             if(a->live.active()||a->session.running()||!a->monitor.running()||!a->apo.linked()||a->output_guid.empty()||a->domain){SetWindowTextW(a->status,L"Solo requiere salida automática vinculada y EQ Stereo");return 0;}
-            a->solo=true;a->solo_deadline=GetTickCount64()+30000;set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);
+            a->solo=true;a->solo_deadline=GetTickCount64()+30000;if(a->gain_slider)EnableWindow(a->gain_slider,FALSE);set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);
             SetWindowTextW(a->status,L"Solo solicitado | -12 dB | 30 s | Audición física no verificada");return 0;
         }
         if(id==dynamic_id&&event==BN_CLICKED){

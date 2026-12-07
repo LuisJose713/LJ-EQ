@@ -1952,6 +1952,10 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     HWND hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio | Desarrollado por LJ",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,width,height,nullptr,nullptr,instance,&app);
     if(!hwnd)return 2;
     BOOL dark=TRUE;DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+    const COLORREF caption=bg,caption_text=fg,border=0xFFFFFFFEu;
+    DwmSetWindowAttribute(hwnd,35,&caption,sizeof(caption));
+    DwmSetWindowAttribute(hwnd,36,&caption_text,sizeof(caption_text));
+    DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
     install_main_menu(hwnd,app);
     ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;

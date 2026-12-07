@@ -481,6 +481,9 @@ import Carbon
     private var checkRoute: OpaquePointer?
     private var checkCancelled = false
     private var toneRole: Int?
+    private var observedIdentity: Data?
+    @Published private(set) var pendingListeningRole: Int?
+    @Published private(set) var confirmedRoles: Set<Int> = []
     @Published private(set) var channelMap: [UInt32] = [0,1,255,255,255,255]
     @Published private(set) var checkPeaks: [Float] = []
     var outputCount: Int { [2,3,4,4,5,6][Int(mode)] }
@@ -491,6 +494,7 @@ import Carbon
         invalidateCheck()
     }
     private func invalidateCheck() {
+        pendingListeningRole = nil; confirmedRoles = []; observedIdentity = nil
         checkPeaks = []
         checkStatus = "Comprueba la salida para esta configuración"
     }
@@ -504,7 +508,7 @@ import Carbon
     deinit { if let checkRoute { ljroute_destroy(checkRoute) }; if let handle { ljhifi_destroy(handle) } }
     func startCheck() {
         guard checkRoute == nil else { return }
-        toneRole = nil
+        pendingListeningRole = nil; toneRole = nil
         let alert = NSAlert()
         alert.messageText = "Comprobar salida Hi-Fi"
         alert.informativeText = "La prueba procesa audio durante cinco segundos, sin enviar la señal procesada a los altavoces ni silenciar la reproducción original. macOS puede solicitar permiso de captura. El resultado no confirma la asignación física de altavoces."
@@ -535,8 +539,20 @@ import Carbon
         alert.addButton(withTitle:"Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn,checkRoute == nil,mode == selectedMode,channelMap[role] == slot else { return }
         guard let route = ljroute_start_channel_tone(UInt32(outputCount),slot,role >= 4 ? 1 : 0) else { checkStatus = "Salida ocupada o no disponible"; return }
+        pendingListeningRole = nil; confirmedRoles.remove(role)
         checkRoute = route; toneRole = role; checkCancelled = false; checking = true
         checkPeaks = []; checkStatus = "Preparando tono del canal \(slot+1)…"
+    }
+    func confirmListening(_ role: Int,_ heard: Bool) {
+        guard !checking,pendingListeningRole == role,observedIdentity != nil else { return }
+        pendingListeningRole = nil
+        if heard {
+            confirmedRoles.insert(role)
+            checkStatus = "Confirmados por ti: \(confirmedRoles.count)/\(outputCount) · última salida comprobada"
+        } else {
+            confirmedRoles.remove(role)
+            checkStatus = "Canal no confirmado · revisa el cableado o cambia la asignación"
+        }
     }
     func stopCheck() {
         if let checkRoute { checkCancelled = true; ljroute_stop(checkRoute); checkStatus = "Cerrando diagnóstico…" }
@@ -563,12 +579,21 @@ import Carbon
         case 4: checkStatus = "Cerrando diagnóstico…"
         case 5,6:
             if state == 5 && reading.processed == 1 && !checkCancelled {
-                checkStatus = toneRole == nil ? "Formato y callback compatibles · salida física aún sin validar" : "Tono enviado · verifica qué altavoz sonó y ajusta la asignación"
+                var identity = [CChar](repeating:0,count:4096)
+                let count = ljroute_checked_identity(route,&identity,4096)
+                if count > 0 {
+                    let next = identity.withUnsafeBytes { Data($0.prefix(Int(count))) }
+                    if observedIdentity != next { confirmedRoles = []; observedIdentity = next }
+                    pendingListeningRole = toneRole
+                    checkStatus = toneRole == nil ? "Formato compatible · confirmados por ti: \(confirmedRoles.count)/\(outputCount)" : "¿Sonó únicamente el altavoz indicado?"
+                } else {
+                    invalidateCheck(); checkStatus = "No se pudo comprobar la identidad de la salida"
+                }
             } else if state == 5 {
-                checkStatus = "Diagnóstico cancelado"
+                pendingListeningRole = nil; checkStatus = "Diagnóstico cancelado"
             } else {
                 let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM"]
-                checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
+                invalidateCheck(); checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
             }
             ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil
         default: break
@@ -735,6 +760,12 @@ struct HiFiWorkspaceView: View {
                                     }
                                 }.labelsHidden().frame(width:110).disabled(model.checking)
                                 Button("Probar") { model.playChannel(role) }.disabled(model.checking)
+                                if model.pendingListeningRole == role {
+                                    Button("Sí") { model.confirmListening(role,true) }
+                                    Button("No") { model.confirmListening(role,false) }
+                                } else if model.confirmedRoles.contains(role) {
+                                    Label("Confirmado",systemImage:"checkmark.circle").font(.caption).foregroundStyle(accent)
+                                }
                                 let slot = Int(model.channelMap[role])
                                 if model.checkPeaks.indices.contains(slot) {
                                     ProgressView(value:Double(min(1,max(0,model.checkPeaks[slot])))).tint(accent)

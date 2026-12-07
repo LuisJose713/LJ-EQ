@@ -173,6 +173,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         case IDC_NATIVE_STATUS:EndDialog(dlg,IDC_NATIVE_STATUS);return TRUE;
 #endif
         case IDC_SYSTEM_LINK:{
+            if(!route->apo_installed){EndDialog(dlg,IDC_SYSTEM_LINK);return TRUE;}
             if(route->apo_installed&&!route->apo_selector.empty()){
                 if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",route->apo_selector.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32){
                     SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selector abierto. Habilita esta salida (post-mix preferido), activa las mejoras de Windows y acepta el reinicio si se solicita.");

@@ -8,6 +8,8 @@
 #include "studio_render.hpp"
 #include "default_output.hpp"
 #include "apo_link.hpp"
+#include "dependency_install.hpp"
+#include <ljeq/recovery_budget.hpp>
 #include "update_check.hpp"
 #include "studio_resources.h"
 #include "studio_message.hpp"
@@ -224,6 +226,9 @@ struct App {
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
     studio_ui::ApoLink apo;
+    studio_ui::DependencyInstall dependency;
+    ljeq::RecoveryBudget profile_recovery;
+    bool profile_retry_outstanding=false,dependency_offered=false,dependency_prompt=false;
     studio_ui::UpdateCheck updates;
 #ifdef LJEQ_NATIVE_PREFLIGHT
     std::future<ljeq::windows::NativePreflightReport> native_scan;
@@ -525,6 +530,7 @@ void submit_system_profile(App& a,bool priority=false){
         a.system_dirty=usable&&!same&&allow_external_profile(current.native);
         return;
     }
+    if(!a.profile_recovery.allowed(GetTickCount64()))return;
     auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -532,6 +538,7 @@ void submit_system_profile(App& a,bool priority=false){
     // Never retain a previous temporary profile when the new one is rejected.
     if(data.empty())data=std::string(ljeq::system_profile_header);
     a.apo.publish(std::move(data),priority);
+    a.profile_retry_outstanding=true;
     a.system_dirty=false;
 }
 void cancel_solo(App& a){
@@ -1288,9 +1295,30 @@ void native_status_dialog(HWND hwnd,App& a){
         L"Analizando la salida de Windows en segundo plano. Vuelve a abrir este diagnóstico cuando esté disponible. No se han modificado los controladores.",L"Entendido");
 }
 #endif
+void offer_dependency(HWND hwnd,App& a){
+    if(a.native_lab||a.dependency.running()||a.dependency_prompt||a.apo.installed()||
+        !ljeq::deployment::allow_external_profile(a.monitor.read().native))return;
+    a.dependency_offered=true;a.dependency_prompt=true;
+    struct Guard{bool& flag;~Guard(){flag=false;}} guard{a.dependency_prompt};
+    if(studio_ui::message(hwnd,L"Preparar motor de respaldo",
+        L"Falta Equalizer APO. LJ-EQ puede descargar la versión verificada y abrir su instalador oficial. "
+        L"Windows solicitará autorización de administrador; el instalador puede pedir seleccionar la salida y reiniciar.",
+        L"Instalar",L"Más tarde",true)!=IDYES)return;
+    if(!a.dependency.start(hwnd))
+        studio_ui::message(hwnd,L"Motor de respaldo",a.dependency.state==studio_ui::DependencyInstall::State::unavailable?
+            L"El asistente verificado requiere LJ-EQ instalado en Program Files. La edición portátil no ejecuta scripts elevados.":
+            L"No se inició el instalador. Puedes volver a intentar desde Ruta de audio.",L"Entendido");
+}
 void monitor_tick(HWND hwnd,App& a){
     if(a.live.active()||a.session.running()||!a.background_services||!IsWindowEnabled(a.test))return;
     const auto now=GetTickCount64();
+    if(a.dependency_prompt)return;
+    if(a.dependency.poll()){
+        a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;a.profile_recovery.reset();
+        a.profile_retry_outstanding=false;
+        SetWindowTextW(a.status,a.dependency.state==studio_ui::DependencyInstall::State::success?
+            L"Instalador finalizado; comprobando motor":L"Instalación no completada; reintenta desde Ruta de audio");
+    }
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
@@ -1342,6 +1370,7 @@ void monitor_tick(HWND hwnd,App& a){
         cancel_audio_probe(a);cancel_solo(a);
         clear_spectrum_hold(hwnd,a);
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;a.output_stage=stage;
+        a.profile_recovery.reset();a.profile_retry_outstanding=false;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;a.next_profile_retry=0;
     }
@@ -1376,7 +1405,13 @@ void monitor_tick(HWND hwnd,App& a){
     }
 #endif
     using WriteState=studio_ui::ApoLink::WriteState;
-    if(a.apo.state()==WriteState::failed&&!a.system_dirty){a.system_dirty=true;a.next_profile_retry=GetTickCount64()+1000;}
+    const auto write=a.apo.state();
+    if(a.profile_retry_outstanding&&write==WriteState::applied){a.profile_recovery.reset();a.profile_retry_outstanding=false;}
+    else if(a.profile_retry_outstanding&&write==WriteState::failed){
+        a.profile_recovery.failure(now);a.profile_retry_outstanding=false;a.system_dirty=true;
+    }
+    if(!a.dependency_offered&&!a.dependency.running()&&identified&&format_known&&!m.cable&&!a.apo.installed()&&
+        ljeq::deployment::allow_external_profile(m.native)){offer_dependency(hwnd,a);return;}
     submit_system_profile(a);
     publish_reading(a,m.audio);
     std::wstring status=L"Salida de Windows";
@@ -1385,9 +1420,11 @@ void monitor_tick(HWND hwnd,App& a){
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
     else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
     else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
+    else if(a.dependency.running())status+=L" · Instalando motor de respaldo";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
-    else if(a.apo.state()==WriteState::failed)status+=L" · Error al escribir el perfil de Equalizer APO";
+    else if(a.profile_recovery.exhausted())status+=L" · Reparación agotada · Abre Ruta de audio para reintentar";
+    else if(a.apo.state()==WriteState::failed)status+=L" · Recuperando perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
     else if(m.effect==studio_ui::EndpointEffect::absent)status+=L" · APO no registrado en esta salida";
     else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
@@ -1517,6 +1554,8 @@ void toggle_route(HWND hwnd,App& a){
             if(!ljeq::deployment::allow_external_profile(a.monitor.read().native)){
                 SetWindowTextW(a.status,L"Respaldo no autorizado: comprueba el inventario del APO propio.");return;
             }
+            a.profile_recovery.reset();a.profile_retry_outstanding=false;
+            if(!a.apo.installed()){offer_dependency(hwnd,a);return;}
             if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
                 studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
                 return;
@@ -1854,6 +1893,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_ENDSESSION:if(wp){save_session(*a);if(!a->native_lab)a->apo.neutral();}return 0;
     case WM_CLOSE:
+        if(a->dependency.running()||a->dependency_prompt){SetWindowTextW(a->status,L"Finaliza el asistente de instalación antes de cerrar Studio");return 0;}
         if(!save_session(*a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
     case WM_DESTROY:KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;

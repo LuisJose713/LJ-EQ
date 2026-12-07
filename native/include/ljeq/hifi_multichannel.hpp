@@ -74,14 +74,14 @@ inline bool listening_preset(Mode mode,ListeningPreset preset,Config& out)noexce
 // Convert measured listener distances to relative delay. No microphone or
 // automatic room measurement. Reject the entire edit if outside capacity.
 inline bool align_distances(Config& c,const std::array<double,6>& metres)noexcept{
-    double far=0;
+    double farthest_metres=0;
     for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused){
         const double d=metres[i];if(!std::isfinite(d)||d<0||d>10)return false;
-        far=std::max(far,d);
+        farthest_metres=std::max(farthest_metres,d);
     }
     auto next=c;
     for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused){
-        const double ms=(far-metres[i])*1000./343.;
+        const double ms=(farthest_metres-metres[i])*1000./343.;
         if(ms>30)return false;
         next.channels[i].delay_ms=ms;
     }

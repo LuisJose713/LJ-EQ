@@ -725,6 +725,7 @@ import Carbon
     }
 }
 struct HiFiWorkspaceView: View {
+    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
     @ObservedObject var model: HiFiWorkspaceModel
     @Environment(\.dismiss) private var dismiss
     private let accent = Color(red:0.3,green:0.83,blue:0.78)
@@ -766,7 +767,7 @@ struct HiFiWorkspaceView: View {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:8) {
                 ForEach(model.bands.indices,id:\.self) { i in
                     let b = model.bands[i]
-                    let color = b.enabled != 0 ? bandColors[i] : Color.secondary
+                    let color = b.enabled != 0 ? (uniformBands ? Color(red:83/255.0,green:224/255.0,blue:196/255.0) : bandColors[i]) : Color.secondary
                     let selected = model.band == UInt32(i)
                     let label = String(format:"%.0f Hz, %+.1f dB",b.hz,b.gain)
                     Button { model.selectBand(UInt32(i)) } label: {
@@ -872,6 +873,7 @@ struct HiFiWorkspaceView: View {
     }
 }
 struct StudioView: View {
+    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
@@ -966,7 +968,7 @@ struct StudioView: View {
     private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
     private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
         let b = model.bands[i], selected = i == model.selection
-        let color = b.enabled == 0 ? Color.secondary : bandColors[i % bandColors.count]
+        let color = b.enabled == 0 ? Color.secondary : (uniformBands ? Color(red:83/255.0,green:224/255.0,blue:196/255.0) : bandColors[i % bandColors.count])
         let p = nodePosition(b,in:size)
         let radius: CGFloat = selected ? 7 : 4.5
         if selected {
@@ -1160,6 +1162,11 @@ struct StudioView: View {
                     Button(model.showPhase ? "Ocultar fase" : "Mostrar fase",action:model.togglePhase)
                 }
                 Menu("Configuración") {
+                    Picker("Color de las bandas", selection: $uniformBands) {
+                        Text("Multicolor").tag(false)
+                        Text("Color uniforme").tag(true)
+                    }
+                    Divider()
                     Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }
                     if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
                     Text(startup.status)

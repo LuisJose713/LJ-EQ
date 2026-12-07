@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_chrome.hpp"
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -94,6 +95,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        studio_ui::install_studio_chrome(dlg);
         s->title=CreateFontW(-px(dlg,23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         if(s->title)SendDlgItemMessageW(dlg,IDC_STEREO_TITLE,WM_SETFONT,reinterpret_cast<WPARAM>(s->title),TRUE);
         SendDlgItemMessageW(dlg,IDC_BALANCE,TBM_SETRANGE,TRUE,MAKELONG(static_cast<WORD>(-100),100));

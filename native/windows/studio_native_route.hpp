@@ -42,6 +42,14 @@ private:
     ApoControlWorker::Resolver default_resolver(EndpointGuard guard={}){
         return [endpoint=id,hz=rate,count=channels,guard=std::move(guard)](Microsoft::WRL::ComPtr<IMMDevice>& out)->HRESULT{
                 out.Reset();
+                // The inventory guard can be slow. Run it before resolving
+                // the actual current endpoint, not after validating its mix.
+                // Never hand back a still-active but no longer default device
+                // merely because it was selected before the guard ran.
+                if(guard){
+                    const auto result=guard(endpoint);
+                    if(result!=S_OK)return FAILED(result)?result:E_UNEXPECTED;
+                }
                 Microsoft::WRL::ComPtr<IMMDevice> candidate;
                 auto hr=ApoControlWorker::resolve_default(candidate);
                 if(hr!=S_OK||!candidate)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
@@ -50,7 +58,8 @@ private:
                 hr=candidate->GetId(&raw_id);
                 TaskMemory owned_id{raw_id};
                 if(hr!=S_OK||!raw_id)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-                if(CompareStringOrdinal(raw_id,-1,endpoint.c_str(),-1,TRUE)!=CSTR_EQUAL)
+                // CAPX packets and the endpoint publisher bind exact code units.
+                if(endpoint!=raw_id)
                     return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
                 DWORD state=0;
                 hr=candidate->GetState(&state);
@@ -69,10 +78,22 @@ private:
                    !ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw_format),18u+raw_format->cbSize},format)||
                    format.type!=ljeq::SampleType::ieee_float||format.rate!=hz||format.channels!=count)
                     return AUDCLNT_E_UNSUPPORTED_FORMAT;
-                if(guard){
-                    hr=guard(endpoint);
-                    if(hr!=S_OK)return FAILED(hr)?hr:E_UNEXPECTED;
-                }
+                // Mix negotiation may itself block. Check the default again
+                // immediately before handing the verified endpoint to the
+                // publisher. This reduces, but cannot eliminate, the race
+                // between device changes and a COM write already underway.
+                Microsoft::WRL::ComPtr<IMMDevice> current;
+                hr=ApoControlWorker::resolve_default(current);
+                if(hr!=S_OK||!current)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+                LPWSTR current_id=nullptr;
+                hr=current->GetId(&current_id);
+                TaskMemory owned_current_id{current_id};
+                if(hr!=S_OK||!current_id)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+                if(endpoint!=current_id)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+                DWORD current_state=0;
+                hr=current->GetState(&current_state);
+                if(hr!=S_OK)return require_complete(hr);
+                if(current_state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
                 out=std::move(candidate);
                 return S_OK;
             };

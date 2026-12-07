@@ -214,3 +214,6 @@ The owner requires native APO when operational, with Equalizer APO as fallback. 
 
 ## Offline full OEM backup review
 `python native/windows/plan_oem_apo.py <backup.zip> <exact hardware ID> --backup` reviews all matching INF files in the backup without extraction. Multiple candidate extensions, duplicate extension IDs and other references to the composite endpoint effect property block the plan. The result is always non-installable and does not prove current driver state. Windows does not guarantee the relative order of extension INFs: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/using-an-extension-inf-file . No OEM files or actual hardware IDs are stored in the repo.
+
+### Default-endpoint write admission
+The isolated Studio native route checks the read-only endpoint guard before resolving the current default multimedia render endpoint. After mix-format validation it resolves the default again and verifies the exact CAPX endpoint identity and active state before passing the original verified device to the property publisher. A mismatch terminates authorization rather than writing to a previously selected output. This is a best-effort race reduction, not an atomic Windows endpoint/write transaction. No driver registration, fallback policy or production authorization is changed. Hardware validation remains required.

@@ -60,6 +60,19 @@ public:
         curve()=flat_eq(role==sub1||role==sub2);dirty[layout]=true;advance();return true;
     }
     bool current_unsaved()const noexcept{return dirty[layout];}
+    bool has_unsaved()const noexcept{return std::any_of(dirty.begin(),dirty.end(),[](bool v){return v;});}
+    // Only dirty layouts are written. Keep failures dirty for retry, without
+    // losing successfully saved independent layouts or changing selection.
+    bool save_dirty(const std::filesystem::path& directory){
+        if(!has_unsaved())return true;
+        if(directory.empty())return false;
+        bool ok=true;
+        for(unsigned i=0;i<6;++i)if(dirty[i]){
+            if(save_hifi_profile(directory/("HiFi-"+std::to_string(i)+".ljeqhifi"),48000,drafts[i]))dirty[i]=false;
+            else ok=false;
+        }
+        return ok;
+    }
     bool restore_initial(const std::filesystem::path& directory){
         if(restored)return true;
         if(directory.empty())return false;

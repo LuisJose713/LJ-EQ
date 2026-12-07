@@ -375,6 +375,17 @@ import Combine
             refresh()
         } catch { status = "Almacenamiento no disponible" }
     }
+    @discardableResult func flush() -> Bool {
+        guard let handle else { return true }
+        let directory = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
+        let result: Int32
+        if let directory {
+            try? FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            result = directory.path.withCString { ljhifi_flush(handle,$0) }
+        } else { result = ljhifi_flush(handle,nil) }
+        if result == 0 { status = "No se pudieron guardar los cambios · borrador conservado" }
+        return result != 0
+    }
     func file(_ save: Bool) {
         guard let handle, let base = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else { return }
         let directory = base.appendingPathComponent("LJ-EQ/HiFi",isDirectory:true)
@@ -396,7 +407,7 @@ struct HiFiWorkspaceView: View {
             HStack { VStack(alignment:.leading,spacing:4) {
                 Text("Hi-Fi Multichannel").font(.system(size:25,weight:.semibold))
                 Text("Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
-            }; Spacer(); Button("Cerrar") { dismiss() } }
+            }; Spacer(); Button("Cerrar") { if model.flush() { dismiss() } } }
             Picker("Sistema",selection:Binding(get:{model.mode},set:model.selectMode)) {
                 ForEach(0..<6,id:\.self) { i in Text(["2.0","2.1","2.2","4.0","4.1","4.2"][i]).tag(UInt32(i)) }
             }.pickerStyle(.segmented)
@@ -451,6 +462,8 @@ struct HiFiWorkspaceView: View {
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:650).preferredColorScheme(.dark)
             .onAppear { model.restore() }
+            .onDisappear { model.flush() }
+            .interactiveDismissDisabled(true)
     }
 }
 struct StudioView: View {
@@ -595,9 +608,9 @@ struct StudioView: View {
         }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
             .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio() }
-            .onDisappear { model.stopAudio(); model.flushSession() }
+            .onDisappear { model.stopAudio(); model.flushSession(); hifi.flush() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                model.stopAudio(); model.flushSession()
+                model.stopAudio(); model.flushSession(); hifi.flush()
             }
     }
 }

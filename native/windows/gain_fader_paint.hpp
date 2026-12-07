@@ -21,7 +21,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background) noexce
     };
     fill(client,background);
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF track=RGB(49,59,72),accent=enabled?RGB(83,224,196):RGB(100,113,128);
+    const COLORREF track=RGB(48,53,59),accent=enabled?RGB(128,203,183):RGB(100,113,128);
     const int cy=(thumb.top+thumb.bottom)/2;
     const int cx=(thumb.left+thumb.right)/2;
     const int left=std::clamp(static_cast<int>(channel.left),static_cast<int>(client.left),static_cast<int>(client.right));

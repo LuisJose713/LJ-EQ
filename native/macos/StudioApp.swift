@@ -807,6 +807,75 @@ private enum StudioPalette {
 }
 // Same labeled fader in main, compact and Hi-Fi. Native Slider retains
 // accessibility, keyboard input and normal interaction; only style is shared.
+// A flat studio dial, not a separate DSP parameter. Numeric fields
+// below it remain available for values finer than the 1000-position scale.
+private struct StudioPrecisionDial: View {
+    let name: String
+    let kind: UInt32
+    let value: Double
+    let valueText: String
+    let apply: (Double,Bool) -> Bool
+    @State private var start: Int32? = nil
+    @State private var recorded = false
+    @Environment(\.isEnabled) private var enabled
+    private var tick: Int32 { max(0,ljstudio_dial_position(kind,value)) }
+    private func edit(_ target: Int32,record: Bool) -> Bool {
+        guard enabled,target != tick else { return false }
+        let next=ljstudio_dial_value(kind,max(0,min(1000,target)))
+        return next.isFinite && apply(next,record)
+    }
+    var body: some View {
+        VStack(spacing:3) {
+            Canvas { context,size in
+                let center=CGPoint(x:size.width/2,y:size.height/2)
+                let radius=max(1,min(size.width,size.height)/2-5)
+                let fraction=Double(tick)/1000
+                let accent=enabled ? StudioPalette.accent : Color.secondary
+                func point(_ f: Double,_ r: CGFloat) -> CGPoint {
+                    let a=(135+270*f)*Double.pi/180
+                    return CGPoint(x:center.x+r*CGFloat(cos(a)),y:center.y+r*CGFloat(sin(a)))
+                }
+                func arc(_ end: Double) -> Path {
+                    var p=Path();p.move(to:point(0,radius))
+                    for i in 1...48 { p.addLine(to:point(end*Double(i)/48,radius)) }
+                    return p
+                }
+                context.stroke(arc(1),with:.color(StudioPalette.edge),lineWidth:2)
+                if fraction>0 { context.stroke(arc(fraction),with:.color(accent),lineWidth:2) }
+                let inner=max(1,radius-5)
+                let circle=Path(ellipseIn:CGRect(x:center.x-inner,y:center.y-inner,width:2*inner,height:2*inner))
+                context.fill(circle,with:.color(Color(red:39/255,green:43/255,blue:48/255)))
+                context.stroke(circle,with:.color(StudioPalette.edge),lineWidth:1)
+                var pointer=Path()
+                pointer.move(to:point(fraction,inner/3))
+                pointer.addLine(to:point(fraction,max(1,inner-3)))
+                context.stroke(pointer,with:.color(accent),lineWidth:2)
+            }
+            .frame(width:54,height:54)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:2).onChanged { gesture in
+                guard enabled else { return }
+                if start == nil { start=tick;recorded=false }
+                guard let origin=start else { return }
+                let delta=Int32((-Double(gesture.translation.height)*1000/180).rounded())
+                if edit(max(0,min(1000,origin+delta)),record:!recorded) { recorded=true }
+            }.onEnded { _ in start=nil;recorded=false })
+            Text(name).font(.system(size:10)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth:.infinity)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(Text(valueText))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: _=edit(min(1000,tick+1),record:true)
+            case .decrement: _=edit(max(0,tick-1),record:true)
+            @unknown default: break
+            }
+        }
+        .onDisappear { start=nil;recorded=false }
+    }
+}
 private struct StudioGainFader: View {
     let scope: String
     @Binding var value: Double
@@ -1227,6 +1296,26 @@ struct StudioView: View {
         .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
         .accessibilityLabel("Picos máximos reconstruidos de sesión izquierda y derecha")
     }
+    private func editPrecisionDial(_ token: UInt64,_ index: Int,_ kind: UInt32,_ value: Double,record: Bool) -> Bool {
+        guard token==model.editEpoch, model.selection==index,model.bands.indices.contains(index),
+              canEditConsoleBand,consoleDragIndex==nil,model.bands[index].enabled != 0,value.isFinite else { return false }
+        let b=model.bands[index]
+        switch kind {
+        case 0:
+            guard (20.0...20000.0).contains(value),value != b.hz else { return false }
+            return model.change(token,record:record){$0.hz=value}
+        case 1:
+            guard (-24.0...24.0).contains(value),value != b.gain else { return false }
+            return model.change(token,record:record){$0.gain=value}
+        case 2:
+            guard b.kind==1,(0.25...10.0).contains(value),value != b.q else { return false }
+            return model.change(token,record:record){$0.q=value}
+        case 3:
+            guard b.kind != 1,(0.1...1.0).contains(value),value != b.slope else { return false }
+            return model.change(token,record:record){$0.slope=value}
+        default:return false
+        }
+    }
     private func consoleInspector() -> some View {
         VStack(alignment:.leading,spacing:12) {
             Text("FILTRO SELECCIONADO").font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -1242,17 +1331,40 @@ struct StudioView: View {
                 Picker("Filtro",selection:Binding(get:{b.kind},set:{v in _=model.change(token){$0.kind=v}})) {
                     Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
                 }
-                Text(String(format:"Frecuencia · %.0f Hz",b.hz)).font(.caption)
-                Slider(value:Binding(get:{log10(b.hz)},set:{v in _=model.change(token){$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0))
-                Text(String(format:"Ganancia · %+.1f dB",b.gain)).font(.caption)
-                Slider(value:Binding(get:{b.gain},set:{v in _=model.change(token){$0.gain=v}}),in:-24...24,step:0.1)
-                if b.kind == 1 {
-                    Text(String(format:"Q · %.2f",b.q)).font(.caption)
-                    Slider(value:Binding(get:{b.q},set:{v in _=model.change(token){$0.q=v}}),in:0.25...10)
-                } else {
-                    Text(String(format:"Pendiente · %.2f",b.slope)).font(.caption)
-                    Slider(value:Binding(get:{b.slope},set:{v in _=model.change(token){$0.slope=v}}),in:0.1...1)
+                let index=model.selection
+                let thirdKind: UInt32=b.kind==1 ? 2 : 3
+                let thirdValue=b.kind==1 ? b.q : b.slope
+                HStack(spacing:4) {
+                    StudioPrecisionDial(name:"Frecuencia",kind:0,value:b.hz,valueText:String(format:"%.1f Hz",b.hz)) { value,record in
+                        editPrecisionDial(token,index,0,value,record:record)
+                    }
+                    StudioPrecisionDial(name:"Ganancia",kind:1,value:b.gain,valueText:String(format:"%+.2f dB",b.gain)) { value,record in
+                        editPrecisionDial(token,index,1,value,record:record)
+                    }
+                    StudioPrecisionDial(name:b.kind==1 ? "Q" : "Pendiente",kind:thirdKind,value:thirdValue,valueText:String(format:"%.3f",thirdValue)) { value,record in
+                        editPrecisionDial(token,index,thirdKind,value,record:record)
+                    }
                 }
+                .id("\(token)-\(index)-\(b.kind)")
+                .disabled(!canEditConsoleBand || b.enabled==0)
+                VStack(spacing:6) {
+                    HStack {
+                        Text("Hz").font(.caption).foregroundStyle(.secondary)
+                        TextField("Frecuencia",value:Binding(get:{b.hz},set:{v in _=editPrecisionDial(token,index,0,v,record:true)}),format:.number.precision(.fractionLength(0...3)))
+                    }
+                    HStack {
+                        Text("dB").font(.caption).foregroundStyle(.secondary)
+                        TextField("Ganancia",value:Binding(get:{b.gain},set:{v in _=editPrecisionDial(token,index,1,v,record:true)}),format:.number.precision(.fractionLength(0...3)))
+                    }
+                    HStack {
+                        Text(b.kind==1 ? "Q" : "Pendiente").font(.caption).foregroundStyle(.secondary)
+                        TextField("Forma",value:Binding(get:{thirdValue},set:{v in _=editPrecisionDial(token,index,thirdKind,v,record:true)}),format:.number.precision(.fractionLength(0...4)))
+                    }
+                }
+                .font(.system(.caption,design:.monospaced))
+                .textFieldStyle(.roundedBorder)
+                .id("numeric-\(token)-\(index)-\(b.kind)")
+                .disabled(!canEditConsoleBand || b.enabled==0)
                 Toggle("Banda activa",isOn:Binding(get:{b.enabled != 0},set:{v in _=model.change(token){$0.enabled=v ? 1 : 0}}))
                 Button(model.soloActive ? "Salir de Solo" : "Solo") {
                     if model.soloActive { model.stopAudio() } else { model.startSolo() }

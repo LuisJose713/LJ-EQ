@@ -17,10 +17,10 @@ class HiFiHalRender {
     std::array<float,8192*2> source{};
     std::array<float,8192*6> physical_source{};
     std::array<float,8192*6> rendered{};
-    unsigned maximum=0,outputs=0,inputs=0;
+    unsigned maximum=0,outputs=0,inputs=0,ramp_frames=0;
     bool input_planar=false,output_planar=false,diagnostic_only=false;
     std::atomic<bool> halted{false},fault{false},source_rejected{false};
-    std::atomic<std::uint64_t> frames_{0};
+    std::atomic<std::uint64_t> frames_{0},signal_frames_{0};
     static bool planar(const AudioStreamBasicDescription& f) noexcept {
         return (f.mFormatFlags&kAudioFormatFlagIsNonInterleaved)!=0;
     }
@@ -71,13 +71,14 @@ public:
            (in.mChannelsPerFrame!=2&&in.mChannelsPerFrame!=plan.physical_channels)||
            !format(in,in.mChannelsPerFrame,plan.rate)||!format(out,plan.physical_channels,plan.rate)||
            !dsp.prepare(config,plan))return false;
-        maximum=max_frames;outputs=plan.physical_channels;inputs=in.mChannelsPerFrame;
+        maximum=max_frames;outputs=plan.physical_channels;inputs=in.mChannelsPerFrame;ramp_frames=plan.rate/20;
         input_planar=planar(in);output_planar=planar(out);diagnostic_only=silent_diagnostic;return true;
     }
     void stop()noexcept{halted.store(true,std::memory_order_release);}
     bool failed()const noexcept{return fault.load(std::memory_order_acquire);}
     bool rejected_source()const noexcept{return source_rejected.load(std::memory_order_acquire);}
     std::uint64_t frames()const noexcept{return frames_.load(std::memory_order_acquire);}
+    std::uint64_t signal_frames()const noexcept{return signal_frames_.load(std::memory_order_acquire);}
     bool submit_eq(const hifi::EqSettings& eq,std::uint64_t rev)noexcept{
         return !failed()&&!halted.load(std::memory_order_acquire)&&dsp.submit_eq(eq,rev);
     }
@@ -106,8 +107,16 @@ public:
            !dsp.process(samples,result,n)||
            !std::all_of(result.begin(),result.end(),[](float v){return std::isfinite(v);}))return reject(out);
         if(halted.load(std::memory_order_acquire))return false;
+        if(std::any_of(samples.begin(),samples.end(),[](float v){return std::abs(v)>0.00001f;}))signal_frames_.fetch_add(n,std::memory_order_relaxed);
         // Diagnostic generations are immutable and never copy DSP samples to HAL.
         if(diagnostic_only){frames_.fetch_add(n,std::memory_order_release);return true;}
+        // Fade-in for the opt-in audible validation route. The DSP's linked
+        // output protection remains upstream and is not bypassed.
+        const auto offset=frames_.load(std::memory_order_relaxed);
+        if(offset<ramp_frames)for(unsigned i=0;i<n;++i){
+            const auto gain=static_cast<float>(std::min(1.,double(offset+i)/ramp_frames));
+            for(unsigned c=0;c<outputs;++c)result[i*outputs+c]*=gain;
+        }
         if(output_planar){
             for(unsigned ch=0;ch<outputs;++ch){
                 auto* dest=static_cast<float*>(out->mBuffers[ch].mData);

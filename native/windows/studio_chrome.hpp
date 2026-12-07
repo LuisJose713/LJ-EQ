@@ -12,7 +12,7 @@ namespace chrome {
 inline constexpr COLORREF canvas=RGB(13,16,22),ink=RGB(240,244,249),muted=RGB(161,175,193),hover=RGB(36,57,65),line=RGB(23,28,37);
 struct State {int hot=HTNOWHERE,pressed=HTNOWHERE;};
 struct Geometry {
-    RECT caption{};std::array<RECT,3> buttons{};
+    RECT caption{},outer{},client{};std::array<RECT,3> buttons{};
     std::array<int,3> codes{HTMINBUTTON,HTMAXBUTTON,HTCLOSE};
     bool valid=false;
 };
@@ -32,6 +32,9 @@ inline Geometry geometry(HWND h) noexcept {
     }
     const int border=static_cast<int>(wi.cxWindowBorders);
     const int top=static_cast<int>(wi.cyWindowBorders);
+    g.outer={0,0,w,wi.rcWindow.bottom-wi.rcWindow.top};
+    g.client={wi.rcClient.left-wi.rcWindow.left,wi.rcClient.top-wi.rcWindow.top,
+        wi.rcClient.right-wi.rcWindow.left,wi.rcClient.bottom-wi.rcWindow.top};
     g.caption={border,top,w-border,bottom};
     if(g.caption.right<=g.caption.left||g.caption.bottom<=g.caption.top)return g;
     int right=g.caption.right;
@@ -60,6 +63,11 @@ inline void draw(HWND h,const State& state) noexcept {
     HDC dc=GetWindowDC(h);if(!dc)return;
     const int saved=SaveDC(dc);
     if(!saved){ReleaseDC(h,dc);return;}
+    // Cover only non-client edge strips, never the menu or content area.
+    fill(dc,RECT{0,0,g.outer.right,g.caption.top},canvas);
+    fill(dc,RECT{0,g.caption.top,g.client.left,g.outer.bottom},canvas);
+    fill(dc,RECT{g.client.right,g.caption.top,g.outer.right,g.outer.bottom},canvas);
+    fill(dc,RECT{g.client.left,g.client.bottom,g.client.right,g.outer.bottom},canvas);
     IntersectClipRect(dc,g.caption.left,g.caption.top,g.caption.right,g.caption.bottom);
     fill(dc,g.caption,canvas);
     RECT title=g.caption;title.left+=px(h,14);

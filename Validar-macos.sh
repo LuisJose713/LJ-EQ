@@ -40,3 +40,17 @@ echo "native-macos-local-build/ljeq_macos_tap_probe.app/Contents/MacOS/ljeq_maco
 
 echo "Experimental audible lab (explicit consent, silent preflight, then five-second -6 dB test):"
 echo "native-macos-local-build/ljeq_macos_tap_probe.app/Contents/MacOS/ljeq_macos_tap_probe --audible-lab"
+
+echo
+echo "Physical verification (manual, no automatic playback):"
+echo "1. Move the ad-hoc signed app to a stable test location before registering login."
+echo "2. Launch Studio normally; review Configuración > Iniciar con macOS and System Settings > Login Items."
+echo "3. Adjust a profile, minimize, quit normally and reopen; compare all restored bands."
+echo "4. Log out and in; verify the window is minimized and no capture prompt or audio trial starts."
+echo "5. Open Hi-Fi, select the actual layout and map physical outputs."
+echo "6. Lower speaker volume. Use Probar one channel at a time and confirm only the intended speaker sounded."
+echo "7. Run Comprobar salida with music playing; the original playback should remain audible."
+echo "8. Change device or layout and rerun checks; previous confirmations must not authorize a new endpoint."
+echo "9. Observe Activity Monitor for CPU/memory at idle and while a route is running."
+echo "10. Disable login in Studio and repeat login; Studio should not launch."
+echo "These manual checks are NOT executed by this script. Continuous system EQ is not enabled."

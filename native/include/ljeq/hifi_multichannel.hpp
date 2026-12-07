@@ -122,6 +122,14 @@ inline bool group_band_gain(EqSettings& s,const Config& route,unsigned mask,unsi
     for(unsigned i=0;i<6;++i)if(mask&(1u<<i))s.channels[i].bands[band].gain=db;
     return true;
 }
+// Captured on the single control thread, never by the audio callback.
+// Accepted settings and DSP acknowledgement are deliberately distinguished.
+struct SessionSnapshot {
+    Config settings{};
+    unsigned rate=0;
+    std::uint64_t generation=0,eq_revision=0,mixer_revision=0;
+    bool settled=false;
+};
 // Stereo source, explicit physical output slots. Never guess hardware channel
 // mapping. The host must independently confirm a single-clock PCM route.
 class Engine {
@@ -311,6 +319,23 @@ public:
         return ready.load(std::memory_order_acquire)&&mixer.edit(field,role,expected,value);
     }
     std::uint64_t mixer_revision()const noexcept{return mixer.processed_revision();}
+    // Read-only, latest accepted session including edits not yet consumed by
+    // the audio thread. Never save the original configure() copy as live state.
+    // Only active curves are copied: unused channels retain valid defaults
+    // rather than unchecked values from legacy full-array submissions.
+    bool capture_session(SessionSnapshot& out)const noexcept{
+        if(!ready.load(std::memory_order_acquire))return false;
+        SessionSnapshot next{};
+        next.settings=config;next.rate=rate_;next.generation=generation;
+        next.settings.master_eq=submitted_eq.master;
+        for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)
+            next.settings.channels[i].eq=submitted_eq.channels[i];
+        if(!mixer.inspect(next.settings.mixer,next.mixer_revision))return false;
+        next.eq_revision=last_submitted;
+        next.settled=processed_revision()==next.eq_revision&&mixer_revision()==next.mixer_revision;
+        if(!ready.load(std::memory_order_acquire))return false;
+        out=next;return true;
+    }
     bool read_meter(MeterReading& out)const noexcept{return ready.load(std::memory_order_acquire)&&meter.read(out);}
     // No allocation, locks, device changes or logging. Separate buffers.
     bool process(std::span<const float> input,std::span<float> output,unsigned frames) noexcept {

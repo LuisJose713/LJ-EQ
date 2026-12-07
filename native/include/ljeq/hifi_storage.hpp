@@ -121,4 +121,16 @@ inline bool save_hifi_profile(const std::filesystem::path& p,unsigned rate,const
     else if(second==FileState::missing&&!storage_detail::replace(b,incoming))return false;
     return storage_detail::replace(p,incoming);
 }
+// Capture and persist in one control-thread action. No edits, route changes,
+// audio-thread I/O or claims of physical playback. A pending edit may be
+// intentionally saved as desired state; callers can demand settled DSP.
+enum class SessionSave { saved, unavailable, pending, blocked };
+inline SessionSave save_hifi_session(const std::filesystem::path& path,const Engine& engine,
+                                     std::uint64_t expected_generation,bool require_settled=true){
+    SessionSnapshot session{};
+    if(!engine.capture_session(session)||session.generation!=expected_generation)
+        return SessionSave::unavailable;
+    if(require_settled&&!session.settled)return SessionSave::pending;
+    return save_hifi_profile(path,session.rate,session.settings)?SessionSave::saved:SessionSave::blocked;
+}
 }

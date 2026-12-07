@@ -85,6 +85,9 @@ inline const Entry* selected(HWND dlg,const State& s){
     return i>=0&&static_cast<std::size_t>(i)<s.entries.size()?&s.entries[i]:nullptr;
 }
 inline void accept(HWND dlg,State& s){
+    if(GetFocus()==GetDlgItem(dlg,IDC_PROFILE_LIST)){
+        if(const auto* item=selected(dlg,s);item&&item->folder){auto dir=item->path;navigate(dlg,s,dir);return;}
+    }
     const auto value=field_text(dlg,IDC_PROFILE_NAME);if(value.empty()){note(dlg,L"Selecciona o escribe un perfil");return;}
     fs::path path(value);if(path.is_relative())path=s.directory/path;
     std::error_code ec;path=fs::absolute(path,ec);if(ec){note(dlg,L"Ruta no válida");return;}

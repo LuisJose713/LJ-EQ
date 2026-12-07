@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/smooth_transition.hpp>
 #include <ljeq/hifi_crossover.hpp>
 #include <ljeq/hifi_meter.hpp>
 #include <ljeq/hifi_mixer.hpp>
@@ -201,7 +202,7 @@ class Engine {
         if(!changed[i]||(!warm&&!fade))return old;
         const double next=next_eq[i].process(x);
         if(warm)return old;
-        const double mix=1.-double(fade-1)/(rate_/20);
+        const double mix=ljeq::smooth_transition(rate_/20-fade+1,rate_/20);
         return old+(next-old)*mix;
     }
     void advance_update()noexcept{

@@ -22,6 +22,8 @@ inline RouteError validate_route(const Endpoint& in,const Endpoint& out,bool vir
     if(!in.mix||!out.mix)return RouteError::unsupported_format;
     if(in.mix->rate!=out.mix->rate)return RouteError::rate_mismatch;
     if(in.mix->channels!=out.mix->channels)return RouteError::channel_mismatch;
+    // Reuse the converter validation with zero frames; no buffers are accessed.
+    if(!decode_wave_pcm(*in.mix,{}, {},0)||!decode_wave_pcm(*out.mix,{}, {},0))return RouteError::unsupported_format;
     return RouteError::ok;
 }
 }

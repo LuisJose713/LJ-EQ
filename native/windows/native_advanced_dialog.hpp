@@ -21,6 +21,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
+        install_studio_field(GetDlgItem(dlg,IDC_NATIVE_GUARD),false);
         CheckDlgButton(dlg,IDC_NATIVE_GUARD,s->value.peak_guard?BST_CHECKED:BST_UNCHECKED);
         wchar_t value[64]{};
         swprintf_s(value,L"%.12g",s->value.ceiling);SetDlgItemTextW(dlg,IDC_NATIVE_CEILING,value);

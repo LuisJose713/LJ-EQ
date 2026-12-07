@@ -11,6 +11,7 @@ namespace studio_ui {
 class HiFiWorkspaceWindow {
     ljeq::hifi::Workspace model;
     HWND window=nullptr;
+    bool uniform_bands=false;
     std::filesystem::path directory;
     std::wstring status=L"Editor de perfiles · audio físico desconectado";
     static constexpr COLORREF bg=RGB(13,16,22),panel=RGB(23,28,37),fg=RGB(240,244,249),muted=RGB(161,175,193),accent=RGB(83,224,196);
@@ -106,12 +107,12 @@ class HiFiWorkspaceWindow {
         const unsigned id=d.CtlID;const bool disabled=(d.itemState&ODS_DISABLED)!=0;
         bool active=id==mode_base+model.mode()||id==role_base+model.target()||id==band_base+model.band()||id==param_base+parameter;
         fill(d.hDC,d.rcItem,active?RGB(36,57,65):panel);SetBkMode(d.hDC,TRANSPARENT);
-        SetTextColor(d.hDC,disabled?RGB(100,113,128):id>=band_base&&id<band_base+16?colors[id-band_base]:active?accent:fg);
+        SetTextColor(d.hDC,disabled?RGB(100,113,128):id>=band_base&&id<band_base+16?(uniform_bands?accent:colors[id-band_base]):active?accent:fg);
         auto f=CreateFontW(-px(13),0,0,0,active?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         auto old=SelectObject(d.hDC,f);RECT r=d.rcItem;
         if(id>=band_base&&id<band_base+16){
             const unsigned i=id-band_base;const auto s=model.inspect();const auto& b=s.bands[i];
-            const COLORREF color=b.enabled?colors[i]:RGB(100,113,128);
+            const COLORREF color=b.enabled?(uniform_bands?accent:colors[i]):RGB(100,113,128);
             const int mid=(r.top+r.bottom)/2;
             const int left=r.left+px(12),right=r.right-px(12);
             // A short colored marker identifies the band without repeated labels.
@@ -163,6 +164,14 @@ class HiFiWorkspaceWindow {
         return DefWindowProcW(h,msg,wp,lp);
     }
 public:
+    void set_uniform_bands(bool uniform) noexcept {
+        if(uniform_bands==uniform)return;
+        uniform_bands=uniform;
+        if(window){
+            InvalidateRect(window,nullptr,FALSE);
+            for(HWND h=GetWindow(window,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT))InvalidateRect(h,nullptr,FALSE);
+        }
+    }
     bool flush()noexcept{try{return model.save_dirty(directory);}catch(...){return false;}}
     bool dialog_message(MSG& msg)const noexcept{
         return window&&(msg.hwnd==window||IsChild(window,msg.hwnd))&&IsDialogMessageW(window,&msg);

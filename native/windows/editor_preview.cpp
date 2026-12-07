@@ -73,6 +73,8 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
 constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335;
+constexpr UINT console_nav_base=6400,console_band_base=6420;
+constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -350,6 +352,10 @@ struct App {
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     HWND gain_slider{},gain_caption{};
     bool gain_tracking=false;
+    std::array<HWND,16> band_faders{},band_values{};
+    std::array<HWND,8> console_nav{};
+    int band_tracking=-1,bank_width=0,bank_height=0;
+    unsigned bank_count=0;
     std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
@@ -514,6 +520,8 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     if(a.gain_caption)SendMessageW(a.gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    for(auto h:a.band_values)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    for(auto h:a.console_nav)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(32));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(26));}
     SendMessageW(a.preset,CB_SETDROPPEDWIDTH,d.px(264),0);SendMessageW(a.kind,CB_SETDROPPEDWIDTH,d.px(180),0);
@@ -572,6 +580,38 @@ const wchar_t* edit_hint(const App& a){
     if(!s.bands[a.selected].enabled)return L"Banda inactiva";
     return L"Edición directa";
 }
+// All faders, the graph and the inspector edit the same model.
+void sync_console_bank(App& a){
+    if(!a.status)return;
+    const auto hwnd=GetParent(a.status);RECT rc{};GetClientRect(hwnd,&rc);
+    const auto d=dpi(hwnd);
+    const ljeq::ConsoleLayout c{d.extent(rc.right),d.extent(rc.bottom)};
+    const auto& s=a.model.draft();
+    const bool reflow=c.width!=a.bank_width||c.height!=a.bank_height||s.count!=a.bank_count;
+    a.bank_width=c.width;a.bank_height=c.height;a.bank_count=s.count;
+    for(unsigned i=0;i<a.band_faders.size();++i){
+        const auto h=a.band_faders[i],label=a.band_values[i];
+        if(!h||!label)continue;
+        const bool show=c.enabled()&&i<s.count;
+        if(reflow){
+            if(show){auto r=c.fader(i,s.count),v=c.value(i,s.count);place(h,r.x,r.y,r.w,r.h);place(label,v.x,v.y,v.w,v.h);}
+            ShowWindow(h,show?SW_SHOWNA:SW_HIDE);ShowWindow(label,show?SW_SHOWNA:SW_HIDE);
+        }
+        if(!show)continue;
+        const auto& b=s.bands[i];
+        const auto pos=static_cast<int>(std::lround((24.-b.gain_db)*10.));
+        if(SendMessageW(h,TBM_GETPOS,0,0)!=pos)SendMessageW(h,TBM_SETPOS,TRUE,pos);
+        EnableWindow(h,b.enabled&&!s.bypass&&!a.solo&&!a.audio_probe&&(!a.domain||!a.live.active()));
+        wchar_t value[32]{};
+        if(a.workspace_view.gain_labels)swprintf_s(value,L"%+.1f",b.gain_db);
+        set_text_if_changed(label,value);
+    }
+    for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
+        const bool show=c.enabled()&&(i!=7||a.advisor_visible);
+        ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
+        if(show&&reflow){const auto n=c.navigation();place(a.console_nav[i],n.x+6,n.y+8+int(i)*40,n.w-12,32);}
+    }
+}
 void fields(App& a,HWND typing=nullptr){
     const auto& s=a.model.draft();const auto& b=s.bands[a.selected];
     // WM_SETTEXT synchronously generates EN_CHANGE. Only user edits publish settings.
@@ -594,6 +634,7 @@ void fields(App& a,HWND typing=nullptr){
         set_text_if_changed(a.gain_caption,caption);
     }
     set_text_if_changed(a.edit_hint,edit_hint(a));
+    sync_console_bank(a);
     a.syncing_fields=false;
 }
 EditSnapshot snapshot(const App& a){return {a.model.draft(),a.selected,a.other,a.other_selected,a.domain,a.active,a.dynamic};}
@@ -780,6 +821,23 @@ bool create(HWND hwnd,App& a){
     a.flat=control(hwnd,L"BUTTON",L"Restablecer",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.update=control(hwnd,L"BUTTON",L"Buscar actualizaciones",BS_OWNERDRAW|WS_TABSTOP,update_id);
     a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS);
+    const wchar_t* nav_names[]={L"Ecualizador",L"Hi-Fi",L"Dinámica",L"Fase",L"Comparar A/B",L"Perfiles",L"Audio",L"Análisis"};
+    for(unsigned i=0;i<a.console_nav.size();++i){
+        a.console_nav[i]=control(hwnd,L"BUTTON",nav_names[i],BS_OWNERDRAW|WS_TABSTOP,console_nav_base+i);
+        if(a.console_nav[i])ShowWindow(a.console_nav[i],SW_HIDE);
+    }
+    INITCOMMONCONTROLSEX bank_controls{sizeof(INITCOMMONCONTROLSEX),ICC_BAR_CLASSES};
+    if(InitCommonControlsEx(&bank_controls))for(unsigned i=0;i<a.band_faders.size();++i){
+        auto name=L"Ganancia del filtro "+std::to_wstring(i+1);
+        auto h=control(hwnd,TRACKBAR_CLASSW,name.c_str(),TBS_VERT|TBS_NOTICKS|WS_TABSTOP,console_band_base+i);
+        if(!h)continue;
+        auto label=control(hwnd,L"STATIC",L"",SS_CENTER|SS_CENTERIMAGE);
+        if(!label){DestroyWindow(h);continue;}
+        a.band_faders[i]=h;a.band_values[i]=label;
+        SendMessageW(h,TBM_SETRANGE,TRUE,MAKELPARAM(0,480));
+        SendMessageW(h,TBM_SETLINESIZE,0,1);SendMessageW(h,TBM_SETPAGESIZE,0,10);
+        ShowWindow(h,SW_HIDE);ShowWindow(label,SW_HIDE);
+    }
     const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
@@ -800,7 +858,8 @@ bool create(HWND hwnd,App& a){
 ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);return {d.extent(r.right),d.extent(r.bottom)};}
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
-    const bool compact=s.compact();
+    const bool compact=s.compact(),console=s.console().enabled();
+    a.bank_width=0;sync_console_bank(a);
     const bool fader=a.gain_slider&&a.gain_caption;
     const auto gain_layout=ljeq::studio_gain_layout(s.width,compact);
     // Resize is presentation-only. Move focus before hiding the active editor.
@@ -819,7 +878,7 @@ void layout(HWND hwnd,App& a){
         }else place(a.preset,p.x,p.y,p.w,p.h);
         return;
     }
-    const int x=panel_rect.x+14,y=fader?gain_layout.editor_y:panel_rect.y+64,col=115;
+    const int x=panel_rect.x+14,y=fader&&!console?gain_layout.editor_y:panel_rect.y+64,col=115;
     place(a.count,s.width-134,23,114,440);
     place(a.preset,s.width-568,23,224,440);
     place(a.save,s.width-334,23,76,30);
@@ -837,9 +896,15 @@ void layout(HWND hwnd,App& a){
     place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
     place(a.edit_hint,x,y+224,240,19);
     if(a.gain_slider&&a.gain_caption){
-        const auto t=gain_layout.fader,v=gain_layout.value;
-        place(a.gain_slider,t.x,t.y,t.w,t.h);
-        place(a.gain_caption,v.x,v.y,v.w,v.h);
+        if(console){
+            const auto r=s.console().gain();
+            place(a.gain_slider,r.x+8,r.y,166,r.h);
+            place(a.gain_caption,r.x+178,r.y,102,r.h);
+        }else{
+            const auto t=gain_layout.fader,v=gain_layout.value;
+            place(a.gain_slider,t.x,t.y,t.w,t.h);
+            place(a.gain_caption,v.x,v.y,v.w,v.h);
+        }
     }
     const int toolbar_y=s.band_toolbar_y();
     place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
@@ -969,6 +1034,12 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     line(dc,20,68,l.width-20,68,grid);
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
+    if(l.console().enabled()){
+        const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().gain();
+        surface(dc,{n.x,n.y,n.w,n.h},panel,grid);
+        line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
+        surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
+    }
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+16,gpanel.y+14,L"Respuesta en frecuencia",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
@@ -981,7 +1052,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+40,detail,muted);
-    if(a.gain_slider&&a.gain_caption){
+    if(a.gain_slider&&a.gain_caption&&!l.console().enabled()){
         const auto section=ljeq::studio_gain_layout(l.width,false).section;
         line(dc,section.x,section.y+section.h,section.x+section.w,section.y+section.h,grid);
         text(dc,section.x+4,section.y+4,L"GANANCIA DE SALIDA · PREAMP",muted);
@@ -1062,7 +1133,13 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.label(L"Filtros activos",l.width-134,3,114,18,muted,F::caption);
     c.line(20,68,l.width-20,68,grid);
     const auto gp=l.graph_panel(),inspector=l.inspector();
-    c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
+    c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid,5);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid,5);
+    if(l.console().enabled()){
+        const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().gain();
+        c.surface(n.x,n.y,n.w,n.h,panel,grid,5);
+        c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid);
+        c.surface(m.x,m.y,m.w,m.h,panel,grid,4);
+    }
     const auto title_rect=l.graph_title();
     c.label(L"Respuesta en frecuencia",title_rect.x,title_rect.y,title_rect.w,title_rect.h,fg,F::body);
     c.line(gp.x+16,gp.y+37,gp.x+gp.w-16,gp.y+37,grid);
@@ -1079,7 +1156,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
     c.line(inspector.x+14,inspector.y+59,inspector.x+inspector.w-14,inspector.y+59,grid);
-    const bool fader=a.gain_slider&&a.gain_caption;
+    const bool fader=a.gain_slider&&a.gain_caption&&!l.console().enabled();
     const auto gain_layout=ljeq::studio_gain_layout(l.width,false);
     if(fader){
         const auto section=gain_layout.section;
@@ -1334,7 +1411,7 @@ void drag(HWND hwnd,App& a,double x,double y){
     drag_visual_tick(hwnd,a);
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
-    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id)return false;
+    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0;
     RECT r=d.rcItem;const auto dc=d.hDC;
@@ -1358,7 +1435,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id)return false;
+    if(!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0,on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};
     if(toggle)swprintf_s(label,L"%ls %ls",d.CtlID==enable_id?L"Banda":L"Omitir EQ",on?L"SÍ":L"NO");
@@ -1986,8 +2063,33 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_NOTIFY:{
         const auto* n=reinterpret_cast<const NMHDR*>(lp);
-        if(n&&n->hwndFrom==a->gain_slider&&n->code==NM_CUSTOMDRAW)return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),studio(hwnd).compact()?bg:panel);
+        if(n&&n->code==NM_CUSTOMDRAW){
+            if(n->hwndFrom==a->gain_slider)return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),studio(hwnd).compact()?bg:panel);
+            if(std::find(a->band_faders.begin(),a->band_faders.end(),n->hwndFrom)!=a->band_faders.end())return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),panel);
+        }
         break;
+    }
+    case WM_VSCROLL:{
+        const auto child=reinterpret_cast<HWND>(lp);
+        const auto found=std::find(a->band_faders.begin(),a->band_faders.end(),child);
+        if(!child||found==a->band_faders.end())break;
+        const unsigned i=static_cast<unsigned>(found-a->band_faders.begin());
+        const auto code=LOWORD(wp);
+        if(code==TB_ENDTRACK){a->band_tracking=-1;submit_system_profile(*a,true);return 0;}
+        auto settings=a->model.draft();
+        if(a->syncing_fields||!a->session_ready||!studio(hwnd).console().enabled()||i>=settings.count||settings.bypass||!settings.bands[i].enabled||a->solo||a->audio_probe||a->dragging||(a->domain&&a->live.active())){
+            a->band_tracking=-1;fields(*a);return 0;
+        }
+        if(code>TB_ENDTRACK)return 0;
+        const auto db=std::clamp(24.-double(SendMessageW(child,TBM_GETPOS,0,0))/10.,-24.,24.);
+        if(db!=settings.bands[i].gain_db){
+            const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
+            a->selected=i;settings.bands[i].gain_db=db;
+            if(commit_band_edit(hwnd,*a,settings,!grouped||a->band_tracking!=int(i)))a->band_tracking=grouped?int(i):-1;
+            else fields(*a);
+        }
+        if(code!=TB_THUMBTRACK)a->band_tracking=-1;
+        return 0;
     }
     case WM_HSCROLL:{
         if(!a->gain_slider||reinterpret_cast<HWND>(lp)!=a->gain_slider)break;
@@ -2007,7 +2109,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_COMMAND:{
-        a->gain_tracking=false;
+        if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;}
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(a->dragging&&!a->syncing_fields){
             // A captured gesture owns its original curve until release.
@@ -2019,6 +2121,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 set_combo_if_changed(a->count,a->model.draft().count-5);
             if(id==kind_id&&event==CBN_SELCHANGE)
                 set_combo_if_changed(a->kind,a->model.draft().bands[a->selected].kind);
+            return 0;
+        }
+        if(id>=console_nav_base&&id<console_nav_base+console_commands.size()&&event==BN_CLICKED){
+            if(!studio(hwnd).console().enabled())return 0;
+            const auto command=console_commands[id-console_nav_base];
+            if(command)SendMessageW(hwnd,WM_COMMAND,command,0);else SetFocus(hwnd);
             return 0;
         }
         if(id==hifi_workspace_cmd&&lp==0){try{a->hifi_workspace.show(hwnd,studio_ui::profiles_directory());}catch(...){}return 0;}

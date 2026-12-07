@@ -14,6 +14,9 @@ int ljstudio_dynamic_set(LJStudio*,uint32_t,LJDynamicBand);
 // UI-thread-only model. No hardware audio access or playback.
 LJStudio* ljstudio_create(void);
 void ljstudio_destroy(LJStudio*);
+// 0 music, 1 equipment. Changes only the selected static curve; preserves dynamic bank.
+uint32_t ljstudio_preset_count(uint32_t family);
+int ljstudio_preset(LJStudio*,uint32_t family,uint32_t index);
 uint32_t ljstudio_count(const LJStudio*);
 int ljstudio_get(const LJStudio*,uint32_t,LJBand*);
 int ljstudio_set(LJStudio*,uint32_t,LJBand);

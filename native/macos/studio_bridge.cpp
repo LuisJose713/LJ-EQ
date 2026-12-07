@@ -1,6 +1,8 @@
 #include "studio_bridge.h"
 #include <ljeq/advanced_profile.hpp>
 #include <new>
+#include <ljeq/music_presets.hpp>
+#include <ljeq/equipment_presets.hpp>
 #include <memory>
 #include <cstring>
 struct LJStudio {
@@ -37,6 +39,17 @@ int ljstudio_dynamic_set(LJStudio* p,uint32_t i,LJDynamicBand v){
     ljeq::DynamicEq::PreparedBand prepared{};
     if(!ljeq::DynamicEq::prepare(LJStudio::rate,i,b,prepared))return 0;
     p->profile.dynamic[i]=b;return 1;
+}
+uint32_t ljstudio_preset_count(uint32_t family){
+    return family==0?ljeq::music_presets.size():family==1?ljeq::equipment_presets.size():0;
+}
+int ljstudio_preset(LJStudio* p,uint32_t family,uint32_t index){
+    if(!p||index>=ljstudio_preset_count(family))return 0;
+    auto candidate=p->model;
+    if(!(family==0?ljeq::apply_music_preset(candidate,index):ljeq::apply_equipment_preset(candidate,index)))return 0;
+    auto s=candidate.draft();s.bypass=0;
+    // Preserve routing, dynamic bank and the other independently edited curve.
+    return p->change(s);
 }
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){

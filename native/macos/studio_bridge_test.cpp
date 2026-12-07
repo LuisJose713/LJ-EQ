@@ -37,5 +37,16 @@ int main(){
     n=ljstudio_export(b.get(),bytes.data(),bytes.size());
     check(n&&ljstudio_import(a.get(),bytes.data(),n));
     LJDynamicBand read{};check(ljstudio_dynamic_get(a.get(),7,&read)&&read.enabled==1&&read.range==-12&&read.threshold==-40);
+    check(ljstudio_preset_count(0)==13&&ljstudio_preset_count(1)==6&&ljstudio_preset_count(2)==0);
+    check(ljstudio_set_domain(a.get(),1)&&ljstudio_select_domain(a.get(),1));
+    check(ljstudio_set_preamp(a.get(),-9)&&ljstudio_select_domain(a.get(),0));
+    for(uint32_t family=0;family<2;++family)for(uint32_t i=0;i<ljstudio_preset_count(family);++i){
+        check(ljstudio_preset(a.get(),family,i)&&ljstudio_count(a.get())==16);
+        check(ljstudio_dynamic_get(a.get(),7,&read)&&read.enabled==1&&read.range==-12);
+        check(ljstudio_domain(a.get())==1&&ljstudio_active(a.get())==0);
+        check(ljstudio_select_domain(a.get(),1)&&ljstudio_preamp(a.get())==-9);
+        check(ljstudio_select_domain(a.get(),0));
+    }
+    check(!ljstudio_preset(a.get(),0,13)&&!ljstudio_preset(a.get(),2,0));
     std::cout<<"OK: editor validation, static/dynamic profile roundtrip and invalid edit rejection\n";
 }

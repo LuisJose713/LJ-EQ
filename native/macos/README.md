@@ -57,3 +57,6 @@ The live lab now feeds its actual post-protection stereo PCM into a preallocated
 
 ## Output loudness and reconstructed peak
 Post-protection PCM now feeds a separate bounded SPSC analysis buffer. Its consumer calculates K-weighted momentary/short-term/integrated loudness and 4x reconstructed session peak estimates using the shared C++ algorithms. The callback only copies samples; analysis never alters output. Integrated and session peak readings become unavailable after analysis losses, local loudness restarts at gaps, and stale readings are not shown. Values are experimental estimates, not a certified BS.1770 meter or guaranteed intersample ceiling. The portable regression covers four rates, stereo peak ratio, readiness and overflow. Hardware/SDK validation still pending.
+
+## Shared listening presets
+SwiftUI exposes 13 music and six equipment curves using the shared native preset algorithms. Selection edits only the active static curve, preserves the dynamic bank and other split curve, and submits through the existing live revision mailbox. Equipment curves are generic starting points, not measured calibration. New bridge regression cases require execution. No Windows files changed.

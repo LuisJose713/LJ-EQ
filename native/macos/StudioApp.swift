@@ -172,6 +172,13 @@ import Combine
         guard let engine, ljstudio_select_domain(engine, value) != 0 else { return }
         refresh(); saveSession()
     }
+    func applyPreset(_ family: UInt32, _ index: UInt32) {
+        guard let engine, ljstudio_preset(engine, family, index) != 0 else {
+            status = "Perfil no disponible"; return
+        }
+        refresh(); saveSession(); submitAudioProfile()
+        status = "Perfil aplicado a la curva seleccionada"
+    }
     func reset() {
         guard route == nil else { status = "Detén la prueba antes de restablecer el perfil completo"; return }
         guard let engine, ljstudio_reset(engine) != 0 else { return }
@@ -346,6 +353,18 @@ struct StudioView: View {
                 Spacer()
                 Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
                 Button("Guardar", action: model.saveProfile)
+                Menu("Perfiles") {
+                    Menu("Música") {
+                        ForEach(Array(["Plano","Rock","Metal","Salsa","Hip-Hop","Jazz","Clásica","Electrónica","Reguetón","Blues","Voces / acústica","Contorno suave","Detalle de guitarra"].enumerated()), id: \.offset) { index, name in
+                            Button(name) { model.applyPreset(0, UInt32(index)) }
+                        }
+                    }
+                    Menu("Equipos") {
+                        ForEach(Array(["Portátil","Altavoces de escritorio","Audífonos Hi-Fi","Sistema 2.1 · solo EQ","Exterior / PA","Referencia Hi-Fi"].enumerated()), id: \.offset) { index, name in
+                            Button(name) { model.applyPreset(1, UInt32(index)) }
+                        }
+                    }
+                }.disabled(model.routeState == 4)
                 Button("Plano", action: model.reset).disabled(model.routeState != 0)
                 Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
             }

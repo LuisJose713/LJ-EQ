@@ -33,6 +33,7 @@
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
+#include <ljeq/crossfeed_profile.hpp>
 #include "stereo_dialog.hpp"
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
@@ -66,7 +67,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -395,6 +396,11 @@ bool install_main_menu(HWND hwnd,App& a){
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
         (!a.advisor_visible||item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil"))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
+    if(ok){
+        auto crossfeed=group(audio,L"Crossfeed · Audífonos");ok=crossfeed!=nullptr;
+        const wchar_t* names[]={L"Suave",L"Moderado",L"Intenso"};
+        for(unsigned i=0;ok&&i<3;++i)ok=item(crossfeed,crossfeed_base+i,names[i]);
+    }
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(ok)ok=item(audio,native_advanced_cmd,L"APO propio · Configuración de laboratorio");
 #endif
@@ -1915,6 +1921,24 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id>=crossfeed_base&&id<crossfeed_base+3&&lp==0){
+            // Never interrupt tests, auditions or the running native lab.
+            if(a->dragging||a->native_lab||a->live.active()||a->session.running()||a->solo||a->audio_probe||
+               (a->monitor.running()&&a->output_channels!=2)){
+                SetWindowTextW(a->status,L"Crossfeed no disponible en esta ruta · EQ sin cambios");return 0;
+            }
+            ljeq::AdvancedProfile p{};
+            if(!ljeq::crossfeed_profile(advanced(*a),a->live_rate,a->selected,id-crossfeed_base+1,p)){
+                SetWindowTextW(a->status,L"Crossfeed requiere EQ estéreo enlazado activo, sin dinámica y una banda libre o neutra · EQ sin cambios");return 0;
+            }
+            const auto before=snapshot(*a);
+            EditSnapshot next{p.second,p.second_selected,p.first,p.first_selected,p.domain,p.active,p.dynamic};
+            if(!restore(*a,next))return 0;
+            a->history.record(before);a->active_preset=0;a->saved_name.clear();
+            refresh(hwnd,*a);
+            SetWindowTextW(a->status,L"Crossfeed · Perfil M/S preparado · EQ conservado · Deshacer antes de cambiar intensidad");
+            return 0;
         }
         if(id==advisor_visibility_cmd&&lp==0){
             if(a->dragging)return 0;

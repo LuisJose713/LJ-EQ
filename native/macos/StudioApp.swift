@@ -42,6 +42,7 @@ import Carbon
     @Published private(set) var spectrumRight: [Float] = []
     @Published private(set) var spectrumStatus = "Espectro sin señal"
     private var spectrumFrame: UInt64 = 0
+    private var recoveryCount: UInt32 = 0
     @Published private(set) var metricLabels = ["—","—","—","—"]
     @Published private(set) var metricLoss = false
     private var route: OpaquePointer?
@@ -78,21 +79,27 @@ import Carbon
         alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio durante un máximo de \(seconds) segundos. Es una prueba: un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura."
         if solo { alert.informativeText += " Escucha aislada a −12 dB; no modifica el perfil guardado." }
         if continuous { alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio estéreo sin límite de tiempo hasta que lo detengas o se detecte un fallo. Es una ruta en validación; un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura." }
-        alert.addButton(withTitle: continuous ? "Activar" : "Iniciar prueba")
+        if continuous {
+            alert.informativeText += " Puedes autorizar hasta dos reconexiones al mismo dispositivo, con una nueva comprobación silenciosa. Nunca cambiaremos automáticamente a otro dispositivo ni reanudaremos la captura después del reposo."
+            alert.addButton(withTitle:"Activar y reconectar")
+            alert.addButton(withTitle:"Activar sin reconexión")
+        } else { alert.addButton(withTitle:"Iniciar prueba") }
         alert.addButton(withTitle: "Cancelar")
-        guard alert.runModal() == .alertFirstButtonReturn, route == nil,
+        let choice = alert.runModal()
+        let reconnect = continuous && choice == .alertFirstButtonReturn
+        guard (choice == .alertFirstButtonReturn || (continuous && choice == .alertSecondButtonReturn)), route == nil,
               !solo || (token == editEpoch && domain == 0) else { return }
         do {
             let data = try encoded()
             route = data.withUnsafeBytes { bytes in
                 let base = bytes.bindMemory(to: CChar.self).baseAddress
-                if continuous { return ljroute_start_continuous(base, UInt32(data.count)) }
+                if continuous { return reconnect ? ljroute_start_continuous_recovering(base, UInt32(data.count)) : ljroute_start_continuous(base, UInt32(data.count)) }
                 return solo ? ljroute_start_solo(base, UInt32(data.count), selected) : ljroute_start(base, UInt32(data.count), seconds)
             }
             guard route != nil else { routeStatus = "Ruta no disponible · perfil incompatible o limpieza pendiente"; return }
             soloActive = solo; continuousAudio = continuous
             requestedRevision = 1
-            spectrumFrame = 0
+            spectrumFrame = 0; recoveryCount = 0
             pollAudio()
         } catch { routeStatus = "No se pudo preparar el perfil" }
     }
@@ -103,6 +110,10 @@ import Carbon
         guard let route else { return }
         ljroute_set_analysis(route,visual ? 1 : 0)
         routeState = ljroute_status(route)
+        let recovered = ljroute_recoveries(route)
+        if recovered != recoveryCount {
+            recoveryCount = recovered; spectrumFrame = 0; spectrumLeft = []; spectrumRight = []
+        }
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0
         let liveRate: UInt32 = hasReading && routeState == 3 && !soloActive && reading.sample_rate >= 44100 && reading.sample_rate <= 192000 ? reading.sample_rate : 48000
@@ -132,7 +143,7 @@ import Carbon
             metricLoss = metrics.flags & 48 != 0
         } else { metricLabels = ["—","—","—","—"]; metricLoss = false }
         switch routeState {
-        case 1: routeStatus = "Comprobando salida · música original intacta"
+        case 1: routeStatus = recoveryCount > 0 ? "Reconectando al mismo dispositivo · intento \(recoveryCount)/2 · audio original" : "Comprobando salida · música original intacta"
         case 2: routeStatus = "Iniciando DSP · esperando PCM"
         case 3:
             let rev = ljroute_processed(route)

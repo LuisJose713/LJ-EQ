@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import Combine
 
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
@@ -11,6 +12,10 @@ import UniformTypeIdentifiers
     @Published private(set) var activeDomain: UInt32 = 0
     @Published var selection = 0
     @Published var status = "Editor · sin reproducción conectada"
+    @Published private(set) var routeState: UInt32 = 0
+    @Published private(set) var routeStatus = "Audio del sistema · desconectado"
+    private var route: OpaquePointer?
+    private var requestedRevision: UInt64 = 0
     private let engine: OpaquePointer?
     private var sessionWritable = true
     private var pendingSave: Task<Void, Never>?
@@ -28,7 +33,59 @@ import UniformTypeIdentifiers
         restoreSession()
         refresh()
     }
-    deinit { if let engine { ljstudio_destroy(engine) } }
+    deinit { if let route { ljroute_destroy(route) }; if let engine { ljstudio_destroy(engine) } }
+    func startAudioLab() {
+        guard route == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Prueba de audio nativo"
+        alert.informativeText = "Baja el volumen. Tras una comprobación silenciosa, LJ-EQ procesará el audio durante un máximo de 30 segundos. Es una prueba: un fallo puede interrumpir temporalmente el sonido. macOS puede pedir permiso de captura."
+        alert.addButton(withTitle: "Iniciar prueba")
+        alert.addButton(withTitle: "Cancelar")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let data = try encoded()
+            route = data.withUnsafeBytes { bytes in
+                ljroute_start(bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count))
+            }
+            guard route != nil else { routeStatus = "Ruta no disponible · perfil incompatible o limpieza pendiente"; return }
+            requestedRevision = 1
+            pollAudio()
+        } catch { routeStatus = "No se pudo preparar el perfil" }
+    }
+    func stopAudio() {
+        if let route { ljroute_stop(route); pollAudio() }
+    }
+    func pollAudio() {
+        guard let route else { return }
+        routeState = ljroute_status(route)
+        switch routeState {
+        case 1: routeStatus = "Comprobando salida · música original intacta"
+        case 2: routeStatus = "Iniciando DSP · esperando PCM"
+        case 3:
+            let rev = ljroute_processed(route)
+            routeStatus = rev == requestedRevision ? "DSP de prueba · revisión procesada " + String(rev) :
+                "DSP de prueba · actualizando filtros"
+        case 4: routeStatus = "Deteniendo ruta · restaurando audio"
+        case 5, 6:
+            routeStatus = routeState == 5 ? "Prueba finalizada · confirma audio original" :
+                "Ruta detenida · verifica permisos, formato o limpieza"
+            ljroute_destroy(route); self.route = nil; routeState = 0
+        default: break
+        }
+    }
+    private func submitAudioProfile() {
+        guard let route, routeState <= 3 else { return }
+        do {
+            let data = try encoded()
+            let revision = data.withUnsafeBytes { bytes in
+                ljroute_submit(route, bytes.bindMemory(to: CChar.self).baseAddress, UInt32(data.count))
+            }
+            guard revision != 0 else {
+                ljroute_stop(route); routeStatus = "Perfil no admitido; deteniendo ruta"; return
+            }
+            requestedRevision = revision
+        } catch { ljroute_stop(route); routeStatus = "No se pudo enviar el perfil; deteniendo ruta" }
+    }
     func refresh() {
         guard let engine else { status = "Motor de edición no disponible"; return }
         bands = (0..<ljstudio_count(engine)).compactMap { index in
@@ -40,6 +97,7 @@ import UniformTypeIdentifiers
         domain = ljstudio_domain(engine); activeDomain = ljstudio_active(engine)
         var next = [Double](repeating: 0, count: 601)
         if ljstudio_curve(engine, &next, UInt32(next.count)) != 0 { curve = next }
+        submitAudioProfile()
     }
     func change(_ update: (inout LJBand) -> Void) {
         guard let engine, bands.indices.contains(selection) else { return }
@@ -276,11 +334,20 @@ struct StudioView: View {
                     VStack(alignment:.leading) { Text("Preamp"); Slider(value:Binding(get:{model.preamp},set:model.setPreamp),in:-24...0) }
                 }
             }
+            HStack {
+                Label(model.routeStatus, systemImage: model.routeState == 3 ? "waveform" : "speaker.wave.2")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener prueba") {
+                    if model.routeState == 0 { model.startAudioLab() } else { model.stopAudio() }
+                }.disabled(model.routeState == 4)
+            }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
         }.padding(24).frame(minWidth:850,minHeight:640).preferredColorScheme(.dark)
-            .onDisappear { model.flushSession() }
+            .onReceive(Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()) { _ in model.pollAudio() }
+            .onDisappear { model.stopAudio(); model.flushSession() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                model.flushSession()
+                model.stopAudio(); model.flushSession()
             }
     }
 }

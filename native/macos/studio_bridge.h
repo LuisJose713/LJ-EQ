@@ -1,6 +1,7 @@
 #ifndef LJEQ_MAC_STUDIO_BRIDGE_H
 #define LJEQ_MAC_STUDIO_BRIDGE_H
 #include <stdint.h>
+#include "studio_route.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

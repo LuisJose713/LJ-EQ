@@ -4,6 +4,8 @@
 #import <CoreAudio/CATapDescription.h>
 #include "playback_pipeline.hpp"
 #include "tap_health.hpp"
+#include "live_profile_mailbox.hpp"
+#include "studio_route.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -18,6 +20,13 @@
 #include <unistd.h>
 
 namespace {
+struct LiveControl {
+    ljeq::macos::LiveProfileMailbox profiles;
+    std::atomic<bool> stop{false};
+    std::atomic<uint32_t> state{1};
+    std::atomic<uint64_t> processed{0};
+};
+std::atomic<bool> route_busy{false},route_poisoned{false};
 template<class T> OSStatus read(AudioObjectID id,AudioObjectPropertySelector selector,T& value,
                               UInt32 qualifierSize=0,const void* qualifier=nullptr,
                               AudioObjectPropertyScope scope=kAudioObjectPropertyScopeGlobal){
@@ -52,7 +61,7 @@ struct Capture {
     std::unique_ptr<Stereo> stereo;
     std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{};
     UInt32 channels=0,maximum=0;
-    bool output_check=false,audible=false; // immutable once callback starts
+    bool output_check=false,audible=false,live_profile=false; // immutable once callback starts
     std::atomic<bool> halt{false};
     std::atomic<uint64_t> blocks{0},frames{0},invalid{0},signal{0},verified{0},rendered{0};
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings){
@@ -64,6 +73,16 @@ struct Capture {
         if(mono)return mono->capture(input,n)&&mono->render(result,n);
         if(stereo)return stereo->capture(input,n)&&stereo->render(result,n);
         return false;
+    }
+    bool apply_profile(const ljeq::AdvancedProfile& p,uint64_t rev)noexcept{
+        if(!stereo||p.has_dynamic())return false;
+        const auto rc=p.domain?stereo->submit_split(p.domain,p.first,p.second,rev):stereo->submit(p.first,rev);
+        return rc==LJEQ_OK;
+    }
+    uint64_t processed_revision()const noexcept{
+        uint64_t rev=0;
+        if(stereo&&stereo->processed_revision(rev)==LJEQ_OK)return rev;
+        return 0;
     }
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     static OSStatus callback(AudioDeviceID,const AudioTimeStamp*,const AudioBufferList* input,
@@ -98,7 +117,7 @@ struct Capture {
         for(size_t i=0;i<samples;++i){
             const float expected=source[i]*expected_gain;
             if(!std::isfinite(expected)||!std::isfinite(result[i])||
-                std::abs(result[i]-expected)>0.0001f+0.001f*std::abs(expected))verified=false;
+                (!self.live_profile&&std::abs(result[i]-expected)>0.0001f+0.001f*std::abs(expected)))verified=false;
             nonzero=nonzero||std::abs(expected)>0.00001f;
         }
         ++self.blocks;self.frames.fetch_add(n,std::memory_order_relaxed);
@@ -127,6 +146,7 @@ struct Route {
     bool close() noexcept {
         if(cleanup_attempted)return cleanup_ok;
         cleanup_attempted=true;
+        if(capture)capture->halt.store(true,std::memory_order_release);
         bool ok=true;
         if(started){if(AudioDeviceStop(aggregate,proc)!=noErr)ok=false;else started=false;}
         bool detached=true;
@@ -135,7 +155,7 @@ struct Route {
         if(tap!=kAudioObjectUnknown&&AudioHardwareDestroyProcessTap(tap)!=noErr)ok=false;
         if(!detached){(void)capture.release();std::cerr<<"Callback cleanup failed; retaining context until exit.\n";}
         cleanup_ok=ok;
-        if(!ok)std::cerr<<"HAL cleanup incomplete; automatic restart blocked.\n";
+        if(!ok){route_poisoned.store(true);std::cerr<<"HAL cleanup incomplete; automatic restart blocked.\n";}
         return ok;
     }
     ~Route(){close();}
@@ -144,7 +164,8 @@ int error(const char* step,OSStatus status){
     std::cerr<<step<<" failed: "<<status<<". Private route cleanup will be attempted.\n";return 1;
 }
 struct OutputIdentity {AudioDeviceID id=kAudioObjectUnknown;Float64 rate=0;};
-int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr){
+int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr){
+    if(control&&control->stop.load())return 3;
     Route route;
     AudioDeviceID original=kAudioObjectUnknown;
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,original)!=noErr||
@@ -232,10 +253,22 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     route.capture=std::make_unique<Capture>();
     auto& capture=*route.capture;
     capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;capture.output_check=output_check;capture.audible=audible;
+    capture.live_profile=audible&&control;
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
     settings.preamp_db=-6;
     if(!capture.prepare(static_cast<uint32_t>(format.mSampleRate),settings))return 1;
+    uint64_t submitted=0;
+    auto update_profile=[&](){
+        if(!capture.live_profile)return true;
+        std::string raw;uint64_t revision=0;
+        if(!control->profiles.next(submitted,raw,revision))return submitted!=0;
+        ljeq::AdvancedProfile p{};
+        if(!ljeq::AdvancedProfileCodec::decode(raw,static_cast<unsigned>(format.mSampleRate),p)||
+           !capture.apply_profile(p,revision))return false;
+        submitted=revision;return true;
+    };
+    if(!update_profile())return 1;
     status=AudioDeviceCreateIOProcID(route.aggregate,&Capture::callback,&capture,&route.proc);
     if(status!=noErr||!route.proc)return error("Create diagnostic callback",status);
     AudioDeviceID before_start=kAudioObjectUnknown;Float64 before_rate=0;
@@ -244,6 +277,8 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
         before_rate!=original_rate){
         std::cerr<<"Output changed before start; test cancelled.\n";return 1;
     }
+    if(control&&control->stop.load())return 3;
+    if(capture.live_profile)control->state.store(2);
     status=AudioDeviceStart(route.aggregate,route.proc);
     if(status!=noErr)return error("Start diagnostic (check system audio permission)",status);
     route.started=true;
@@ -251,8 +286,17 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     using namespace ljeq::macos;
     const auto start=Clock::now();
     TapHealth health(0);TapFault fault=TapFault::none;
-    while(Clock::now()-start<std::chrono::seconds(5)){
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    bool cancelled=false,profile_failed=false;
+    const auto duration=std::chrono::seconds(capture.live_profile?30:5);
+    while(Clock::now()-start<duration){
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if(control&&control->stop.load()){cancelled=true;break;}
+        if(!update_profile()){profile_failed=true;break;}
+        if(capture.live_profile){
+            const auto revision=capture.processed_revision();
+            control->processed.store(revision);
+            if(revision&&capture.rendered.load())control->state.store(3);
+        }
         AudioDeviceID current=kAudioObjectUnknown;Float64 rate=0;
         const bool same=read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,current)==noErr&&
             current==original&&read(current,kAudioDevicePropertyNominalSampleRate,rate)==noErr&&rate==original_rate;
@@ -265,6 +309,10 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     status=AudioDeviceStop(route.aggregate,route.proc);
     if(status!=noErr){route.close();return error("Stop diagnostic",status);}
     route.started=false;
+    if(cancelled||profile_failed){
+        const bool closed=route.close();
+        return closed&&cancelled?3:1;
+    }
     if(fault!=TapFault::none){
         std::cerr<<"Tap health fault "<<static_cast<unsigned>(fault)<<"; stopping private route.\n";
         const bool closed=route.close();
@@ -274,7 +322,8 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     std::cout<<"DSP blocks: "<<capture.blocks.load()<<", frames: "<<capture.frames.load()
         <<", non-silent blocks: "<<capture.signal.load()<<", verified -6 dB blocks: "<<capture.verified.load()
         <<", rejected blocks: "<<capture.invalid.load()<<"\n";
-    if(!capture.signal.load()||capture.verified.load()!=capture.signal.load()||capture.invalid.load()){
+    if(!capture.signal.load()||capture.verified.load()!=capture.signal.load()||capture.invalid.load()||
+        (capture.live_profile&&capture.processed_revision()!=submitted)){
         std::cerr<<"No valid non-silent result or incompatible blocks; verify permission and audio.\n";return 1;
     }
     if(output_check&&(!capture.rendered.load()||capture.rendered.load()!=capture.frames.load())){
@@ -288,6 +337,47 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     return 0;
 }
 }
+#ifdef LJEQ_STUDIO_ROUTE
+struct LJRoute {std::shared_ptr<LiveControl> control;};
+extern "C" {
+LJRoute* ljroute_start(const char* bytes,uint32_t size){
+    if(!bytes||!size||size>16384||route_poisoned.load())return nullptr;
+    bool expected=false;if(!route_busy.compare_exchange_strong(expected,true))return nullptr;
+    try{
+        auto control=std::make_shared<LiveControl>();
+        if(!control->profiles.submit({bytes,size})){route_busy.store(false);return nullptr;}
+        auto handle=std::make_unique<LJRoute>();handle->control=control;
+        std::thread worker([control]{
+            @autoreleasepool {
+                int result=1;
+                try{
+                    OutputIdentity verified{};
+                    if(@available(macOS 14.2,*)){
+                        result=run(1,true,false,&verified,control.get());
+                        if(result==0&&!control->stop.load())result=run(1,true,true,&verified,control.get());
+                        else if(result==0)result=3;
+                    }
+                }catch(...){result=1;}
+                control->state.store((result==0||result==3)&&!route_poisoned.load()?5u:6u);
+                route_busy.store(false);
+            }
+        });
+        worker.detach();return handle.release();
+    }catch(...){route_busy.store(false);return nullptr;}
+}
+uint64_t ljroute_submit(LJRoute* h,const char* bytes,uint32_t size){
+    if(!h||!bytes||!size||size>16384||h->control->stop.load()||h->control->state.load()>3)return 0;
+    try{return h->control->profiles.submit({bytes,size});}catch(...){return 0;}
+}
+uint32_t ljroute_status(const LJRoute* h){
+    if(!h)return 0;const auto state=h->control->state.load();
+    return h->control->stop.load()&&state<=3?4:state;
+}
+uint64_t ljroute_processed(const LJRoute* h){return h?h->control->processed.load():0;}
+void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}
+void ljroute_destroy(LJRoute* h){if(h){ljroute_stop(h);delete h;}}
+}
+#else
 int main(int argc,char** argv){
     const bool audible=argc==2&&std::string_view(argv[1])=="--audible-lab";
     const bool output_check=audible||(argc==2&&std::string_view(argv[1])=="--output-check");
@@ -317,3 +407,5 @@ int main(int argc,char** argv){
         std::cerr<<"Requires macOS 14.2 or later.\n";return 1;
     }
 }
+
+#endif

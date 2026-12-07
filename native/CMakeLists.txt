@@ -466,6 +466,12 @@ if(LJEQ_MACOS_STUDIO)
     message(FATAL_ERROR "SwiftUI Studio requires macOS")
   endif()
   find_program(LJEQ_SWIFTC swiftc REQUIRED)
+  enable_language(OBJCXX)
+  add_library(ljeq_studio_route STATIC macos/tap_probe.mm)
+  set_target_properties(ljeq_studio_route PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
+  target_compile_definitions(ljeq_studio_route PRIVATE LJEQ_STUDIO_ROUTE=1)
+  target_compile_options(ljeq_studio_route PRIVATE -fobjc-arc)
+  target_link_libraries(ljeq_studio_route PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio" "-framework Foundation")
   # Compile the editor through the system Swift compiler. The C header
   # supplies the stable bridge without exposing C++ internals to Swift.
   set(LJEQ_STUDIO_APP "${CMAKE_CURRENT_BINARY_DIR}/LJ-EQ Studio.app")
@@ -476,11 +482,12 @@ if(LJEQ_MACOS_STUDIO)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioInfo.plist" "${LJEQ_STUDIO_APP}/Contents/Info.plist"
     COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
       -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
-      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "$<TARGET_FILE:ljeq_studio_bridge>"
+      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
+      -framework CoreAudio -framework Foundation
       -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++
       -Xlinker -rpath -Xlinker @executable_path/../Frameworks
       -o "${LJEQ_STUDIO_APP}/Contents/MacOS/LJEQStudio"
-    DEPENDS ljeq_studio_bridge ljeq_native
+    DEPENDS ljeq_studio_bridge ljeq_studio_route ljeq_native
     VERBATIM)
 endif()
 
@@ -495,4 +502,7 @@ if(BUILD_TESTING)
   add_executable(ljeq_macos_tap_health_test macos/tap_health_test.cpp)
   target_compile_features(ljeq_macos_tap_health_test PRIVATE cxx_std_20)
   add_test(NAME native_macos_tap_health COMMAND ljeq_macos_tap_health_test)
+  add_executable(ljeq_macos_live_profile_test macos/live_profile_mailbox_test.cpp)
+  target_link_libraries(ljeq_macos_live_profile_test PRIVATE ljeq_dsp ljeq_native Threads::Threads)
+  add_test(NAME native_macos_live_profile COMMAND ljeq_macos_live_profile_test)
 endif()

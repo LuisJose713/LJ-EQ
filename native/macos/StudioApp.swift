@@ -321,6 +321,14 @@ import Carbon
         guard token == editEpoch else { return }
         setPreamp(gain)
     }
+    @discardableResult
+    func editMasterGain(_ token: UInt64, _ gain: Double, record: Bool) -> Bool {
+        guard token == editEpoch, domain == 0, !bypass, !soloActive, let engine,
+              gain.isFinite, (-24.0...0.0).contains(gain), gain != preamp,
+              ljstudio_set_preamp_grouped(engine,gain,record ? 1 : 0) != 0 else { return false }
+        profileTitle = "Personalizado"; refresh(); saveSession()
+        return true
+    }
     func setPreamp(_ gain: Double) {
         guard let engine, ljstudio_set_preamp(engine, gain) != 0 else { return }
         profileTitle = "Personalizado"; refresh(); saveSession()
@@ -948,6 +956,8 @@ struct StudioView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil
     @State private var graphGestureActive = false
+    @State private var gainDragToken: UInt64? = nil
+    @State private var gainDragRecorded = false
     private struct GraphDrag {
         let token: UInt64
         let bandIndex: Int
@@ -1042,6 +1052,24 @@ struct StudioView: View {
         let circle = Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2))
         context.fill(circle,with:.color(.black.opacity(0.85)))
         context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
+    }
+    private func masterGainSlider(compact: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName:"speaker.wave.2").foregroundStyle(.secondary)
+            Slider(value: Binding(get:{model.preamp},set:{ value in
+                let token = gainDragToken ?? model.editEpoch
+                guard !graphGestureActive else { return }
+                if model.editMasterGain(token,value,record:gainDragToken == nil || !gainDragRecorded),
+                   gainDragToken != nil { gainDragRecorded = true }
+            }),in:-24...0,step:0.1,onEditingChanged:{ editing in
+                gainDragToken = editing ? model.editEpoch : nil
+                gainDragRecorded = false
+            }).accessibilityLabel("Ganancia global (preamp)")
+            Text(String(format:"%+.1f dB",model.preamp)).monospacedDigit().font(.caption)
+        }
+        .frame(maxWidth:compact ? 180 : .infinity)
+        .disabled(model.domain != 0 || model.bypass || model.soloActive || graphGestureActive)
+        .onDisappear { gainDragToken = nil; gainDragRecorded = false }
     }
     private func profileMenu(compact: Bool = false) -> some View {
         Menu("Perfil: " + model.profileTitle) {
@@ -1175,7 +1203,11 @@ struct StudioView: View {
             let compact = geometry.size.width < 940 || geometry.size.height < 700
             if compact {
                 VStack(alignment:.leading,spacing:8) {
-                    profileMenu(compact:true)
+                    HStack(spacing:8) {
+                        profileMenu(compact:true)
+                        Spacer(minLength:4)
+                        masterGainSlider(compact:true)
+                    }
                     responseGraph(compact:true)
                 }.padding(12)
             } else {
@@ -1413,7 +1445,15 @@ struct StudioView: View {
                             Slider(value:Binding(get:{band.slope},set:{v in _ = model.change(token){$0.slope=v}}),in:0.1...1)
                         }
                     }
-                    VStack(alignment:.leading) { Text(String(format:"Preamp · %+.1f dB",model.preamp)); Slider(value:Binding(get:{model.preamp},set:{model.editPreamp(token,$0)}),in:-24...0) }
+                    VStack(alignment:.leading) {
+                        if model.domain == 0 {
+                            Text("Ganancia global · Preamp")
+                            masterGainSlider()
+                        } else {
+                            Text(String(format:"Preamp · %+.1f dB",model.preamp))
+                            Slider(value:Binding(get:{model.preamp},set:{model.editPreamp(token,$0)}),in:-24...0)
+                        }
+                    }
                 }
             }
             HStack {

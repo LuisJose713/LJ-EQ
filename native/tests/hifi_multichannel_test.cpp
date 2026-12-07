@@ -26,5 +26,31 @@ int main(){
     c=defaults(Mode::quad);check(e->configure(48000,c,true));in={16,8};check(e->process(in,out,1));
     check(std::abs(out[0])<=.891251&&std::abs(out[0]-2*out[1])<.0001);
     in={NAN,INFINITY};check(e->process(in,out,1));check(out[0]==0&&out[1]==0);
+    // Verify all 96 independent filters on actual routed PCM. Each band is
+    // excited at its own configured centre; the other five channels must
+    // retain the flat reference, including the other subwoofer.
+    auto baseline=std::make_unique<Engine>();
+    auto flat=defaults(Mode::quad_dual);
+    constexpr unsigned rate=48000;
+    std::array<float,6> reference{};
+    for(unsigned role=0;role<6;++role)for(unsigned band=0;band<16;++band){
+        auto edited=flat;
+        const double hz=role>=sub1?40.+band*6:300.+band*120;
+        auto& b=edited.channels[role].eq.bands[band];b.hz=hz;b.gain=-6;
+        check(e->configure(rate,edited,true)&&baseline->configure(rate,flat,true));
+        std::array<double,6> sum{},ref{};
+        for(unsigned i=0;i<24000;++i){
+            const float sample=.02f*std::sin(2*std::numbers::pi*hz*i/rate);
+            in={sample,sample};check(e->process(in,out,1)&&baseline->process(in,reference,1));
+            if(i>=16000)for(unsigned ch=0;ch<6;++ch){sum[ch]+=double(out[ch])*out[ch];ref[ch]+=double(reference[ch])*reference[ch];}
+        }
+        for(unsigned ch=0;ch<6;++ch){
+            check(ref[ch]>0);
+            check(std::abs(10*std::log10(sum[ch]/ref[ch])-(ch==flat.channels[role].slot?-6.:0.))<.12);
+        }
+    }
+    auto bad=flat;bad.channels[sub2].eq.bands[15].q=-1;
+    check(!e->configure(rate,bad,true)&&e->channels()==6);
+    bad=flat;bad.channels[front_l].eq.count=15;check(!e->configure(rate,bad,true));
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

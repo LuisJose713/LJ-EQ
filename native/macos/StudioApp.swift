@@ -5,6 +5,14 @@ import Combine
 import ServiceManagement
 import Carbon
 
+private enum StudioPalette {
+    static let canvas = Color(red:16/255.0,green:18/255.0,blue:22/255.0)
+    static let panel = Color(red:25/255.0,green:28/255.0,blue:33/255.0)
+    static let edge = Color(red:48/255.0,green:53/255.0,blue:59/255.0)
+    static let accent = Color(red:128/255.0,green:203/255.0,blue:183/255.0)
+    static let spectrum = Color(red:111/255.0,green:138/255.0,blue:164/255.0)
+}
+
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
     @Published private(set) var curve: [Double] = []
@@ -794,7 +802,7 @@ private struct StudioGainFader: View {
     @Binding var value: Double
     var onEditingChanged: (Bool) -> Void = { _ in }
     var compact: Bool = false
-    private let accent = Color(red:83/255.0,green:224/255.0,blue:196/255.0)
+    private let accent = StudioPalette.accent
     var body: some View {
         HStack(spacing:6) {
             Text(scope).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -808,15 +816,15 @@ private struct StudioGainFader: View {
                 .fixedSize(horizontal:true,vertical:false)
         }
         .padding(.horizontal,8).padding(.vertical,5)
-        .background(Color(red:23/255.0,green:28/255.0,blue:37/255.0),in:RoundedRectangle(cornerRadius:7))
+        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:7))
         .frame(maxWidth:compact ? 210 : .infinity)
     }
 }
 struct HiFiWorkspaceView: View {
-    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
+    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = true
     @ObservedObject var model: HiFiWorkspaceModel
     @Environment(\.dismiss) private var dismiss
-    private let accent = Color(red:0.3,green:0.83,blue:0.78)
+    private let accent = StudioPalette.accent
     private let names = ["Frontal L","Frontal R","Trasero L","Trasero R","Sub 1","Sub 2","Master"]
     // Match Windows' established band palette. Labels are reserved for editing.
     private let bandColors: [Color] = [
@@ -855,7 +863,7 @@ struct HiFiWorkspaceView: View {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:8) {
                 ForEach(model.bands.indices,id:\.self) { i in
                     let b = model.bands[i]
-                    let color = b.enabled != 0 ? (uniformBands ? Color(red:83/255.0,green:224/255.0,blue:196/255.0) : bandColors[i]) : Color.secondary
+                    let color = b.enabled != 0 ? (uniformBands ? StudioPalette.accent : bandColors[i]) : Color.secondary
                     let selected = model.band == UInt32(i)
                     let label = String(format:"%.0f Hz, %+.1f dB",b.hz,b.gain)
                     Button { model.selectBand(UInt32(i)) } label: {
@@ -965,7 +973,7 @@ struct HiFiWorkspaceView: View {
     }
 }
 struct StudioView: View {
-    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
+    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = true
     @AppStorage("LJEQ.ShowSpectrum.v1") private var showSpectrum = true
     @AppStorage("LJEQ.ShowMeters.v1") private var showMeters = true
     @AppStorage("LJEQ.ShowFrequencyScale.v1") private var showFrequencyScale = false
@@ -995,7 +1003,7 @@ struct StudioView: View {
         var moved = false
         var recorded = false
     }
-    private let accent = Color(red: 0.3, green: 0.83, blue: 0.78)
+    private let accent = StudioPalette.accent
     private let bandColors: [Color] = [
         Color(red:242/255.0,green:151/255.0,blue:112/255.0),
         Color(red:235/255.0,green:184/255.0,blue:104/255.0),
@@ -1072,14 +1080,14 @@ struct StudioView: View {
     private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
     private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
         let b = model.bands[i], selected = i == model.selection
-        let color = b.enabled == 0 ? Color.secondary : (uniformBands ? Color(red:83/255.0,green:224/255.0,blue:196/255.0) : bandColors[i % bandColors.count])
+        let color = b.enabled == 0 ? Color.secondary : (uniformBands ? StudioPalette.accent : bandColors[i % bandColors.count])
         let p = nodePosition(b,in:size)
-        let radius: CGFloat = selected ? 7 : 4.5
+        let radius: CGFloat = selected ? 6.5 : 4
         if selected {
-            context.fill(Path(ellipseIn:CGRect(x:p.x-12,y:p.y-12,width:24,height:24)),with:.color(color.opacity(0.16)))
+            context.fill(Path(ellipseIn:CGRect(x:p.x-9.5,y:p.y-9.5,width:19,height:19)),with:.color(color.opacity(0.10)))
         }
         let circle = Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2))
-        context.fill(circle,with:.color(.black.opacity(0.85)))
+        context.fill(circle,with:.color(StudioPalette.canvas))
         context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
     }
     private func masterGainSlider(compact: Bool = false) -> some View {
@@ -1201,7 +1209,8 @@ struct StudioView: View {
                 }
                 for i in model.bands.indices where i != model.selection { drawNode(context,size,i) }
                 if model.bands.indices.contains(model.selection) { drawNode(context,size,model.selection) }
-            }.frame(minHeight: compact ? 150 : 290).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:14))
+            }.frame(minHeight: compact ? 150 : 290).background(StudioPalette.canvas,in:RoundedRectangle(cornerRadius:6))
+                .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
                 .overlay {
                     GeometryReader { proxy in
                         Color.clear.contentShape(Rectangle())
@@ -1243,7 +1252,7 @@ struct StudioView: View {
                         .frame(minHeight:geometry.size.height,alignment:.top)
                 }
             }
-        }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
+        }.frame(minWidth:420,minHeight:240).background(StudioPalette.canvas).tint(StudioPalette.accent).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
             .alert("A/B · Nivel estimado", isPresented:$showABLevel) {
                 Button("Cerrar",role:.cancel) {}
@@ -1298,8 +1307,8 @@ struct StudioView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("LJ-EQ Studio").font(.system(size: 27, weight: .semibold))
-                    Text("Editor paramétrico nativo · macOS").foregroundStyle(.secondary)
+                    Text("LJ-EQ Studio").font(.system(size: 23, weight: .semibold))
+                    Text("Editor paramétrico · DSP nativo").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
@@ -1398,10 +1407,22 @@ struct StudioView: View {
                 if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
                 Text(String(format:"Respuesta calculada · %.1f kHz",Double(model.responseRate)/1000)).font(.caption).foregroundStyle(.secondary)
             }
+            HStack(spacing:16) {
+                VStack(alignment:.leading,spacing:3) {
+                    Text("GANANCIA DE SALIDA").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(model.domain == 0 ? "Preamp · perfil estéreo" : "Preamp · canal seleccionado")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:12)
+                masterGainSlider().frame(maxWidth:360)
+            }
+            .padding(10)
+            .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:6))
+            .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
             // Use the actual available logical height rather than assuming
             // a 1080p desktop. The remaining controls stay scroll-accessible.
             responseGraph(compact:false)
-                .frame(height:max(290,availableHeight-440))
+                .frame(height:max(290,availableHeight-490))
             if model.showPhase {
                 Text("Fase calculada · ±180° · curva violeta discontinua").font(.caption).foregroundStyle(.secondary)
             }
@@ -1418,7 +1439,7 @@ struct StudioView: View {
                         let l = size.height * CGFloat((min(0,max(-100,model.spectrumLeft[i]))+100)/100)
                         let r = size.height * CGFloat((min(0,max(-100,model.spectrumRight[i]))+100)/100)
                         context.fill(Path(CGRect(x:CGFloat(i)*width,y:size.height-l,width:width*0.43,height:l)),with:.color(accent.opacity(0.85)))
-                        context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(.blue.opacity(0.75)))
+                        context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(StudioPalette.spectrum.opacity(0.75)))
                     }
                 }.frame(height:64).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
             }
@@ -1470,10 +1491,6 @@ struct StudioView: View {
                             Slider(value:Binding(get:{band.slope},set:{v in _ = model.change(token){$0.slope=v}}),in:0.1...1)
                         }
                     }
-                    VStack(alignment:.leading) {
-                        Text(model.domain == 0 ? "Ganancia global · Preamp" : "Ganancia del canal · Preamp")
-                        masterGainSlider()
-                    }
                 }
             }
             HStack {
@@ -1491,7 +1508,7 @@ struct StudioView: View {
                 Text(model.routeTelemetry).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             Text(model.status).font(.caption).foregroundStyle(.secondary)
-        }.padding(24)
+        }.padding(20)
     }
 }
 @MainActor final class StudioStartup: ObservableObject {

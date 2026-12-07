@@ -76,7 +76,7 @@ FONT 10, "Segoe UI", 400, 0, 1
 BEGIN
     LTEXT "Ecualización dinámica · Banco global", -1, 14, 10, 316, 16
     LTEXT "Prueba PCM interna. Aún no actúa en la salida automática.", -1, 14, 28, 316, 22
-    COMBOBOX IDC_DYN_SLOT, 14, 55, 192, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX IDC_DYN_SLOT, 14, 55, 192, 100, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
     CONTROL "Desactivada", IDC_DYN_ENABLE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 218, 55, 112, 16
     LTEXT "Frecuencia · 20–20000 Hz", -1, 14, 80, 152, 12
     LTEXT "Q · 0.25–10", -1, 178, 80, 152, 12

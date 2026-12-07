@@ -331,6 +331,17 @@ import Carbon
         refresh(); saveSession()
         status = "Perfil aplicado a la curva seleccionada"
     }
+    func applyCrossfeed(_ level: UInt32) {
+        guard route == nil, let engine, domain == 0, !bypass, bands.indices.contains(selection) else { return }
+        var slot: UInt32 = 0
+        guard ljstudio_crossfeed(engine,level,UInt32(selection),&slot) != 0 else {
+            status = "Crossfeed requiere estéreo enlazado activo, sin dinámica y una banda libre o neutra · EQ sin cambios"
+            return
+        }
+        editEpoch &+= 1; profileTitle = "Crossfeed"
+        refresh(); selection = Int(slot); saveSession()
+        status = "Crossfeed · Perfil M/S preparado · EQ conservado · Deshacer antes de cambiar intensidad"
+    }
     func applyVocalPreset(_ mode: UInt32, intensity: UInt32 = 100) {
         guard route == nil, let engine, bands.indices.contains(selection), mode <= 3, (1...100).contains(intensity), mode >= 2 || intensity == 100 else { return }
         let natural = mode >= 2
@@ -1027,6 +1038,11 @@ struct StudioView: View {
                             }
                         }
                     }.disabled(model.routeState != 0)
+                    Menu("Crossfeed · Audífonos") {
+                        Button("Suave") { model.applyCrossfeed(1) }
+                        Button("Moderado") { model.applyCrossfeed(2) }
+                        Button("Intenso") { model.applyCrossfeed(3) }
+                    }.disabled(model.routeState != 0 || model.domain != 0 || model.bypass || graphGestureActive)
                     Menu("Equipos") {
                         ForEach(StudioModel.equipmentNames.indices,id:\.self) { index in
                             Button(StudioModel.equipmentNames[index]) { model.applyPreset(1, UInt32(index)) }

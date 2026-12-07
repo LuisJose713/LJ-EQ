@@ -54,6 +54,9 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
+        install_studio_field(GetDlgItem(dlg,IDC_DYN_SLOT),true);
+        install_studio_field(GetDlgItem(dlg,IDC_DYN_ENABLE),false);
+        SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_SETITEMHEIGHT,0,px(dlg,25));
         for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
             wchar_t label[32]{};swprintf_s(label,L"Banda dinámica %u",i+1);
             SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
@@ -70,6 +73,14 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     }
     if(msg==WM_DRAWITEM&&lp){
         const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+        if(d.CtlType==ODT_COMBOBOX&&d.CtlID==IDC_DYN_SLOT){
+            const bool selected=(d.itemState&ODS_SELECTED)!=0;
+            fill(d.hDC,d.rcItem,selected?chrome::hover:chrome::line);
+            wchar_t label[64]{};
+            if(d.itemID!=UINT(-1)&&d.itemID<LJEQ_MAX_BANDS)swprintf_s(label,L"Banda dinámica %u",d.itemID+1);
+            RECT r=d.rcItem;r.left+=px(dlg,9);
+            text(d.hDC,r,label,fg,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);return TRUE;
+        }
         if(d.CtlID!=IDOK&&d.CtlID!=IDCANCEL&&d.CtlID!=IDC_DYN_CLEAR)return FALSE;
         fill(d.hDC,d.rcItem,bg);const bool primary=d.CtlID==IDOK;
         rounded(d.hDC,d.rcItem,primary?accent:panel,primary?accent:edge,px(d.hwndItem,8));

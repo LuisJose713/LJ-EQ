@@ -1931,7 +1931,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_ERASEBKGND:return 1;
-    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lp)==a->status?a->background:a->field_background);}
+    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);const auto child=reinterpret_cast<HWND>(lp);SetTextColor(dc,child==a->gain_caption&&IsWindowEnabled(a->gain_slider)?accent:muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(child==a->status||(child==a->gain_caption&&studio(hwnd).compact())?a->background:a->field_background);}
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
@@ -1969,7 +1969,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }break;
     case WM_NOTIFY:{
         const auto* n=reinterpret_cast<const NMHDR*>(lp);
-        if(n&&n->hwndFrom==a->gain_slider&&n->code==NM_CUSTOMDRAW)return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),panel);
+        if(n&&n->hwndFrom==a->gain_slider&&n->code==NM_CUSTOMDRAW)return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),studio(hwnd).compact()?bg:panel);
         break;
     }
     case WM_HSCROLL:{

@@ -111,14 +111,27 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
         SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
         select(window,113,2); // Rock
-        SendMessageW(GetDlgItem(window,203),BM_CLICK,0,0);
-        auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103),card=GetDlgItem(window,203);
+        for(unsigned i=0;i<16;++i)check(!GetDlgItem(window,200+i),"no duplicate band cards");
+        auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103);
+        const ljeq::DpiGeometry dpi{GetDpiForWindow(window)};
+        RECT client{};GetClientRect(window,&client);
+        const ljeq::StudioLayout layout{dpi.extent(client.right),dpi.extent(client.bottom)};
+        const auto graph=layout.graph();
+        const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
+        ljeq_settings_v1 initial{};
+        ljeq::EditorModel reference;
+        check(ljeq_defaults(&initial,sizeof(initial))==LJEQ_OK&&reference.bind(48000,initial)&&ljeq::apply_music_preset(reference,1),"reference Rock curve");
+        const auto& target=reference.draft().bands[3];
+        const auto target_point=point(target.hz,target.gain_db);
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,target_point);
+        SendMessageW(window,WM_LBUTTONUP,0,target_point);
+        check(std::abs(std::stod(value(hz))-target.hz)<.01,"select filter directly on graph");
         SetFocus(gain);
         SetWindowTextW(gain,L"-2");
         SetWindowTextW(gain,L"-6,5");
-        check(value(gain)==L"-6,5"&&value(card).find(L"-6.5 dB")!=std::wstring::npos,"immediate edit preserves decimal text");
+        check(value(gain)==L"-6,5","immediate edit preserves decimal text");
         SetWindowTextW(gain,L"-");
-        check(value(gain)==L"-"&&value(card).find(L"-6.5 dB")!=std::wstring::npos,"partial number kept out of DSP");
+        check(value(gain)==L"-","partial number remains editable");
         SetWindowTextW(gain,L"99");
         SetFocus(hz);
         check(value(gain)==L"-6.5","invalid number reverts on blur");
@@ -128,9 +141,10 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(gain)==L"-6.5","redo the complete field edit");
 
         SetFocus(gain);SetWindowTextW(gain,L"24");
-        check(value(card).find(L"+24.0 dB")!=std::wstring::npos,"positive extended gain");
-        SetWindowTextW(gain,L"-24");
-        check(value(card).find(L"-24.0 dB")!=std::wstring::npos,"negative extended gain");
+        SetFocus(hz);check(value(gain)==L"24","positive extended gain committed");
+        SetFocus(gain);SetWindowTextW(gain,L"-24");SetFocus(hz);
+        check(value(gain)==L"-24","negative extended gain committed");
+        SetFocus(gain);
         SetWindowTextW(gain,L"25");SetFocus(hz);
         check(value(gain)==L"-24","out of range gain rejected");
         SetFocus(gain);SetWindowTextW(gain,L"-6.5");SetFocus(hz);
@@ -147,11 +161,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         select(window,102,LJEQ_BELL);
         check(IsWindowEnabled(GetDlgItem(window,105))&&!IsWindowEnabled(GetDlgItem(window,106)),"bell uses Q");
         SetWindowTextW(GetDlgItem(window,105),L"1,75");
-        const ljeq::DpiGeometry dpi{GetDpiForWindow(window)};
-        RECT client{};GetClientRect(window,&client);
-        const ljeq::StudioLayout layout{dpi.extent(client.right),dpi.extent(client.bottom)};
-        const auto graph=layout.graph();
-        const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
+
         const auto initial_hz=value(hz),initial_gain=value(gain);
         const auto click=point(630,-6.5);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);

@@ -1279,15 +1279,18 @@ void offer_dependency(HWND hwnd,App& a){
             L"No se inició el instalador. Puedes volver a intentar desde Ruta de audio.",L"Entendido");
 }
 void monitor_tick(HWND hwnd,App& a){
-    if(a.live.active()||a.session.running()||!a.background_services||!IsWindowEnabled(a.test))return;
+    if(!a.background_services||a.dependency_prompt)return;
+    const bool audio_busy=a.live.active()||a.session.running()||!IsWindowEnabled(a.test);
     const auto now=GetTickCount64();
-    if(a.dependency_prompt)return;
+    // Completion of the elevated helper is independent of audio monitoring.
+    // Otherwise a test route can leave a finished installation marked running.
     if(a.dependency.poll()){
         a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;a.profile_recovery.reset();
         a.profile_retry_outstanding=false;
-        SetWindowTextW(a.status,a.dependency.state==studio_ui::DependencyInstall::State::success?
+        if(!audio_busy)SetWindowTextW(a.status,a.dependency.state==studio_ui::DependencyInstall::State::success?
             L"Instalador finalizado; comprobando motor":L"Instalación no completada; reintenta desde Ruta de audio");
     }
+    if(audio_busy)return;
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){

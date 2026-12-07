@@ -18,6 +18,8 @@ struct ConsoleLayout {
         return {x+2,b.y+3,next-x-4,b.h-26};
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{auto f=fader(index,count);if(!f.w)return {};return {f.x,f.y+f.h,f.w,19};}
-    constexpr ConsoleRect gain()const noexcept{return {20,height-126,280,34};}
+    constexpr ConsoleRect footer()const noexcept{return {20,height-126,width-40,106};}
+    constexpr ConsoleRect gain()const noexcept{return {28,height-90,280,34};}
+    constexpr ConsoleRect status()const noexcept{return {324,height-90,width-356,34};}
 };
 }

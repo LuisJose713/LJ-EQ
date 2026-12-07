@@ -17,6 +17,9 @@ int main(){
     changed=initial;changed.uid.clear();check(!initial.matches(changed));
     changed=initial;changed.rate=std::numeric_limits<double>::quiet_NaN();check(!changed.valid());
     changed=initial;changed.rate=48000.5;check(!changed.valid());
+    changed=initial;changed.channels=6;check(changed.valid()&&!initial.matches(changed));
+    changed.channels=7;check(!changed.valid());
+    changed.channels=1;check(!changed.valid());
     check(!OutputIdentity{}.matches(OutputIdentity{}));
     std::cout<<"OK: device identity, reuse, format and liveness gates\n";
 }

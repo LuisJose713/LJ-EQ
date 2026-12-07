@@ -104,5 +104,36 @@ int main(){
     for(unsigned i=0;i<6;++i)check(std::abs(meter.peak[i]-std::abs(out[i]))<1e-6&&std::abs(meter.rms[i]-std::abs(out[i]))<1e-6);
     aligned.crossover_slope=12;check(!e->configure(rate,aligned,true)&&e->channels()==6);
     check(e->configure(rate,defaults(Mode::stereo),true)&&!e->read_meter(meter));
+    // Measure the actual all-pass transfer at its reference frequency.
+    for(unsigned fs:{44100u,48000u,96000u,192000u})for(double degrees:{0.,45.,90.,135.,180.}){
+        BassPhase p;check(p.configure(fs,80,degrees));
+        double sin_sum=0,cos_sum=0,energy=0,ref=0;
+        for(unsigned i=0;i<fs;++i){
+            const double t=2*std::numbers::pi*80*i/fs,x=std::sin(t),y=p.process(x);
+            if(i>=fs/2){sin_sum+=y*x;cos_sum+=y*std::cos(t);energy+=y*y;ref+=x*x;}
+        }
+        check(std::abs(energy/ref-1)<.0001);
+        check(std::abs(sin_sum/ref-std::cos(degrees*std::numbers::pi/180))<.001);
+        check(std::abs(cos_sum/ref+std::sin(degrees*std::numbers::pi/180))<.001);
+    }
+    Subsonic subsonic;check(subsonic.configure(rate,20));
+    double sum=0,ref=0;
+    for(unsigned i=0;i<rate;++i){double x=std::sin(2*std::numbers::pi*5*i/rate),y=subsonic.process(x);if(i>=rate/2){sum+=y*y;ref+=x*x;}}
+    check(10*std::log10(sum/ref)<-24);
+    auto dual=defaults(Mode::quad_dual);dual.bass_feed=BassFeed::stereo_pair;
+    check(e->configure(rate,dual,true));in={.2f,0};
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(out[4]>.09&&out[5]==0);
+    dual.bass_phase_deg[0]=180;
+    check(e->configure(rate,dual,true));
+    for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
+    check(out[4]<-.09&&out[5]==0);
+    dual.bass_phase_deg[0]=NAN;check(!e->configure(rate,dual,true));
+    auto single=defaults(Mode::stereo_sub);single.bass_feed=BassFeed::stereo_pair;
+    check(!e->configure(rate,single,true));
+    for(unsigned m=0;m<6;++m)for(unsigned p=0;p<4;++p){
+        Config preset{};check(listening_preset(static_cast<Mode>(m),static_cast<ListeningPreset>(p),preset));
+        check(e->configure(rate,preset,true));
+    }
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

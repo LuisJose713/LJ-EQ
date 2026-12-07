@@ -56,6 +56,7 @@ int ljstudio_set_preamp(LJStudio*,double);
 uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);
+uint32_t ljstudio_curve_samples(double physical_width);
 int ljstudio_reset(LJStudio*);
 // 0 linked, 1 L/R, 2 M/S. Clone linked curve on entry; preserve both
 // curves across LR/MS; linking retains primary, with UI confirmation.

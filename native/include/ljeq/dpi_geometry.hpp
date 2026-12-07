@@ -1,6 +1,13 @@
 #pragma once
 #include <cmath>
+#include <algorithm>
 namespace ljeq {
+// Quantize display sampling to 128 physical-pixel increments. Keep a
+// minimum for narrow filters, bound work and cache reuse on small resizes.
+inline unsigned response_samples(double pixels) noexcept {
+    if(!std::isfinite(pixels)||pixels<=0)return 601;
+    return static_cast<unsigned>(std::clamp(std::ceil(pixels/128.)*128.+1.,601.,4096.));
+}
 // All studio layout coordinates are 96-DPI logical units (DIPs).
 struct DpiGeometry {
     unsigned dpi=96;

@@ -6,6 +6,7 @@ import Combine
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
     @Published private(set) var curve: [Double] = []
+    private var curveSampleCount = 601
     @Published private(set) var preamp = 0.0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -148,9 +149,20 @@ import Combine
         preamp = ljstudio_preamp(engine); bypass = ljstudio_bypass(engine) != 0
         canUndo = ljstudio_can_undo(engine) != 0; canRedo = ljstudio_can_redo(engine) != 0
         domain = ljstudio_domain(engine); activeDomain = ljstudio_active(engine)
-        var next = [Double](repeating: 0, count: 601)
-        if ljstudio_curve(engine, &next, UInt32(next.count)) != 0 { curve = next }
+        rebuildCurve()
         submitAudioProfile()
+    }
+    private func rebuildCurve() {
+        guard let engine else { return }
+        var next = [Double](repeating:0,count:curveSampleCount)
+        if ljstudio_curve(engine,&next,UInt32(next.count)) != 0 { curve = next }
+    }
+    // Presentation only: Retina backing-scale changes never publish a profile.
+    func graphResolution(_ physicalWidth: Double) {
+        let count = Int(ljstudio_curve_samples(physicalWidth))
+        guard count != curveSampleCount else { return }
+        curveSampleCount = count
+        rebuildCurve()
     }
     @discardableResult
     func change(_ token: UInt64, record: Bool = true, _ update: (inout LJBand) -> Void) -> Bool {
@@ -571,6 +583,7 @@ struct StudioView: View {
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
+    @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil
     @State private var graphGestureActive = false
     private struct GraphDrag {
@@ -701,7 +714,15 @@ struct StudioView: View {
                             .gesture(DragGesture(minimumDistance:0)
                                 .onChanged { value in dragNode(value,in:proxy.size) }
                                 .onEnded { _ in finishGraphGesture() })
-                            .onChange(of:proxy.size) { _,_ in graphDrag = nil }
+                            .onAppear { model.graphResolution(Double(proxy.size.width * displayScale)) }
+                            .onChange(of:proxy.size) { _,size in
+                                graphDrag = nil
+                                model.graphResolution(Double(size.width * displayScale))
+                            }
+                            .onChange(of:displayScale) { _,scale in
+                                graphDrag = nil
+                                model.graphResolution(Double(proxy.size.width * scale))
+                            }
                             .onDisappear { finishGraphGesture() }
                     }
                 }

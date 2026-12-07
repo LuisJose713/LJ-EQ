@@ -3,6 +3,7 @@
 #include <ljeq/advanced_profile.hpp>
 #include <ljeq/edit_history.hpp>
 #include <ljeq/headroom.hpp>
+#include <ljeq/dpi_geometry.hpp>
 #include <new>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
@@ -125,6 +126,7 @@ double ljstudio_preamp(const LJStudio* p){return p?p->model.draft().preamp_db:0;
 int ljstudio_set_preamp(LJStudio* p,double gain){if(!p)return 0;auto s=p->model.draft();s.preamp_db=gain;return p->change(s);}
 uint32_t ljstudio_bypass(const LJStudio* p){return p?p->model.draft().bypass:0;}
 int ljstudio_set_bypass(LJStudio* p,uint32_t value){if(!p)return 0;auto s=p->model.draft();s.bypass=value;return p->change(s);}
+uint32_t ljstudio_curve_samples(double physical_width){return ljeq::response_samples(physical_width);}
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
 int ljstudio_reset(LJStudio* p){if(!p)return 0;const auto before=p->profile;if(!p->reset())return 0;p->history.record(before);return 1;}
 uint32_t ljstudio_domain(const LJStudio* p){return p?p->profile.domain:0;}

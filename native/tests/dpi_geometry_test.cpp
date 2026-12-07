@@ -14,5 +14,9 @@ int main(){
         for(int p:{900,1080,1920,2560,3840})check(d.extent(p)*d.factor()<=p+1e-10);
     }
     check(DpiGeometry{144}.px(900)==1350&&DpiGeometry{192}.px(610)==1220);
+    check(response_samples(0)==601&&response_samples(420)==601);
+    check(response_samples(1920)==1921&&response_samples(3840)==3841&&response_samples(7680)==4096);
+    check(response_samples(1000)==response_samples(1010));
+    check(response_samples(DpiGeometry{192}.px(1800))==3713);
     std::cout<<"OK: "<<cases<<" signed coordinate round trips at eight DPI settings\n";
 }

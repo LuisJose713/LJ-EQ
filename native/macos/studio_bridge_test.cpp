@@ -13,6 +13,10 @@ int main(){
     check(!ljstudio_set(a.get(),7,invalid));LJBand got{};check(ljstudio_get(a.get(),7,&got)&&got.q==2);
     check(ljstudio_set_preamp(a.get(),-3));std::array<double,601> curve{};check(ljstudio_curve(a.get(),curve.data(),curve.size()));
     for(double db:curve)check(std::isfinite(db));
+    check(ljstudio_curve_samples(1920)==1921&&ljstudio_curve_samples(3840)==3841&&ljstudio_curve_samples(7680)==4096);
+    std::array<double,4096> uhd{};check(ljstudio_curve(a.get(),uhd.data(),uhd.size()));
+    check(std::abs(uhd.front()-curve.front())<1e-9&&std::abs(uhd.back()-curve.back())<1e-9);
+    for(double db:uhd)check(std::isfinite(db));
     std::array<char,16384> bytes{},again{};auto n=ljstudio_export(a.get(),bytes.data(),bytes.size());
     check(n&&ljstudio_import(b.get(),bytes.data(),n));check(ljstudio_export(b.get(),again.data(),again.size())==n);
     check(std::equal(bytes.begin(),bytes.begin()+n,again.begin()));

@@ -672,7 +672,7 @@ struct StudioView: View {
         context.fill(circle,with:.color(.black.opacity(0.85)))
         context.stroke(circle,with:.color(color),lineWidth:selected ? 2.5 : 1.5)
     }
-    private var profileMenu: some View {
+    private func profileMenu(compact: Bool = false) -> some View {
         Menu("Perfil: " + model.profileTitle) {
                     Menu("Música") {
                         ForEach(StudioModel.musicNames.indices,id:\.self) { index in
@@ -686,6 +686,15 @@ struct StudioView: View {
                     }
                     Divider()
                     Button("Abrir perfil guardado…", action:model.openProfile).disabled(model.routeState != 0)
+                    if compact {
+                        Divider()
+                        if model.routeState == 0 {
+                            Button("Probar audio del sistema",action:model.startAudioLab)
+                        } else {
+                            Button("Detener prueba de audio",action:model.stopAudio).disabled(model.routeState == 4)
+                        }
+                        Text(model.routeStatus)
+                    }
                 }.disabled(model.routeState == 4)
     }
     private func responseGraph(compact: Bool) -> some View {
@@ -740,7 +749,7 @@ struct StudioView: View {
             let compact = geometry.size.width < 940 || geometry.size.height < 700
             if compact {
                 VStack(alignment:.leading,spacing:8) {
-                    profileMenu
+                    profileMenu(compact:true)
                     responseGraph(compact:true)
                 }.padding(12)
             } else {
@@ -769,7 +778,7 @@ struct StudioView: View {
                 Spacer()
                 Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
                 Button("Guardar", action: model.saveProfile)
-                profileMenu
+                profileMenu()
                 Button("Plano", action: model.reset).disabled(model.routeState != 0)
                 Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
             }

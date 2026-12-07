@@ -741,7 +741,8 @@ struct StudioView: View {
                 // Keep every existing control reachable when telemetry wraps
                 // or display scaling reduces the available vertical space.
                 ScrollView {
-                    fullEditor.frame(minHeight:geometry.size.height,alignment:.top)
+                    fullEditor(availableHeight:geometry.size.height)
+                        .frame(minHeight:geometry.size.height,alignment:.top)
                 }
             }
         }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
@@ -752,7 +753,7 @@ struct StudioView: View {
                 model.stopAudio(); model.flushSession(); hifi.flush()
             }
     }
-    private var fullEditor: some View {
+    private func fullEditor(availableHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -788,7 +789,10 @@ struct StudioView: View {
                 Button("Hi-Fi") { showHiFi = true }
                 Text("Respuesta calculada · 48 kHz").font(.caption).foregroundStyle(.secondary)
             }
+            // Use the actual available logical height rather than assuming
+            // a 1080p desktop. The remaining controls stay scroll-accessible.
             responseGraph(compact:false)
+                .frame(height:max(290,availableHeight-440))
             HStack { Text("20 Hz"); Spacer(); Text("1 kHz"); Spacer(); Text("20 kHz") }.font(.caption).foregroundStyle(.secondary)
             HStack {
                 Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)

@@ -18,5 +18,12 @@ int main(){
     check(response_samples(1920)==1921&&response_samples(3840)==3841&&response_samples(7680)==4096);
     check(response_samples(1000)==response_samples(1010));
     check(response_samples(DpiGeometry{192}.px(1800))==3713);
+    for(const auto physical:{1280.,1366.,1600.,1920.,2048.,2560.,3440.,3840.,5120.,6016.,7680.}){
+        // Standard and Retina points represent the same physical width.
+        for(double scale:{1.,2.,3.}){
+            const double points=physical/scale;
+            check(response_samples(points*scale)==response_samples(physical));
+        }
+    }
     std::cout<<"OK: "<<cases<<" signed coordinate round trips at eight DPI settings\n";
 }

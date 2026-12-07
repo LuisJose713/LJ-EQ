@@ -17,6 +17,10 @@ int main(){
     std::array<double,4096> uhd{};check(ljstudio_curve(a.get(),uhd.data(),uhd.size()));
     check(std::abs(uhd.front()-curve.front())<1e-9&&std::abs(uhd.back()-curve.back())<1e-9);
     for(double db:uhd)check(std::isfinite(db));
+    const auto displayA=ljstudio_curve_samples(960*2.);
+    const auto displayB=ljstudio_curve_samples(1920*1.);
+    check(displayA==displayB&&displayA==1921);
+    check(ljstudio_curve_samples(2560*2.)==4096);
     std::array<char,16384> bytes{},again{};auto n=ljstudio_export(a.get(),bytes.data(),bytes.size());
     check(n&&ljstudio_import(b.get(),bytes.data(),n));check(ljstudio_export(b.get(),again.data(),again.size())==n);
     check(std::equal(bytes.begin(),bytes.begin()+n,again.begin()));

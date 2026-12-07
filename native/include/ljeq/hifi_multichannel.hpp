@@ -1,5 +1,6 @@
 #pragma once
-#include <ljeq/crossover.hpp>
+#include <ljeq/hifi_crossover.hpp>
+#include <ljeq/hifi_meter.hpp>
 #include <ljeq/control.hpp>
 #include <atomic>
 #include <algorithm>
@@ -31,6 +32,7 @@ struct Config {
     unsigned outputs=2;
     std::array<Channel,6> channels{};
     double cutoff=80,ceiling_db=-1,rear_db=-6;
+    unsigned crossover_slope=24;
 };
 inline Config defaults(Mode mode) noexcept {
     Config c{};c.mode=mode;
@@ -41,6 +43,22 @@ inline Config defaults(Mode mode) noexcept {
     if(subs){c.channels[sub1].slot=mains;c.channels[sub1].trim_db=-6;c.channels[sub1].eq=flat_eq(true);}
     if(subs==2){c.channels[sub2].slot=mains+1;c.channels[sub2].trim_db=-6;c.channels[sub2].eq=flat_eq(true);}
     return c;
+}
+// Convert measured listener distances to relative delay. No microphone or
+// automatic room measurement. Reject the entire edit if outside capacity.
+inline bool align_distances(Config& c,const std::array<double,6>& metres)noexcept{
+    double far=0;
+    for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused){
+        const double d=metres[i];if(!std::isfinite(d)||d<0||d>10)return false;
+        far=std::max(far,d);
+    }
+    auto next=c;
+    for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused){
+        const double ms=(far-metres[i])*1000./343.;
+        if(ms>30)return false;
+        next.channels[i].delay_ms=ms;
+    }
+    c=next;return true;
 }
 // Stereo source, explicit physical output slots. Never guess hardware channel
 // mapping. The host must independently confirm a single-clock PCM route.
@@ -126,7 +144,9 @@ class Engine {
         }
         if(drain&&!--drain)processed.store(transition_revision,std::memory_order_release);
     }
-    Crossover crossover;
+    HiFiCrossover crossover;
+    OutputMeter meter;
+    std::uint64_t total_frames=0;
     Config config{};unsigned head=0,mains=0,subs=0;
     double ceiling=1,gain=1,release=0,rear=1;
     std::atomic<bool> ready{false};
@@ -149,7 +169,7 @@ public:
             if(!prepare_eq(p.eq,rate,prepared[i]))return false;
             seen|=1u<<p.slot;
         }
-        Crossover next;if(!next.configure(rate,c.cutoff))return false;
+        HiFiCrossover next;if(!next.configure(rate,c.cutoff,c.crossover_slope))return false;
         config=c;crossover=next;mains=main_count;subs=sub_count;
         for(unsigned i=0;i<6;++i)equalizers[i].install(prepared[i]);
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
@@ -160,6 +180,7 @@ public:
         for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused)max_delay=std::max(max_delay,delay[i]);
         mailbox.clear();has_pending=false;changed.fill(false);warm=fade=drain=0;
         last_submitted=transition_revision=0;processed.store(0,std::memory_order_relaxed);
+        total_frames=0;meter.publish({});
         ready.store(true,std::memory_order_release);return true;
     }
     unsigned channels()const noexcept{return ready.load(std::memory_order_acquire)?config.outputs:0;}
@@ -172,6 +193,7 @@ public:
         mailbox.push(update);last_submitted=revision;return true;
     }
     std::uint64_t processed_revision()const noexcept{return processed.load(std::memory_order_acquire);}
+    bool read_meter(MeterReading& out)const noexcept{return ready.load(std::memory_order_acquire)&&meter.read(out);}
     // No allocation, locks, device changes or logging. Separate buffers.
     bool process(std::span<const float> input,std::span<float> output,unsigned frames) noexcept {
         if(!ready||frames>8192||frames>input.size()/2||frames>output.size()/config.outputs)return false;
@@ -179,6 +201,8 @@ public:
         const auto a=reinterpret_cast<std::uintptr_t>(input.data()),b=reinterpret_cast<std::uintptr_t>(output.data());
         if(a<=b?b-a<std::size_t(frames)*2*sizeof(float):a-b<std::size_t(frames)*config.outputs*sizeof(float))return false;
         take_update();
+        MeterReading reading{};reading.outputs=config.outputs;
+        std::array<double,6> energy{};
         const auto clean=[](float x){return std::isfinite(x)?std::clamp(double(x),-16.,16.):0.;};
         for(unsigned f=0;f<frames;++f){
             double l=clean(input[f*2]),r=clean(input[f*2+1]),bass=0;
@@ -200,9 +224,16 @@ public:
             head=(head+1)%capacity;
             const double target=peak>ceiling?ceiling/peak:1.;gain=std::min(target,gain+(1.-gain)*release);
             for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused)dst[config.channels[i].slot]=static_cast<float>(v[i]*gain);
+            for(unsigned i=0;i<config.outputs;++i){
+                reading.peak[i]=std::max(reading.peak[i],std::abs(dst[i]));
+                energy[i]+=double(dst[i])*dst[i];
+            }
+            reading.limiter_gain=std::min(reading.limiter_gain,static_cast<float>(gain));
             advance_update();
         }
-        return true;
+        total_frames+=frames;reading.frames=total_frames;
+        for(unsigned i=0;i<config.outputs;++i)reading.rms[i]=static_cast<float>(std::sqrt(energy[i]/frames));
+        meter.publish(reading);return true;
     }
 };
 }

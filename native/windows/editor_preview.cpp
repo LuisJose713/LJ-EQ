@@ -953,11 +953,23 @@ void layout(HWND hwnd,App& a){
             place(a.gain_caption,v.x,v.y,v.w,v.h);
         }
     }
-    const int toolbar_y=s.band_toolbar_y();
-    place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
-    place(a.status,20,s.height-35,s.width-225,20);
-    place(a.update,s.width-189,s.height-38,169,28);
-    for(unsigned i=0;i<a.history_buttons.size();++i)place(a.history_buttons[i],s.width-20-4*78+static_cast<int>(i)*78,toolbar_y,72,25);
+    if(console){
+        // The wide console has one navigation rail. Keep filter-local
+        // actions in the inspector, not a second navigation bar.
+        place(a.solo_button,x,y+250,col,30);
+        place(a.domain_button,x+125,y+250,col,30);
+        place(a.channel_button,x,y+286,240,30);
+        for(auto h:{a.dynamic_button,a.update,a.phase})if(h)ShowWindow(h,SW_HIDE);
+        for(auto h:a.history_buttons)if(h)ShowWindow(h,SW_HIDE);
+        const auto status=s.console().status();
+        place(a.status,status.x,status.y,status.w,status.h);
+    }else{
+        const int toolbar_y=s.band_toolbar_y();
+        place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
+        place(a.status,20,s.height-35,s.width-225,20);
+        place(a.update,s.width-189,s.height-38,169,28);
+        for(unsigned i=0;i<a.history_buttons.size();++i)place(a.history_buttons[i],s.width-20-4*78+static_cast<int>(i)*78,toolbar_y,72,25);
+    }
 }
 void text(HDC dc,int x,int y,const wchar_t* s,COLORREF c){
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);TextOutW(dc,x,y,s,static_cast<int>(std::wcslen(s)));
@@ -1114,10 +1126,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     if(l.console().enabled()){
-        const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().gain();
+        const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain();
         surface(dc,{n.x,n.y,n.w,n.h},panel,grid);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
+        text(dc,g.x+8,m.y+12,L"GANANCIA DE SALIDA",muted);
+        text(dc,l.console().status().x,m.y+12,L"ESTADO DE AUDIO",muted);
+        line(dc,g.x+g.w+8,m.y+14,g.x+g.w+8,m.y+m.h-14,grid);
         if(l.console().meters()){
             const auto p=l.console().meter();surface(dc,{p.x,p.y,p.w,p.h},panel,grid);
             paint_console_meter(a,l.console(),
@@ -1145,8 +1160,10 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         line(dc,section.x,section.y+section.h,section.x+section.w,section.y+section.h,grid);
         text(dc,section.x+4,section.y+4,L"GANANCIA DE SALIDA · PREAMP",muted);
     }
-    text(dc,20,l.band_toolbar_y()+3,L"Filtros",muted);
-    line(dc,20,l.height-43,l.width-20,l.height-43,grid);
+    if(!l.console().enabled()){
+        text(dc,20,l.band_toolbar_y()+3,L"Filtros",muted);
+        line(dc,20,l.height-43,l.width-20,l.height-43,grid);
+    }
     }else surface(dc,l.graph_panel(),panel,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
@@ -1223,10 +1240,13 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid,5);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid,5);
     if(l.console().enabled()){
-        const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().gain();
+        const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain(),status=l.console().status();
         c.surface(n.x,n.y,n.w,n.h,panel,grid,5);
         c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid);
         c.surface(m.x,m.y,m.w,m.h,panel,grid,4);
+        c.label(L"GANANCIA DE SALIDA",g.x+8,m.y+9,g.w-16,24,muted,F::caption);
+        c.label(L"ESTADO DE AUDIO",status.x,m.y+9,status.w,24,muted,F::caption);
+        c.line(g.x+g.w+8,m.y+14,g.x+g.w+8,m.y+m.h-14,grid);
         if(l.console().meters()){
             const auto p=l.console().meter();c.surface(p.x,p.y,p.w,p.h,panel,grid,5);
             paint_console_meter(a,l.console(),
@@ -1259,8 +1279,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     }
     const int x=inspector.x+14,y=fader?gain_layout.editor_y:inspector.y+64+(l.console().enabled()&&has_precision_dials(a)?90:0);
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
-    c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
-    c.line(20,l.height-43,l.width-20,l.height-43,grid);
+    if(!l.console().enabled()){
+        c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
+        c.line(20,l.height-43,l.width-20,l.height-43,grid);
+    }
     const auto& m=r.meter.audio.audio;const auto& loud=r.analysis.loudness;
     const bool meters=r.running&&r.meter_status==LJEQ_OK&&m.frames>0;
     const bool lu=r.running&&r.analysis.loudness_status==LJEQ_OK;
@@ -2119,7 +2141,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_ERASEBKGND:return 1;
-    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);const auto child=reinterpret_cast<HWND>(lp);SetTextColor(dc,child==a->gain_caption&&IsWindowEnabled(a->gain_slider)?accent:muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(child==a->status||(child==a->gain_caption&&studio(hwnd).compact())?a->background:a->field_background);}
+    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);const auto child=reinterpret_cast<HWND>(lp);SetTextColor(dc,child==a->gain_caption&&IsWindowEnabled(a->gain_slider)?accent:muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>((child==a->status&&!studio(hwnd).console().enabled())||(child==a->gain_caption&&studio(hwnd).compact())?a->background:a->field_background);}
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}

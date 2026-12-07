@@ -34,7 +34,7 @@ typedef struct LJRouteReading {
 } LJRouteReading;
 int ljroute_read(const LJRoute*,LJRouteReading*);
 // 96 logarithmic peak-dBFS buckets from post-protection PCM; returns 0 if unavailable/stale.
-int ljroute_spectrum(LJRoute*,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps);
+int ljroute_spectrum(const LJRoute*,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps);
 // Estimated LUFS and 4x reconstructed session peak (not certified).
 // flags: 1 M, 2 S, 4 I, 8 peak, 16 loss, 32 overflow.
 typedef struct LJRouteMetrics {
@@ -42,7 +42,7 @@ typedef struct LJRouteMetrics {
     uint32_t flags;
     double momentary,short_term,integrated,peak_l,peak_r;
 } LJRouteMetrics;
-int ljroute_metrics(LJRoute*,LJRouteMetrics*);
+int ljroute_metrics(const LJRoute*,LJRouteMetrics*);
 void ljroute_stop(LJRoute*);
 void ljroute_destroy(LJRoute*);
 // App main thread: request stop and poll; never join a HAL worker on UI.

@@ -51,6 +51,13 @@ int ljstudio_stereo_get(const LJStudio*,uint32_t* mode,int32_t* balance,uint32_t
 int ljstudio_stereo_set(LJStudio*,uint32_t mode,int32_t balance,uint32_t width);
 int ljstudio_headroom(LJStudio*);
 int ljstudio_headroom_at_rate(LJStudio*,uint32_t rate);
+// On-demand static profile estimate; never mutates the editor.
+typedef struct LJAudioAdvice {
+    double eq_peak_db,current_preamp_db,recommended_preamp_db;
+    double strongest_boost_hz,strongest_boost_db;
+    uint32_t margin_limited;
+} LJAudioAdvice;
+int ljstudio_advisor(const LJStudio*,uint32_t rate,LJAudioAdvice*);
 void ljstudio_clear_history(LJStudio*);
 int ljstudio_can_undo(const LJStudio*);
 int ljstudio_can_redo(const LJStudio*);

@@ -50,38 +50,7 @@ jobs:
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh
         run: |
-          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^(windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)|native_(dsp|dynamic_live|band_audition|dynamic_eq|split_eq|stereo_control|c_abi|audio_fifo|meter|wave_format|route_policy|stream_bridge|drift_resampler|adaptive_bridge|stream_watchdog|direct_effect|effect_host|control_wire|concurrent_audio|latest_control|endpoint_control|stereo_wire|control_reply|effect_reset|peak_limiter|limiter_meter|oversampled_peak|peak_meter|lookahead_limiter|intersample_guard|lookahead_host|crossover|bass_manager|bass_output|speaker_alignment|spectrum|spectrum_tap|spectrum_host|loudness|integrated_loudness|loudness_range|loudness_host|analysis_worker|loudness_cache|editor_model|live_band_edit|headroom|deployment_gate|effect_registry|system_profile|update_channel|edit_history|graph_geometry|studio_layout|dpi_geometry|vocal_presets|music_presets|advanced_profile|profile_codec|studio_session|equipment_presets))
-          if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
-      - name: Verify all 16 bands through native system APO on synthetic PCM
-        shell: pwsh
-        run: |
-          $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
-          & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
-          if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
-          Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
-      - name: Verify local diagnostic entry points without changing runner audio
-        shell: pwsh
-        run: |
-          & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
-          if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
-          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1')) {
-            $tokens = $null; $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
-            if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
-          }
-          exit 0
-      - name: Verify read-only OEM backup planning
-        shell: pwsh
-        run: |
-          python native/windows/test_plan_oem_apo.py
-          if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
-      - name: Confirm no distributable EXE or package
-        if: always()
-        shell: pwsh
-        run: |
-          if (Test-Path -LiteralPath apo-qa/Release/ljeq_editor_preview.exe) { throw 'Unexpected Studio executable' }
-          Write-Output 'No Studio EXE, installer, release or uploaded binary. Test executables are temporary on the runner.'
-
+          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^(native_|windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)$)' -E '^native_.*budget$'
           if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
       - name: Verify all 16 bands through native system APO on synthetic PCM
         shell: pwsh

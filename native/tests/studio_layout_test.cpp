@@ -10,6 +10,14 @@ unsigned validate(int w,int h){
     for(unsigned count=5;count<=16;++count){
         StudioLayout l{w,h};auto g=l.graph_panel(),p=l.inspector();
         check(g.w>=574&&g.h>=308&&p.w==270&&!intersects(g,p)&&l.graph().valid());
+        const auto title=l.graph_title(),route=l.graph_action(false),test=l.graph_action(true),source=l.graph_source();
+        check(!intersects(title,route)&&!intersects(route,test)&&title.w>0);
+        if(source.w>0)check(!intersects(source,title)&&!intersects(source,route)&&!intersects(source,test));
+        for(unsigned i=0;i<6;++i){
+            const auto m=l.metric(i);
+            check(m.w>=75&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y+m.h<=l.graph().top);
+            if(i)check(!intersects(m,l.metric(i-1)));
+        }
         const StudioRect toolbar{20,l.band_toolbar_y(),w-40,25};
         check(!intersects(toolbar,g)&&!intersects(toolbar,p));
         for(unsigned i=0;i<count;++i){

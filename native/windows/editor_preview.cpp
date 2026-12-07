@@ -622,7 +622,7 @@ bool create(HWND hwnd,App& a){
     a.solo_button=control(hwnd,L"BUTTON",L"Solo",BS_OWNERDRAW|WS_TABSTOP,solo_id);
     a.flat=control(hwnd,L"BUTTON",L"Restablecer",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.update=control(hwnd,L"BUTTON",L"Buscar actualizaciones",BS_OWNERDRAW|WS_TABSTOP,update_id);
-    a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT);
+    a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS);
     const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
@@ -649,7 +649,8 @@ void layout(HWND hwnd,App& a){
     place(a.save,s.width-334,23,76,30);
     place(a.load,s.width-248,23,104,30);
     place(a.stereo,s.width-650,23,72,30);
-    const auto gp=s.graph_panel();place(a.test,gp.x+gp.w-140,gp.y+8,124,30);place(a.route,gp.x+gp.w-270,gp.y+8,124,30);
+    const auto test=s.graph_action(true),route=s.graph_action(false);
+    place(a.test,test.x,test.y,test.w,test.h);place(a.route,route.x,route.y,route.w,route.h);
     HWND editors[]={a.kind,a.hz,a.gain,a.q,a.slope,a.preamp};
     for(int i=0;i<6;++i){
         const int cx=x+(i%2)*125,cy=y+(i/2)*48;
@@ -787,7 +788,11 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,gpanel.x+16,gpanel.y+14,L"Respuesta en frecuencia",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,gpanel.x+16,gpanel.y+46,graph_source(a),graph_source_color(a));
+    const auto source=l.graph_source();
+    if(source.w>=116){
+        RECT sr{source.x,source.y,source.x+source.w,source.y+source.h};
+        SetTextColor(dc,graph_source_color(a));DrawTextW(dc,graph_source(a),-1,&sr,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+    }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     SelectObject(dc,a.value?a.value:GetStockObject(DEFAULT_GUI_FONT));text(dc,inspector.x+14,inspector.y+12,band_title,chosen.enabled?colors[a.selected]:muted);
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
@@ -864,13 +869,16 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.line(20,68,l.width-20,68,grid);
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid);
-    c.label(L"Respuesta en frecuencia",gp.x+16,gp.y+8,240,32,fg);
+    const auto title_rect=l.graph_title();
+    c.label(L"Respuesta en frecuencia",title_rect.x,title_rect.y,title_rect.w,title_rect.h,fg,F::body);
     c.line(gp.x+16,gp.y+37,gp.x+gp.w-16,gp.y+37,grid);
-    if(gp.w>=720){
+    const auto source=l.graph_source();
+    if(source.w>=116){
         const auto source_color=graph_source_color(a);
-        c.surface(gp.x+257,gp.y+10,176,27,RGB(16,21,28),grid,5);
-        c.circle(gp.x+270,gp.y+23,3.5f,source_color,source_color,1.f);
-        c.label(graph_source(a),gp.x+281,gp.y+10,148,27,source_color,F::caption);
+        const float width=static_cast<float>(std::min(source.w,206));
+        c.surface(source.x,source.y+2,width,26,RGB(16,21,28),grid,7);
+        c.circle(source.x+12,source.y+15,3.5f,source_color,source_color,1.f);
+        c.label(graph_source(a),source.x+23,source.y+2,width-29,26,source_color,F::caption);
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?colors[a.selected]:muted,F::value);
@@ -888,21 +896,24 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const wchar_t* names[]={L"PICO dBFS",L"RMS dBFS",L"M LUFS",L"S LUFS",L"I LUFS",(loud.flags&LJEQ_LOUD_R_60S)?L"LRA LU":L"LRA* LU"};
     const double values[]={dbfs(std::max(m.peak_l,m.peak_r)),dbfs(std::max(m.rms_l,m.rms_r)),loud.momentary,loud.short_term,loud.integrated,loud.range};
     const bool valid[]={meters,meters,lu&&bool(loud.flags&LJEQ_LOUD_M_READY),lu&&bool(loud.flags&LJEQ_LOUD_S_READY),lu&&bool(loud.flags&LJEQ_LOUD_I_READY),lu&&bool(loud.flags&LJEQ_LOUD_R_READY)};
-    const float cell=(gp.w-28)/6.f;
     for(unsigned i=0;i<6;++i){
-        const float xx=gp.x+14+cell*i;c.surface(xx,gp.y+41,cell-5,44,RGB(16,21,28),grid,5);
+        const auto cell=l.metric(i);
         const bool overload=i==0&&valid[i]&&values[i]>=0.;
         const auto meter_color=overload?RGB(248,115,112):valid[i]?fg:muted;
-        c.label(names[i],xx+2,gp.y+43,cell-9,17,muted,F::caption,true);
-        wchar_t val[32]{};metric_value(val,valid[i],values[i]);c.label(val,xx+4,gp.y+60,cell-13,22,meter_color,F::body,true);
+        c.surface(cell.x,cell.y,cell.w,cell.h,RGB(16,21,28),overload?meter_color:grid,7);
+        c.label(names[i],cell.x+3,cell.y+2,cell.w-6,17,muted,F::caption,true);
+        wchar_t val[32]{};metric_value(val,valid[i],values[i]);
+        c.label(val,cell.x+4,cell.y+18,cell.w-8,24,meter_color,F::value,true);
     }
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     c.box(left,top,right-left,bottom-top,RGB(16,21,28));
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     for(int db=-36;db<=36;db+=6){
-        const float yy=py(db);c.line(left,yy,right,yy,db?grid:muted,db?.8f:1.f);
-        wchar_t label[24]{};swprintf_s(label,L"%+d",db);c.label(label,left-42,yy-10,37,20,muted,F::caption,true);
+        const float yy=py(db);c.line(left,yy,right,yy,db?tint(grid,bg,68):muted,db?.7f:1.f);
+        if(!l.sparse_graph_labels()||db%12==0){
+            wchar_t label[24]{};swprintf_s(label,L"%+d",db);c.label(label,left-42,yy-10,37,20,muted,F::caption,true);
+        }
     }
     for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
         const float xx=px(hz);c.line(xx,top,xx,bottom,grid,.8f);
@@ -918,7 +929,14 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         std::array<D2D1_POINT_2F,spectrum_points> spectrum{};
         if(spectrum_projection(a,[&](unsigned k,double hz,double level){
             spectrum[k]=D2D1::Point2F(px(hz),bottom-static_cast<float>(level)*(bottom-top));
-        }))c.path(spectrum,RGB(108,158,220),false,1.35f,.8f);
+        })){
+            std::array<D2D1_POINT_2F,spectrum_points+2> area{};
+            std::copy(spectrum.begin(),spectrum.end(),area.begin());
+            area[spectrum_points]=D2D1::Point2F(right,bottom);
+            area[spectrum_points+1]=D2D1::Point2F(left,bottom);
+            c.path(area,RGB(108,158,220),true,1.f,.09f);
+            c.path(spectrum,RGB(108,158,220),false,1.3f,.84f);
+        }
         c.path(points,muted,true,1.f,.10f);
         const auto& s=a.model.draft();
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
@@ -1155,7 +1173,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
         c.surface(0,0,w,height,selected?tint(edge,panel,13):panel,selected?edge:grid,8.f);
         c.box(4,10,2,height-20,edge);
         c.label(b.enabled?zone_name(b.hz):L"Desactivado",10,2,w-17,19,edge,F::caption);
-        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,11,18,w-18,23,b.enabled?fg:muted,F::value);
+        wchar_t freq[32]{};frequency_label(freq,b.hz);c.label(freq,11,18,w-18,23,b.enabled?fg:muted,w<123?F::body:F::value);
         wchar_t str[64]{};swprintf_s(str,L"%+.1f dB",b.gain_db);c.label(str,10,40,w-17,16,b.enabled&&std::abs(b.gain_db)>.05?edge:muted,F::caption);
     }else{
         const auto fill=highlighted?RGB(35,83,80):toggle&&on?RGB(25,55,52):panel;

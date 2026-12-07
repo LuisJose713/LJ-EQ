@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <limits>
 namespace ljeq::hifi {
 enum class Mode { stereo, stereo_sub, stereo_dual, quad, quad_sub, quad_dual };
 enum Role : unsigned { front_l,front_r,rear_l,rear_r,sub1,sub2 };
@@ -151,7 +152,7 @@ class Engine {
     };
     // Slots 6 and 7 are the two independent histories of the linked master EQ.
     std::array<OutputEq,8> equalizers{},next_eq{};
-    ljeq::Settings submitted_master=flat_eq(); // control producer only
+    EqSettings submitted_eq{}; // control producer only, latest accepted full state
     struct EqUpdate {
         std::array<ljeq::Prepared,8> eq{};
         std::uint64_t revision=0;
@@ -251,7 +252,7 @@ public:
         if(!mixer.configure(rate,active_mask,c.mixer))return false;
         config=c;crossover=next;phase=next_phase;subsonic=next_subsonic;mains=main_count;subs=sub_count;
         for(unsigned i=0;i<8;++i)equalizers[i].install(prepared[i]);
-        submitted_master=c.master_eq;
+        submitted_eq=eq_settings(c);
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
         release=-std::expm1(-1./(.1*rate));
         for(unsigned i=0;i<6;++i){const auto& p=c.channels[i];if(p.slot!=unused){trim[i]=std::pow(10.,p.trim_db/20.)*(p.invert?-1.:1.);delay[i]=unsigned(std::lround(p.delay_ms*rate/1000.));}}
@@ -278,11 +279,26 @@ public:
         if(!prepare_eq(settings.master,rate_,update.eq[6]))return false;
         update.eq[7]=update.eq[6];
         for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused&&!prepare_eq(settings.channels[i],rate_,update.eq[i]))return false;
-        mailbox.push(update);submitted_master=settings.master;last_submitted=revision;return true;
+        mailbox.push(update);submitted_eq=settings;last_submitted=revision;return true;
     }
     // Existing channel-only callers retain the latest accepted master curve.
     bool submit_eq(const std::array<ljeq::Settings,6>& settings,std::uint64_t revision)noexcept{
-        return submit_eq(EqSettings{submitted_master,settings},revision);
+        return submit_eq(EqSettings{submitted_eq.master,settings},revision);
+    }
+    // Scoped optimistic edit. Never rebuild a snapshot from stale UI copies.
+    // A stale revision is rejected, preserving all newer accepted settings.
+    bool read_eq_target(unsigned role,ljeq::Settings& out)const noexcept{
+        if(!ready.load(std::memory_order_acquire)||role>6||
+           (role<6&&config.channels[role].slot==unused))return false;
+        out=role==6?submitted_eq.master:submitted_eq.channels[role];return true;
+    }
+    bool replace_eq_target(unsigned role,std::uint64_t expected,const ljeq::Settings& value)noexcept{
+        if(!ready.load(std::memory_order_acquire)||role>6||
+           (role<6&&config.channels[role].slot==unused)||expected!=last_submitted||
+           expected==std::numeric_limits<std::uint64_t>::max())return false;
+        auto next=submitted_eq;
+        if(role==6)next.master=value;else next.channels[role]=value;
+        return submit_eq(next,expected+1);
     }
     std::uint64_t processed_revision()const noexcept{return processed.load(std::memory_order_acquire);}
     bool submit_mixer(const MixerSettings& settings,std::uint64_t revision)noexcept{

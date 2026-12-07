@@ -48,5 +48,14 @@ int main(){
         check(ljstudio_select_domain(a.get(),0));
     }
     check(!ljstudio_preset(a.get(),0,13)&&!ljstudio_preset(a.get(),2,0));
+    std::unique_ptr<LJHiFiWorkspace,decltype(&ljhifi_destroy)> hifi(ljhifi_create(),ljhifi_destroy);
+    check(hifi&&ljhifi_select_mode(hifi.get(),5)&&ljhifi_select_role(hifi.get(),5));
+    auto token=ljhifi_epoch(hifi.get());
+    check(ljhifi_edit(hifi.get(),token,0,-5)&&ljhifi_edit(hifi.get(),token,1,100)&&ljhifi_edit(hifi.get(),token,2,2));
+    check(ljhifi_edit(hifi.get(),token,5,-4)&&ljhifi_edit(hifi.get(),token,6,1));
+    check(ljhifi_get(hifi.get(),0,&got)&&got.gain==-5&&got.hz==100&&got.q==2);
+    check(ljhifi_select_role(hifi.get(),0)&&ljhifi_preamp(hifi.get())==0&&!ljhifi_bypass(hifi.get()));
+    check(ljhifi_select_role(hifi.get(),5)&&!ljhifi_edit(hifi.get(),token,0,3));
+    check(ljhifi_preamp(hifi.get())==-4&&ljhifi_bypass(hifi.get()));
     std::cout<<"OK: editor validation, static/dynamic profile roundtrip and invalid edit rejection\n";
 }

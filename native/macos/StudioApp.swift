@@ -346,6 +346,9 @@ import Combine
     @Published private(set) var role: UInt32 = 6
     @Published private(set) var roles: UInt32 = 3
     @Published private(set) var band: UInt32 = 0
+    @Published private(set) var epoch: UInt64 = 0
+    @Published private(set) var preamp = 0.0
+    @Published private(set) var bypass = false
     @Published private(set) var bands: [LJBand] = []
     @Published var status = "Editor de perfiles · audio físico desconectado"
     init() { refresh() }
@@ -353,13 +356,14 @@ import Combine
     private func refresh() {
         guard let handle else { status = "Editor no disponible"; return }
         mode = ljhifi_mode(handle); role = ljhifi_role(handle); roles = ljhifi_roles(handle); band = ljhifi_band(handle)
+        epoch = ljhifi_epoch(handle); preamp = ljhifi_preamp(handle); bypass = ljhifi_bypass(handle) != 0
         bands = (0..<16).compactMap { i in var b = LJBand(); return ljhifi_get(handle, UInt32(i), &b) != 0 ? b : nil }
     }
     func selectMode(_ i: UInt32) { if let handle, ljhifi_select_mode(handle,i) != 0 { refresh() } }
     func selectRole(_ i: UInt32) { if let handle, ljhifi_select_role(handle,i) != 0 { refresh() } }
     func selectBand(_ i: UInt32) { if let handle, ljhifi_select_band(handle,i) != 0 { refresh() } }
-    func gain(_ m: UInt32,_ r: UInt32,_ b: UInt32,_ db: Double) {
-        if let handle, ljhifi_gain(handle,m,r,b,db) != 0 { refresh() }
+    func edit(_ token: UInt64,_ field: UInt32,_ value: Double) {
+        if let handle, ljhifi_edit(handle,token,field,value) != 0 { refresh() }
     }
     func reset() { if let handle, ljhifi_reset(handle,mode,role) != 0 { refresh() } }
     func file(_ save: Bool) {
@@ -405,8 +409,33 @@ struct HiFiWorkspaceView: View {
                 }
             }
             if model.bands.indices.contains(Int(model.band)) {
-                let m = model.mode, r = model.role, i = model.band
-                HStack { Text("Ganancia"); Slider(value:Binding(get:{model.bands.indices.contains(Int(i)) ? model.bands[Int(i)].gain : 0},set:{model.gain(m,r,i,$0)}),in:-24...24,step:0.5) }
+                let token = model.epoch, i = Int(model.band), b = model.bands[Int(model.band)]
+                HStack(spacing: 16) {
+                    VStack(alignment:.leading) {
+                        Text(String(format:"Ganancia · %+.1f dB",b.gain))
+                        Slider(value:Binding(get:{b.gain},set:{model.edit(token,0,$0)}),in:-24...24,step:0.5)
+                    }
+                    VStack(alignment:.leading) {
+                        Text(String(format:"Frecuencia · %.0f Hz",b.hz))
+                        Slider(value:Binding(get:{log10(b.hz)},set:{model.edit(token,1,min(20000,max(20,pow(10,$0))))}),in:log10(20.0)...log10(20000.0))
+                    }
+                    VStack(alignment:.leading) {
+                        Text(String(format:"Q · %.2f",b.q))
+                        Slider(value:Binding(get:{b.q},set:{model.edit(token,2,$0)}),in:0.25...10)
+                    }
+                    VStack(alignment:.leading) {
+                        Text(String(format:"Preamp · %+.1f dB",model.preamp))
+                        Slider(value:Binding(get:{model.preamp},set:{model.edit(token,5,$0)}),in:-24...0,step:0.5)
+                    }
+                }
+                HStack {
+                    Picker("Filtro",selection:Binding(get:{b.kind},set:{model.edit(token,3,Double($0))})) {
+                        Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
+                    }.frame(maxWidth:220)
+                    Toggle("Banda activa",isOn:Binding(get:{b.enabled != 0},set:{model.edit(token,4,$0 ? 1 : 0)}))
+                    Spacer()
+                    Toggle("Bypass",isOn:Binding(get:{model.bypass},set:{model.edit(token,6,$0 ? 1 : 0)}))
+                }.id(token)
             }
             HStack { Button("Plano · canal",action:model.reset); Spacer(); Button("Recuperar"){model.file(false)}; Button("Guardar perfil"){model.file(true)} }
             Text(model.status).font(.caption).foregroundStyle(.secondary)

@@ -38,6 +38,12 @@ int ljhifi_get(const LJHiFiWorkspace* p,uint32_t i,LJBand* out){
     *out={b.hz,b.gain,b.q,b.slope,static_cast<uint32_t>(b.kind),unsigned(b.enabled)};return 1;
 }
 int ljhifi_gain(LJHiFiWorkspace* p,uint32_t m,uint32_t r,uint32_t i,double db){return p&&p->model.set_gain(m,r,i,db);}
+uint64_t ljhifi_epoch(const LJHiFiWorkspace* p){return p?p->model.selection_epoch():0;}
+double ljhifi_preamp(const LJHiFiWorkspace* p){return p?p->model.inspect().preamp:0;}
+uint32_t ljhifi_bypass(const LJHiFiWorkspace* p){return p&&p->model.inspect().bypass;}
+int ljhifi_edit(LJHiFiWorkspace* p,uint64_t token,uint32_t field,double value){
+    return p&&field<=6&&p->model.edit(token,static_cast<ljeq::hifi::Workspace::Field>(field),value);
+}
 int ljhifi_reset(LJHiFiWorkspace* p,uint32_t m,uint32_t r){return p&&p->model.reset_curve(m,r);}
 int ljhifi_save(LJHiFiWorkspace* p,const char* directory){try{return p&&directory&&*directory&&p->model.save(directory);}catch(...){return 0;}}
 int ljhifi_load(LJHiFiWorkspace* p,const char* directory){try{

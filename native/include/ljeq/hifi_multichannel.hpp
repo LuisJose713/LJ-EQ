@@ -39,6 +39,7 @@ struct Config {
     BassFeed bass_feed=BassFeed::summed_mono;
     std::array<double,2> bass_phase_deg{},subsonic_hz{};
     MixerSettings mixer{};
+    ljeq::Settings master_eq=flat_eq();
 };
 inline Config defaults(Mode mode) noexcept {
     Config c{};c.mode=mode;
@@ -81,6 +82,28 @@ inline bool align_distances(Config& c,const std::array<double,6>& metres)noexcep
     }
     c=next;return true;
 }
+// Editor-owned full snapshot. A group changes only the selected band gain;
+// individual frequencies, Q, filter types, bypass and other bands stay intact.
+struct EqSettings {
+    ljeq::Settings master=flat_eq();
+    std::array<ljeq::Settings,6> channels{};
+};
+inline EqSettings eq_settings(const Config& c)noexcept{
+    EqSettings s{};s.master=c.master_eq;
+    for(unsigned i=0;i<6;++i)s.channels[i]=c.channels[i].eq;
+    return s;
+}
+inline unsigned active_roles(const Config& c)noexcept{
+    unsigned mask=0;
+    for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused)mask|=1u<<i;
+    return mask;
+}
+inline bool group_band_gain(EqSettings& s,const Config& route,unsigned mask,unsigned band,double db)noexcept{
+    if(!mask||(mask&~active_roles(route))||band>=16||!std::isfinite(db)||std::abs(db)>LJEQ_MAX_BAND_GAIN_DB)return false;
+    for(unsigned i=0;i<6;++i)if((mask&(1u<<i))&&s.channels[i].count!=16)return false;
+    for(unsigned i=0;i<6;++i)if(mask&(1u<<i))s.channels[i].bands[band].gain=db;
+    return true;
+}
 // Stereo source, explicit physical output slots. Never guess hardware channel
 // mapping. The host must independently confirm a single-clock PCM route.
 class Engine {
@@ -109,15 +132,17 @@ class Engine {
             return x*gain;
         }
     };
-    std::array<OutputEq,6> equalizers{},next_eq{};
+    // Slots 6 and 7 are the two independent histories of the linked master EQ.
+    std::array<OutputEq,8> equalizers{},next_eq{};
+    ljeq::Settings submitted_master=flat_eq(); // control producer only
     struct EqUpdate {
-        std::array<ljeq::Prepared,6> eq{};
+        std::array<ljeq::Prepared,8> eq{};
         std::uint64_t revision=0;
     };
     ljeq::LatestSnapshot<EqUpdate> mailbox;
     EqUpdate pending{};
     bool has_pending=false;
-    std::array<bool,6> changed{};
+    std::array<bool,8> changed{};
     unsigned rate_=0,warm=0,fade=0,drain=0,max_delay=0;
     std::uint64_t last_submitted=0,transition_revision=0;
     std::atomic<std::uint64_t> processed{0};
@@ -134,9 +159,9 @@ class Engine {
         if(mailbox.pop(update)){pending=update;has_pending=true;}
         if(!has_pending||warm||fade||drain)return;
         bool any=false;
-        for(unsigned i=0;i<6;++i){
+        for(unsigned i=0;i<8;++i){
             next_eq[i].install(pending.eq[i]);
-            changed[i]=config.channels[i].slot!=unused&&!same(equalizers[i],next_eq[i]);
+            changed[i]=(i>=6||config.channels[i].slot!=unused)&&!same(equalizers[i],next_eq[i]);
             any|=changed[i];
         }
         transition_revision=pending.revision;has_pending=false;
@@ -157,7 +182,7 @@ class Engine {
         if(warm){--warm;return;}
         if(fade){
             if(!--fade){
-                for(unsigned i=0;i<6;++i)if(changed[i])equalizers[i]=next_eq[i];
+                for(unsigned i=0;i<8;++i)if(changed[i])equalizers[i]=next_eq[i];
                 changed.fill(false);
                 drain=max_delay+1;
             }
@@ -191,7 +216,9 @@ public:
             if(!next_phase[i].configure(rate,c.cutoff,c.bass_phase_deg[i])||!next_subsonic[i].configure(rate,c.subsonic_hz[i]))return false;
         }
         unsigned seen=0,active_mask=0;
-        std::array<ljeq::Prepared,6> prepared{};
+        std::array<ljeq::Prepared,8> prepared{};
+        if(!prepare_eq(c.master_eq,rate,prepared[6]))return false;
+        prepared[7]=prepared[6];
         for(unsigned i=0;i<6;++i){
             const bool active=i<main_count||(i>=sub1&&i<sub1+sub_count);
             const auto& p=c.channels[i];
@@ -203,7 +230,8 @@ public:
         HiFiCrossover next;if(!next.configure(rate,c.cutoff,c.crossover_slope))return false;
         if(!mixer.configure(rate,active_mask,c.mixer))return false;
         config=c;crossover=next;phase=next_phase;subsonic=next_subsonic;mains=main_count;subs=sub_count;
-        for(unsigned i=0;i<6;++i)equalizers[i].install(prepared[i]);
+        for(unsigned i=0;i<8;++i)equalizers[i].install(prepared[i]);
+        submitted_master=c.master_eq;
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
         release=-std::expm1(-1./(.1*rate));
         for(unsigned i=0;i<6;++i){const auto& p=c.channels[i];if(p.slot!=unused){trim[i]=std::pow(10.,p.trim_db/20.)*(p.invert?-1.:1.);delay[i]=unsigned(std::lround(p.delay_ms*rate/1000.));}}
@@ -218,11 +246,17 @@ public:
     unsigned channels()const noexcept{return ready.load(std::memory_order_acquire)?config.outputs:0;}
     // One producer; immutable physical routing for this generation. Entire
     // EQ snapshot is validated before publication; obsolete edits coalesce.
-    bool submit_eq(const std::array<ljeq::Settings,6>& settings,std::uint64_t revision)noexcept{
+    bool submit_eq(const EqSettings& settings,std::uint64_t revision)noexcept{
         if(!ready.load(std::memory_order_acquire)||!revision||revision<=last_submitted)return false;
         EqUpdate update{};update.revision=revision;
-        for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused&&!prepare_eq(settings[i],rate_,update.eq[i]))return false;
-        mailbox.push(update);last_submitted=revision;return true;
+        if(!prepare_eq(settings.master,rate_,update.eq[6]))return false;
+        update.eq[7]=update.eq[6];
+        for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused&&!prepare_eq(settings.channels[i],rate_,update.eq[i]))return false;
+        mailbox.push(update);submitted_master=settings.master;last_submitted=revision;return true;
+    }
+    // Existing channel-only callers retain the latest accepted master curve.
+    bool submit_eq(const std::array<ljeq::Settings,6>& settings,std::uint64_t revision)noexcept{
+        return submit_eq(EqSettings{submitted_master,settings},revision);
     }
     std::uint64_t processed_revision()const noexcept{return processed.load(std::memory_order_acquire);}
     bool submit_mixer(const MixerSettings& settings,std::uint64_t revision)noexcept{
@@ -241,7 +275,11 @@ public:
         std::array<double,6> energy{};
         const auto clean=[](float x){return std::isfinite(x)?std::clamp(double(x),-16.,16.):0.;};
         for(unsigned f=0;f<frames;++f){
-            double l=clean(input[f*2]),r=clean(input[f*2+1]);
+            double l=equalize(6,clean(input[f*2])),r=equalize(7,clean(input[f*2+1]));
+            if(!std::isfinite(l)||!std::isfinite(r)){
+                ready.store(false,std::memory_order_release);
+                std::fill_n(output.data()+std::size_t(f)*config.outputs,std::size_t(frames-f)*config.outputs,0.f);return false;
+            }
             std::array<double,2> bass{};
             if(subs){
                 const auto s=crossover.process(l,r);l=s.main[0];r=s.main[1];

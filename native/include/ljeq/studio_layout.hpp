@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <ljeq/console_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
 namespace ljeq {
 struct StudioRect {int x,y,w,h;};
@@ -7,13 +8,14 @@ struct StudioRect {int x,y,w,h;};
 struct StudioLayout {
     int width,height;
     bool compact() const noexcept{return width<900||height<610;}
+    ConsoleLayout console() const noexcept{return {width,height};}
     StudioRect compact_profile() const noexcept{return {12,10,width-24,440};}
     int band_toolbar_y() const noexcept {return height-78;}
-    StudioRect graph_panel() const noexcept {return compact()?StudioRect{12,50,width-24,height-62}:StudioRect{20,82,width-326,height-174};}
+    StudioRect graph_panel() const noexcept {if(console().enabled()){const auto r=console().panel();return {r.x,r.y,r.w,r.h};}return compact()?StudioRect{12,50,width-24,height-62}:StudioRect{20,82,width-326,height-174};}
     GraphGeometry graph() const noexcept {
         const auto r=graph_panel();
         if(compact())return {double(r.x+12),double(r.y+12),double(r.x+r.w-12),double(r.y+r.h-12)};
-        return {double(r.x+46),double(r.y+97),double(r.x+r.w-43),double(r.y+r.h-41)};
+        return {double(r.x+46),double(r.y+97),double(r.x+r.w-43),double(console().enabled()?console().bank().y-40:r.y+r.h-41)};
     }
     StudioRect graph_title() const noexcept {
         const auto r=graph_panel();return {r.x+16,r.y+7,std::min(226,r.w-292),30};
@@ -31,7 +33,7 @@ struct StudioLayout {
         return {left,r.y+42,right-left-6,44};
     }
     bool sparse_graph_labels() const noexcept {return graph_panel().w<720;}
-    StudioRect inspector() const noexcept {return {width-290,82,270,height-174};}
+    StudioRect inspector() const noexcept {return {width-290,82,270,height-(console().enabled()?218:174)};}
 
 };
 }

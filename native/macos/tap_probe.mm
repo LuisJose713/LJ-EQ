@@ -485,9 +485,6 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     else std::cout<<"Captured PCM processed and checked through DSP and render FIFO in memory. No replay, no recording, no system-wide EQ claim.\n";
     return 0;
 }
-// Explicit, unmuted five-second topology diagnostic. The global stereo tap
-// can include other playback devices. Never use it to authorize muting
-// a physical multichannel endpoint. No DSP samples are emitted.
 // A separate bounded IOProc on the existing physical device. Never changes
 // default output, rate, volume or device ownership. No process tap.
 static std::string identity_key(const ljeq::macos::OutputIdentity& i){
@@ -549,6 +546,8 @@ static int run_channel_tone(unsigned channels,unsigned slot,bool bass,LiveContro
     {std::lock_guard lock(control.analysis_mutex);control.checked_identity=identity_key(identity);}
     return 0;
 }
+// Unmuted diagnostic; exact endpoint stream and stereo-only program material.
+// No DSP samples reach the physical outputs.
 static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,const ljeq::hifi::Config* draft=nullptr,const std::array<unsigned,6>* slots=nullptr){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
@@ -563,21 +562,22 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     const pid_t pid=getpid();AudioObjectID own=kAudioObjectUnknown;
     auto status=read(kAudioObjectSystemObject,kAudioHardwarePropertyTranslatePIDToProcessObject,own,sizeof(pid),&pid);
     if(status!=noErr||own==kAudioObjectUnknown)return error("Resolve diagnostic process",status);
-    CATapDescription* desc=[[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[@(own)]];
+    NSString* outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
+    if(!outputUID)return 1;
+    // The selected endpoint's only stream, not every output in the system.
+    CATapDescription* desc=[[CATapDescription alloc] initExcludingProcesses:@[@(own)] andDeviceUID:outputUID withStream:0];
     if(!desc)return 1;
     desc.name=@"LJ-EQ Hi-Fi silent topology check";desc.privateTap=YES;desc.muteBehavior=CATapUnmuted;
     status=AudioHardwareCreateProcessTap(desc,&route.tap);
-    if(status!=noErr||route.tap==kAudioObjectUnknown)return error("Create unmuted stereo tap",status);
+    if(status!=noErr||route.tap==kAudioObjectUnknown)return error("Create unmuted device-scoped tap",status);
     AudioStreamBasicDescription tap_format{};
-    if(read(route.tap,kAudioTapPropertyFormat,tap_format)!=noErr||!float_stereo(tap_format,identity.rate)){
-        std::cerr<<"Stereo tap does not match output clock.\n";return 1;
+    if(read(route.tap,kAudioTapPropertyFormat,tap_format)!=noErr||!float_pcm(tap_format,identity.channels)||tap_format.mChannelsPerFrame!=identity.channels||tap_format.mSampleRate!=identity.rate){
+        std::cerr<<"Device tap does not match selected stream and clock.\n";return 1;
     }
     CFStringRef tap_uid=nullptr;
     status=read(route.tap,kAudioTapPropertyUID,tap_uid);
     if(status!=noErr||!tap_uid)return error("Read Hi-Fi tap UID",status);
     NSString* uid=CFBridgingRelease(tap_uid);
-    NSString* outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
-    if(!outputUID)return 1;
     NSDictionary* config=@{
         @kAudioAggregateDeviceNameKey:@"LJ-EQ Hi-Fi silent diagnostic",
         @kAudioAggregateDeviceUIDKey:[[NSUUID UUID] UUIDString],
@@ -595,6 +595,7 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
        !single_stream(route.aggregate,kAudioDevicePropertyScopeOutput,out)||
        read(in,kAudioStreamPropertyVirtualFormat,inf)!=noErr||
        read(out,kAudioStreamPropertyVirtualFormat,outf)!=noErr||
+       inf.mChannelsPerFrame!=identity.channels||outf.mChannelsPerFrame!=identity.channels||
        read(route.aggregate,kAudioDevicePropertyNominalSampleRate,rate)!=noErr||rate!=identity.rate||
        read(route.aggregate,kAudioDevicePropertyBufferFrameSize,block)!=noErr||!block||block>8192){
         std::cerr<<"Unsupported Hi-Fi aggregate topology.\n";return 1;
@@ -631,8 +632,9 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     const bool closed=route.close();
     const auto frames=capture.frames();
     const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
-    if(control){control->frames.store(frames);if(!closed)control->failure.store(7);else if(fault!=TapFault::none)control->failure.store(static_cast<uint32_t>(fault)+1);else if(!passed&&!cancelled)control->failure.store(capture.failed()?4u:8u);}
+    if(control){control->frames.store(frames);if(!closed)control->failure.store(7);else if(capture.rejected_source())control->failure.store(9);else if(fault!=TapFault::none)control->failure.store(static_cast<uint32_t>(fault)+1);else if(!passed&&!cancelled)control->failure.store(capture.failed()?4u:8u);}
     if(cancelled)return closed?3:1;
+    if(capture.rejected_source())std::cerr<<"Source contains non-stereo or invalid PCM; no channels discarded.\n";
     if(passed&&closed&&control){
         if(!identity.matches(inspect_output(profile.outputs))){control->failure.store(3);return 1;}
         std::lock_guard lock(control->analysis_mutex);control->checked_identity=identity_key(identity);

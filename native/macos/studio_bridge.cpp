@@ -115,6 +115,14 @@ int ljstudio_vocal_preset(LJStudio* p,uint32_t mode,uint32_t selected){
     if(!p->restore(next))return 0;
     p->history.record(before);return 1;
 }
+int ljstudio_vocal_intensity(LJStudio* p,uint32_t mode,uint32_t selected,uint32_t intensity){
+    if(!p||mode<2||mode>3||!intensity||intensity>100)return 0;
+    ljeq::AdvancedProfile next{};
+    if(!ljeq::vocal_preset(p->model.draft(),LJStudio::rate,selected,mode==2?ljeq::VocalFocus::reduce_natural:ljeq::VocalFocus::focus_natural,next,intensity))return 0;
+    const auto before=p->profile;
+    if(!p->restore(next))return 0;
+    p->history.record(before);return 1;
+}
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){
     if(!p||!out||i>=ljstudio_count(p))return 0;

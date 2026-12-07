@@ -29,6 +29,7 @@
 #include <ljeq/workspace_presets.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
+#include <ljeq/gain_slider.hpp>
 #include <ljeq/edit_history.hpp>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/equipment_presets.hpp>
@@ -58,7 +59,7 @@
 #include <cstring>
 
 namespace {
-constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125;
+constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,gain_slider_id=126;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43;
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 // Shortcuts are application-local, never global OS hooks.
@@ -345,6 +346,8 @@ struct App {
     std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
     ULONGLONG next_spectrum_sample=0;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
+    HWND gain_slider{},gain_caption{};
+    bool gain_tracking=false;
     std::wstring saved_name,custom_label=L"Personalizado";
     unsigned active_preset=0;
     std::array<HWND,6> labels{};
@@ -578,6 +581,14 @@ void fields(App& a,HWND typing=nullptr){
     if(a.edit_enabled!=(b.enabled!=0)){a.edit_enabled=b.enabled!=0;InvalidateRect(a.enabled,nullptr,FALSE);}
     if(a.edit_bypass!=(s.bypass!=0)){a.edit_bypass=s.bypass!=0;InvalidateRect(a.bypass,nullptr,FALSE);}
     show(a.preamp,s.preamp_db);
+    if(a.gain_slider&&a.gain_caption){
+        const auto pos=ljeq::gain_slider_position(s.preamp_db);
+        if(SendMessageW(a.gain_slider,TBM_GETPOS,0,0)!=pos)SendMessageW(a.gain_slider,TBM_SETPOS,TRUE,pos);
+        EnableWindow(a.gain_slider,!a.domain&&!s.bypass);
+        wchar_t caption[32]{};
+        swprintf_s(caption,L"%+.1f dB",s.preamp_db);
+        set_text_if_changed(a.gain_caption,caption);
+    }
     set_text_if_changed(a.edit_hint,edit_hint(a));
     a.syncing_fields=false;
 }
@@ -736,6 +747,20 @@ bool create(HWND hwnd,App& a){
     a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id);};
     a.hz=edit(hz_id);a.gain=edit(gain_id);a.q=edit(q_id);a.slope=edit(slope_id);a.preamp=edit(preamp_id);
+    // Optional control: if common controls are unavailable, keep numeric preamp.
+    INITCOMMONCONTROLSEX gain_controls{sizeof(INITCOMMONCONTROLSEX),ICC_BAR_CLASSES};
+    if(InitCommonControlsEx(&gain_controls)){
+        a.gain_slider=control(hwnd,TRACKBAR_CLASSW,L"Ganancia global (preamp)",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,gain_slider_id);
+        if(a.gain_slider){
+            a.gain_caption=control(hwnd,L"STATIC",L"+0.0 dB",SS_CENTER|SS_CENTERIMAGE);
+            if(!a.gain_caption){DestroyWindow(a.gain_slider);a.gain_slider=nullptr;}
+            else{
+                SendMessageW(a.gain_slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,ljeq::gain_slider_max));
+                SendMessageW(a.gain_slider,TBM_SETLINESIZE,0,1);
+                SendMessageW(a.gain_slider,TBM_SETPAGESIZE,0,10);
+            }
+        }
+    }
     a.enabled=control(hwnd,L"BUTTON",L"Banda activa",BS_OWNERDRAW|WS_TABSTOP,enable_id);
     a.bypass=control(hwnd,L"BUTTON",L"Omitir EQ",BS_OWNERDRAW|WS_TABSTOP,bypass_id);
     a.edit_hint=control(hwnd,L"STATIC",L"",SS_LEFT|SS_CENTERIMAGE);
@@ -775,7 +800,15 @@ void layout(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
     for(auto h:a.labels)if(h)ShowWindow(h,visibility);
     for(auto h:a.history_buttons)if(h)ShowWindow(h,visibility);
-    if(compact){const auto p=s.compact_profile();place(a.preset,p.x,p.y,p.w,p.h);return;}
+    if(compact){
+        const auto p=s.compact_profile();
+        if(a.gain_slider&&a.gain_caption){
+            place(a.preset,p.x,p.y,p.w-164,p.h);
+            place(a.gain_slider,s.width-170,10,100,30);
+            place(a.gain_caption,s.width-68,10,56,30);
+        }else place(a.preset,p.x,p.y,p.w,p.h);
+        return;
+    }
     const int x=panel_rect.x+14,y=panel_rect.y+64,col=115;
     place(a.count,s.width-134,23,114,440);
     place(a.preset,s.width-568,23,224,440);
@@ -793,6 +826,10 @@ void layout(HWND hwnd,App& a){
     place(a.phase,panel_rect.x+164,panel_rect.y+10,92,27);
     place(a.headroom,x,y+188,col,30);place(a.flat,x+125,y+188,col,30);
     place(a.edit_hint,x,y+224,240,19);
+    if(a.gain_slider&&a.gain_caption){
+        place(a.gain_slider,x,y+250,178,30);
+        place(a.gain_caption,x+180,y+250,60,30);
+    }
     const int toolbar_y=s.band_toolbar_y();
     place(a.solo_button,88,toolbar_y,84,25);place(a.dynamic_button,180,toolbar_y,108,25);place(a.domain_button,296,toolbar_y,108,25);place(a.channel_button,412,toolbar_y,104,25);
     place(a.status,20,s.height-35,s.width-225,20);
@@ -1924,6 +1961,23 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;
+    case WM_HSCROLL:{
+        if(!a->gain_slider||reinterpret_cast<HWND>(lp)!=a->gain_slider)break;
+        if(a->syncing_fields||!a->session_ready||a->domain||a->model.draft().bypass||a->dragging){a->gain_tracking=false;return 0;}
+        const auto code=LOWORD(wp);
+        if(code==TB_ENDTRACK){a->gain_tracking=false;submit_system_profile(*a,true);return 0;}
+        if(code>TB_ENDTRACK)return 0;
+        const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
+        auto settings=a->model.draft();
+        const auto next=ljeq::gain_slider_db(static_cast<int>(SendMessageW(a->gain_slider,TBM_GETPOS,0,0)));
+        if(next!=settings.preamp_db){
+            settings.preamp_db=next;
+            if(commit_band_edit(hwnd,*a,settings,!grouped||!a->gain_tracking))a->gain_tracking=grouped;
+            else fields(*a);
+        }
+        if(code==TB_THUMBPOSITION||!grouped)a->gain_tracking=false;
+        return 0;
+    }
     case WM_COMMAND:{
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(a->dragging&&!a->syncing_fields){

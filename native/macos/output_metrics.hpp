@@ -29,6 +29,9 @@ public:
         peak.reset();max_l=max_r=0;source=expected=gaps=last_loss=0;
         write.store(0);read.store(0);dropped.store(0);configured=true;return true;
     }
+    // Producer only: advance the source clock without queuing PCM.
+    // The consumer detects the gap and resets analysis after resuming.
+    void skip(unsigned frames) noexcept {source+=frames;}
     bool push(std::span<const float> pcm,unsigned frames)noexcept{
         if(!configured||frames>8192||frames>pcm.size()/2)return false;
         const auto w=write.load(std::memory_order_relaxed),r=read.load(std::memory_order_acquire);

@@ -246,6 +246,16 @@ import Carbon
         editEpoch &+= 1; profileTitle = "Personalizado"; refresh(); saveSession()
         status = "Referencias A/B intercambiadas"
     }
+    func abLevelReport() -> String {
+        var report = LJABLevel()
+        guard let engine, ljstudio_estimate_ab(engine,responseRate,&report) != 0 else {
+            return "Requiere dos perfiles estéreo enlazados, EQ activo, controles estéreo neutros y sin dinámica activa. No se cambió ningún ajuste."
+        }
+        var text = String(format:"Diferencia B - A: %+.2f dB\nPreamp sugerido A: %+.2f dB\nPreamp sugerido B: %+.2f dB\n",report.difference_db,report.reference_preamp,report.current_preamp)
+        if report.feasible == 0 { text += "\nFuera del rango de preamp: no aplicar estos valores." }
+        text += "\nEstimación de energía con ruido rosa (20 Hz–20 kHz), no medición LUFS. No cambia el volumen ni las referencias."
+        return text
+    }
     func audioAdviceReport() -> String {
         var report = LJAudioAdvice()
         guard let engine, ljstudio_advisor(engine,responseRate,&report) != 0 else {
@@ -914,6 +924,8 @@ struct StudioView: View {
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
     @State private var showAdvisor = false
+    @State private var showABLevel = false
+    @State private var abLevelText = ""
     @State private var advisorReport = ""
     @StateObject private var startup = StudioStartup.shared
     @StateObject private var updates = StudioUpdates()
@@ -1161,6 +1173,11 @@ struct StudioView: View {
             }
         }.frame(minWidth:420,minHeight:240).preferredColorScheme(.dark)
             .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
+            .alert("A/B · Nivel estimado", isPresented:$showABLevel) {
+                Button("Cerrar",role:.cancel) {}
+            } message: {
+                Text(abLevelText)
+            }
             .alert("LJ Intelligence", isPresented:$showAdvisor) {
                 Button("Cerrar",role:.cancel) {}
             } message: {
@@ -1247,6 +1264,11 @@ struct StudioView: View {
                     Divider()
                     Button("Guardar referencia A",action:model.storeReference)
                     Button("Comparar A/B",action:model.compareReference).disabled(!model.hasReference || model.routeState != 0)
+                    Button("A/B · Estimar compensación de nivel") {
+                        guard !graphGestureActive else { return }
+                        abLevelText = model.abLevelReport()
+                        showABLevel = true
+                    }.disabled(!model.hasReference)
                     Button(model.showPhase ? "Ocultar fase" : "Mostrar fase",action:model.togglePhase)
                 }
                 Menu("Configuración") {

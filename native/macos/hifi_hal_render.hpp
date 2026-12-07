@@ -16,7 +16,7 @@ class HiFiHalRender {
     std::array<float,8192*2> source{};
     std::array<float,8192*6> rendered{};
     unsigned maximum=0,outputs=0;
-    bool input_planar=false,output_planar=false;
+    bool input_planar=false,output_planar=false,diagnostic_only=false;
     std::atomic<bool> halted{false},fault{false};
     std::atomic<std::uint64_t> frames_{0};
     static bool planar(const AudioStreamBasicDescription& f) noexcept {
@@ -64,12 +64,12 @@ class HiFiHalRender {
     }
 public:
     bool prepare(const AudioStreamBasicDescription& in,const AudioStreamBasicDescription& out,
-                 unsigned max_frames,const hifi::Config& config,const HiFiOutputPlan& plan){
+                 unsigned max_frames,const hifi::Config& config,const HiFiOutputPlan& plan,bool silent_diagnostic=false){
         if(maximum||!max_frames||max_frames>8192||
            !format(in,2,plan.rate)||!format(out,plan.physical_channels,plan.rate)||
            !dsp.prepare(config,plan))return false;
         maximum=max_frames;outputs=plan.physical_channels;
-        input_planar=planar(in);output_planar=planar(out);return true;
+        input_planar=planar(in);output_planar=planar(out);diagnostic_only=silent_diagnostic;return true;
     }
     void stop()noexcept{halted.store(true,std::memory_order_release);}
     bool failed()const noexcept{return fault.load(std::memory_order_acquire);}
@@ -98,6 +98,8 @@ public:
            !dsp.process(samples,result,n)||
            !std::all_of(result.begin(),result.end(),[](float v){return std::isfinite(v);}))return reject(out);
         if(halted.load(std::memory_order_acquire))return false;
+        // Diagnostic generations are immutable and never copy DSP samples to HAL.
+        if(diagnostic_only){frames_.fetch_add(n,std::memory_order_release);return true;}
         if(output_planar){
             for(unsigned ch=0;ch<outputs;++ch){
                 auto* dest=static_cast<float*>(out->mBuffers[ch].mData);

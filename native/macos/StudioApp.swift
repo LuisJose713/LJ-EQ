@@ -874,6 +874,8 @@ struct HiFiWorkspaceView: View {
 }
 struct StudioView: View {
     @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = false
+    @AppStorage("LJEQ.ShowSpectrum.v1") private var showSpectrum = true
+    @AppStorage("LJEQ.ShowMeters.v1") private var showMeters = true
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
@@ -1166,6 +1168,10 @@ struct StudioView: View {
                         Text("Multicolor").tag(false)
                         Text("Color uniforme").tag(true)
                     }
+                    Menu("Personalizar espacio de trabajo") {
+                        Toggle("Mostrar espectro", isOn: $showSpectrum)
+                        Toggle("Mostrar medidores", isOn: $showMeters)
+                    }
                     Divider()
                     Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }
                     if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
@@ -1195,29 +1201,33 @@ struct StudioView: View {
             if model.showPhase {
                 Text("Fase calculada · ±180° · curva violeta discontinua").font(.caption).foregroundStyle(.secondary)
             }
-            HStack {
-                Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text("−100 a 0 dBFS").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Canvas { context, size in
-                guard model.spectrumLeft.count == 96, model.spectrumRight.count == 96 else { return }
-                let width = size.width / 96
-                for i in 0..<96 {
-                    let l = size.height * CGFloat((min(0,max(-100,model.spectrumLeft[i]))+100)/100)
-                    let r = size.height * CGFloat((min(0,max(-100,model.spectrumRight[i]))+100)/100)
-                    context.fill(Path(CGRect(x:CGFloat(i)*width,y:size.height-l,width:width*0.43,height:l)),with:.color(accent.opacity(0.85)))
-                    context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(.blue.opacity(0.75)))
+            if showSpectrum {
+                HStack {
+                    Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("−100 a 0 dBFS").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-            }.frame(height:64).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
-            HStack(spacing:12) {
-                ForEach(0..<4, id: \.self) { i in
-                    VStack(alignment:.leading,spacing:3) {
-                        Text(["LUFS M","LUFS S","LUFS I","Pico 4× · dBTP est."][i])
-                            .font(.caption2).foregroundStyle(.secondary)
-                        Text(model.metricLabels[i]).font(.system(.headline,design:.monospaced))
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                        .padding(8).background(.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                Canvas { context, size in
+                    guard model.spectrumLeft.count == 96, model.spectrumRight.count == 96 else { return }
+                    let width = size.width / 96
+                    for i in 0..<96 {
+                        let l = size.height * CGFloat((min(0,max(-100,model.spectrumLeft[i]))+100)/100)
+                        let r = size.height * CGFloat((min(0,max(-100,model.spectrumRight[i]))+100)/100)
+                        context.fill(Path(CGRect(x:CGFloat(i)*width,y:size.height-l,width:width*0.43,height:l)),with:.color(accent.opacity(0.85)))
+                        context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(.blue.opacity(0.75)))
+                    }
+                }.frame(height:64).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
+            }
+            if showMeters {
+                HStack(spacing:12) {
+                    ForEach(0..<4, id: \.self) { i in
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(["LUFS M","LUFS S","LUFS I","Pico 4× · dBTP est."][i])
+                                .font(.caption2).foregroundStyle(.secondary)
+                            Text(model.metricLabels[i]).font(.system(.headline,design:.monospaced))
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                            .padding(8).background(.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                    }
                 }
             }
             if model.metricLoss {

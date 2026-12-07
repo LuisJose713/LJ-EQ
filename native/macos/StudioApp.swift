@@ -896,6 +896,7 @@ struct StudioView: View {
     @AppStorage("LJEQ.ShowMeters.v1") private var showMeters = true
     @AppStorage("LJEQ.ShowFrequencyScale.v1") private var showFrequencyScale = false
     @AppStorage("LJEQ.ShowGainScale.v1") private var showGainScale = false
+    @AppStorage("LJEQ.ShowAdvisor.v1") private var advisorVisible = true
     @AppStorage("LJEQ.SavedWorkspace.v1") private var savedWorkspace = -1
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
@@ -1211,10 +1212,12 @@ struct StudioView: View {
                     Button("Deshacer") { model.historyStep(true) }.disabled(!model.canUndo || model.routeState != 0)
                     Button("Rehacer") { model.historyStep(false) }.disabled(!model.canRedo || model.routeState != 0)
                     Button("Preamp automático",action:model.autoHeadroom)
-                    Button("LJ Intelligence · Analizar perfil") {
-                        guard !graphGestureActive else { return }
-                        advisorReport = model.audioAdviceReport()
-                        showAdvisor = true
+                    if advisorVisible {
+                        Button("LJ Intelligence · Analizar perfil") {
+                            guard !graphGestureActive else { return }
+                            advisorReport = model.audioAdviceReport()
+                            showAdvisor = true
+                        }
                     }
                     Divider()
                     Button("Guardar referencia A",action:model.storeReference)
@@ -1231,6 +1234,7 @@ struct StudioView: View {
                         Toggle("Mostrar medidores", isOn: $showMeters)
                         Toggle("Mostrar escala de frecuencias", isOn: $showFrequencyScale)
                         Toggle("Mostrar escala de ganancia (dB)", isOn: $showGainScale)
+                        Toggle("Mostrar LJ Intelligence", isOn: $advisorVisible)
                         Divider()
                         Button { applyWorkspace(0) } label: {
                             if workspaceMask == 0 { Label("Minimalista", systemImage: "checkmark") }

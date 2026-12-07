@@ -220,7 +220,7 @@ import Combine
         status = "Referencias A/B intercambiadas"
     }
     func autoHeadroom() {
-        guard let engine, ljstudio_headroom(engine) != 0 else { status = "Desactiva Bypass para calcular el margen"; return }
+        guard let engine, ljstudio_headroom_at_rate(engine,responseRate) != 0 else { status = "Desactiva Bypass para calcular el margen"; return }
         profileTitle = "Personalizado"; refresh(); saveSession()
         status = "Preamp ajustado · margen estimado, no garantiza ausencia de picos"
     }

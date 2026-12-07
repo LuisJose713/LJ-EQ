@@ -644,9 +644,9 @@ static int run_hifi_output_check(unsigned mode){
             identity.matches(inspect_output(profile.outputs)));
         if(fault!=TapFault::none)break;
     }
+    const bool closed=route.close();
     const auto frames=capture.frames();
     const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0;
-    const bool closed=route.close();
     std::cout<<"Hi-Fi silent diagnostic: "<<frames<<" PCM frames, "<<profile.outputs
         <<" output channels at "<<rate<<" Hz; "<<(passed&&closed?"PASS":"FAIL")<<"\n";
     std::cout<<"Original playback was not muted; no processed signal sent to speakers. Not a physical mapping or audible test.\n";

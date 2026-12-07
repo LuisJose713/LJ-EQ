@@ -10,6 +10,9 @@ typedef struct LJRoute LJRoute;
 // 1 preflight, 2 starting, 3 processing, 4 stopping, 5 stopped, 6 failed.
 // Duration is deliberately restricted to 30 or 300 seconds until hardware validation.
 LJRoute* ljroute_start(const char* profile,uint32_t size,uint32_t seconds);
+// Explicit continuous stereo session; silent preflight and watchdog mandatory.
+// Never start at login or restart after a fault without user consent.
+LJRoute* ljroute_start_continuous(const char* profile,uint32_t size);
 // Fixed linked-stereo audition, at most 30 seconds; profile never mutated.
 LJRoute* ljroute_start_solo(const char* profile,uint32_t size,uint32_t selected);
 // Explicit five-second silent Hi-Fi topology check; no audible replacement.

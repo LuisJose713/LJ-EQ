@@ -27,7 +27,7 @@ permissions:
 jobs:
   windows-apo:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         env:
@@ -44,12 +44,43 @@ jobs:
       - name: Compile native APO, Studio objects and test executables (no Studio EXE)
         shell: pwsh
         run: |
-          cmake --build apo-qa --config Release --parallel --target ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test ljeq_effect_host_test ljeq_direct_effect_test ljeq_effect_reset_test ljeq_wave_format_test ljeq_effect_registry_test ljeq_system_profile_test ljeq_endpoint_control_test ljeq_stereo_wire_test ljeq_profile_recovery_test ljeq_apo_link_test ljeq_route_dialog_test
+          cmake --build apo-qa --config Release --parallel --target ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_apo_property_test ljeq_control_pipe_trial ljeq_live_band_edit_test ljeq_deployment_gate_test ljeq_windows_band_edit_test ljeq_latest_control_test ljeq_concurrent_audio_test ljeq_effect_host_test ljeq_direct_effect_test ljeq_effect_reset_test ljeq_wave_format_test ljeq_effect_registry_test ljeq_system_profile_test ljeq_endpoint_control_test ljeq_stereo_wire_test ljeq_profile_recovery_test ljeq_apo_link_test ljeq_route_dialog_test ljeq_engine_test ljeq_dynamic_live_test ljeq_band_audition_test ljeq_dynamic_eq_test ljeq_split_eq_test ljeq_stereo_control_test ljeq_api_test ljeq_audio_fifo_test ljeq_meter_test ljeq_route_policy_test ljeq_stream_bridge_test ljeq_drift_resampler_test ljeq_adaptive_bridge_test ljeq_stream_watchdog_test ljeq_control_wire_test ljeq_control_reply_test ljeq_peak_limiter_test ljeq_limiter_meter_test ljeq_oversampled_peak_test ljeq_peak_meter_test ljeq_lookahead_limiter_test ljeq_intersample_guard_test ljeq_lookahead_host_test ljeq_crossover_test ljeq_bass_manager_test ljeq_bass_output_test ljeq_speaker_alignment_test ljeq_spectrum_test ljeq_spectrum_tap_test ljeq_spectrum_host_test ljeq_loudness_test ljeq_integrated_loudness_test ljeq_loudness_range_test ljeq_loudness_host_test ljeq_analysis_worker_test ljeq_loudness_cache_test ljeq_editor_model_test ljeq_headroom_test ljeq_update_channel_test ljeq_edit_history_test ljeq_graph_geometry_test ljeq_studio_layout_test ljeq_dpi_geometry_test ljeq_vocal_presets_test ljeq_music_presets_test ljeq_advanced_profile_test ljeq_profile_codec_test ljeq_studio_session_test ljeq_equipment_presets_test
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh
         run: |
-          ctest --test-dir apo-qa -C Release --verbose --output-on-failure --no-tests=error -R '^(windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)|native_(live_band_edit|deployment_gate|latest_control|concurrent_audio|effect_host|direct_effect|effect_reset|wave_format|effect_registry|system_profile|endpoint_control|stereo_wire))$'
+          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^(windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)|native_(dsp|dynamic_live|band_audition|dynamic_eq|split_eq|stereo_control|c_abi|audio_fifo|meter|wave_format|route_policy|stream_bridge|drift_resampler|adaptive_bridge|stream_watchdog|direct_effect|effect_host|control_wire|concurrent_audio|latest_control|endpoint_control|stereo_wire|control_reply|effect_reset|peak_limiter|limiter_meter|oversampled_peak|peak_meter|lookahead_limiter|intersample_guard|lookahead_host|crossover|bass_manager|bass_output|speaker_alignment|spectrum|spectrum_tap|spectrum_host|loudness|integrated_loudness|loudness_range|loudness_host|analysis_worker|loudness_cache|editor_model|live_band_edit|headroom|deployment_gate|effect_registry|system_profile|update_channel|edit_history|graph_geometry|studio_layout|dpi_geometry|vocal_presets|music_presets|advanced_profile|profile_codec|studio_session|equipment_presets))
+          if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+      - name: Verify all 16 bands through native system APO on synthetic PCM
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
+          & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
+          Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
+      - name: Verify local diagnostic entry points without changing runner audio
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
+          if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
+          }
+          exit 0
+      - name: Verify read-only OEM backup planning
+        shell: pwsh
+        run: |
+          python native/windows/test_plan_oem_apo.py
+          if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
+      - name: Confirm no distributable EXE or package
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath apo-qa/Release/ljeq_editor_preview.exe) { throw 'Unexpected Studio executable' }
+          Write-Output 'No Studio EXE, installer, release or uploaded binary. Test executables are temporary on the runner.'
+
           if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
       - name: Verify all 16 bands through native system APO on synthetic PCM
         shell: pwsh

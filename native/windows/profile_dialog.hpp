@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <atomic>
 #include <ljeq/advanced_profile.hpp>
 namespace studio_ui {
 inline std::filesystem::path profiles_directory(){
@@ -25,20 +26,41 @@ inline std::filesystem::path choose_profile(HWND owner,bool save){
 }
 inline bool save_profile(const std::filesystem::path& path,std::string_view raw){
     if(path.empty()||raw.empty()||raw.size()>ljeq::AdvancedProfileCodec::max_bytes)return false;
-    // Same-directory temporary file; do not truncate the previous profile.
-    wchar_t temp[MAX_PATH]{};const auto dir=path.parent_path();
-    if(dir.empty()||!GetTempFileNameW(dir.c_str(),L"LJQ",0,temp))return false;
-    HANDLE f=CreateFileW(temp,GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    bool ok=false;if(f!=INVALID_HANDLE_VALUE){DWORD bytes=0;ok=WriteFile(f,raw.data(),static_cast<DWORD>(raw.size()),&bytes,nullptr)&&bytes==raw.size()&&FlushFileBuffers(f);CloseHandle(f);}
-    if(ok)ok=MoveFileExW(temp,path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
-    if(!ok)DeleteFileW(temp);return ok;
+    // Create a unique same-directory file atomically, with no reopen window.
+    // Never follow a destination reparse point or replace a directory.
+    const auto attr=GetFileAttributesW(path.c_str());
+    if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+    const auto dir=path.parent_path();
+    if(dir.empty())return false;
+    static std::atomic<unsigned long long> serial{0};
+    std::filesystem::path temp;
+    HANDLE f=INVALID_HANDLE_VALUE;
+    for(unsigned attempt=0;attempt<8;++attempt){
+        temp=dir/(L".LJQ-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(++serial)+L".tmp");
+        f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f!=INVALID_HANDLE_VALUE)break;
+        const auto e=GetLastError();if(e!=ERROR_FILE_EXISTS&&e!=ERROR_ALREADY_EXISTS)return false;
+    }
+    if(f==INVALID_HANDLE_VALUE)return false;
+    DWORD bytes=0;
+    bool ok=WriteFile(f,raw.data(),static_cast<DWORD>(raw.size()),&bytes,nullptr)&&bytes==raw.size()&&FlushFileBuffers(f);
+    if(!CloseHandle(f))ok=false;
+    if(ok)ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!ok)DeleteFileW(temp.c_str());return ok;
 }
 inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw){
-    std::error_code ec;if(!std::filesystem::is_regular_file(path,ec)||ec)return false;
-    std::ifstream in(path,std::ios::binary);if(!in)return false;
-    std::array<char,ljeq::AdvancedProfileCodec::max_bytes+1> bytes{};in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
-    if(in.bad()||in.gcount()<=0||in.gcount()>static_cast<std::streamsize>(ljeq::AdvancedProfileCodec::max_bytes))return false;
-    raw.assign(bytes.data(),static_cast<std::size_t>(in.gcount()));return true;
+    // Read a bounded regular file through one handle. Do not follow links,
+    // named pipes or a writer replacing the file while we read.
+    HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(f==INVALID_HANDLE_VALUE)return false;
+    struct Close{HANDLE h;~Close(){CloseHandle(h);}} close{f};
+    BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
+    if(GetFileType(f)!=FILE_TYPE_DISK||!GetFileInformationByHandle(f,&info)||
+       (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+       !GetFileSizeEx(f,&size)||size.QuadPart<=0||size.QuadPart>ljeq::AdvancedProfileCodec::max_bytes)return false;
+    std::array<char,ljeq::AdvancedProfileCodec::max_bytes> bytes{};DWORD n=0;
+    if(!ReadFile(f,bytes.data(),static_cast<DWORD>(size.QuadPart),&n,nullptr)||n!=size.QuadPart)return false;
+    raw.assign(bytes.data(),n);return true;
 }
 inline bool load_advanced_profile(const std::filesystem::path& path,unsigned rate,ljeq::AdvancedProfile& profile){
     std::string raw;return read_profile_bytes(path,raw)&&ljeq::AdvancedProfileCodec::decode(raw,rate,profile);
@@ -86,25 +108,40 @@ inline bool save_profile_protected(const std::filesystem::path& path,std::string
         if(previous==raw&&load_advanced_profile(backup,rate,previous_profile))return true;
         if(!save_profile(backup,previous))return false;
     }else{
+        // Validate recovery destination first: do not create repeated
+        // damaged copies on every autosave when backup is blocked.
+        const bool backup_valid=load_advanced_profile(backup,rate,previous_profile);
+        if(backup_valid){
+            if(!allow_session_mode_change&&((previous_profile.domain&&!incoming.domain)||(previous_profile.has_dynamic()&&!incoming.has_dynamic())))return false;
+        }else{
+            if(GetFileAttributesW(backup.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+            const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
+        }
         const auto attributes=GetFileAttributesW(path.c_str());
         if(attributes!=INVALID_FILE_ATTRIBUTES){
             // Preserve unreadable/unsupported bytes verbatim in a distinct file.
             // Refuse the overwrite if preservation fails.
             if(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return false;
-            auto damaged=path;damaged+=L".damaged-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
-            if(!CopyFileW(path.c_str(),damaged.c_str(),TRUE))return false;
+            // Refuse unbounded or unreadable files rather than copying an
+            // arbitrary amount of data. Preserve the original in place.
+            std::string damaged_bytes;
+            if(!read_profile_bytes(path,damaged_bytes))return false;
+            // Keep one exact archived copy per damaged payload. Repeated
+            // failures to replace the primary must not consume disk space.
+            auto damaged=path;damaged+=L".damaged-recovery";
+            std::string archived;
+            if(!read_profile_bytes(damaged,archived)||archived!=damaged_bytes){
+                if(GetFileAttributesW(damaged.c_str())!=INVALID_FILE_ATTRIBUTES){
+                    damaged+=L"-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+                    if(GetFileAttributesW(damaged.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+                }
+                if(!save_profile(damaged,damaged_bytes))return false;
+            }
         }else{
             const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
         }
         // Keep an existing valid backup untouched during recovery.
-        if(load_advanced_profile(backup,rate,previous_profile)){
-            if(!allow_session_mode_change&&previous_profile.domain&&!incoming.domain)return false;
-        }else{
-            const auto attr=GetFileAttributesW(backup.c_str());
-            if(attr!=INVALID_FILE_ATTRIBUTES)return false; // preserve unknown backup
-            const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
-            if(!save_profile(backup,raw))return false;
-        }
+        if(!backup_valid&&!save_profile(backup,raw))return false;
     }
     return save_profile(path,raw);
 }

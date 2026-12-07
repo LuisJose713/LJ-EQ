@@ -37,7 +37,15 @@ int main(){
     check(read_profile_bytes(path,raw)&&raw==second);
     check(save_profile(path,"bad")&&save_profile(profile_backup(path),"unknown format"));
     check(recover_profile(path,48000,out,selected)==Recovery::unavailable);
-    check(!save_profile_protected(path,first,48000)&&read_profile_bytes(path,raw)&&raw=="bad");
+    const auto count_files=[&](){return std::distance(std::filesystem::directory_iterator(dir),std::filesystem::directory_iterator{});};
+    const auto count_before=count_files();
+    for(unsigned i=0;i<10;++i)check(!save_profile_protected(path,first,48000)&&read_profile_bytes(path,raw)&&raw=="bad");
+    check(count_files()==count_before);
+    const auto huge=dir/L"huge.ljeq";
+    {std::ofstream f(huge,std::ios::binary);f<<std::string(ljeq::AdvancedProfileCodec::max_bytes+1,'x');}
+    const auto huge_count=count_files();
+    check(!save_profile_protected(huge,first,48000)&&count_files()==huge_count);
+    check(std::filesystem::file_size(huge)==ljeq::AdvancedProfileCodec::max_bytes+1);
     // A split primary must not be downgraded to a legacy backup by old UI.
     const auto stereo_path=dir/L"stereo.ljeq";
     ljeq::AdvancedProfile p{};p.domain=LJEQ_EQ_LR;p.first=a;p.second=b;p.active=1;p.second_selected=3;

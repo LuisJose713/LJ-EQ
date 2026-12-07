@@ -26,7 +26,7 @@ int main(){
     malformed.number={0,9,0};
     check(check_release(malformed,"0.9.9",probe)==UpdateStatus::unavailable&&probes==1,"inconsistent numeric version rejected");
     check(check_release(*release,"0.6.0",[](const auto&){return false;})==UpdateStatus::unavailable,"missing archive");
-    for(auto bad:{"0.06.0","-1.0.0","v1.0.0","1.0","1.0.0.1","1.0.100000","https://example.org","1.0.0/elsewhere"})
+    for(auto bad:{"0.06.0","-1.0.0","v1.0.0","1.0","1.0.0.1","1.0.100000","1.0.65536","https://example.org","1.0.0/elsewhere"})
         check(!parse_channel(std::string(header)+bad+"\nNotes\n"),"invalid version");
     for(auto content:{"other\n0.7.0\nNotes","LJEQ-WINDOWS-1\n0.7.0\n","LJEQ-WINDOWS-1\n0.7.0\nNotes\nextra","LJEQ-WINDOWS-1\n0.7.0\nBad\tnotes"})
         check(!parse_channel(content),"invalid channel");

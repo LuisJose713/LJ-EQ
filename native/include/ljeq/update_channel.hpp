@@ -15,7 +15,7 @@ inline std::optional<ReleaseVersion> release_version(std::string_view text) noex
         const auto part=text.substr(0,end);
         if(part.empty()||part.size()>5||(part.size()>1&&part.front()=='0'))return {};
         const auto [p,ec]=std::from_chars(part.data(),part.data()+part.size(),version[i]);
-        if(ec!=std::errc{}||p!=part.data()+part.size())return {};
+        if(ec!=std::errc{}||p!=part.data()+part.size()||version[i]>65535)return {};
         if(end!=text.npos)text.remove_prefix(end+1);
     }
     return version;

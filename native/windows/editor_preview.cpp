@@ -25,6 +25,7 @@
 #endif
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
+#include <ljeq/workspace_visibility.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/editor_model.hpp>
 #include <ljeq/edit_history.hpp>
@@ -63,7 +64,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -129,6 +130,23 @@ bool save_uniform_bands(const std::filesystem::path& session,bool uniform){
     try{
         const auto path=band_appearance_path(session);
         return !path.empty()&&studio_ui::save_profile(path,uniform?"LJEQ-BANDS-1\nuniform\n":"LJEQ-BANDS-1\nmulticolor\n");
+    }catch(...){return false;}
+}
+std::filesystem::path workspace_view_path(std::filesystem::path session){
+    if(!session.empty())session+=L".workspace-view";
+    return session;
+}
+ljeq::WorkspaceVisibility load_workspace_view(const std::filesystem::path& session){
+    try{
+        std::string raw;const auto path=workspace_view_path(session);
+        if(!path.empty()&&studio_ui::read_profile_bytes(path,raw))return ljeq::WorkspaceVisibility::decode(raw);
+    }catch(...){}
+    return {};
+}
+bool save_workspace_view(const std::filesystem::path& session,const ljeq::WorkspaceVisibility& view){
+    try{
+        const auto path=workspace_view_path(session);
+        return !path.empty()&&studio_ui::save_profile(path,std::string(view.encode()));
     }catch(...){return false;}
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
@@ -244,6 +262,7 @@ struct App {
     Shortcuts shortcuts=default_shortcuts();
     Preferences preferences;
     bool uniform_bands=false;
+    ljeq::WorkspaceVisibility workspace_view;
     MenuPaintItems menu_paint_items;
     const MenuPaintItems* pending_menu_paint_items=nullptr;
     ljeq::StudioSession session;
@@ -338,7 +357,7 @@ bool install_main_menu(HWND hwnd,App& a){
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"Dynamic EQ")&&item(config,route_id,L"Configurar audio")&&
-        AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0),spectrum_hold_cmd,L"Congelar espectro")&&
+        AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(ok)ok=item(audio,native_advanced_cmd,L"APO propio · Configuración de laboratorio");
@@ -355,6 +374,11 @@ bool install_main_menu(HWND hwnd,App& a){
         auto appearance=group(config,L"Color de las bandas");ok=appearance!=nullptr;
         if(ok)ok=AppendMenuW(appearance,MF_STRING|(!a.uniform_bands?MF_CHECKED:0),band_multicolor_cmd,L"Multicolor")!=FALSE;
         if(ok)ok=AppendMenuW(appearance,MF_STRING|(a.uniform_bands?MF_CHECKED:0),band_uniform_cmd,L"Color uniforme")!=FALSE;
+    }
+    if(ok){
+        auto view=group(config,L"Personalizar espacio de trabajo");ok=view!=nullptr;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.spectrum?MF_CHECKED:0),view_spectrum_cmd,L"Mostrar espectro")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.meters?MF_CHECKED:0),view_meters_cmd,L"Mostrar medidores")!=FALSE;
     }
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
@@ -794,7 +818,7 @@ void publish_reading(App& a,const ljeq::StudioSession::Reading& next){
 constexpr unsigned spectrum_points=301;
 template<class Point>
 bool spectrum_projection(const App& a,Point point){
-    if(!a.frozen_spectrum&&!a.spectrum_display)return false;
+    if(!a.workspace_view.spectrum||(!a.frozen_spectrum&&!a.spectrum_display))return false;
     const auto& r=a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display;const auto& spec=r.analysis.spectrum;
     if(a.show_phase||!r.running||r.analysis.spectrum_status!=LJEQ_OK||!spec.fft_size||
        spec.bins<2||spec.bins>LJEQ_SPECTRUM_MAX_BINS||!spec.rate)return false;
@@ -898,13 +922,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         else if(a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
             text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
-        }else if(a.frozen_spectrum||a.spectrum_display){
+        }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
             const COLORREF fft_color=RGB(108,158,220);
             text(dc,right+3,top-7,L"0",fft_color);
             text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
             text(dc,right+3,bottom-7,L"-100",fft_color);
             text(dc,left,bottom+23,a.frozen_spectrum?L"FFT CONGELADA · EQ en directo":L"EQ (dB) / FFT (dBFS, azul)",a.frozen_spectrum?accent:muted);
-        }else text(dc,left,bottom+23,a.reading.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",muted);
+        }else text(dc,left,bottom+23,a.workspace_view.spectrum&&a.reading.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",muted);
     }
     SelectObject(dc,oldfont);
 }
@@ -955,6 +979,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     for(unsigned i=0;i<6;++i){
         const auto cell=l.metric(i);
         const bool overload=i==0&&valid[i]&&values[i]>=0.;
+        if(!a.workspace_view.show_meter(overload))continue;
         const auto meter_color=overload?RGB(248,115,112):valid[i]?fg:muted;
         c.surface(cell.x,cell.y,cell.w,cell.h,RGB(16,21,28),overload?meter_color:grid,7);
         c.label(names[i],cell.x+3,cell.y+2,cell.w-6,17,muted,F::caption,true);
@@ -1030,12 +1055,12 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"-180°",right+3,bottom-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"EQ (dB) / Fase teórica (°), no latencia",left,bottom+22,right-left,18,muted,F::caption);
-    }else if(a.frozen_spectrum||a.spectrum_display){
+    }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
         c.label(L"0",right+3,top-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(108,158,220),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(108,158,220),F::caption);
         c.label(a.frozen_spectrum?L"FFT CONGELADA · EQ y medidores en directo":L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,a.frozen_spectrum?accent:muted,F::caption);
-    }else c.label(r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",left,bottom+22,right-left,18,muted,F::caption);
+    }else c.label(a.workspace_view.spectrum&&r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",left,bottom+22,right-left,18,muted,F::caption);
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
 void logical_dc(HDC dc,unsigned dpi_value){
@@ -1833,6 +1858,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
+        if((id==view_spectrum_cmd||id==view_meters_cmd)&&lp==0){
+            if(a->dragging)return 0;
+            auto candidate=a->workspace_view;
+            if(id==view_spectrum_cmd)candidate.spectrum=!candidate.spectrum;
+            else candidate.meters=!candidate.meters;
+            if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            a->workspace_view=candidate;
+            install_main_menu(hwnd,*a);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
         if(id==auto_updates_cmd||(id>=spectrum_speed_base&&id<spectrum_speed_base+3)){
             if(a->dragging)return 0;
             auto candidate=a->preferences;
@@ -1845,6 +1881,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             SetWindowTextW(a->status,L"Preferencias guardadas · Audio sin cambios");return 0;
         }
         if(id==spectrum_hold_cmd){
+            if(!a->workspace_view.spectrum)return 0;
             if(a->frozen_spectrum){
                 clear_spectrum_hold(hwnd,*a);
                 // Resume from the newest measurement instead of leaving a blank graph until the next tick.
@@ -2059,6 +2096,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);
+    app.workspace_view=load_workspace_view(session_path);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
     wc.hIconSm=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));

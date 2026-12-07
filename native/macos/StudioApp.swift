@@ -402,6 +402,25 @@ struct HiFiWorkspaceView: View {
     @Environment(\.dismiss) private var dismiss
     private let accent = Color(red:0.3,green:0.83,blue:0.78)
     private let names = ["Frontal L","Frontal R","Trasero L","Trasero R","Sub 1","Sub 2","Master"]
+    // Match Windows' established band palette. Labels are reserved for editing.
+    private let bandColors: [Color] = [
+        Color(red:242/255.0,green:151/255.0,blue:112/255.0),
+        Color(red:235/255.0,green:184/255.0,blue:104/255.0),
+        Color(red:190/255.0,green:209/255.0,blue:112/255.0),
+        Color(red:111/255.0,green:209/255.0,blue:155/255.0),
+        Color(red:68/255.0,green:222/255.0,blue:194/255.0),
+        Color(red:83/255.0,green:196/255.0,blue:230/255.0),
+        Color(red:110/255.0,green:162/255.0,blue:247/255.0),
+        Color(red:157/255.0,green:145/255.0,blue:248/255.0),
+        Color(red:204/255.0,green:145/255.0,blue:240/255.0),
+        Color(red:241/255.0,green:144/255.0,blue:191/255.0),
+        Color(red:239/255.0,green:139/255.0,blue:143/255.0),
+        Color(red:219/255.0,green:192/255.0,blue:131/255.0),
+        Color(red:255/255.0,green:127/255.0,blue:181/255.0),
+        Color(red:139/255.0,green:218/255.0,blue:243/255.0),
+        Color(red:160/255.0,green:225/255.0,blue:113/255.0),
+        Color(red:184/255.0,green:163/255.0,blue:255/255.0)
+    ]
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack { VStack(alignment:.leading,spacing:4) {
@@ -420,13 +439,35 @@ struct HiFiWorkspaceView: View {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:8) {
                 ForEach(model.bands.indices,id:\.self) { i in
                     let b = model.bands[i]
+                    let color = b.enabled != 0 ? bandColors[i] : Color.secondary
+                    let selected = model.band == UInt32(i)
+                    let label = String(format:"%.0f Hz, %+.1f dB",b.hz,b.gain)
                     Button { model.selectBand(UInt32(i)) } label: {
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(b.hz >= 1000 ? String(format:"%.2f kHz",b.hz/1000) : String(format:"%.0f Hz",b.hz)).font(.caption)
-                            Text(String(format:"%+.1f dB",b.gain)).font(.system(.body,design:.monospaced)).foregroundStyle(accent)
-                        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-                        .background(model.band == UInt32(i) ? accent.opacity(0.15) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                        ZStack(alignment:.leading) {
+                            Capsule().fill(color).frame(width:3,height:12)
+                            HStack {
+                                Spacer()
+                                if abs(b.gain) >= 0.05 {
+                                    Text(String(format:"%+.1f dB",b.gain))
+                                        .font(.system(.caption,design:.monospaced))
+                                        .foregroundStyle(color)
+                                } else {
+                                    Capsule().fill(color).frame(width:22,height:2)
+                                }
+                                Spacer()
+                            }.padding(.leading,10)
+                        }.padding(.horizontal,12).frame(maxWidth:.infinity,minHeight:34)
+                        .background(selected ? accent.opacity(0.15) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
+                        .overlay(alignment:.bottom) {
+                            if selected {
+                                Capsule().fill(color).frame(height:2).padding(.horizontal,6)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .accessibilityLabel(Text(label))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .help(label)
                 }
             }
             if model.bands.indices.contains(Int(model.band)) {

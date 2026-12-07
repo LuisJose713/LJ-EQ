@@ -73,5 +73,36 @@ int main(){
     check(std::abs(out[5]/out[4]-std::pow(10.,-.6))<.0001);
     check(!e->submit_eq(edits,500));
     check(e->configure(rate,flat,true)&&e->processed_revision()==0);
+    // Verify actual crossover magnitude and phase reconstruction.
+    for(unsigned fs:{44100u,48000u,96000u,192000u})for(unsigned slope:{24u,48u}){
+        HiFiCrossover cross;check(cross.configure(fs,80,slope));
+        for(double hz:{40.,80.,160.}){
+            check(cross.configure(fs,80,slope));
+            double a=0,b=0,total=0,ref=0;
+            for(unsigned i=0;i<fs;++i){
+                double x=std::sin(2*std::numbers::pi*hz*i/fs);auto s=cross.process(x,0);
+                if(i>=fs/2){a+=s.bass[0]*s.bass[0];b+=s.main[0]*s.main[0];total+=std::pow(s.bass[0]+s.main[0],2);ref+=x*x;}
+                check(s.bass[1]==0&&s.main[1]==0);
+            }
+            check(std::abs(10*std::log10(total/ref))<.03);
+            if(hz==80)check(std::abs(10*std::log10(a/ref)+6.0206)<.03&&std::abs(10*std::log10(b/ref)+6.0206)<.03);
+            if(hz==160)check(10*std::log10(a/ref)<(slope==24?-24.:-48.));
+            if(hz==40)check(10*std::log10(b/ref)<(slope==24?-24.:-48.));
+        }
+        check(!cross.configure(fs,80,12));
+    }
+    auto aligned=defaults(Mode::quad_dual);
+    check(align_distances(aligned,{2,3,4,5,6,7}));
+    check(std::abs(aligned.channels[0].delay_ms-5000./343.)<1e-8&&aligned.channels[5].delay_ms==0);
+    auto prior=aligned;check(!align_distances(aligned,{NAN,3,4,5,6,7}));
+    check(aligned.channels[0].delay_ms==prior.channels[0].delay_ms);
+    aligned.crossover_slope=48;check(e->configure(rate,aligned,true));
+    MeterReading meter{};check(!e->read_meter(meter));
+    in={.1f,.05f};
+    for(unsigned i=0;i<24000;++i)check(e->process(in,out,1));
+    check(e->read_meter(meter)&&meter.outputs==6&&meter.frames==24000);
+    for(unsigned i=0;i<6;++i)check(std::abs(meter.peak[i]-std::abs(out[i]))<1e-6&&std::abs(meter.rms[i]-std::abs(out[i]))<1e-6);
+    aligned.crossover_slope=12;check(!e->configure(rate,aligned,true)&&e->channels()==6);
+    check(e->configure(rate,defaults(Mode::stereo),true)&&!e->read_meter(meter));
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

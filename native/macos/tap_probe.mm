@@ -35,6 +35,7 @@ namespace {
 struct LiveControl {
     ljeq::macos::LiveProfileMailbox profiles;
     std::atomic<bool> stop{false};
+    std::shared_ptr<std::atomic<bool>> analysis_enabled=std::make_shared<std::atomic<bool>>(true);
     std::atomic<uint32_t> state{1};
     std::atomic<uint64_t> processed{0},frames{0},limited_samples{0};
     std::atomic<uint32_t> rate{0},failure{0},remaining{0};
@@ -112,6 +113,7 @@ struct Capture {
     bool input_planar=false,output_planar=false;
     bool output_check=false,audible=false,live_profile=false; // immutable once callback starts
     std::atomic<bool> halt{false};
+    std::shared_ptr<std::atomic<bool>> analysis_enabled; // survives failed callback detach
     ljeq::macos::OutputGuard output_guard;
     std::unique_ptr<ljeq::SpectrumTap> analyzer;
     std::unique_ptr<ljeq::macos::OutputMetrics> metrics;
@@ -203,8 +205,9 @@ struct Capture {
                 }else std::memcpy(output->mBuffers[0].mData,result.data(),samples*sizeof(float));
                 if(limited)self.limited_samples.fetch_add(limited,std::memory_order_relaxed);
                 // Actual post-protection interleaved PCM for analysis.
-                if(self.analyzer)self.analyzer->push(result,n);
-                if(self.metrics)self.metrics->push(result,n);
+                const bool measure=!self.analysis_enabled||self.analysis_enabled->load(std::memory_order_acquire);
+                if(self.analyzer){if(measure)self.analyzer->push(result,n);else self.analyzer->skip(n);}
+                if(self.metrics){if(measure)self.metrics->push(result,n);else self.metrics->skip(n);}
             }
             self.rendered.fetch_add(n,std::memory_order_relaxed);
         }
@@ -363,6 +366,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     auto& capture=*route.capture;
     capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;capture.output_check=output_check;capture.audible=audible;
     capture.live_profile=audible&&control;
+    if(capture.live_profile)capture.analysis_enabled=control->analysis_enabled;
     capture.input_planar=input_planar;capture.output_planar=output_planar;
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
@@ -425,7 +429,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             control->processed.store(revision);
             control->frames.store(capture.rendered.load());
             control->limited_samples.store(capture.limited_samples.load());
-            if(capture.analyzer){
+            if(control->analysis_enabled->load(std::memory_order_acquire)&&capture.analyzer){
                 bool available=false;
                 for(unsigned i=0;i<4&&capture.analyzer->poll(*fft);++i)available=true;
                 ljeq::macos::DisplaySpectrum display{};
@@ -435,7 +439,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
                     control->spectrum_dropped=fft->dropped;control->spectrum_gaps=fft->gaps;
                 }
             }
-            if(capture.metrics){
+            if(control->analysis_enabled->load(std::memory_order_acquire)&&capture.metrics){
                 ljeq::macos::OutputMetrics::Reading reading{};
                 if(capture.metrics->poll(reading)){
                     std::lock_guard lock(control->analysis_mutex);control->metrics=reading;
@@ -807,6 +811,7 @@ int ljroute_metrics(const LJRoute* h,LJRouteMetrics* out){
         return 1;
     }catch(...){return 0;}
 }
+void ljroute_set_analysis(LJRoute* h,uint32_t enabled){if(h&&!h->control->hifi_check)h->control->analysis_enabled->store(enabled!=0,std::memory_order_release);}
 void ljroute_stop(LJRoute* h){if(h)h->control->stop.store(true);}
 void ljroute_destroy(LJRoute* h){if(h){ljroute_stop(h);delete h;}}
 void ljroute_request_shutdown(){shutdown_requested.store(true);}

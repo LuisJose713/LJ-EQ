@@ -547,6 +547,76 @@ bool system_test(GetFactory get){
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
     ok=unified.publish_advanced(device.Get(),48000,2,advanced)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&ok;
     unified.release_writer();
+    // Exercise every editor band through the *system* CLSID and the actual
+    // endpoint-scoped CAPX publisher, not ILjeqTrialControl or the external EQ.
+    // Keep one processing lock throughout all edits. The host notifications
+    // are synthetic: this verifies PCM, not audiodg or physical activation.
+    advanced={};
+    if(!store_advanced(primary_wire,false))return false;
+    ljeq_settings_v1 flat{};
+    if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK)return false;
+    flat.count=16;flat.preamp_db=0;
+    constexpr std::array<double,16> centres{20,30,50,80,125,200,315,500,
+        800,1250,2000,3150,5000,8000,12500,20000};
+    for(unsigned i=0;i<centres.size();++i){
+        auto& band=flat.bands[i];
+        band.hz=centres[i];band.gain_db=0;band.q=1;band.slope=.85;
+        band.kind=LJEQ_BELL;band.enabled=1;
+    }
+    ApoEditQueue sixteen(primary_id);
+    uint64_t tick=5000;
+    const auto publish_live=[&](const ljeq_settings_v1& left,const ljeq_settings_v1& right){
+        const auto previous=sixteen.stored_revision();
+        const bool sent=sixteen.enqueue(48000,2,LJEQ_EQ_LR,left,right)&&
+            sixteen.pump(device.Get(),tick)==S_OK&&
+            sixteen.stored_revision()>previous&&
+            sixteen.stored_ticket()==sixteen.requested_ticket();
+        tick+=70;
+        if(sent)notify->HandleNotification(&n);
+        return sent;
+    };
+    if(!publish_live(flat,flat)||cfg->LockForProcess(1,ins,1,outs)!=S_OK)return false;
+    // Continuous phase across host buffers, with a settling interval and a
+    // measurement window containing whole cycles of each integer-Hz tone.
+    const auto measure_band=[&](double hz,double expected_l,double expected_r){
+        constexpr unsigned settle=100,measured=100,frames=480;
+        double input_energy=0,left_energy=0,right_energy=0;
+        for(unsigned block=0;block<settle+measured;++block){
+            for(unsigned i=0;i<frames;++i){
+                const auto v=static_cast<float>(.05*std::sin(2*std::numbers::pi*hz*(block*frames+i)/48000.));
+                x[2*i]=x[2*i+1]=v;
+            }
+            in.u32BufferFlags=BUFFER_VALID;in.u32ValidFrameCount=frames;
+            rt->APOProcess(1,inputs,1,outputs);
+            if(out.u32BufferFlags!=BUFFER_VALID||out.u32ValidFrameCount!=frames)return false;
+            if(block<settle)continue;
+            for(unsigned i=0;i<frames;++i){
+                const double l=y[2*i],r=y[2*i+1],v=x[2*i];
+                if(!std::isfinite(l)||!std::isfinite(r))return false;
+                input_energy+=v*v;left_energy+=l*l;right_energy+=r*r;
+            }
+        }
+        if(input_energy<=0||left_energy<=0||right_energy<=0)return false;
+        const auto l=10*std::log10(left_energy/input_energy),r=10*std::log10(right_energy/input_energy);
+        if(std::abs(l-expected_l)>.08||std::abs(r-expected_r)>.08){
+            std::cerr<<"System APO "<<hz<<" Hz: expected "<<expected_l<<"/"<<expected_r
+                <<" dB, measured "<<l<<"/"<<r<<" dB\n";
+            return false;
+        }
+        return true;
+    };
+    for(unsigned i=0;i<centres.size();++i){
+        if(!publish_live(flat,flat)||!measure_band(centres[i],0,0))return false;
+        for(double gain:{6.,-6.}){
+            auto left=flat,right=flat;
+            left.bands[i].gain_db=gain;right.bands[i].gain_db=-gain;
+            if(!publish_live(left,right)||!measure_band(centres[i],gain,-gain))return false;
+        }
+    }
+    if(!publish_live(flat,flat)||!measure_band(1000,0,0)||
+       cfg->UnlockForProcess()!=S_OK)return false;
+    sixteen.release_writer();
+    std::cout<<"OK: 16 CAPX system APO bands, flat and live +/-6 dB per channel, no external EQ\n";
     primary->provision(nullptr);
     publisher.release_writer();
     ok=worker_test()&&ok;

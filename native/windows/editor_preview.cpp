@@ -1263,7 +1263,7 @@ void profile_file(HWND hwnd,App& a,bool save){
 }
 void start_default(App& a){
     if(!a.background_services||a.live.active()||a.session.running()||GetTickCount64()<a.startup_deadline)return;
-    a.monitor.set_analysis_enabled(!a.minimized||a.native_lab);
+    a.monitor.set_analysis_enabled(!a.minimized);
     if(a.monitor.running())return;
     a.output_native=ljeq::deployment::NativePresence::unknown;
     a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;
@@ -1373,7 +1373,7 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.apo.linked())a.system_dirty=true;
     }
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    if(!a.minimized||a.native_lab)native_scan_tick(a,m.id);
+    if(!a.minimized)native_scan_tick(a,m.id);
 #endif
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
     // Loopback is a meter, not the playback effect. A transient capture failure
@@ -1414,6 +1414,7 @@ void monitor_tick(HWND hwnd,App& a){
             }catch(...){a.native_lab_failed=true;}
         }
         submit_system_profile(a);
+        if(a.minimized)return; // CAPX control stays active without loopback or repaint.
         publish_reading(a,m.audio);
         std::wstring status=L"APO propio · prueba directa · "+m.name;
         if(a.native_route){
@@ -1677,7 +1678,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const bool minimized=wp==SIZE_MINIMIZED;
             if(a->minimized!=minimized){
                 a->minimized=minimized;
-                a->monitor.set_analysis_enabled(!minimized||a->native_lab);
+                a->monitor.set_analysis_enabled(!minimized);
                 if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
                 if(minimized){
                     a->reading={};clear_spectrum_hold(hwnd,*a);
@@ -1980,7 +1981,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.native_lab=native_lab&&background_services;
     app.minimized=login_start;
     app.startup_deadline=login_start?GetTickCount64()+3000:0;
-    app.monitor.set_analysis_enabled(!login_start||app.native_lab);
+    app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));

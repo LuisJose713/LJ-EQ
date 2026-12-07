@@ -95,5 +95,24 @@ int main(){
     check(ljhifi_select_role(hifi.get(),0)&&ljhifi_preamp(hifi.get())==0&&!ljhifi_bypass(hifi.get()));
     check(ljhifi_select_role(hifi.get(),5)&&!ljhifi_edit(hifi.get(),token,0,3));
     check(ljhifi_preamp(hifi.get())==-4&&ljhifi_bypass(hifi.get()));
-    std::cout<<"OK: editor validation, static/dynamic profile roundtrip and invalid edit rejection\n";
+    check(ljstudio_reset(b.get()));ljstudio_clear_history(b.get());
+    check(!ljstudio_has_reference(b.get())&&!ljstudio_compare_reference(b.get()));
+    check(ljstudio_set_preamp(b.get(),-3)&&ljstudio_store_reference(b.get())&&ljstudio_has_reference(b.get()));
+    check(ljstudio_set_preamp(b.get(),-9)&&ljstudio_compare_reference(b.get())&&ljstudio_preamp(b.get())==-3);
+    check(ljstudio_compare_reference(b.get())&&ljstudio_preamp(b.get())==-9);
+    check(ljstudio_undo(b.get())&&ljstudio_preamp(b.get())==-3);
+    check(ljstudio_set_domain(b.get(),1)&&ljstudio_select_domain(b.get(),1)&&ljstudio_set_preamp(b.get(),-12));
+    check(ljstudio_dynamic_set(b.get(),7,dynamic)&&ljstudio_store_reference(b.get()));
+    check(ljstudio_reset(b.get())&&ljstudio_compare_reference(b.get()));
+    check(ljstudio_domain(b.get())==1&&ljstudio_active(b.get())==1&&ljstudio_preamp(b.get())==-12);
+    check(ljstudio_dynamic_get(b.get(),7,&read)&&read.enabled==1&&read.range==-12);
+    std::array<double,601> phase{}, magnitude{};
+    check(ljstudio_curve_phase(b.get(),magnitude.data(),phase.data(),phase.size()));
+    check(ljstudio_curve(b.get(),curve.data(),curve.size()));
+    for(size_t i=0;i<phase.size();++i)check(std::isfinite(phase[i])&&std::abs(phase[i])<=180&&std::abs(magnitude[i]-curve[i])<1e-9);
+    check(!ljstudio_curve_phase(b.get(),magnitude.data(),phase.data(),1));
+    check(!ljstudio_curve_phase(b.get(),magnitude.data(),magnitude.data(),magnitude.size()));
+    check(ljstudio_reset(b.get())&&ljstudio_curve_phase(b.get(),magnitude.data(),phase.data(),phase.size()));
+    for(double angle:phase)check(std::abs(angle)<1e-8);
+    std::cout<<"OK: editor validation, static/dynamic profile roundtrip, A/B reference and phase response\n";
 }

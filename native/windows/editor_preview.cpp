@@ -1,6 +1,7 @@
 // Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
 #include "studio_chrome.hpp"
 #include "gain_fader_paint.hpp"
+#include "precision_dial_control.hpp"
 #include "startup_preferences.hpp"
 #include <windows.h>
 #include <commctrl.h>
@@ -74,7 +75,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
 constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335;
-constexpr UINT console_nav_base=6400,console_band_base=6420;
+constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
@@ -354,6 +355,8 @@ struct App {
     HWND gain_slider{},gain_caption{};
     bool gain_tracking=false;
     std::array<HWND,16> band_faders{},band_values{};
+    std::array<HWND,3> precision_dials{};
+    int dial_tracking=-1;
     std::array<HWND,8> console_nav{};
     int band_tracking=-1,bank_width=0,bank_height=0;
     unsigned bank_count=0;
@@ -522,6 +525,7 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     if(a.gain_caption)SendMessageW(a.gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.band_values)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    for(auto h:a.precision_dials)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.console_nav)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(32));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(26));}
@@ -582,6 +586,15 @@ const wchar_t* edit_hint(const App& a){
     return L"Edición directa";
 }
 // All faders, the graph and the inspector edit the same model.
+bool has_precision_dials(const App& a) noexcept {
+    return std::all_of(a.precision_dials.begin(),a.precision_dials.end(),[](HWND h){return h!=nullptr;});
+}
+ljeq::DialKind precision_kind(unsigned i,const ljeq_band_v1& b) noexcept {
+    return i==0?ljeq::DialKind::frequency:i==1?ljeq::DialKind::gain:b.kind==LJEQ_BELL?ljeq::DialKind::quality:ljeq::DialKind::slope;
+}
+const wchar_t* precision_name(unsigned i,const ljeq_band_v1& b) noexcept {
+    return i==0?L"Frecuencia":i==1?L"Ganancia":b.kind==LJEQ_BELL?L"Q":L"Pendiente";
+}
 void sync_console_bank(App& a){
     if(!a.status)return;
     const auto hwnd=GetParent(a.status);RECT rc{};GetClientRect(hwnd,&rc);
@@ -606,6 +619,22 @@ void sync_console_bank(App& a){
         wchar_t value[32]{};
         if(a.workspace_view.gain_labels)swprintf_s(value,L"%+.1f",b.gain_db);
         set_text_if_changed(label,value);
+    }
+    if(has_precision_dials(a)&&a.selected<s.count){
+        const auto& b=s.bands[a.selected];
+        const double values[]={b.hz,b.gain_db,b.kind==LJEQ_BELL?b.q:b.slope};
+        for(unsigned i=0;i<a.precision_dials.size();++i){
+            const auto h=a.precision_dials[i];
+            if(reflow){
+                if(c.enabled()){const auto p=c.inspector();place(h,p.x+12+int(i)*82,p.y+66,78,80);}
+                ShowWindow(h,c.enabled()?SW_SHOWNA:SW_HIDE);
+            }
+            const int tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),values[i]);
+            if(SendMessageW(h,TBM_GETPOS,0,0)!=tick)SendMessageW(h,TBM_SETPOS,TRUE,tick);
+            set_text_if_changed(h,precision_name(i,b));
+            EnableWindow(h,b.enabled&&!s.bypass&&!a.solo&&!a.audio_probe&&(!a.domain||!a.live.active()));
+            InvalidateRect(h,nullptr,FALSE);
+        }
     }
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
@@ -841,6 +870,19 @@ bool create(HWND hwnd,App& a){
         SendMessageW(h,TBM_SETLINESIZE,0,1);SendMessageW(h,TBM_SETPAGESIZE,0,10);
         ShowWindow(h,SW_HIDE);ShowWindow(label,SW_HIDE);
     }
+    if(InitCommonControlsEx(&bank_controls)){
+        const wchar_t* dial_names[]={L"Frecuencia",L"Ganancia",L"Q"};
+        for(unsigned i=0;i<a.precision_dials.size();++i){
+            auto h=control(hwnd,TRACKBAR_CLASSW,dial_names[i],TBS_VERT|TBS_NOTICKS|WS_TABSTOP,console_dial_base+i);
+            if(!h)break;
+            if(!studio_ui::install_dial_drag(h)){DestroyWindow(h);break;}
+            a.precision_dials[i]=h;
+            SendMessageW(h,TBM_SETRANGE,TRUE,MAKELPARAM(0,ljeq::dial_ticks));
+            SendMessageW(h,TBM_SETLINESIZE,0,1);SendMessageW(h,TBM_SETPAGESIZE,0,10);
+            ShowWindow(h,SW_HIDE);
+        }
+        if(!has_precision_dials(a))for(auto& h:a.precision_dials){if(h)DestroyWindow(h);h=nullptr;}
+    }
     const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
@@ -862,6 +904,8 @@ ljeq::StudioLayout studio(HWND hwnd){RECT r{};GetClientRect(hwnd,&r);const auto 
 void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);const auto panel_rect=s.inspector();
     const bool compact=s.compact(),console=s.console().enabled();
+    const auto captured=GetCapture();
+    if(captured&&std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
     a.bank_width=0;sync_console_bank(a);
     const bool fader=a.gain_slider&&a.gain_caption;
     const auto gain_layout=ljeq::studio_gain_layout(s.width,compact);
@@ -881,7 +925,7 @@ void layout(HWND hwnd,App& a){
         }else place(a.preset,p.x,p.y,p.w,p.h);
         return;
     }
-    const int x=panel_rect.x+14,y=fader&&!console?gain_layout.editor_y:panel_rect.y+64,col=115;
+    const int x=panel_rect.x+14,y=fader&&!console?gain_layout.editor_y:panel_rect.y+64+(console&&has_precision_dials(a)?90:0),col=115;
     place(a.count,s.width-134,23,114,440);
     place(a.preset,s.width-568,23,224,440);
     place(a.save,s.width-334,23,76,30);
@@ -1213,7 +1257,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.surface(section.x,section.y,section.w,section.h,RGB(20,23,27),grid,5);
         c.label(L"GANANCIA DE SALIDA · PREAMP",section.x+4,section.y+1,section.w-8,20,muted,F::caption);
     }
-    const int x=inspector.x+14,y=fader?gain_layout.editor_y:inspector.y+64;
+    const int x=inspector.x+14,y=fader?gain_layout.editor_y:inspector.y+64+(l.console().enabled()&&has_precision_dials(a)?90:0);
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
     c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
     c.line(20,l.height-43,l.width-20,l.height-43,grid);
@@ -2115,12 +2159,43 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto* n=reinterpret_cast<const NMHDR*>(lp);
         if(n&&n->code==NM_CUSTOMDRAW){
             if(n->hwndFrom==a->gain_slider)return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),studio(hwnd).compact()?bg:panel);
+            const auto dial=std::find(a->precision_dials.begin(),a->precision_dials.end(),n->hwndFrom);
+            if(n->hwndFrom&&dial!=a->precision_dials.end()&&a->selected<a->model.draft().count)
+                return studio_ui::draw_precision_dial(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),panel,precision_name(static_cast<unsigned>(dial-a->precision_dials.begin()),a->model.draft().bands[a->selected]));
             if(std::find(a->band_faders.begin(),a->band_faders.end(),n->hwndFrom)!=a->band_faders.end())return studio_ui::draw_gain_fader(*reinterpret_cast<const NMCUSTOMDRAW*>(lp),panel);
         }
         break;
     }
     case WM_VSCROLL:{
         const auto child=reinterpret_cast<HWND>(lp);
+        const auto dial=std::find(a->precision_dials.begin(),a->precision_dials.end(),child);
+        if(child&&dial!=a->precision_dials.end()){
+            const unsigned i=static_cast<unsigned>(dial-a->precision_dials.begin());
+            const auto code=LOWORD(wp);
+            if(code==TB_ENDTRACK){
+                const bool changed=a->dial_tracking>=0;a->dial_tracking=-1;
+                if(changed)submit_system_profile(*a,true);
+                return 0;
+            }
+            auto settings=a->model.draft();
+            if(a->syncing_fields)return 0;
+            if(!a->session_ready||!studio(hwnd).console().enabled()||a->selected>=settings.count||settings.bypass||!settings.bands[a->selected].enabled||a->solo||a->audio_probe||a->dragging||(a->domain&&a->live.active())){
+                a->dial_tracking=-1;fields(*a);return 0;
+            }
+            if(code>TB_ENDTRACK)return 0;
+            auto& b=settings.bands[a->selected];
+            const int tick=ljeq::dial_ticks-static_cast<int>(SendMessageW(child,TBM_GETPOS,0,0));
+            const auto kind=precision_kind(i,b);
+            double* value=i==0?&b.hz:i==1?&b.gain_db:b.kind==LJEQ_BELL?&b.q:&b.slope;
+            if(tick!=ljeq::dial_position(kind,*value)){
+                *value=ljeq::dial_value(kind,tick);
+                const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
+                if(commit_band_edit(hwnd,*a,settings,!grouped||a->dial_tracking!=int(i)))a->dial_tracking=grouped?int(i):-1;
+                else fields(*a);
+            }
+            if(code!=TB_THUMBTRACK)a->dial_tracking=-1;
+            return 0;
+        }
         const auto found=std::find(a->band_faders.begin(),a->band_faders.end(),child);
         if(!child||found==a->band_faders.end())break;
         const unsigned i=static_cast<unsigned>(found-a->band_faders.begin());
@@ -2159,8 +2234,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_COMMAND:{
-        if(!a->syncing_fields&&a->band_tracking>=0&&GetCapture()==a->band_faders[static_cast<unsigned>(a->band_tracking)])return 0;
-        if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;}
+        const auto captured=GetCapture();
+        if(!a->syncing_fields&&captured&&std::find(a->precision_dials.begin(),a->precision_dials.end(),captured)!=a->precision_dials.end())return 0;
+        if(!a->syncing_fields&&a->band_tracking>=0&&captured==a->band_faders[static_cast<unsigned>(a->band_tracking)])return 0;
+        if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;a->dial_tracking=-1;}
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(a->dragging&&!a->syncing_fields){
             // A captured gesture owns its original curve until release.

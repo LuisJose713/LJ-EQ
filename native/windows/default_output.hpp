@@ -105,7 +105,7 @@ class DefaultOutput {
     std::mutex mutex;
     DefaultReading latest;
     std::jthread worker;
-    std::atomic<bool> active{false};
+    std::atomic<bool> active{false},analysis_enabled{true};
     void publish(const DefaultReading& value){std::lock_guard lock(mutex);latest=value;}
     HRESULT capture(IMMDeviceEnumerator* enumerator,DefaultReading& info,std::stop_token token){
         using namespace live_detail;
@@ -133,6 +133,32 @@ class DefaultOutput {
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;
         const auto format=*stream.info.mix;
         info.rate=format.rate;info.channels=format.channels;
+        // The endpoint APO handles audible EQ independently of loopback.
+        // While minimized, keep device/format/effect metadata current but
+        // don't start a capture client, DSP analysis worker, FFT or loudness.
+        if(!analysis_enabled.load(std::memory_order_acquire)){
+            info.status=S_OK;info.audio={};publish(info);
+            auto last_device=GetTickCount64(),last_effect=last_device;
+            while(!token.stop_requested()&&!analysis_enabled.load(std::memory_order_acquire)){
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                const auto now=GetTickCount64();
+                if(now-last_device>=500){
+                    std::wstring current;
+                    if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
+                    // Re-inspect periodically to catch same-ID rate/format changes.
+                    Stream fresh;
+                    const auto inspected=inspect(enumerator,info.id.c_str(),eRender,fresh);
+                    if(FAILED(inspected)||!fresh.format||fresh.format->nSamplesPerSec!=info.rate||
+                       fresh.format->nChannels!=info.channels)return S_FALSE;
+                    last_device=now;
+                }
+                if(now-last_effect>=3000){
+                    info.effect=endpoint_effect(info.guid);info.native=native_presence(info.guid);
+                    publish(info);last_effect=now;
+                }
+            }
+            return S_OK;
+        }
         info.status=E_PENDING;publish(info);
         if(!stream.ready.value)return E_FAIL;
         hr=stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK,0,0,stream.format.get(),nullptr);
@@ -148,7 +174,7 @@ class DefaultOutput {
         info.status=S_OK;publish(info);
         auto last_check=GetTickCount64(),last_packet=last_check,last_publish=last_check,last_effect=last_check;
         bool gap=false,received_audio=false;
-        while(!token.stop_requested()){
+        while(!token.stop_requested()&&analysis_enabled.load(std::memory_order_acquire)){
             const auto event=WaitForSingleObject(stream.ready.value,100);
             if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
             const auto now=GetTickCount64();
@@ -208,7 +234,8 @@ class DefaultOutput {
             if(hr==S_FALSE)current={};
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);
-            if(hr!=S_FALSE)for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            // Normal capture/metadata mode changes rebuild immediately.
+            if(FAILED(hr))for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
 public:
@@ -222,6 +249,7 @@ public:
         return true;
     }
     void stop(){if(worker.joinable()){worker.request_stop();worker.join();}publish({});}
+    void set_analysis_enabled(bool enabled)noexcept{analysis_enabled.store(enabled,std::memory_order_release);}
     bool running()const noexcept{return active.load(std::memory_order_acquire);}
     DefaultReading read(){std::lock_guard lock(mutex);return latest;}
 };

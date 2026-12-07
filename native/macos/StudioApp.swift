@@ -1019,6 +1019,9 @@ struct StudioView: View {
             }
             .onAppear { hifi.restore(); startup.refresh() }
             .onDisappear { model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
+            .onReceive(NotificationCenter.default.publisher(for:Notification.Name("LJEQSystemWillSleep"))) { _ in
+                model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush()
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 model.stopAudio(); model.flushSession(); hifi.flush()
             }
@@ -1201,6 +1204,9 @@ struct StudioView: View {
     }
     func applicationWillFinishLaunching(_ notification:Notification) { inspectLaunchEvent() }
     func applicationDidFinishLaunching(_ notification:Notification) {
+        // Never keep a muted replacement route alive across system sleep.
+        // A fresh manual activation runs a new unmuted preflight.
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(systemWillSleep(_:)),name:NSWorkspace.willSleepNotification,object:nil)
         inspectLaunchEvent()
         if launchedAtLogin {
             StudioStartup.shared.refresh()
@@ -1216,6 +1222,10 @@ struct StudioView: View {
                 }
             }
         } else { StudioStartup.shared.initializeOnce() }
+    }
+    @objc private func systemWillSleep(_ notification:Notification) {
+        ljroute_request_shutdown()
+        NotificationCenter.default.post(name:Notification.Name("LJEQSystemWillSleep"),object:nil)
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if waitingForAudio { return .terminateLater }

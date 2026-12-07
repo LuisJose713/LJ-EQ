@@ -4,6 +4,7 @@
 #include <ljeq/edit_history.hpp>
 #include <ljeq/headroom.hpp>
 #include <ljeq/audio_advisor.hpp>
+#include <ljeq/spectrum_advisor.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <new>
@@ -207,6 +208,13 @@ int ljstudio_curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* ph
 }
 int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}
 int ljstudio_has_reference(const LJStudio* p){return p&&p->reference.has_value();}
+int ljstudio_spectrum_advice(const float* left,const float* right,uint32_t count,LJSpectrumAdvice* out){
+    if(!left||!right||!out||count!=ljeq::advisor_bins)return 0;
+    ljeq::SpectrumAdvice report{};
+    if(!ljeq::spectrum_advice({left,count},{right,count},report))return 0;
+    *out={report.left_db,report.right_db,report.lo_hz,report.hi_hz,report.signal?1u:0u};
+    return 1;
+}
 int ljstudio_estimate_ab(const LJStudio* p,uint32_t rate,LJABLevel* out){
     if(!p||!p->reference||!out)return 0;
     ljeq::ABLevel report{};

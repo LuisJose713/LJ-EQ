@@ -34,6 +34,7 @@ public:
     }
     bool select_band(unsigned value)noexcept{if(value>=16)return false;if(band()!=value){selections[layout][role]=value;advance();}return true;}
     ljeq::Settings inspect()const noexcept{return curve();}
+    Config snapshot()const noexcept{return drafts[layout];}
     // Field-only edits merge into the latest selected curve. The selection
     // token invalidates delayed callbacks after navigation, reset or load.
     bool edit(std::uint64_t token,Field field,double value)noexcept{

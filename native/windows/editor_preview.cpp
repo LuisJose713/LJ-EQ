@@ -1,5 +1,6 @@
 // Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
 #include "studio_chrome.hpp"
+#include "startup_preferences.hpp"
 #include <windows.h>
 #include <commctrl.h>
 #include <iterator>
@@ -61,7 +62,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316;
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -243,6 +244,8 @@ struct App {
     bool native_lab_failed=false;
 #endif
     bool background_services=true,system_dirty=true,native_lab=false;
+    bool minimized=false;
+    ULONGLONG startup_deadline=0;
     std::string output_guid;
     std::wstring output_id;
     unsigned output_channels=0;
@@ -327,6 +330,7 @@ bool install_main_menu(HWND hwnd,App& a){
         const wchar_t* names[]={L"Fluida (20 FPS)",L"Equilibrada (10 FPS)",L"Económica (5 FPS)"};
         for(unsigned i=0;ok&&i<3;++i)ok=AppendMenuW(speed,MF_STRING|(a.preferences.spectrum_ms==periods[i]?MF_CHECKED:0),spectrum_speed_base+i,names[i])!=FALSE;
         if(ok)ok=AppendMenuW(config,MF_STRING|(a.preferences.auto_updates?MF_CHECKED:0),auto_updates_cmd,L"Buscar actualizaciones automáticamente")!=FALSE;
+        if(ok&&a.background_services&&!a.native_lab)ok=AppendMenuW(config,MF_STRING|(studio_ui::startup::enabled()?MF_CHECKED:0),startup_cmd,L"Iniciar con Windows · minimizado")!=FALSE;
     }
     if(ok){
         auto bindings=group(config,L"Atajos de teclado");ok=bindings!=nullptr;
@@ -1258,7 +1262,8 @@ void profile_file(HWND hwnd,App& a,bool save){
     }catch(const std::exception&){SetWindowTextW(a.status,L"Error al gestionar el perfil");}
 }
 void start_default(App& a){
-    if(!a.background_services||a.live.active()||a.session.running())return;
+    if(!a.background_services||a.live.active()||a.session.running()||GetTickCount64()<a.startup_deadline)return;
+    a.monitor.set_analysis_enabled(!a.minimized||a.native_lab);
     if(a.monitor.running())return;
     a.output_native=ljeq::deployment::NativePresence::unknown;
     a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;
@@ -1326,6 +1331,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(!a.background_services||a.dependency_prompt)return;
     const bool audio_busy=a.live.active()||a.session.running()||!IsWindowEnabled(a.test);
     const auto now=GetTickCount64();
+    if(now<a.startup_deadline)return;
     // Completion of the elevated helper is independent of audio monitoring.
     // Otherwise a test route can leave a finished installation marked running.
     if(a.dependency.poll()){
@@ -1367,7 +1373,7 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.apo.linked())a.system_dirty=true;
     }
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    native_scan_tick(a,m.id);
+    if(!a.minimized||a.native_lab)native_scan_tick(a,m.id);
 #endif
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
     // Loopback is a meter, not the playback effect. A transient capture failure
@@ -1429,9 +1435,10 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.profile_retry_outstanding&&write==WriteState::failed){
         a.profile_recovery.failure(now);a.profile_retry_outstanding=false;a.system_dirty=true;
     }
-    if(!a.dependency_offered&&!a.dependency.running()&&identified&&format_known&&!m.cable&&!a.apo.installed()&&
+    if(!a.minimized&&!a.dependency_offered&&!a.dependency.running()&&identified&&format_known&&!m.cable&&!a.apo.installed()&&
         ljeq::deployment::allow_external_profile(m.native)){offer_dependency(hwnd,a);return;}
     submit_system_profile(a);
+    if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
     std::wstring status=L"Salida de Windows";
     if(!m.name.empty())status+=L" · "+m.name;
@@ -1648,8 +1655,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(!create(hwnd,*a))return -1;
         update_display_mode(hwnd,*a,true);
         if(a->background_services){
-            start_default(*a);update_tick(*a);
-            if(!SetTimer(hwnd,system_timer,50,nullptr))return -1;
+            start_default(*a);if(!a->minimized)update_tick(*a);
+            if(!SetTimer(hwnd,system_timer,a->minimized?250:50,nullptr))return -1;
         }
         return 0;
     case WM_GETMINMAXINFO:{auto* m=reinterpret_cast<MINMAXINFO*>(lp);const auto d=dpi(hwnd);RECT r{0,0,d.px(420),d.px(240)};AdjustWindowRectExForDpi(&r,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,GetMenu(hwnd)!=nullptr,WS_EX_CONTROLPARENT,d.dpi?d.dpi:96);m->ptMinTrackSize={r.right-r.left,r.bottom-r.top};return 0;}
@@ -1665,7 +1672,22 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
         if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);return 0;
     case WM_MOVE:update_display_mode(hwnd,*a);break;
-    case WM_SIZE:if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);}InvalidateRect(hwnd,nullptr,TRUE);return 0;
+    case WM_SIZE:{
+        if(a->status&&(IsWindowVisible(hwnd)||wp==SIZE_MINIMIZED)){
+            const bool minimized=wp==SIZE_MINIMIZED;
+            if(a->minimized!=minimized){
+                a->minimized=minimized;
+                a->monitor.set_analysis_enabled(!minimized||a->native_lab);
+                if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
+                if(minimized){
+                    a->reading={};clear_spectrum_hold(hwnd,*a);
+                    if(a->session_dirty)save_session(*a);
+                }else{a->next_spectrum_sample=0;a->startup_deadline=0;}
+            }
+        }
+        if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);}
+        return 0;
+    }
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lp)==a->status?a->background:a->field_background);}
     case WM_CTLCOLORBTN:
@@ -1691,7 +1713,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:
-        if(wp==system_timer){monitor_tick(hwnd,*a);update_tick(*a);return 0;}
+        if(wp==system_timer){monitor_tick(hwnd,*a);if(!a->minimized)update_tick(*a);return 0;}
         if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}
         if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a))SetWindowTextW(a->status,L"Falló el guardado automático | Guarda un perfil manualmente");return 0;}
         break;
@@ -1727,6 +1749,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id==startup_cmd&&a->background_services&&!a->native_lab){
+            const bool enable=!studio_ui::startup::enabled();
+            const bool ok=studio_ui::startup::set_enabled(enable);
+            install_main_menu(hwnd,*a);
+            SetWindowTextW(a->status,ok?(enable?L"Inicio automático activado · minimizado":L"Inicio automático desactivado"):L"No se pudo cambiar el inicio automático");
+            return 0;
         }
         if(id==auto_updates_cmd||(id>=spectrum_speed_base&&id<spectrum_speed_base+3)){
             if(a->dragging)return 0;
@@ -1928,7 +1957,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         return 0;
     }
-    case WM_ENDSESSION:if(wp){save_session(*a);if(!a->native_lab)a->apo.neutral();}return 0;
+    case WM_QUERYENDSESSION:
+        // Persist accepted edits before Windows terminates the process.
+        save_session(*a);a->hifi_workspace.flush();return TRUE;
+    case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();if(!a->native_lab)a->apo.neutral();}return 0;
     case WM_CLOSE:
         if(!a->hifi_workspace.flush()){SetWindowTextW(a->status,L"No se pudo guardar Hi-Fi · abre sus perfiles para conservar los cambios");return 0;}
         if(a->dependency.running()||a->dependency_prompt){SetWindowTextW(a->status,L"Finaliza el asistente de instalación antes de cerrar Studio");return 0;}
@@ -1940,12 +1972,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 }
-int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path,bool background_services,bool native_lab){
+int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path,bool background_services,bool native_lab,bool login_start){
     const ljeq::DpiGeometry initial_dpi{GetDpiForSystem()};RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     const int ww=work.right-work.left,wh=work.bottom-work.top;
     const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
     App app;
     app.native_lab=native_lab&&background_services;
+    app.minimized=login_start;
+    app.startup_deadline=login_start?GetTickCount64()+3000:0;
+    app.monitor.set_analysis_enabled(!login_start||app.native_lab);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.style=CS_DBLCLKS;wc.lpfnWndProc=proc;wc.hInstance=instance;wc.lpszClassName=L"LJEQEditorPreview";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=reinterpret_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,64,64,LR_SHARED));
@@ -1961,7 +1996,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
     install_main_menu(hwnd,app);
     studio_ui::install_studio_chrome(hwnd);
-    ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};BOOL result;
+    ShowWindow(hwnd,login_start?SW_SHOWMINNOACTIVE:show);if(!login_start)UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         const bool main_message=msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd);
         if(!main_message){if(!app.hifi_workspace.dialog_message(msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}continue;}
@@ -1986,12 +2021,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
     if(!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)&&!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){
         if(!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)){studio_ui::message(nullptr,L"LJ-EQ Studio",L"No está disponible la escala DPI por monitor.",L"Entendido");return 4;}
     }
+    const bool login_start=command&&std::wstring_view(command)==L"--startup-minimized";
     // One Studio per interactive Windows session avoids conflicting autosave and audio routes.
     struct InstanceHandle {HANDLE value;~InstanceHandle(){if(value)CloseHandle(value);}};
     InstanceHandle instance_guard{CreateMutexW(nullptr,FALSE,L"Local\\LJ-EQ-Studio-Native-Session")};
     const DWORD instance_error=GetLastError();
     if(!instance_guard.value||instance_error==ERROR_ALREADY_EXISTS){
-        studio_ui::message(nullptr,L"LJ-EQ Studio",L"LJ-EQ Studio ya está abierto o no se pudo crear el bloqueo de sesión.",L"Entendido");return 5;
+        if(instance_error==ERROR_ALREADY_EXISTS){
+            if(login_start)return 0;
+            if(auto existing=FindWindowW(L"LJEQEditorPreview",nullptr)){ShowWindowAsync(existing,SW_RESTORE);SetForegroundWindow(existing);return 0;}
+        }
+        studio_ui::message(nullptr,L"LJ-EQ Studio",L"No se pudo abrir la instancia de Studio.",L"Entendido");return 5;
     }
     std::filesystem::path session_path;
     try{
@@ -2010,5 +2050,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
         return 6;
 #endif
     }
-    return studio_ui::run_editor(instance,show,session_path,true,native_lab);
+    if(!login_start&&!native_lab)studio_ui::startup::initialize();
+    return studio_ui::run_editor(instance,show,session_path,true,native_lab,login_start);
 }

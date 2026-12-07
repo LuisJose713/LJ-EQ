@@ -56,5 +56,26 @@ int main(){
         check(std::all_of(output.begin(),output.end(),[](float x){return x==0;}));
         check(!render->submit_eq(eq_settings(profile),1));
     }
-    std::cout<<"OK: 144 Core Audio buffer format/layout cases; synthetic IOProc only\n";
+    // A silent generation must never publish DSP PCM to physical buffers,
+    // even though the internal engine and meters receive nonzero samples.
+    for(bool output_planar:{false,true}){
+        auto profile=defaults(Mode::quad_dual);
+        HiFiOutputPlan plan{};plan.rate=48000;plan.physical_channels=6;plan.confirmed=true;
+        for(unsigned role=0;role<6;++role)plan.slots[role]=profile.channels[role].slot;
+        auto render=std::make_unique<HiFiHalRender>();
+        check(render->prepare(format(2,48000,false),format(6,48000,output_planar),n,profile,plan,true));
+        std::array<float,n*2> input{};input.fill(.2f);
+        std::array<float,n*6> output{};output.fill(.7f);
+        Buffers in,out;in.bind(input.data(),2,n,false);out.bind(output.data(),6,n,output_planar);
+        for(unsigned i=0;i<100;++i){
+            output.fill(.7f);check(render->process(in.list(),out.list()));
+            check(std::all_of(output.begin(),output.end(),[](float v){return v==0;}));
+        }
+        MeterReading meter{};check(render->read_meter(meter)&&meter.peak[0]>0);
+        check(render->frames()==100*n);
+        render->stop();output.fill(.7f);
+        check(!render->process(in.list(),out.list()));
+        check(std::all_of(output.begin(),output.end(),[](float v){return v==0;}));
+    }
+    std::cout<<"OK: 144 Core Audio format/layout cases plus silent diagnostic protection; synthetic IOProc only\n";
 }

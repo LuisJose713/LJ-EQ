@@ -56,6 +56,11 @@ int ljstudio_set_preamp(LJStudio*,double);
 uint32_t ljstudio_bypass(const LJStudio*);
 int ljstudio_set_bypass(LJStudio*,uint32_t);
 int ljstudio_curve(const LJStudio*,double*,uint32_t);
+int ljstudio_curve_phase(const LJStudio*,double*,double*,uint32_t);
+// Session-local A/B reference, complete validated profile including dynamics.
+int ljstudio_store_reference(LJStudio*);
+int ljstudio_has_reference(const LJStudio*);
+int ljstudio_compare_reference(LJStudio*);
 uint32_t ljstudio_curve_samples(double physical_width);
 // Logical plot coordinates, with a common inset for curve, nodes and hit test.
 typedef struct LJGraphPlot { double left,top,right,bottom; } LJGraphPlot;

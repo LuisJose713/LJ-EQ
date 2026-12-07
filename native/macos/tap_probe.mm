@@ -5,6 +5,7 @@
 #include "playback_pipeline.hpp"
 #include "tap_health.hpp"
 #include "output_identity.hpp"
+#include "stereo_layout.hpp"
 #include "live_profile_mailbox.hpp"
 #include "studio_route.h"
 #include "output_guard.hpp"
@@ -62,10 +63,35 @@ bool no_input_streams(AudioObjectID device){
     UInt32 size=0;
     return AudioObjectGetPropertyDataSize(device,&address,0,nullptr,&size)==noErr&&size==0;
 }
-bool float_stereo(const AudioStreamBasicDescription& f,double rate){
-    return f.mFormatID==kAudioFormatLinearPCM&&f.mFormatFlags==kAudioFormatFlagsNativeFloatPacked&&
-        f.mChannelsPerFrame==2&&f.mBitsPerChannel==32&&f.mBytesPerFrame==8&&
-        f.mFramesPerPacket==1&&f.mBytesPerPacket==8&&f.mSampleRate==rate;
+bool planar_format(const AudioStreamBasicDescription& f) noexcept {
+    return (f.mFormatFlags&kAudioFormatFlagIsNonInterleaved)!=0;
+}
+bool float_pcm(const AudioStreamBasicDescription& f) noexcept {
+    const auto flags=kAudioFormatFlagsNativeFloatPacked|(planar_format(f)?kAudioFormatFlagIsNonInterleaved:0);
+    return f.mFormatID==kAudioFormatLinearPCM&&f.mFormatFlags==flags&&
+        f.mChannelsPerFrame>=1&&f.mChannelsPerFrame<=2&&f.mBitsPerChannel==32&&
+        f.mBytesPerFrame==sizeof(float)*(planar_format(f)?1:f.mChannelsPerFrame)&&
+        f.mFramesPerPacket==1&&f.mBytesPerPacket==f.mBytesPerFrame&&
+        std::isfinite(f.mSampleRate)&&f.mSampleRate>=44100&&f.mSampleRate<=192000&&
+        std::floor(f.mSampleRate)==f.mSampleRate;
+}
+bool float_stereo(const AudioStreamBasicDescription& f,double rate) noexcept {
+    return float_pcm(f)&&f.mChannelsPerFrame==2&&f.mSampleRate==rate;
+}
+// Validate exact per-buffer frame counts before accessing sample memory.
+UInt32 pcm_frames(const AudioBufferList* list,UInt32 channels,bool planar,UInt32 maximum) noexcept {
+    if(!list||!channels||channels>2||list->mNumberBuffers!=(planar?channels:1))return 0;
+    const UInt32 per=planar?1:channels,stride=per*sizeof(float);
+    UInt32 frames=0;
+    for(UInt32 i=0;i<list->mNumberBuffers;++i){
+        const auto& b=list->mBuffers[i];
+        if(!b.mData||b.mNumberChannels!=per||b.mDataByteSize%stride||
+           reinterpret_cast<uintptr_t>(b.mData)%alignof(float))return 0;
+        const UInt32 n=b.mDataByteSize/stride;
+        if(!n||n>maximum||(i&&n!=frames))return 0;
+        frames=n;
+    }
+    return frames;
 }
 struct Capture {
     // Same-callback in-memory loop only. No physical render stream. Prime
@@ -75,8 +101,9 @@ struct Capture {
     std::unique_ptr<Mono> mono;
     std::unique_ptr<Stereo> stereo;
     std::optional<ljeq::StereoAudition> solo;
-    std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{};
+    std::array<float,LJEQ_MAX_BLOCK_FRAMES*2> output{},input_scratch{};
     UInt32 channels=0,maximum=0;
+    bool input_planar=false,output_planar=false;
     bool output_check=false,audible=false,live_profile=false; // immutable once callback starts
     std::atomic<bool> halt{false};
     ljeq::macos::OutputGuard output_guard;
@@ -120,24 +147,29 @@ struct Capture {
         auto& self=*static_cast<Capture*>(opaque);
         // Initialize the output to silence; only verified audible mode may
         // replace it, never after a latched fault or stop request.
+        UInt32 output_frames=0;
         if(self.output_check){
-            if(!output||output->mNumberBuffers!=1){++self.invalid;return noErr;}
-            auto& dst=output->mBuffers[0];
-            if(!dst.mData||dst.mDataByteSize>self.maximum*2*sizeof(float)){++self.invalid;return noErr;}
-            std::memset(dst.mData,0,dst.mDataByteSize);
-            if(dst.mNumberChannels!=2||dst.mDataByteSize%8||reinterpret_cast<uintptr_t>(dst.mData)%alignof(float)){++self.invalid;return noErr;}
+            // Silence each bounded HAL buffer even when the expected layout
+            // no longer matches. Never render into an unvalidated buffer.
+            if(output&&output->mNumberBuffers<=2){
+                for(UInt32 i=0;i<output->mNumberBuffers;++i){
+                    auto& b=output->mBuffers[i];
+                    if(b.mData&&b.mDataByteSize<=self.maximum*2*sizeof(float))std::memset(b.mData,0,b.mDataByteSize);
+                }
+            }
+            output_frames=pcm_frames(output,2,self.output_planar,self.maximum);
+            if(!output_frames){++self.invalid;return noErr;}
         }
         if(self.halt.load(std::memory_order_acquire)||self.invalid.load(std::memory_order_relaxed))return noErr;
-        if(!input||input->mNumberBuffers!=1){++self.invalid;return noErr;}
-        const auto& buf=input->mBuffers[0];
-        const auto stride=self.channels*sizeof(float);
-        if(!buf.mData||buf.mNumberChannels!=self.channels||buf.mDataByteSize%stride||
-            reinterpret_cast<uintptr_t>(buf.mData)%alignof(float)){++self.invalid;return noErr;}
-        const auto n=buf.mDataByteSize/stride;
-        if(!n||n>self.maximum){++self.invalid;return noErr;}
-        if(self.output_check&&output->mBuffers[0].mDataByteSize!=n*2*sizeof(float)){++self.invalid;return noErr;}
+        const auto n=pcm_frames(input,self.channels,self.input_planar,self.maximum);
+        if(!n||(self.output_check&&output_frames!=n)){++self.invalid;return noErr;}
         const auto samples=size_t(n)*self.channels;
-        const std::span<const float> source(static_cast<const float*>(buf.mData),samples);
+        std::span<const float> source(static_cast<const float*>(input->mBuffers[0].mData),self.input_planar?n:samples);
+        if(self.input_planar&&self.channels==2){
+            auto packed=std::span(self.input_scratch).first(samples);
+            if(!ljeq::macos::pack_stereo(source,{static_cast<const float*>(input->mBuffers[1].mData),n},packed)){++self.invalid;return noErr;}
+            source=packed;
+        }
         auto result=std::span(self.output).first(samples);
         if(!self.process(source,result,n)){++self.invalid;return noErr;}
         // Confirm the actual diagnostic signal traversed the DSP and FIFO.
@@ -157,15 +189,16 @@ struct Capture {
             if(self.audible&&!self.halt.load(std::memory_order_acquire)){
                 // Linked gain reduction preserves the stereo image. The
                 // guard operates only on this laboratory playback path.
-                auto* dst=static_cast<float*>(output->mBuffers[0].mData);
                 uint64_t limited=0;
-                if(!self.output_guard.process(result,{dst,samples},limited)){
-                    ++self.invalid;return noErr;
-                }
+                if(!self.output_guard.process(result,result,limited)){++self.invalid;return noErr;}
+                if(self.output_planar){
+                    if(!ljeq::macos::unpack_stereo(result,{static_cast<float*>(output->mBuffers[0].mData),n},
+                        {static_cast<float*>(output->mBuffers[1].mData),n})){++self.invalid;return noErr;}
+                }else std::memcpy(output->mBuffers[0].mData,result.data(),samples*sizeof(float));
                 if(limited)self.limited_samples.fetch_add(limited,std::memory_order_relaxed);
-                // Actual post-protection output, not input or calculated EQ response.
-                if(self.analyzer)self.analyzer->push({dst,samples},n);
-                if(self.metrics)self.metrics->push({dst,samples},n);
+                // Actual post-protection interleaved PCM for analysis.
+                if(self.analyzer)self.analyzer->push(result,n);
+                if(self.metrics)self.metrics->push(result,n);
             }
             self.rendered.fetch_add(n,std::memory_order_relaxed);
         }
@@ -221,14 +254,17 @@ OutputIdentity inspect_output(){
     NSString* label=CFBridgingRelease(uid);
     const char* utf8=label.UTF8String;
     if(!utf8||!*utf8)return {};
-    result={id,stream,rate,utf8,true,true};
+    result={id,stream,rate,utf8,true,true,planar_format(format)};
     AudioDeviceID current=kAudioObjectUnknown;
     AudioStreamID current_stream=kAudioObjectUnknown;
     Float64 current_rate=0;UInt32 current_alive=0;
+    AudioStreamBasicDescription current_format{};
     if(read(kAudioObjectSystemObject,kAudioHardwarePropertyDefaultOutputDevice,current)!=noErr||current!=id||
        read(id,kAudioDevicePropertyNominalSampleRate,current_rate)!=noErr||current_rate!=rate||
        read(id,kAudioDevicePropertyDeviceIsAlive,current_alive)!=noErr||!current_alive||
-       !single_stream(id,kAudioDevicePropertyScopeOutput,current_stream)||current_stream!=stream)return {};
+       !single_stream(id,kAudioDevicePropertyScopeOutput,current_stream)||current_stream!=stream||
+       read(current_stream,kAudioStreamPropertyVirtualFormat,current_format)!=noErr||!float_stereo(current_format,rate)||
+       planar_format(current_format)!=result.planar)return {};
     return result.valid()?result:OutputIdentity{};
     }
 }
@@ -247,7 +283,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     if(output_check){
         identity=inspect_output();
         if(!identity.valid()||identity.id!=original||identity.rate!=original_rate){
-            std::cerr<<"Output requires a stable, alive, output-only interleaved stereo Float32 endpoint.\n";return 1;
+            std::cerr<<"Output requires a stable, alive, output-only stereo Float32 endpoint.\n";return 1;
         }
         if(audible&&(!verified_output||!identity.matches(*verified_output))){
             if(control)control->failure.store(3);
@@ -273,11 +309,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     AudioStreamBasicDescription format{};
     status=read(route.tap,kAudioTapPropertyFormat,format);
     if(status!=noErr)return error("Read tap format",status);
-    if(format.mFormatID!=kAudioFormatLinearPCM||format.mFormatFlags!=kAudioFormatFlagsNativeFloatPacked||
-        format.mChannelsPerFrame<1||format.mChannelsPerFrame>2||format.mBitsPerChannel!=32||
-        format.mBytesPerFrame!=format.mChannelsPerFrame*sizeof(float)||format.mFramesPerPacket!=1||
-        format.mBytesPerPacket!=format.mBytesPerFrame||!std::isfinite(format.mSampleRate)||
-        format.mSampleRate<44100||format.mSampleRate>192000||std::floor(format.mSampleRate)!=format.mSampleRate){
+    if(!float_pcm(format)){
         std::cerr<<"Unsupported diagnostic PCM format; no conversion attempted.\n";return 1;
     }
     CFStringRef tapUid=nullptr;
@@ -304,6 +336,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     UInt32 block=0;
     status=read(route.aggregate,kAudioDevicePropertyBufferFrameSize,block);
     if(status!=noErr||!block||block>LJEQ_MAX_BLOCK_FRAMES)return error("Inspect aggregate block size",status);
+    bool input_planar=planar_format(format),output_planar=false;
     if(output_check){
         AudioStreamID in=kAudioObjectUnknown,out=kAudioObjectUnknown;
         AudioStreamBasicDescription inf{},outf{};
@@ -316,11 +349,13 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             aggregate_rate!=original_rate||!float_stereo(inf,original_rate)||!float_stereo(outf,original_rate)){
             std::cerr<<"Aggregate stream layout or clock is incompatible; no output started.\n";return 1;
         }
+        input_planar=planar_format(inf);output_planar=planar_format(outf);
     }
     route.capture=std::make_unique<Capture>();
     auto& capture=*route.capture;
     capture.channels=format.mChannelsPerFrame;capture.maximum=LJEQ_MAX_BLOCK_FRAMES;capture.output_check=output_check;capture.audible=audible;
     capture.live_profile=audible&&control;
+    capture.input_planar=input_planar;capture.output_planar=output_planar;
     ljeq_settings_v1 settings{};
     if(ljeq_defaults(&settings,sizeof(settings))!=LJEQ_OK)return 1;
     settings.preamp_db=-6;

@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_chrome.hpp"
 #include <windows.h>
 #include <dwmapi.h>
 #include <array>
@@ -177,7 +178,7 @@ public:
         constexpr DWORD style=WS_CAPTION|WS_SYSMENU;
         AdjustWindowRectExForDpi(&r,style,FALSE,WS_EX_CONTROLPARENT,dpi?dpi:96);
         auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi Multichannel",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
-        if(!h)return false;ShowWindow(h,SW_SHOW);return true;
+        if(!h)return false;install_studio_chrome(h);ShowWindow(h,SW_SHOW);return true;
     }
 };
 }

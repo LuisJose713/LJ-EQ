@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/hifi_crossover.hpp>
 #include <ljeq/hifi_meter.hpp>
+#include <ljeq/hifi_bass_phase.hpp>
 #include <ljeq/control.hpp>
 #include <atomic>
 #include <algorithm>
@@ -27,12 +28,15 @@ struct Channel {
     unsigned slot=unused;double trim_db=0,delay_ms=0;bool invert=false;
     ljeq::Settings eq=flat_eq();
 };
+enum class BassFeed { summed_mono, stereo_pair };
 struct Config {
     Mode mode=Mode::stereo;
     unsigned outputs=2;
     std::array<Channel,6> channels{};
     double cutoff=80,ceiling_db=-1,rear_db=-6;
     unsigned crossover_slope=24;
+    BassFeed bass_feed=BassFeed::summed_mono;
+    std::array<double,2> bass_phase_deg{},subsonic_hz{};
 };
 inline Config defaults(Mode mode) noexcept {
     Config c{};c.mode=mode;
@@ -43,6 +47,21 @@ inline Config defaults(Mode mode) noexcept {
     if(subs){c.channels[sub1].slot=mains;c.channels[sub1].trim_db=-6;c.channels[sub1].eq=flat_eq(true);}
     if(subs==2){c.channels[sub2].slot=mains+1;c.channels[sub2].trim_db=-6;c.channels[sub2].eq=flat_eq(true);}
     return c;
+}
+// Factory starting points; never overwrite an existing custom configuration.
+// No acoustic measurement or speaker-specific calibration is implied.
+enum class ListeningPreset { reference, nearfield, living_room, outdoor };
+inline bool listening_preset(Mode mode,ListeningPreset preset,Config& out)noexcept{
+    auto c=defaults(mode);
+    if(!c.outputs)return false;
+    switch(preset){
+        case ListeningPreset::reference:break;
+        case ListeningPreset::nearfield:c.cutoff=90;c.rear_db=-12;c.ceiling_db=-2;break;
+        case ListeningPreset::living_room:c.cutoff=80;c.rear_db=-9;c.ceiling_db=-2;break;
+        case ListeningPreset::outdoor:c.cutoff=100;c.rear_db=-6;c.ceiling_db=-3;c.crossover_slope=48;break;
+        default:return false;
+    }
+    out=c;return true;
 }
 // Convert measured listener distances to relative delay. No microphone or
 // automatic room measurement. Reject the entire edit if outside capacity.
@@ -145,6 +164,8 @@ class Engine {
         if(drain&&!--drain)processed.store(transition_revision,std::memory_order_release);
     }
     HiFiCrossover crossover;
+    std::array<BassPhase,2> phase{};
+    std::array<Subsonic,2> subsonic{};
     OutputMeter meter;
     std::uint64_t total_frames=0;
     Config config{};unsigned head=0,mains=0,subs=0;
@@ -158,7 +179,14 @@ public:
         if(!confirmed||m>=layouts.size()||rate<44100||rate>192000||c.outputs<2||c.outputs>6||
             !valid(c.cutoff,40,200)||!valid(c.ceiling_db,-12,0)||!valid(c.rear_db,-24,0))return false;
         const auto [main_count,sub_count]=layouts[m];
-        if(c.outputs<main_count+sub_count)return false;
+        if(c.outputs<main_count+sub_count||
+            (c.bass_feed!=BassFeed::summed_mono&&c.bass_feed!=BassFeed::stereo_pair)||
+            (c.bass_feed==BassFeed::stereo_pair&&sub_count!=2))return false;
+        std::array<BassPhase,2> next_phase{};std::array<Subsonic,2> next_subsonic{};
+        for(unsigned i=0;i<2;++i){
+            if(i>=sub_count&&(c.bass_phase_deg[i]!=0||c.subsonic_hz[i]!=0))return false;
+            if(!next_phase[i].configure(rate,c.cutoff,c.bass_phase_deg[i])||!next_subsonic[i].configure(rate,c.subsonic_hz[i]))return false;
+        }
         unsigned seen=0;
         std::array<ljeq::Prepared,6> prepared{};
         for(unsigned i=0;i<6;++i){
@@ -170,7 +198,7 @@ public:
             seen|=1u<<p.slot;
         }
         HiFiCrossover next;if(!next.configure(rate,c.cutoff,c.crossover_slope))return false;
-        config=c;crossover=next;mains=main_count;subs=sub_count;
+        config=c;crossover=next;phase=next_phase;subsonic=next_subsonic;mains=main_count;subs=sub_count;
         for(unsigned i=0;i<6;++i)equalizers[i].install(prepared[i]);
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
         release=-std::expm1(-1./(.1*rate));
@@ -205,9 +233,15 @@ public:
         std::array<double,6> energy{};
         const auto clean=[](float x){return std::isfinite(x)?std::clamp(double(x),-16.,16.):0.;};
         for(unsigned f=0;f<frames;++f){
-            double l=clean(input[f*2]),r=clean(input[f*2+1]),bass=0;
-            if(subs){const auto s=crossover.process(l,r);l=s.main[0];r=s.main[1];bass=.5*(s.bass[0]+s.bass[1]);}
-            std::array<double,6> v{l,r,l*rear,r*rear,bass,bass};double peak=0;
+            double l=clean(input[f*2]),r=clean(input[f*2+1]);
+            std::array<double,2> bass{};
+            if(subs){
+                const auto s=crossover.process(l,r);l=s.main[0];r=s.main[1];
+                if(config.bass_feed==BassFeed::stereo_pair)bass=s.bass;
+                else bass.fill(.5*(s.bass[0]+s.bass[1]));
+                for(unsigned i=0;i<subs;++i)bass[i]=phase[i].process(subsonic[i].process(bass[i]));
+            }
+            std::array<double,6> v{l,r,l*rear,r*rear,bass[0],bass[1]};double peak=0;
             auto* dst=output.data()+std::size_t(f)*config.outputs;std::fill_n(dst,config.outputs,0.f);
             for(unsigned i=0;i<6;++i)if(config.channels[i].slot!=unused){
                 // EQ precedes the delay and shared peak guard. No per-output

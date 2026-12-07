@@ -1061,7 +1061,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     fields(a);
     // Choose the constraint at mouse-down, so releasing a key mid-gesture
     // cannot make the band jump to a different frequency or gain.
-    a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:App::DragAxis::free;
+    a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:studio(hwnd).compact()?App::DragAxis::gain:App::DragAxis::free;
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual=0;
     a.drag_start_x=x;a.drag_start_y=y;a.drag_moved=false;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,a.drag_axis==App::DragAxis::gain?L"Solo ganancia · Frecuencia bloqueada":a.drag_axis==App::DragAxis::frequency?L"Solo frecuencia · Ganancia bloqueada":L"Arrastre libre · Shift: ganancia · Ctrl: frecuencia (antes de arrastrar)");

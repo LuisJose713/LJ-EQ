@@ -110,12 +110,20 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(speed&&speed_state!=UINT(-1)&&(speed_state&MF_CHECKED)!=0,"selected spectrum speed is checked");
         SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
         SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
+        // Hosted runners may have a work area too small for the full editor.
+        // The synthetic window test needs its full client geometry, irrespective
+        // of the runner display size. Physical display behavior is not claimed.
+        const auto initial_dpi=GetDpiForWindow(window);
+        RECT full_bounds{0,0,MulDiv(1100,initial_dpi,96),MulDiv(720,initial_dpi,96)};
+        AdjustWindowRectExForDpi(&full_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,initial_dpi);
+        SetWindowPos(window,nullptr,0,0,full_bounds.right-full_bounds.left,full_bounds.bottom-full_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         select(window,113,2); // Rock
         for(unsigned i=0;i<16;++i)check(!GetDlgItem(window,200+i),"no duplicate band cards");
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103);
         const ljeq::DpiGeometry dpi{GetDpiForWindow(window)};
         RECT client{};GetClientRect(window,&client);
         const ljeq::StudioLayout layout{dpi.extent(client.right),dpi.extent(client.bottom)};
+        check(!layout.compact(),"full layout available for editing test");
         const auto graph=layout.graph();
         const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
         ljeq_settings_v1 initial{};
@@ -235,10 +243,27 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto prior_hz=value(hz),prior_gain=value(gain);
         const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         RECT normal{};GetWindowRect(window,&normal);
-        RECT small{0,0,dpi.px(460),dpi.px(280)};
-        AdjustWindowRectExForDpi(&small,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
-        SetWindowPos(window,nullptr,0,0,small.right-small.left,small.bottom-small.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        RECT compact_bounds{0,0,dpi.px(460),dpi.px(280)};
+        AdjustWindowRectExForDpi(&compact_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
+        SetWindowPos(window,nullptr,0,0,compact_bounds.right-compact_bounds.left,compact_bounds.bottom-compact_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check(IsWindowVisible(GetDlgItem(window,113))&&!IsWindowVisible(gain)&&!IsWindowVisible(GetDlgItem(window,117)),"compact shows only preset and graph");
+        RECT compact_client{};GetClientRect(window,&compact_client);
+        const ljeq::StudioLayout compact_layout{dpi.extent(compact_client.right),dpi.extent(compact_client.bottom)};
+        check(compact_layout.compact(),"compact geometry active");
+        const auto cg=compact_layout.graph();
+        const auto compact_point=[&](double f,double db){return MAKELPARAM(dpi.px(cg.x(f)),dpi.px(cg.y(db)));};
+        const double f=std::stod(prior_hz),db=std::stod(prior_gain);
+        const auto origin=compact_point(f,db),horizontal=compact_point(f*1.5,db);
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,origin);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,horizontal);
+        SendMessageW(window,WM_LBUTTONUP,0,horizontal);
+        check(value(hz)==prior_hz&&value(gain)==prior_gain,"compact horizontal motion must not change filters");
+        const auto vertical=compact_point(f*1.5,db-3);
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,origin);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,vertical);
+        SendMessageW(window,WM_LBUTTONUP,0,vertical);
+        check(value(hz)==prior_hz&&std::abs(std::stod(value(gain))-(db-3))<1,"compact vertical drag changes gain only");
+        SendMessageW(window,WM_COMMAND,400,0);
         SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
         exercised=true;

@@ -331,19 +331,20 @@ import Carbon
         refresh(); saveSession()
         status = "Perfil aplicado a la curva seleccionada"
     }
-    func applyVocalPreset(_ mode: UInt32) {
-        guard route == nil, let engine, bands.indices.contains(selection), mode <= 3 else { return }
+    func applyVocalPreset(_ mode: UInt32, intensity: UInt32 = 100) {
+        guard route == nil, let engine, bands.indices.contains(selection), mode <= 3, (1...100).contains(intensity), mode >= 2 || intensity == 100 else { return }
         let natural = mode >= 2
         let focus = mode == 1 || mode == 3
-        let name = (focus ? "Enfocar voz" : "Atenuar voz") + (natural ? " · natural" : " (centro)")
+        let name = (focus ? "Enfocar voz" : "Atenuar voz") + (natural ? " · natural \(intensity) %" : " (centro)")
         let alert = NSAlert()
         alert.messageText = name
         alert.informativeText = natural
             ? "Crea un perfil Mid/Side con atenuación suave de medios y conserva margen de preamp. Reemplaza el perfil y la dinámica actuales. No separa voces; Deshacer recupera el perfil anterior."
             : "Cambia a Mid/Side y reemplaza el perfil actual, incluida la dinámica. No separa voces con IA; Deshacer recupera el perfil anterior."
         alert.addButton(withTitle:"Aplicar"); alert.addButton(withTitle:"Cancelar")
-        guard alert.runModal() == .alertFirstButtonReturn,
-              ljstudio_vocal_preset(engine,mode,UInt32(selection)) != 0 else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, route == nil, bands.indices.contains(selection) else { return }
+        let ok = natural ? ljstudio_vocal_intensity(engine,mode,UInt32(selection),intensity) : ljstudio_vocal_preset(engine,mode,UInt32(selection))
+        guard ok != 0 else { return }
         editEpoch &+= 1; profileTitle = natural ? name : (focus ? "Enfocar voz" : "Atenuar voz")
         refresh(); saveSession(); status = natural ? "Perfil natural Mid/Side · medios suavizados · no separa instrumentos" : "Perfil Mid/Side aplicado · aislamiento aproximado del centro"
     }
@@ -1015,8 +1016,16 @@ struct StudioView: View {
                         Button("Atenuar voz") { model.applyVocalPreset(0) }
                         Button("Enfocar voz") { model.applyVocalPreset(1) }
                         Divider()
-                        Button("Atenuar voz · natural") { model.applyVocalPreset(2) }
-                        Button("Enfocar voz · natural") { model.applyVocalPreset(3) }
+                        Menu("Atenuar voz · natural") {
+                            ForEach([25,50,75,100],id:\.self) { percent in
+                                Button("\(percent) %") { model.applyVocalPreset(2,intensity:UInt32(percent)) }
+                            }
+                        }
+                        Menu("Enfocar voz · natural") {
+                            ForEach([25,50,75,100],id:\.self) { percent in
+                                Button("\(percent) %") { model.applyVocalPreset(3,intensity:UInt32(percent)) }
+                            }
+                        }
                     }.disabled(model.routeState != 0)
                     Menu("Equipos") {
                         ForEach(StudioModel.equipmentNames.indices,id:\.self) { index in

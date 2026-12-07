@@ -77,5 +77,28 @@ int main(){
         check(!render->process(in.list(),out.list()));
         check(std::all_of(output.begin(),output.end(),[](float v){return v==0;}));
     }
+    // Physical device stream: six channels, stereo source only in slots 1/2.
+    // Both HAL layouts must preserve the original audio on silent checks
+    // and reject discrete-channel content rather than discard it.
+    for(bool planar:{false,true}){
+        auto profile=defaults(Mode::quad_dual);
+        HiFiOutputPlan plan{};plan.rate=48000;plan.physical_channels=6;plan.confirmed=true;
+        for(unsigned role=0;role<6;++role)plan.slots[role]=profile.channels[role].slot;
+        auto render=std::make_unique<HiFiHalRender>();
+        check(render->prepare(format(6,48000,planar),format(6,48000,planar),n,profile,plan));
+        std::array<float,n*6> input{},output{};
+        for(unsigned i=0;i<n;++i){
+            input[planar?i:i*6]=.2f;input[planar?n+i:i*6+1]=.05f;
+        }
+        Buffers in,out;in.bind(input.data(),6,n,planar);out.bind(output.data(),6,n,planar);
+        check(render->process(in.list(),out.list()));
+        check(render->frames()==n&&render->signal_frames()==n);
+        for(unsigned c=0;c<6;++c)check(output[planar?c*n:c]==0.f);
+        for(unsigned i=0;i<100;++i)check(render->process(in.list(),out.list()));
+        check(std::abs(output[planar?plan.slots[sub1]*n:plan.slots[sub1]]-.125*std::pow(10.,-.3))<.001);
+        input[planar?2*n:2]=.001f;
+        check(!render->process(in.list(),out.list())&&render->failed()&&render->rejected_source());
+        check(std::all_of(output.begin(),output.end(),[](float x){return x==0;}));
+    }
     std::cout<<"OK: 144 Core Audio format/layout cases plus silent diagnostic protection; synthetic IOProc only\n";
 }

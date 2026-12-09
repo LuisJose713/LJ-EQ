@@ -123,42 +123,56 @@ private enum StudioPalette {
     func stopAudio() {
         if let route { ljroute_stop(route); pollAudio() }
     }
+    private func clearSpectrum(_ message: String) {
+        if !spectrumLeft.isEmpty { spectrumLeft = [] }
+        if !spectrumRight.isEmpty { spectrumRight = [] }
+        spectrumFrame = 0
+        if spectrumStatus != message { spectrumStatus = message }
+    }
     func pollAudio(visual: Bool = true) {
         guard let route else { if !sessionStereoPeaks.isEmpty { sessionStereoPeaks=[] }; return }
         ljroute_set_analysis(route,visual ? 1 : 0)
-        routeState = ljroute_status(route)
+        let state = ljroute_status(route)
+        if routeState != state { routeState = state }
         let recovered = ljroute_recoveries(route)
         if recovered != recoveryCount {
-            recoveryCount = recovered; spectrumFrame = 0; spectrumLeft = []; spectrumRight = []
+            recoveryCount = recovered; clearSpectrum("Espectro esperando datos")
         }
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0
         if hasReading { lastEngineReading = reading; lastEngineState = routeState; lastEngineRevision = requestedRevision; lastEngineRecovery = recovered }
         let liveRate: UInt32 = hasReading && routeState == 3 && !soloActive && reading.sample_rate >= 44100 && reading.sample_rate <= 192000 ? reading.sample_rate : 48000
-        if visual && responseRate != liveRate { responseRate = liveRate; rebuildCurve() }
-        if hasReading && reading.sample_rate > 0 && routeState <= 4 {
-            routeTelemetry = String(format: "Ruta PCM Float32 · %.1f kHz · %llu cuadros · %u s restantes",
+        // A hidden window may consume the final route event before it is shown again.
+        // Restore the offline response rate even if visual analysis is suspended.
+        if (visual || state == 5 || state == 6) && responseRate != liveRate { responseRate = liveRate; rebuildCurve() }
+        var telemetry = ""
+        if visual && hasReading && reading.sample_rate > 0 && routeState <= 4 {
+            telemetry = String(format: "Ruta PCM Float32 · %.1f kHz · %llu cuadros · %u s restantes",
                 Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
-            if continuousAudio { routeTelemetry = String(format:"PCM Float32 · %.1f kHz · %llu cuadros · continuo",Double(reading.sample_rate)/1000,reading.frames) }
-            if reading.limited_samples > 0 { routeTelemetry += " · Reduce preamp" }
-        } else { routeTelemetry = "" }
+            if continuousAudio { telemetry = String(format:"PCM Float32 · %.1f kHz · %llu cuadros · continuo",Double(reading.sample_rate)/1000,reading.frames) }
+            if reading.limited_samples > 0 { telemetry += " · Reduce preamp" }
+        }
+        if routeTelemetry != telemetry { routeTelemetry = telemetry }
         if visual && routeState == 3 {
             var left = [Float](repeating: -100, count: 96), right = left
             var frame: UInt64 = 0, dropped: UInt64 = 0, gaps: UInt64 = 0
             if ljroute_spectrum(route, &left, &right, 96, &frame, &dropped, &gaps) != 0 {
                 if frame != spectrumFrame { spectrumLeft = left; spectrumRight = right; spectrumFrame = frame }
-                spectrumStatus = dropped > 0 || gaps > 0 ? "Espectro de salida · pérdidas de análisis" : "Espectro de salida · L/R · dBFS"
-            } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro esperando datos" }
-        } else { spectrumLeft = []; spectrumRight = []; spectrumStatus = "Espectro sin señal" }
+                let message = dropped > 0 || gaps > 0 ? "Espectro de salida · pérdidas de análisis" : "Espectro de salida · L/R · dBFS"
+                if spectrumStatus != message { spectrumStatus = message }
+            } else { clearSpectrum("Espectro esperando datos") }
+        } else { clearSpectrum("Espectro sin señal") }
         var metrics = LJRouteMetrics()
         if visual && routeState == 3 && ljroute_metrics(route, &metrics) != 0 {
             func reading(_ flag: UInt32, _ value: Double) -> String {
                 guard metrics.flags & flag != 0 else { return "—" }
                 return value.isFinite ? String(format: "%.1f", value) : "−∞"
             }
-            metricLabels = [reading(1, metrics.momentary), reading(2, metrics.short_term),
+            let labels = [reading(1, metrics.momentary), reading(2, metrics.short_term),
                 reading(4, metrics.integrated), reading(8, max(metrics.peak_l, metrics.peak_r))]
-            metricLoss = metrics.flags & 48 != 0
+            if metricLabels != labels { metricLabels = labels }
+            let loss = metrics.flags & 48 != 0
+            if metricLoss != loss { metricLoss = loss }
             // The bridge reports reconstructed session peaks in dBTP, not
             // instantaneous sample peaks. Never label them as a live meter.
             let peaks = [metrics.peak_l,metrics.peak_r]
@@ -166,16 +180,19 @@ private enum StudioPalette {
             let next = valid ? peaks : []
             if sessionStereoPeaks != next { sessionStereoPeaks=next }
         } else {
-            metricLabels = ["—","—","—","—"]; metricLoss = false
+            let labels = ["—","—","—","—"]
+            if metricLabels != labels { metricLabels = labels }
+            if metricLoss { metricLoss = false }
             if !sessionStereoPeaks.isEmpty { sessionStereoPeaks=[] }
         }
+        var nextStatus = routeStatus
         switch routeState {
-        case 1: routeStatus = recoveryCount > 0 ? "Reconectando al mismo dispositivo · intento \(recoveryCount)/2 · audio original" : "Comprobando salida · música original intacta"
-        case 2: routeStatus = "Iniciando DSP · esperando PCM"
+        case 1: nextStatus = recoveryCount > 0 ? "Reconectando al mismo dispositivo · intento \(recoveryCount)/2 · audio original" : "Comprobando salida · música original intacta"
+        case 2: nextStatus = "Iniciando DSP · esperando PCM"
         case 3:
             let rev = ljroute_processed(route)
-            routeStatus = soloActive ? "Solo de banda · −12 dB · prueba" : (continuousAudio ? "DSP continuo · " : "DSP de prueba · ") + (rev == requestedRevision ? "revisión procesada " + String(rev) : "actualizando filtros")
-        case 4: routeStatus = "Deteniendo ruta · restaurando audio"
+            nextStatus = soloActive ? "Solo de banda · −12 dB · prueba" : (continuousAudio ? "DSP continuo · " : "DSP de prueba · ") + (rev == requestedRevision ? "revisión procesada " + String(rev) : "actualizando filtros")
+        case 4: nextStatus = "Deteniendo ruta · restaurando audio"
         case 5, 6:
             let reasons: [UInt32: String] = [
                 1: "Permiso, formato o inicio no disponible",
@@ -185,11 +202,12 @@ private enum StudioPalette {
                 7: "Limpieza incompleta · reinicia LJ-EQ",
                 8: "Sin señal de audio"
             ]
-            routeStatus = routeState == 5 ? "Prueba finalizada · confirma audio original" :
+            nextStatus = routeState == 5 ? "Prueba finalizada · confirma audio original" :
                 "Ruta detenida · " + (reasons[reading.failure] ?? "Diagnóstico no disponible")
             ljroute_destroy(route); self.route = nil; routeState = 0; soloActive = false; continuousAudio = false
         default: break
         }
+        if routeStatus != nextStatus { routeStatus = nextStatus }
     }
     private func submitAudioProfile() {
         guard let route, routeState <= 3 else { return }
@@ -705,17 +723,19 @@ private enum StudioPalette {
     func stopCheck() {
         if let checkRoute { checkCancelled = true; liveEditing = false; ljroute_stop(checkRoute); checkStatus = "Cerrando ruta…" }
     }
-    func pollCheck() {
+    func pollCheck(visual: Bool = true) {
         guard let route = checkRoute else { return }
         let state = ljroute_status(route)
-        liveEditing = continuousHiFi && ljroute_hifi_edit_ready(route) != 0
+        let editing = continuousHiFi && ljroute_hifi_edit_ready(route) != 0
+        if liveEditing != editing { liveEditing = editing }
         var reading = LJRouteReading()
         if ljroute_read(route,&reading) != 0 { lastHiFiReading = reading; lastHiFiState = state; lastHiFiRevision = requestedHiFiRevision; lastHiFiOutputs = outputCount }
         var peaks = [Float](repeating:0,count:6)
         var channels: UInt32 = 0
-        if (state == 3 || (state == 5 && reading.processed == 1 && !checkCancelled)),
+        if ((visual && state == 3) || (state == 5 && reading.processed == 1 && !checkCancelled)),
            ljroute_hifi_peaks(route,&peaks,6,&channels) != 0 && channels >= 2 && channels <= 6 {
-            checkPeaks = Array(peaks.prefix(Int(channels)))
+            let next = Array(peaks.prefix(Int(channels)))
+            if checkPeaks != next { checkPeaks = next }
         } else if !checkPeaks.isEmpty { checkPeaks = [] }
         switch state {
         case 1: checkStatus = audibleTrial ? "Hi-Fi · preparando ruta verificada…" : toneRole == nil ? "Comprobando dispositivo y formato…" : "Preparando tono…"
@@ -1581,18 +1601,18 @@ struct StudioView: View {
                 while !Task.isCancelled {
                     let hidden = minimized || NSApp.isHidden
                     model.pollAudio(visual:!hidden)
-                    hifi.pollCheck()
+                    hifi.pollCheck(visual:!hidden)
                     do { try await Task.sleep(nanoseconds:hidden ? 1_000_000_000 : 200_000_000) }
                     catch { return }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
                 if (note.object as? NSWindow)?.title == "LJ-EQ Studio" {
-                    minimized = true; model.flushSession(); hifi.flush()
+                    minimized = true; model.pollAudio(visual:false); hifi.pollCheck(visual:false); model.flushSession(); hifi.flush()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didDeminiaturizeNotification)) { note in
-                if (note.object as? NSWindow)?.title == "LJ-EQ Studio" { minimized = false; model.pollAudio() }
+                if (note.object as? NSWindow)?.title == "LJ-EQ Studio" { minimized = false; model.pollAudio(); hifi.pollCheck() }
             }
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
                 startup.refresh()

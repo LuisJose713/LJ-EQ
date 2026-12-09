@@ -128,8 +128,10 @@ struct Capture {
     bool prepare(UInt32 rate,const ljeq_settings_v1& settings,const ljeq_band_v1* audition=nullptr){
         if(audible&&!output_guard.prepare(rate))return false;
         if(live_profile){
-            analyzer=std::make_unique<ljeq::SpectrumTap>();if(!analyzer->configure(rate,8192,2))return false;
-            metrics=std::make_unique<ljeq::macos::OutputMetrics>();if(!metrics->configure(rate))return false;
+            // Analysis is optional: an unsupported loudness hop must not
+            // prevent otherwise compatible PCM from reaching the DSP.
+            analyzer=std::make_unique<ljeq::SpectrumTap>();if(!analyzer->configure(rate,8192,2))analyzer.reset();
+            metrics=std::make_unique<ljeq::macos::OutputMetrics>();if(!metrics->configure(rate))metrics.reset();
         }
         if(audition){if(channels!=2)return false;solo.emplace();return solo->prepare(*audition,rate);}
         if(channels==1){mono=std::make_unique<Mono>();return mono->prepare(rate,settings)==LJEQ_OK;}

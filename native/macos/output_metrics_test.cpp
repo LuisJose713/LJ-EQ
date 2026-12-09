@@ -26,6 +26,12 @@ int main(){
         check(!m->poll(r));
         check(m->push(pcm,480)&&m->poll(r));
         check(r.end_frame==960+fs*2&&r.gaps==1&&r.dropped==0&&!(r.flags&7));
+        check((r.flags&64)&& (r.flags&8));
+        for(unsigned block=0;block<fs*4/480+1;++block){check(m->push(pcm,480)&&m->poll(r));}
+        check((r.flags&79)==79&&!(r.flags&16)); // valid segment, not whole session
+        check(!m->configure(48001));
+        check(!m->push(pcm,480)&&!m->poll(r));
+        check(m->configure(fs)&&m->push(pcm,480)&&m->poll(r)&&!(r.flags&64));
     }
     std::cout<<"OK: output LUFS M/S/I, reconstructed stereo peaks, four rates and loss invalidation\n";
 }

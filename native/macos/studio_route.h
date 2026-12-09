@@ -53,7 +53,7 @@ int ljroute_read(const LJRoute*,LJRouteReading*);
 // 96 logarithmic peak-dBFS buckets from post-protection PCM; returns 0 if unavailable/stale.
 int ljroute_spectrum(const LJRoute*,float* left,float* right,uint32_t count,uint64_t* end_frame,uint64_t* dropped,uint64_t* gaps);
 // Estimated LUFS and 4x reconstructed session peak (not certified).
-// flags: 1 M, 2 S, 4 I, 8 peak, 16 loss, 32 overflow.
+// flags: 1 M, 2 S, 4 I, 8 peak, 16 loss, 32 integrated overflow, 64 resumed segment.
 typedef struct LJRouteMetrics {
     uint64_t end_frame,dropped,gaps;
     uint32_t flags;

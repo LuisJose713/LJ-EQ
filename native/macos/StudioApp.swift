@@ -62,6 +62,8 @@ private enum StudioPalette {
     @Published private(set) var metricLabels = ["—","—","—","—"]
     @Published private(set) var sessionStereoPeaks: [Double] = []
     @Published private(set) var metricLoss = false
+    @Published private(set) var metricSegment = false
+    @Published private(set) var metricOverflow = false
     private var route: OpaquePointer?
     private var requestedRevision: UInt64 = 0
     private let engine: OpaquePointer?
@@ -171,8 +173,12 @@ private enum StudioPalette {
             let labels = [reading(1, metrics.momentary), reading(2, metrics.short_term),
                 reading(4, metrics.integrated), reading(8, max(metrics.peak_l, metrics.peak_r))]
             if metricLabels != labels { metricLabels = labels }
-            let loss = metrics.flags & 48 != 0
+            let loss = metrics.flags & 16 != 0
             if metricLoss != loss { metricLoss = loss }
+            let segment = metrics.flags & 64 != 0
+            if metricSegment != segment { metricSegment = segment }
+            let overflow = metrics.flags & 32 != 0
+            if metricOverflow != overflow { metricOverflow = overflow }
             // The bridge reports reconstructed session peaks in dBTP, not
             // instantaneous sample peaks. Never label them as a live meter.
             let peaks = [metrics.peak_l,metrics.peak_r]
@@ -183,6 +189,8 @@ private enum StudioPalette {
             let labels = ["—","—","—","—"]
             if metricLabels != labels { metricLabels = labels }
             if metricLoss { metricLoss = false }
+            if metricSegment { metricSegment = false }
+            if metricOverflow { metricOverflow = false }
             if !sessionStereoPeaks.isEmpty { sessionStereoPeaks=[] }
         }
         var nextStatus = routeStatus
@@ -1293,7 +1301,7 @@ struct StudioView: View {
         let peaks = model.routeState == 3 ? model.sessionStereoPeaks : []
         return VStack(spacing:5) {
             Text("PICO dBTP").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-            Text("Sesión · est.").font(.caption2).foregroundStyle(.secondary)
+            Text(model.metricSegment ? "Tramo · est." : "Sesión · est.").font(.caption2).foregroundStyle(.secondary)
             HStack(spacing:6) {
                 Text("L").frame(width:23)
                 Text("R").frame(width:23)
@@ -1811,6 +1819,11 @@ struct StudioView: View {
             }
             if model.metricLoss {
                 Text("Medición incompleta · pérdidas de análisis").font(.caption).foregroundStyle(.orange)
+            } else if model.metricSegment {
+                Text("LUFS integrado y pico estimados desde la última reanudación del análisis").font(.caption).foregroundStyle(.secondary)
+            }
+            if model.metricOverflow {
+                Text("LUFS integrado alcanzó su límite de historial; el pico sigue disponible si no hubo pérdidas").font(.caption).foregroundStyle(.orange)
             }
             if !console && model.bands.indices.contains(model.selection) {
                 let band = model.bands[model.selection], token = model.editEpoch

@@ -21,10 +21,13 @@ class OutputMetrics {
 public:
     struct Reading{
         uint64_t end_frame=0,dropped=0,gaps=0;
-        uint32_t flags=0; // 1 M, 2 S, 4 I, 8 peak, 16 loss, 32 overflow
+        uint32_t flags=0; // 1 M, 2 S, 4 I, 8 peak, 16 loss, 32 overflow, 64 segment
         double momentary=0,short_term=0,integrated=0,peak_l=0,peak_r=0;
     };
     bool configure(unsigned rate)noexcept{
+        // Quiescent-only configuration. A failed reconfiguration must not
+        // retain the previous clock as an apparently valid measurement.
+        configured=false;
         if(!loud.configure(rate,2))return false;
         peak.reset();max_l=max_r=0;source=expected=gaps=last_loss=0;
         write.store(0);read.store(0);dropped.store(0);configured=true;return true;
@@ -68,7 +71,7 @@ public:
         next.peak_l=db(max_l);next.peak_r=db(max_r);
         next.flags=(local.momentary_ready?1u:0u)|(local.short_ready?2u:0u)|
             (integrated.ready&&!next.dropped?4u:0u)|(expected&&!next.dropped?8u:0u)|
-            (next.dropped?16u:0u)|(integrated.overflow?32u:0u);
+            (next.dropped?16u:0u)|(integrated.overflow?32u:0u)|(next.gaps?64u:0u);
         out=next;return true;
     }
 };

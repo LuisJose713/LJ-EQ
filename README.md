@@ -1,12 +1,11 @@
 # LJ-EQ Studio
 
-Ecualizador paramétrico nativo C++20 para Windows x64. Hasta 16 bandas, DSP de doble precisión y perfiles locales. No requiere Java.
+Ecualizador paramétrico nativo C++20 para Windows x64. Hasta 16 bandas, DSP de doble precisión y perfiles locales.
 
 ## Versiones
 
 - **Código actual:** 0.6.5 (consulta [native/VERSION](native/VERSION)). Candidato de desarrollo.
 - **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). El canal de actualización conserva esa versión hasta publicar un paquete revisado y firmado.
-- **Java 0.4.11:** archivado en [archive/java-0.4.11](https://github.com/LuisJose713/LJ-EQ/tree/archive/java-0.4.11). No forma parte de la compilación de main.
 
 ## Construir en Windows
 

@@ -1098,6 +1098,7 @@ struct StudioView: View {
     @StateObject private var startup = StudioStartup.shared
     @StateObject private var updates = StudioUpdates()
     @State private var minimized = false
+    @State private var applicationHidden = false
     @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil
     @State private var graphGestureActive = false
@@ -1625,14 +1626,17 @@ struct StudioView: View {
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
                 startup.refresh()
             }
-            .onAppear { hifi.restore(); startup.refresh(); if !NSApp.isHidden && !minimized { updates.tick() } }
-            .task(id: minimized) {
-                guard !minimized else { return }
-                // Check on visibility and at a low-frequency cadence only.
-                while !Task.isCancelled {
-                    if !NSApp.isHidden { updates.tick() }
-                    do { try await Task.sleep(nanoseconds:60_000_000_000) } catch { return }
-                }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)) { _ in
+                applicationHidden = true; model.pollAudio(visual:false); hifi.pollCheck(visual:false)
+            }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didUnhideNotification)) { _ in
+                applicationHidden = false
+                model.pollAudio(visual:!minimized); hifi.pollCheck(visual:!minimized)
+            }
+            .onAppear { hifi.restore(); startup.refresh(); applicationHidden = NSApp.isHidden }
+            .task(id: !minimized && !applicationHidden && updates.automatic) {
+                guard !minimized, !applicationHidden, updates.automatic else { return }
+                await updates.automaticLoop()
             }
             .onDisappear { model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
             .onReceive(NotificationCenter.default.publisher(for:Notification.Name("LJEQSystemWillSleep"))) { _ in

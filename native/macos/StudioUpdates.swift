@@ -24,6 +24,18 @@ private final class NoUpdateRedirect: NSObject, URLSessionTaskDelegate {
         guard automatic,!checking,ProcessInfo.processInfo.systemUptime >= nextCheck else { return }
         start()
     }
+    // Called only while the app is visible and automatic checks are enabled.
+    // Await the actual check before sleeping so retry deadlines are respected.
+    func automaticLoop() async {
+        while automatic && !Task.isCancelled {
+            tick()
+            if let worker { await worker.value }
+            guard automatic, !Task.isCancelled else { return }
+            let delay = min(21600.0,max(1.0,nextCheck-ProcessInfo.processInfo.systemUptime))
+            do { try await Task.sleep(nanoseconds:UInt64(delay*1_000_000_000)) }
+            catch { return }
+        }
+    }
     func start() {
         guard !checking else { return }
         checking = true; available = nil; status = "Buscando versión…"
@@ -58,7 +70,10 @@ private final class NoUpdateRedirect: NSObject, URLSessionTaskDelegate {
                 let (_,answer) = try await session.bytes(for:head)
                 guard let h = answer as? HTTPURLResponse,h.url == archive,h.statusCode == 200 else { self.status = "Versión sin paquete disponible"; return }
                 self.available = release; self.status = "Nueva versión · v\(release.version)"
-            } catch { self.status = "Sin conexión · Reintentar" }
+            } catch {
+                self.status = "Sin conexión · Reintentar"
+                self.nextCheck = ProcessInfo.processInfo.systemUptime + 15*60
+            }
         }
     }
     func openDownload() {

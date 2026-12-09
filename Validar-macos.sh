@@ -29,6 +29,7 @@ xcrun lipo "$dylib" -verify_arch arm64
 codesign --force --sign - "$dylib"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+bash native/macos/verify_bundle.sh "$app" "$(cat native/VERSION)"
 echo "Studio bundle validated structurally and ad-hoc signed for local testing."
 echo "This does not verify audio permissions, listening, notarization or distribution."
 echo "Local build and synthetic tests complete. No system audio was captured."

@@ -28,17 +28,20 @@ int main(){
     RevisionHealth invalid(0);check(!invalid.observe(1,2,3));
     RevisionHealth regression(0);check(regression.observe(1,5,4)&&!regression.observe(2,5,3));
     RevisionHealth clock(10);check(!clock.observe(9,0,0));
-    // Simulate eight hours of callback progress, including silent PCM.
+    // Simulate 24 hours of callback progress, including silent PCM.
     // The watchdog must not confuse elapsed session time with a fault.
     TapHealth long_run(0);RevisionHealth long_revision(0);
     uint64_t frames=0,revision=1;
-    for(uint64_t ms=50;ms<=8ull*60*60*1000;ms+=50){
+    const uint64_t end=24ull*60*60*1000;
+    for(uint64_t ms=50;ms<=end;ms+=50){
         frames+=2400;
         if(ms%10000==0)++revision;
         check(long_run.observe(ms,frames,false,true)==TapFault::none);
-        check(long_revision.observe(ms,revision,revision)==true);
+        // A new revision is pending for 50 ms before callback acknowledgment.
+        const uint64_t processed=ms%10000==0?revision-1:revision;
+        check(long_revision.observe(ms,revision,processed));
     }
-    const uint64_t end=8ull*60*60*1000;
+    check(frames==4147200000ull&&revision==8641);
     check(long_run.observe(end+1499,frames,false,true)==TapFault::none);
     check(long_run.observe(end+1500,frames,false,true)==TapFault::stalled);
     TapHealth unplug(0);check(unplug.observe(50,2400,false,true)==TapFault::none);
@@ -52,5 +55,5 @@ int main(){
     check(!fresh_analysis_frame(100,100,0));
     check(fresh_analysis_frame(UINT64_MAX,UINT64_MAX-100,48000));
     check(!fresh_analysis_frame(UINT64_MAX,1,48000));
-    std::cout<<"OK: bounded tap recovery, stalled callbacks, device change, invalid PCM, teardown and revision progress gates\n";
+    std::cout<<"OK: 24 simulated hours, 1728000 observations, 8640 edits, stall and route fault checks\n";
 }

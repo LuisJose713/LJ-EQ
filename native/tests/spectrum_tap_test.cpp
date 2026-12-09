@@ -28,6 +28,25 @@ int main(){
     check(t->push(pcm,1024)&&t->poll(*out));
     check(out->end_frame==17+48000+1024&&out->gaps==1&&out->dropped==0);
     check(std::abs(out->spectrum.left[0]-.125)<1e-7);
+    // Newest-display path: multiple completed windows, partial tail,
+    // gap invalidation and overflow accounting without extra FFTs.
+    check(t->configure(192000,1024,2));
+    for(unsigned j=1;j<=4;++j){
+        std::fill(pcm.begin(),pcm.end(),.125f*j);check(t->push(pcm,1024));
+    }
+    std::fill(pcm.begin(),pcm.end(),.75f);
+    check(t->push(pcm,17)&&t->poll_latest(*out));
+    check(out->end_frame==4096&&out->gaps==0&&out->dropped==0&&std::abs(out->spectrum.left[0]-.5)<1e-7);
+    check(t->push(pcm,1007)&&t->poll_latest(*out)&&out->end_frame==5120);
+    check(std::abs(out->spectrum.left[0]-.75)<1e-7&&!t->poll_latest(*out));
+    check(t->configure(48000,1024,2));
+    check(t->push(pcm,1024));t->skip(100);check(t->push(pcm,17));
+    check(!t->poll_latest(*out)); // old completed window must not survive gap
+    check(t->push(pcm,1007)&&t->poll_latest(*out)&&out->end_frame==2148&&out->gaps==1&&out->dropped==0);
+    check(t->configure(48000,1024,2));
+    for(unsigned j=0;j<4;++j){check(t->push(pcm,8192));}
+    check(t->push(pcm,111)&&t->poll_latest(*out)&&out->end_frame==32768&&out->dropped==111);
+    check(t->push(pcm,1024)&&t->poll_latest(*out)&&out->end_frame==33903&&out->gaps==1);
     check(t->configure(96000,1024,1));
     constexpr unsigned blocks=1000;std::atomic<bool> done{false},valid{true};
     std::thread producer([&]{std::array<float,1024> x{};x.fill(.125f);for(unsigned i=0;i<blocks;++i){if(!t->push(x,1024))valid=false;if(i%7==0)std::this_thread::yield();}done.store(true);});

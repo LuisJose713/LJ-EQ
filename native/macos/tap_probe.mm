@@ -449,8 +449,9 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             control->frames.store(capture.rendered.load());
             control->limited_samples.store(capture.limited_samples.load());
             if(control->analysis_enabled->load(std::memory_order_acquire)&&capture.analyzer){
-                bool available=false;
-                for(unsigned i=0;i<4&&capture.analyzer->poll(*fft);++i)available=true;
+                // The UI displays only the newest complete spectrum. Do
+                // not calculate FFTs for intermediate windows it never sees.
+                const bool available=capture.analyzer->poll_latest(*fft);
                 ljeq::macos::DisplaySpectrum display{};
                 if(available&&ljeq::macos::display_spectrum(fft->spectrum,display)){
                     std::lock_guard lock(control->analysis_mutex);

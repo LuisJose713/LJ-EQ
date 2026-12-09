@@ -18,7 +18,7 @@ private:
     std::uint64_t source=0,expected=0,gaps=0;
     unsigned n=0,channels=0,filled=0;
     Spectrum fft;
-    std::array<float,Spectrum::max_size*2> window{};
+    std::array<float,Spectrum::max_size*2> window{},latest_window{};
 public:
     bool configure(unsigned rate,unsigned size,unsigned ch) noexcept {
         if((ch!=1&&ch!=2)||!fft.configure(rate,size))return false;
@@ -49,6 +49,31 @@ public:
                 out.end_frame=expected;out.dropped=dropped.load(std::memory_order_relaxed);out.gaps=gaps;return true;}
         }
         read.store(r,std::memory_order_release);return false;
+    }
+    // Display-only consumer: scan one bounded queue snapshot, but transform
+    // only its newest complete contiguous window. Retain any trailing partial
+    // window. A discontinuity invalidates earlier candidates in this poll.
+    // Deliberately skipped display windows do not count as lost PCM.
+    bool poll_latest(Result& out) noexcept {
+        if(!channels)return false;
+        auto r=read.load(std::memory_order_relaxed);
+        const auto w=write.load(std::memory_order_acquire);
+        const auto count=std::size_t(n)*channels;
+        std::uint64_t end=0;
+        while(r!=w){
+            const auto v=ring[r&(capacity-1)];++r;
+            if(v.sequence!=expected){filled=0;++gaps;end=0;}
+            expected=v.sequence+1;
+            window[filled*channels]=v.l;
+            if(channels==2)window[filled*2+1]=v.r;
+            if(++filled==n){
+                filled=0;std::copy_n(window.data(),count,latest_window.data());end=expected;
+            }
+        }
+        read.store(r,std::memory_order_release);
+        if(!end)return false;
+        if(!fft.analyze({latest_window.data(),count},channels,out.spectrum))return false;
+        out.end_frame=end;out.dropped=dropped.load(std::memory_order_relaxed);out.gaps=gaps;return true;
     }
 };
 }

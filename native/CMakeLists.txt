@@ -519,12 +519,14 @@ if(LJEQ_MACOS_STUDIO)
   target_link_libraries(ljeq_studio_route PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio" "-framework Foundation")
   # Compile the editor through the system Swift compiler. The C header
   # supplies the stable bridge without exposing C++ internals to Swift.
+  set_target_properties(ljeq_native PROPERTIES MACOSX_RPATH YES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR YES)
   set(LJEQ_STUDIO_APP "${CMAKE_CURRENT_BINARY_DIR}/LJ-EQ Studio.app")
+  configure_file(macos/StudioInfo.plist "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist" @ONLY)
   add_custom_target(ljeq_macos_studio ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/MacOS"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/Frameworks"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ljeq_native>" "${LJEQ_STUDIO_APP}/Contents/Frameworks/$<TARGET_FILE_NAME:ljeq_native>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioInfo.plist" "${LJEQ_STUDIO_APP}/Contents/Info.plist"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist" "${LJEQ_STUDIO_APP}/Contents/Info.plist"
     COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
       -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioUpdates.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/MacRelease.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"

@@ -1759,11 +1759,14 @@ struct StudioView: View {
                     Button(updates.available == nil ? "Buscar actualizaciones" : "Descargar nueva versión") {
                         if let release = updates.available {
                             let alert = NSAlert(); alert.messageText = "LJ-EQ Studio " + release.version
-                            alert.informativeText = release.notes + "\n\nSe abrirá la descarga del ZIP para Mac. Tus perfiles permanecen en Application Support."
+                            alert.informativeText = release.notes + "\n\nSe abrirá la descarga del ZIP para Mac. Después verifica el archivo desde este menú y confirma la firma de distribución de Apple. Tus perfiles permanecen en Application Support."
                             alert.addButton(withTitle:"Abrir descarga"); alert.addButton(withTitle:"Cancelar")
                             if alert.runModal() == .alertFirstButtonReturn { model.flushSession(); if hifi.flush() { updates.openDownload() } }
                         } else { updates.start() }
                     }.disabled(updates.checking)
+                    if updates.available != nil {
+                        Button("Verificar ZIP descargado") { updates.verifyDownloadedArchive() }.disabled(updates.checking)
+                    }
                     Text(updates.status)
                     Divider()
                     Button("Copiar diagnóstico del motor") { copyEngineDiagnostic() }

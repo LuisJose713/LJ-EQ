@@ -1,6 +1,8 @@
 import Foundation
 import AppKit
 import Combine
+import CryptoKit
+import UniformTypeIdentifiers
 
 // No external URL from a manifest, no automatic execution or installation.
 private final class NoUpdateRedirect: NSObject, URLSessionTaskDelegate {
@@ -69,11 +71,47 @@ private final class NoUpdateRedirect: NSObject, URLSessionTaskDelegate {
                 var head = URLRequest(url:archive); head.httpMethod = "HEAD"
                 let (_,answer) = try await session.bytes(for:head)
                 guard let h = answer as? HTTPURLResponse,h.url == archive,h.statusCode == 200 else { self.status = "Versión sin paquete disponible"; return }
+                if h.expectedContentLength >= 0 && UInt64(h.expectedContentLength) != release.byteCount {
+                    self.status = "El tamaño del ZIP no coincide con el canal"; return
+                }
                 self.available = release; self.status = "Nueva versión · v\(release.version)"
             } catch {
                 self.status = "Sin conexión · Reintentar"
                 self.nextCheck = ProcessInfo.processInfo.systemUptime + 15*60
             }
+        }
+    }
+    // Explicit verification of a downloaded archive. A matching hash proves
+    // integrity against the HTTPS manifest, not Developer ID authenticity.
+    private nonisolated static func matchesArchive(_ url: URL, size: UInt64, digest: String) throws -> Bool {
+        let info = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let fileSize = info.fileSize, fileSize >= 0, UInt64(fileSize) == size,
+              size <= MacRelease.maximumBytes else { return false }
+        let handle = try FileHandle(forReadingFrom:url)
+        defer { try? handle.close() }
+        var hash = SHA256(), total: UInt64 = 0
+        while let chunk = try handle.read(upToCount:1024*1024), !chunk.isEmpty {
+            total += UInt64(chunk.count)
+            guard total <= size else { return false }
+            hash.update(data:chunk)
+        }
+        return total == size && hash.finalize().map { String(format:"%02x",$0) }.joined() == digest
+    }
+    func verifyDownloadedArchive() {
+        guard !checking, let release = available else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.zip]; panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        checking = true; status = "Verificando SHA-256…"
+        let size = release.byteCount, digest = release.sha256
+        worker = Task { @MainActor [weak self] in
+            let valid = await Task.detached(priority:.utility) {
+                (try? Self.matchesArchive(url,size:size,digest:digest)) == true
+            }.value
+            guard let self else { return }
+            self.checking = false; self.worker = nil
+            self.status = valid ? "SHA-256 correcto · verifica firma y Gatekeeper antes de instalar" : "ZIP inválido · no instalar"
         }
     }
     func openDownload() {

@@ -522,6 +522,30 @@ if(LJEQ_MACOS_STUDIO)
   set_target_properties(ljeq_native PROPERTIES MACOSX_RPATH YES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR YES)
   set(LJEQ_STUDIO_APP "${CMAKE_CURRENT_BINARY_DIR}/LJ-EQ Studio.app")
   configure_file(macos/StudioInfo.plist "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist" @ONLY)
+  if(CMAKE_GENERATOR STREQUAL "Xcode")
+    # A real application target, not a shell-only aggregate scheme.
+    enable_language(Swift)
+    add_executable(LJEQStudio MACOSX_BUNDLE
+      macos/StudioApp.swift macos/StudioUpdates.swift macos/MacRelease.swift)
+    target_link_libraries(LJEQStudio PRIVATE ljeq_studio_bridge ljeq_studio_route ljeq_native
+      "-framework CoreAudio" "-framework Foundation" "-framework ServiceManagement" "-framework Carbon" "-framework CryptoKit" "-lc++")
+    set_target_properties(LJEQStudio PROPERTIES
+      OUTPUT_NAME LJEQStudio
+      MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist"
+      XCODE_GENERATE_SCHEME TRUE
+      XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
+      XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.ljeq.studio"
+      XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
+      XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "$(inherited) -parse-as-library"
+      XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE NO
+      XCODE_ATTRIBUTE_CODE_SIGN_STYLE Manual
+      XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
+      XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "$(inherited) @executable_path/../Frameworks"
+      BUILD_WITH_INSTALL_RPATH TRUE
+      INSTALL_RPATH "@executable_path/../Frameworks"
+      XCODE_EMBED_FRAMEWORKS ljeq_native
+      XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY TRUE)
+  else()
   add_custom_target(ljeq_macos_studio ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/MacOS"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/Frameworks"
@@ -536,6 +560,7 @@ if(LJEQ_MACOS_STUDIO)
       -o "${LJEQ_STUDIO_APP}/Contents/MacOS/LJEQStudio"
     DEPENDS ljeq_studio_bridge ljeq_studio_route ljeq_native
     VERBATIM)
+  endif()
 endif()
 
 # Same-clock PCM render handoff regression; portable, no hardware or capture.

@@ -13,3 +13,7 @@ installer-build/
 installer-qa/
 apo-build/
 apo-inf-qa/
+
+# Xcode-generated local build products
+*.xcuserstate
+xcuserdata/

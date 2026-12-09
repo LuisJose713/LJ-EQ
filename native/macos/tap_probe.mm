@@ -479,6 +479,11 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
     status=AudioDeviceStop(route.aggregate,route.proc);
     if(status!=noErr){route.close();return error("Stop diagnostic",status);}
     route.started=false;
+    // A callback may reject PCM between the last health poll and HAL stop.
+    if(capture.invalid.load()!=0){
+        if(control)control->failure.store(4);
+        route.close();return 1;
+    }
     if(cancelled||profile_failed){
         if(control&&profile_failed)control->failure.store(6);
         const bool closed=route.close();
@@ -676,7 +681,8 @@ static int run_hifi_output_check(unsigned mode,LiveControl* control=nullptr,cons
     const bool passed=fault==TapFault::none&&!capture.failed()&&frames>0&&(!expected_identity||capture.signal_frames()>0);
     if(control){control->frames.store(frames);if(!closed)control->failure.store(7);else if(capture.rejected_source())control->failure.store(9);else if(fault!=TapFault::none)control->failure.store(static_cast<uint32_t>(fault)+1);else if(!passed&&!cancelled)control->failure.store(capture.failed()?4u:8u);}
     if(edit_failed){if(control)control->failure.store(closed?6:7);return 1;}
-    if(cancelled)return closed?3:1;
+    // A simultaneous Stop must not turn a rejected source or PCM fault into success.
+    if(cancelled)return closed&&fault==TapFault::none&&!capture.failed()?3:1;
     if(capture.rejected_source())std::cerr<<"Source contains non-stereo or invalid PCM; no channels discarded.\n";
     if(passed&&closed&&control){
         if(!identity.matches(inspect_output(profile.outputs))){control->failure.store(3);return 1;}
@@ -726,7 +732,7 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
                                 if(!anchor.valid())anchor=verified;
                                 result=run(1,true,true,&verified,control.get(),&anchor);
                             }
-                            if(stopping()&&!route_poisoned.load()){result=3;break;}
+                            if(stopping()){result=ljeq::macos::stopped_route_result(result);break;}
                             if(result!=4||!recovery.begin(control->reconnect_same_device,ljeq::macos::TapFault::output_changed,!route_poisoned.load(),stopping())){if(result==4)result=1;break;}
                             // Old callback detached. Wait unmuted for the same UID.
                             control->state.store(1);control->recoveries.store(recovery.attempts());
@@ -827,7 +833,7 @@ static LJRoute* start_hifi_audible(const char* bytes,uint32_t size,const uint32_
                                 control->frames.store(0);control->remaining.store(30);control->state.store(1);
                                 {std::lock_guard lock(control->analysis_mutex);control->hifi_meter={};control->checked_identity.clear();}
                                 result=run_hifi_output_check(mode,control.get(),&profile,&slots,true,&expected);
-                            }else if(control->stop.load()||shutdown_requested.load())result=3;
+                            }else if(control->stop.load()||shutdown_requested.load())result=ljeq::macos::stopped_route_result(result);
                         }
                     }catch(...){result=1;}
                     if(route_poisoned.load())control->failure.store(7);
@@ -925,7 +931,7 @@ int ljroute_spectrum(const LJRoute* h,float* left,float* right,uint32_t count,ui
     try{
         auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
         const auto frames=c.frames.load();
-        if(!c.spectrum_frame||frames>c.spectrum_frame+c.rate.load()/2)return 0;
+        if(!ljeq::macos::fresh_analysis_frame(frames,c.spectrum_frame,c.rate.load()))return 0;
         std::copy(c.display.left.begin(),c.display.left.end(),left);
         std::copy(c.display.right.begin(),c.display.right.end(),right);
         *end_frame=c.spectrum_frame;*dropped=c.spectrum_dropped;*gaps=c.spectrum_gaps;return 1;
@@ -936,7 +942,7 @@ int ljroute_metrics(const LJRoute* h,LJRouteMetrics* out){
     try{
         auto& c=*h->control;std::lock_guard lock(c.analysis_mutex);
         const auto& m=c.metrics;
-        if(!m.end_frame||c.frames.load()>m.end_frame+c.rate.load()/2)return 0;
+        if(!ljeq::macos::fresh_analysis_frame(c.frames.load(),m.end_frame,c.rate.load()))return 0;
         *out={m.end_frame,m.dropped,m.gaps,m.flags,m.momentary,m.short_term,m.integrated,m.peak_l,m.peak_r};
         return 1;
     }catch(...){return 0;}

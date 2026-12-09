@@ -713,9 +713,10 @@ private enum StudioPalette {
         if ljroute_read(route,&reading) != 0 { lastHiFiReading = reading; lastHiFiState = state; lastHiFiRevision = requestedHiFiRevision; lastHiFiOutputs = outputCount }
         var peaks = [Float](repeating:0,count:6)
         var channels: UInt32 = 0
-        if ljroute_hifi_peaks(route,&peaks,6,&channels) != 0 && channels <= 6 {
+        if (state == 3 || (state == 5 && reading.processed == 1 && !checkCancelled)),
+           ljroute_hifi_peaks(route,&peaks,6,&channels) != 0 && channels >= 2 && channels <= 6 {
             checkPeaks = Array(peaks.prefix(Int(channels)))
-        }
+        } else if !checkPeaks.isEmpty { checkPeaks = [] }
         switch state {
         case 1: checkStatus = audibleTrial ? "Hi-Fi · preparando ruta verificada…" : toneRole == nil ? "Comprobando dispositivo y formato…" : "Preparando tono…"
         case 2,3:

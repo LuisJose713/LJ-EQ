@@ -36,6 +36,14 @@ public:
         last_=now;submitted_=submitted;processed_=processed;return true;
     }
 };
+// A stop request must not erase an already detected failure or retryable fault.
+inline int stopped_route_result(int result) noexcept {
+    return result==0||result==3?3:1;
+}
+// Reject missing, future or stale analysis frames without unsigned addition overflow.
+inline bool fresh_analysis_frame(std::uint64_t current,std::uint64_t measured,std::uint32_t rate) noexcept {
+    return rate>=44100&&rate<=192000&&measured!=0&&measured<=current&&current-measured<=rate/2;
+}
 inline bool retry_tap(TapFault fault,bool teardown_ok,unsigned attempts)noexcept{
     return teardown_ok&&attempts<3&&(fault==TapFault::stalled||fault==TapFault::output_changed);
 }

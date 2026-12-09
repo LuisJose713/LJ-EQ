@@ -43,5 +43,14 @@ int main(){
     check(long_run.observe(end+1500,frames,false,true)==TapFault::stalled);
     TapHealth unplug(0);check(unplug.observe(50,2400,false,true)==TapFault::none);
     check(unplug.observe(100,4800,false,false)==TapFault::output_changed);
+    check(stopped_route_result(0)==3&&stopped_route_result(3)==3);
+    for(int result:{1,2,4,99})check(stopped_route_result(result)==1);
+    check(fresh_analysis_frame(48000,24000,48000));
+    check(!fresh_analysis_frame(48001,24000,48000));
+    check(!fresh_analysis_frame(100,101,48000));
+    check(!fresh_analysis_frame(100,0,48000));
+    check(!fresh_analysis_frame(100,100,0));
+    check(fresh_analysis_frame(UINT64_MAX,UINT64_MAX-100,48000));
+    check(!fresh_analysis_frame(UINT64_MAX,1,48000));
     std::cout<<"OK: bounded tap recovery, stalled callbacks, device change, invalid PCM, teardown and revision progress gates\n";
 }

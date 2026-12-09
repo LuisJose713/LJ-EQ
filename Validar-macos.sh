@@ -55,4 +55,4 @@ echo "7. Run Comprobar salida with music playing; the original playback should r
 echo "8. Change device or layout and rerun checks; previous confirmations must not authorize a new endpoint."
 echo "9. Observe Activity Monitor for CPU/memory at idle and while a route is running."
 echo "10. Disable login in Studio and repeat login; Studio should not launch."
-echo "These manual checks are NOT executed by this script. Continuous system EQ is not enabled."
+echo "These manual checks are NOT executed by this script. Continuous system EQ requires explicit activation in Studio and remains physically unverified."

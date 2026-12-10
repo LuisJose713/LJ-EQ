@@ -1898,7 +1898,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
     try{
         const auto m=a.monitor.read();
         using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
-        const auto presence=m.native==ljeq::deployment::NativePresence::present?L"present":m.native==ljeq::deployment::NativePresence::absent?L"absent":L"unknown";
+        const auto presence=m.native==ljeq::deployment::NativePresence::present?L"present":m.native==ljeq::deployment::NativePresence::absent_in_inspected_slots?L"absent in inspected slots":L"unknown";
         const auto effect=m.effect==E::post_mix?L"post-mix":m.effect==E::pre_mix?L"pre-mix":m.effect==E::disabled?L"disabled":m.effect==E::absent?L"absent":L"unknown";
         const auto w=a.apo.state();
         std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";

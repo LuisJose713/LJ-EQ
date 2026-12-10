@@ -10,6 +10,10 @@ struct ConsoleLayout {
     constexpr bool enabled()const noexcept{return width>=1200&&height>=760;}
     constexpr int panel_height()const noexcept{return footer().y-studio_panel_gap-studio_workspace_top;}
     constexpr ConsoleRect navigation()const noexcept{return {studio_margin,studio_workspace_top,140,panel_height()};}
+    constexpr ConsoleRect navigation_item(unsigned index)const noexcept{
+        if(index>=8)return {};
+        const auto n=navigation();return {n.x+6,n.y+30+static_cast<int>(index)*36,n.w-12,32};
+    }
     constexpr bool meters()const noexcept{return enabled()&&width>=1440;}
     constexpr int meter_space()const noexcept{return meters()?104+studio_panel_gap:0;}
     constexpr ConsoleRect panel()const noexcept{

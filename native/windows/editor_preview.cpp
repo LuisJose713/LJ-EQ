@@ -816,7 +816,7 @@ void sync_console_bank(App& a){
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
         if((IsWindowVisible(a.console_nav[i])!=FALSE)!=show)ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
-        if(c.enabled()&&reflow){const auto n=c.navigation();place(a.console_nav[i],n.x+6,n.y+8+int(i)*40,n.w-12,32);}
+        if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(a.console_nav[i],n.x,n.y,n.w,n.h);}
     }
 }
 void fields(App& a,HWND typing=nullptr){
@@ -1305,6 +1305,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     if(l.console().enabled()){
         const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain();
         surface(dc,{n.x,n.y,n.w,n.h},panel,grid);
+        text(dc,n.x+13,n.y+8,L"ESTUDIO",muted);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
         text(dc,g.x+8,m.y+6,L"GANANCIA DE SALIDA",muted);
@@ -1416,17 +1417,26 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.label(L"Filtros activos",l.width-124,0,114,17,muted,F::caption);
     // The workspace already has a top edge; avoid a second line above it.
     const auto gp=l.graph_panel(),inspector=l.inspector();
-    c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid,5);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid,5);
+    // A continuous console surface, separated by hairlines rather than cards.
+    const auto workspace=[&](int x,int y,int w,int h){
+        c.box(x,y,w,h,panel);
+        c.line(x+.5f,y,x+.5f,y+h,grid,.7f);
+        c.line(x+w-.5f,y,x+w-.5f,y+h,grid,.7f);
+    };
+    workspace(gp.x,gp.y,gp.w,gp.h);workspace(inspector.x,inspector.y,inspector.w,inspector.h);
+    c.line(0,static_cast<float>(gp.y),static_cast<float>(l.width),static_cast<float>(gp.y),grid,.8f);
     if(l.console().enabled()){
         const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain(),status=l.console().status();
-        c.surface(n.x,n.y,n.w,n.h,panel,grid,5);
-        c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid);
-        c.surface(m.x,m.y,m.w,m.h,panel,grid,4);
+        workspace(n.x,n.y,n.w,n.h);
+        c.label(L"ESTUDIO",n.x+13,n.y+4,n.w-26,22,muted,F::caption);
+        c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid,.8f);
+        c.box(m.x,m.y,m.w,m.h,panel);
+        c.line(m.x,m.y+.5f,m.x+m.w,m.y+.5f,grid,.8f);
         c.label(L"GANANCIA DE SALIDA",g.x+8,m.y+4,g.w-16,18,muted,F::caption);
         c.label(L"ESTADO DE AUDIO",status.x,m.y+4,status.w,18,muted,F::caption);
         c.line(g.x+g.w+8,m.y+8,g.x+g.w+8,m.y+m.h-8,grid,.8f);
         if(l.console().meters()){
-            const auto p=l.console().meter();c.surface(p.x,p.y,p.w,p.h,panel,grid,5);
+            const auto p=l.console().meter();workspace(p.x,p.y,p.w,p.h);
             paint_console_meter(a,l.console(),
                 [&](int x,int y,int w,int h,COLORREF color){c.box(x,y,w,h,color);},
                 [&](const wchar_t* value,int x,int y,int w,int h,COLORREF color){c.label(value,x,y,w,h,color,F::caption,true);});
@@ -1439,9 +1449,8 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(source.w>=116){
         const auto source_color=graph_source_color(a);
         const float width=static_cast<float>(std::min(source.w,206));
-        c.surface(source.x,source.y,width,source.h,RGB(16,18,22),grid,6);
-        c.circle(source.x+12,source.y+source.h*.5f,3.f,source_color,source_color,1.f);
-        c.label(graph_source(a),source.x+23,source.y,width-29,source.h,source_color,F::caption);
+        c.circle(source.x+10,source.y+source.h*.5f,3.f,source_color,source_color,1.f);
+        c.label(graph_source(a),source.x+20,source.y,width-24,source.h,source_color,F::caption);
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted,F::value);
@@ -1467,12 +1476,18 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const wchar_t* names[]={L"PICO dBFS",L"RMS dBFS",L"M LUFS",L"S LUFS",L"I LUFS",(loud.flags&LJEQ_LOUD_R_60S)?L"LRA LU":L"LRA* LU"};
     const double values[]={dbfs(std::max(m.peak_l,m.peak_r)),dbfs(std::max(m.rms_l,m.rms_r)),loud.momentary,loud.short_term,loud.integrated,loud.range};
     const bool valid[]={meters,meters,lu&&bool(loud.flags&LJEQ_LOUD_M_READY),lu&&bool(loud.flags&LJEQ_LOUD_S_READY),lu&&bool(loud.flags&LJEQ_LOUD_I_READY),lu&&bool(loud.flags&LJEQ_LOUD_R_READY)};
+    // Shared instrument readout: keep the overload indication independent of
+    // the visibility preference, and do not paint an empty card for each value.
+    const auto first_metric=l.metric(0),last_metric=l.metric(5);
+    if(a.workspace_view.show_meter(false))
+        c.menu_fill(first_metric.x,first_metric.y,last_metric.x+last_metric.w-first_metric.x,first_metric.h,RGB(19,22,26),4.f);
     for(unsigned i=0;i<6;++i){
         const auto cell=l.metric(i);
         const bool overload=i==0&&valid[i]&&values[i]>=0.;
         if(!a.workspace_view.show_meter(overload))continue;
         const auto meter_color=overload?RGB(248,115,112):valid[i]?fg:muted;
-        c.surface(cell.x,cell.y,cell.w,cell.h,RGB(16,18,22),overload?meter_color:grid,7);
+        if(overload)c.surface(cell.x,cell.y,cell.w,cell.h,RGB(47,29,33),meter_color,4);
+        if(i)c.line(cell.x-3.f,cell.y+7.f,cell.x-3.f,cell.y+cell.h-7.f,grid,.8f);
         c.label(names[i],cell.x+3,cell.y+2,cell.w-6,17,muted,F::caption,true);
         wchar_t val[32]{};metric_value(val,valid[i],values[i]);
         c.label(val,cell.x+4,cell.y+18,cell.w-8,24,meter_color,F::value,true);
@@ -1480,7 +1495,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     }else{const auto p=l.graph_panel();c.surface(p.x,p.y,p.w,p.h,panel,grid);}
     const auto g=geometry(hwnd);if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
-    c.box(left,top,right-left,bottom-top,RGB(16,18,22));
+    c.box(left,top,right-left,bottom-top,RGB(13,16,20));
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     for(int db=-36;db<=36;db+=6){
@@ -1490,7 +1505,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         }
     }
     for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
-        const float xx=px(hz);c.line(xx,top,xx,bottom,grid,.8f);
+        const float xx=px(hz);c.line(xx,top,xx,bottom,tint(grid,bg,72),.7f);
         if(!l.compact()&&a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
         c.label(label,xx-23,bottom+2,46,20,muted,F::caption,true);}
     }
@@ -1511,10 +1526,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             c.path(area,RGB(111,138,164),true,1.f,.09f);
             c.path(spectrum,RGB(111,138,164),false,1.3f,.84f);
         }
-        c.path(points,muted,true,1.f,.10f);
+        c.path(points,a.uniform_bands?accent:muted,true,1.f,.075f);
         const auto& s=a.model.draft();
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
-            c.path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,false,2.4f);
+            c.path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,false,2.1f);
         },a.uniform_bands);
         if(!l.compact()&&a.show_phase){
             const auto yp=[&](double v){return top+static_cast<float>((180.-v)/360.)*(bottom-top);};
@@ -1726,6 +1741,27 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
     return true;
 }
+// Navigation icons use the same vector renderer as the menu. Draw in a
+// compact 14-DIP viewport with rounded strokes, never an icon font.
+void paint_console_nav_icon(studio_ui::Canvas& c,unsigned index,float x,float y,COLORREF color,COLORREF backdrop){
+    const auto stroke=[&](std::initializer_list<D2D1_POINT_2F> raw){
+        std::array<D2D1_POINT_2F,16> pts{};
+        if(raw.size()>pts.size())return;
+        size_t i=0;for(const auto& p:raw)pts[i++]={x+p.x,y+p.y};
+        c.menu_path(std::span<const D2D1_POINT_2F>(pts.data(),i),color,1.25f);
+    };
+    const auto dot=[&](float a,float b,float r){c.circle(x+a,y+b,r,backdrop,color,1.15f);};
+    switch(index){
+    case 0:stroke({{.8f,11},{4,5},{7.5f,8},{11,3},{14,5}});dot(4,5,1.2f);dot(11,3,1.2f);break;
+    case 1:stroke({{2,2},{12,2},{12,12},{2,12},{2,2}});dot(7,5,1);dot(7,9,2);break;
+    case 2:stroke({{1,12},{5,8},{8,8},{13,2}});stroke({{9,2},{13,2},{13,6}});break;
+    case 3:stroke({{1,7},{3,3},{5,3},{8,11},{10,11},{13,7}});break;
+    case 4:stroke({{1,3},{6,3},{6,11},{1,11},{1,3}});stroke({{8,3},{13,3},{13,11},{8,11},{8,3}});break;
+    case 5:stroke({{1,12},{1,3},{5,3},{7,5},{13,5},{13,12},{1,12}});break;
+    case 6:stroke({{1,8},{4,8},{6,3},{8,11},{10,5},{12,8},{14,8}});break;
+    case 7:stroke({{2,12},{2,8}});stroke({{5,12},{5,4}});stroke({{8,12},{8,6}});stroke({{11,12},{11,2}});break;
+    }
+}
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
@@ -1740,10 +1776,23 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     auto& c=a.control_canvas;if(!c.begin(d.hDC,r,dscale.dpi))return false;
     c.clear(panel);
     {
-        const auto fill=highlighted?RGB(35,83,80):toggle&&on?RGB(25,55,52):panel;
-        if(button)c.surface(0,0,w,height,fill,toggle&&on?accent:grid,7);
-        else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
-        c.label(label,button?0.f:8.f,0,w-(button?0.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:fg,F::body,button);
+        const bool nav=d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size();
+        if(nav&&button){
+            const unsigned index=d.CtlID-console_nav_base;
+            // Other entries open tools; only the equalizer is the persistent workspace.
+            const bool current=index==0;
+            const auto fill=highlighted?RGB(37,53,59):current?RGB(29,45,48):panel;
+            const auto ink=current||highlighted?accent:muted;
+            if(current||highlighted)c.menu_fill(1.f,1.f,w-2.f,height-2.f,fill,4.f);
+            if(current)c.menu_fill(1.f,5.f,2.f,height-10.f,accent,1.f);
+            paint_console_nav_icon(c,index,9.f,(height-14.f)*.5f,ink,fill);
+            c.menu_text(label,static_cast<UINT32>(std::wcslen(label)),31.f,0,w-36.f,height,current?fg:muted);
+        }else{
+            const auto fill=highlighted?RGB(35,63,63):toggle&&on?RGB(25,55,52):RGB(28,32,37);
+            if(button)c.surface(0,0,w,height,fill,toggle&&on?accent:grid,5);
+            else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
+            c.label(label,button?3.f:8.f,0,w-(button?6.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:fg,F::body,button);
+        }
     }
     if(!c.end())return false;
     if(d.itemState&ODS_FOCUS){RECT focus=r;InflateRect(&focus,-dscale.px(3),-dscale.px(3));DrawFocusRect(d.hDC,&focus);}

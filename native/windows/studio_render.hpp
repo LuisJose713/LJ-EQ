@@ -4,6 +4,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <array>
+#include <algorithm>
 #include <cwchar>
 #include <span>
 
@@ -29,6 +30,14 @@ public:
     BackBuffer(const BackBuffer&)=delete;
     BackBuffer& operator=(const BackBuffer&)=delete;
     ~BackBuffer(){reset();}
+    void release() noexcept {reset();}
+    // Small control surfaces share a grow-only bitmap. Never use this for the
+    // main window, where shrinking should also release a large backing store.
+    HDC acquire_at_least(HDC reference,int w,int h) noexcept {
+        if(!reference||w<=0||h<=0)return nullptr;
+        if(dc&&w<=width&&h<=height)return dc;
+        return acquire(reference,(std::max)(w,width),(std::max)(h,height));
+    }
     HDC acquire(HDC reference,int w,int h) noexcept {
         // Cap a single buffer at roughly 128 MiB for extreme virtual displays.
         if(!reference||w<=0||h<=0||static_cast<unsigned long long>(w)*h>33554432ull)return nullptr;

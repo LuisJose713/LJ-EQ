@@ -498,7 +498,7 @@ struct App {
     bool session_pending=false;
     bool solo=false;ULONGLONG solo_deadline=0;
     bool audio_probe=false;ULONGLONG probe_deadline=0;
-    studio_ui::BackBuffer main_buffer;
+    studio_ui::BackBuffer main_buffer,control_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
     bool vector_rendered=false,curve_valid=false;
     std::array<double,4096> cached_curve{},cached_phase{};
@@ -807,10 +807,16 @@ void sync_console_bank(App& a){
                 ShowWindow(h,c.enabled()?SW_SHOWNA:SW_HIDE);
             }
             const int tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),values[i]);
-            if(SendMessageW(h,TBM_GETPOS,0,0)!=tick)SendMessageW(h,TBM_SETPOS,TRUE,tick);
-            set_text_if_changed(h,precision_name(i,b));
-            EnableWindow(h,b.enabled&&!s.bypass&&!a.solo&&!a.audio_probe&&(!a.domain||!a.live.active()));
-            InvalidateRect(h,nullptr,FALSE);
+            const bool position_changed=SendMessageW(h,TBM_GETPOS,0,0)!=tick;
+            if(position_changed)SendMessageW(h,TBM_SETPOS,TRUE,tick);
+            const auto* name=precision_name(i,b);
+            wchar_t previous[64]{};GetWindowTextW(h,previous,64);
+            const bool name_changed=std::wcscmp(previous,name)!=0;
+            if(name_changed)set_text_if_changed(h,name);
+            const bool enabled=b.enabled&&!s.bypass&&!a.solo&&!a.audio_probe&&(!a.domain||!a.live.active());
+            const bool enable_changed=(IsWindowEnabled(h)!=FALSE)!=enabled;
+            if(enable_changed)EnableWindow(h,enabled);
+            if(reflow||position_changed||name_changed||enable_changed)InvalidateRect(h,nullptr,FALSE);
         }
     }
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
@@ -1824,19 +1830,12 @@ bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
     const auto r=physical.rcItem;
     const int w=r.right-r.left,h=r.bottom-r.top;
     if(w>0&&h>0){
-        auto mem=CreateCompatibleDC(physical.hDC);
-        auto bitmap=mem?CreateCompatibleBitmap(physical.hDC,w,h):nullptr;
-        bool drawn=false;
-        if(mem&&bitmap){
-            auto old=SelectObject(mem,bitmap);
+        auto mem=a.control_buffer.acquire_at_least(physical.hDC,w,h);
+        if(mem){
             RECT area{0,0,w,h};FillRect(mem,&area,a.field_background);
             auto item=physical;item.hDC=mem;item.rcItem=area;
-            drawn=draw_control_vector(item,a);
-            if(drawn)drawn=BitBlt(physical.hDC,r.left,r.top,w,h,mem,0,0,SRCCOPY)!=FALSE;
-            SelectObject(mem,old);
+            if(draw_control_vector(item,a)&&BitBlt(physical.hDC,r.left,r.top,w,h,mem,0,0,SRCCOPY))return true;
         }
-        if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);
-        if(drawn)return true;
     }
     const int saved=SaveDC(physical.hDC);if(!saved)return false;
     const auto d=dpi(physical.hwndItem);logical_dc(physical.hDC,d.dpi);
@@ -2386,6 +2385,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
                 if(minimized){
                     a->reading={};clear_spectrum_hold(hwnd,*a);
+                    a->main_buffer.release();a->control_buffer.release();
                     if(a->session_dirty)save_session(*a);
                 }else{a->next_spectrum_sample=0;a->startup_deadline=0;}
             }

@@ -234,6 +234,21 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
     return true;
 }
 int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
+struct MenuLabel {std::wstring text,shortcut;UINT32 mnemonic=UINT32(-1);};
+MenuLabel menu_label(const std::wstring& raw){
+    MenuLabel result;
+    for(size_t i=0;i<raw.size();++i){
+        if(raw[i]==L'\t'){result.shortcut=raw.substr(i+1);break;}
+        if(raw[i]==L'&'&&i+1<raw.size()){
+            if(raw[i+1]==L'&'){result.text+=L'&';++i;continue;}
+            if(result.mnemonic==UINT32(-1))result.mnemonic=static_cast<UINT32>(result.text.size());
+            continue;
+        }
+        result.text+=raw[i];
+    }
+    return result;
+}
+studio_ui::Canvas& menu_canvas(){static thread_local studio_ui::Canvas canvas;return canvas;}
 // A single regular-weight type scale for the menu and its drop-downs.
 HFONT menu_font(HWND hwnd,bool){
     return CreateFontW(-menu_px(hwnd,13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
@@ -242,6 +257,15 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     if(m.CtlType!=ODT_MENU)return false;
     const auto* data=owned_menu_item(m.itemData,owned,pending);if(!data)return false;
     const auto& item=*data;
+    const auto label_text=menu_label(item.label);
+    float label_width=0,shortcut_width=0;
+    auto& canvas=menu_canvas();
+    if(canvas.menu_measure(label_text.text.c_str(),static_cast<UINT32>(label_text.text.size()),label_width)&&
+       (label_text.shortcut.empty()||canvas.menu_measure(label_text.shortcut.c_str(),static_cast<UINT32>(label_text.shortcut.size()),shortcut_width))){
+        const float width=label_width+shortcut_width+(label_text.shortcut.empty()?0.f:20.f);
+        m.itemWidth=static_cast<UINT>(menu_px(hwnd,static_cast<int>(std::ceil(width))+(item.bar?38:46)));
+        m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?26:27));return true;
+    }
     auto dc=GetDC(hwnd);if(!dc)return false;
     auto f=menu_font(hwnd,item.bar);auto prev=f?SelectObject(dc,f):nullptr;
     const auto tab=item.label.find(L'\t');
@@ -254,25 +278,23 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);ReleaseDC(hwnd,dc);
     // The system may constrain the real non-client menu-bar height.
     // Use its actual drawing rectangle when painting; popups have 27 DIP rows.
-    m.itemWidth=static_cast<UINT>(width+menu_px(hwnd,item.bar?32:46));
+    m.itemWidth=static_cast<UINT>(width+menu_px(hwnd,item.bar?38:46));
     m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?26:27));
     return true;
 }
 // Vector paths use a 16-DIP viewport; Direct2D rasterizes at the current
 // monitor DPI, with per-primitive antialiasing. No stored bitmap/icon font.
-void draw_menu_vector(HWND hwnd,HDC dc,RECT pixels,int glyph,COLORREF fg_color,COLORREF backdrop){
-    if(glyph<0||glyph>4)return;
-    static thread_local studio_ui::Canvas canvas;
-    // The vector geometry remains 16 units; scale it to the available
-    // physical icon square (normally 14 DIP) including fractional DPI.
-    const auto render_dpi=static_cast<unsigned>(std::max(1,MulDiv(pixels.right-pixels.left,96,16)));
-    if(!canvas.begin(dc,pixels,render_dpi))return;
-    canvas.clear(backdrop);
+void paint_menu_vector(studio_ui::Canvas& canvas,float left,float top,float size,int glyph,COLORREF fg_color,COLORREF backdrop){
+    if(glyph<0||glyph>4||size<8.f)return;
+    const float scale=size/16.f;
     const auto path=[&](std::initializer_list<D2D1_POINT_2F> points){
-        canvas.path(std::span<const D2D1_POINT_2F>(points.begin(),points.size()),fg_color,false,1.4f);
+        std::array<D2D1_POINT_2F,32> mapped{};
+        if(points.size()>mapped.size())return;
+        size_t index=0;for(const auto& p:points)mapped[index++]={left+p.x*scale,top+p.y*scale};
+        canvas.path(std::span<const D2D1_POINT_2F>(mapped.data(),index),fg_color,false,1.4f*scale);
     };
-    const auto line=[&](float x,float y,float xx,float yy){canvas.line(x,y,xx,yy,fg_color,1.4f);};
-    const auto circle=[&](float x,float y,float radius){canvas.circle(x,y,radius,backdrop,fg_color,1.4f);};
+    const auto line=[&](float x,float y,float xx,float yy){canvas.line(left+x*scale,top+y*scale,left+xx*scale,top+yy*scale,fg_color,1.4f*scale);};
+    const auto circle=[&](float x,float y,float radius){canvas.circle(left+x*scale,top+y*scale,radius*scale,backdrop,fg_color,1.4f*scale);};
     switch(glyph){
     case 0: // Folder
         path({{1.5f,13},{1.5f,3.5f},{6,3.5f},{8,5.5f},{14.5f,5.5f},{14.5f,13},{1.5f,13}});break;
@@ -292,12 +314,60 @@ void draw_menu_vector(HWND hwnd,HDC dc,RECT pixels,int glyph,COLORREF fg_color,C
         path({{5.7f,5.8f},{6.5f,4.7f},{9.4f,4.7f},{10.5f,6.1f},{9.5f,7.4f},{8,8.5f},{8,9.7f}});
         line(8,11.5f,8,12.5f);break;
     }
+}
+bool paint_menu_d2d(HWND hwnd,const DRAWITEMSTRUCT& d,const MenuPaintItem& item){
+    const unsigned dpi=GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96;
+    const float factor=96.f/static_cast<float>(dpi);
+    const float width=(d.rcItem.right-d.rcItem.left)*factor,height=(d.rcItem.bottom-d.rcItem.top)*factor;
+    if(width<=0||height<=0)return false;
+    auto& canvas=menu_canvas();
+    if(!canvas.begin(d.hDC,d.rcItem,dpi))return false;
+    const bool disabled=(d.itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
+    const bool highlighted=!disabled&&(d.itemState&(ODS_SELECTED|ODS_HOTLIGHT))!=0;
+    const COLORREF background=item.bar?bg:panel;
+    const COLORREF highlight=item.bar?RGB(30,39,45):RGB(32,42,49);
+    const COLORREF text_color=disabled?RGB(100,113,128):highlighted?RGB(164,219,207):RGB(209,217,225);
+    canvas.clear(background);
+    if(highlighted)canvas.menu_fill(2.f,1.f,width-4.f,height-2.f,highlight,4.f);
+    const auto label=menu_label(item.label);
+    BOOL always_cues=FALSE;
+    if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
+    const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)&&(d.itemState&ODS_NOACCEL)!=0):(d.itemState&ODS_NOACCEL)!=0;
+    const float left=item.bar?29.f:22.f,right=item.bar?9.f:20.f;
+    if(item.bar){
+        const float size=std::min(14.f,height-4.f);
+        paint_menu_vector(canvas,9.f+(14.f-size)*.5f,(height-size)*.5f,size,item.glyph,
+            disabled?RGB(100,113,128):highlighted?text_color:RGB(164,178,192),highlighted?highlight:background);
+    }
+    float shortcut_width=0;
+    bool ok=label.shortcut.empty()||canvas.menu_measure(label.shortcut.c_str(),static_cast<UINT32>(label.shortcut.size()),shortcut_width);
+    const float label_width=width-left-right-(label.shortcut.empty()?0.f:shortcut_width+16.f);
+    ok=canvas.menu_text(label.text.c_str(),static_cast<UINT32>(label.text.size()),left,0,label_width,height,text_color,false,hide_cues?UINT32(-1):label.mnemonic)&&ok;
+    if(!label.shortcut.empty())ok=canvas.menu_text(label.shortcut.c_str(),static_cast<UINT32>(label.shortcut.size()),width-right-shortcut_width-1.f,0,shortcut_width+1.f,height,disabled?RGB(100,113,128):muted,true)&&ok;
+    if(!item.bar&&(d.itemState&ODS_CHECKED)){
+        const float mid=height*.5f;
+        const std::array<D2D1_POINT_2F,3> check{{{6.f,mid},{9.f,mid+3.f},{15.f,mid-3.f}}};
+        canvas.path(check,accent,false,1.4f);
+    }
+    // USER32 owns the submenu arrow and menu window boundary. Keep native
+    // input, focus and accessibility; fall back to GDI if the D2D target fails.
+    const bool painted=canvas.end();
+    return ok&&painted;
+}
+void draw_menu_vector(HWND hwnd,HDC dc,RECT pixels,int glyph,COLORREF fg_color,COLORREF backdrop){
+    if(glyph<0||glyph>4)return;
+    auto& canvas=menu_canvas();
+    const auto render_dpi=static_cast<unsigned>(std::max(1,MulDiv(pixels.right-pixels.left,96,16)));
+    if(!canvas.begin(dc,pixels,render_dpi))return;
+    canvas.clear(backdrop);
+    paint_menu_vector(canvas,0,0,16.f,glyph,fg_color,backdrop);
     canvas.end();
 }
 bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH popup_background,const MenuPaintItems& owned,const MenuPaintItems* pending){
     if(d.CtlType!=ODT_MENU)return false;
     const auto* data=owned_menu_item(d.itemData,owned,pending);if(!data)return false;
     const auto& item=*data;
+    if(paint_menu_d2d(hwnd,d,item))return true;
     const bool selected=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
     const auto dc=d.hDC;const int saved=SaveDC(dc);if(!saved)return false;
     FillRect(dc,&d.rcItem,item.bar?bar_background:popup_background);

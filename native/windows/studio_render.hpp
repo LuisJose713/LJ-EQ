@@ -50,7 +50,16 @@ class Canvas {
     ComPtr<ID2D1SolidColorBrush> brush;
     std::array<ComPtr<IDWriteTextFormat>,4> formats;
     std::array<ComPtr<IDWriteInlineObject>,4> ellipses;
+    ComPtr<IDWriteTextFormat> menu_format;
     bool active=false;
+    bool initialize_menu_format(){
+        if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
+        if(!menu_format){
+            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13.f,L"es-CO",menu_format.ReleaseAndGetAddressOf())))return false;
+            menu_format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        return true;
+    }
     static D2D1_COLOR_F rgba(COLORREF c,float a=1.f) noexcept {
         return D2D1::ColorF(GetRValue(c)/255.f,GetGValue(c)/255.f,GetBValue(c)/255.f,a);
     }
@@ -91,6 +100,30 @@ public:
         if(FAILED(target->EndDraw())){brush.Reset();target.Reset();return false;}return true;
     }
     void clear(COLORREF c){target->Clear(rgba(c));}
+    // Menu-only typography. Measurement and painting share the same DirectWrite
+    // font, natural glyph metrics and per-monitor DIP coordinate space.
+    bool menu_measure(const wchar_t* str,UINT32 count,float& width){
+        if(!initialize_menu_format())return false;
+        ComPtr<IDWriteTextLayout> layout;
+        if(FAILED(writer->CreateTextLayout(str,count,menu_format.Get(),8192.f,100.f,layout.GetAddressOf())))return false;
+        DWRITE_TEXT_METRICS metrics{};
+        if(FAILED(layout->GetMetrics(&metrics)))return false;
+        width=metrics.widthIncludingTrailingWhitespace;return true;
+    }
+    bool menu_text(const wchar_t* str,UINT32 count,float x,float y,float w,float h,COLORREF c,bool right=false,UINT32 underline=UINT32(-1)){
+        if(!active||w<=0||h<=0||!initialize_menu_format())return false;
+        if(!count)return true;
+        ComPtr<IDWriteTextLayout> layout;
+        if(FAILED(writer->CreateTextLayout(str,count,menu_format.Get(),w,h,layout.GetAddressOf())))return false;
+        layout->SetTextAlignment(right?DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if(underline<count)layout->SetUnderline(TRUE,DWRITE_TEXT_RANGE{underline,1});
+        target->DrawTextLayout(D2D1::Point2F(x,y),layout.Get(),color(c),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        return true;
+    }
+    void menu_fill(float x,float y,float w,float h,COLORREF c,float radius){
+        if(w>0&&h>0)target->FillRoundedRectangle(D2D1::RoundedRect(rect(x,y,w,h),radius,radius),color(c));
+    }
     void box(float x,float y,float w,float h,COLORREF c){target->FillRectangle(rect(x,y,w,h),color(c));}
     void surface(float x,float y,float w,float h,COLORREF fill,COLORREF edge,float radius=10.f){
         if(w<=1||h<=1)return;

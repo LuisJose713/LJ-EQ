@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/CATapDescription.h>
+#import <CoreAudio/AudioHardwareTapping.h>
 #include "playback_pipeline.hpp"
 #include "tap_health.hpp"
 #include "continuous_recovery.hpp"

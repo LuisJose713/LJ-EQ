@@ -4,7 +4,9 @@
 #include <stdexcept>
 #include <iostream>
 #include <memory>
-void check(bool ok){if(!ok)throw std::runtime_error("macOS Studio bridge regression");}
+#include <string>
+void check_impl(bool ok,int line){if(!ok)throw std::runtime_error("macOS Studio bridge regression at line "+std::to_string(line));}
+#define check(...) check_impl((__VA_ARGS__),__LINE__)
 int main(){
     std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> a(ljstudio_create(),ljstudio_destroy),b(ljstudio_create(),ljstudio_destroy);
     check(a&&b&&ljstudio_count(a.get())==16);
@@ -119,8 +121,26 @@ int main(){
     check(ljstudio_select_domain(b.get(),0)&&ljstudio_preamp(b.get())==-24);
     check(ljstudio_vocal_preset(b.get(),1,7)&&ljstudio_active(b.get())==0&&ljstudio_preamp(b.get())==0);
     check(ljstudio_select_domain(b.get(),1)&&ljstudio_preamp(b.get())==-24);
-    check(!ljstudio_vocal_preset(b.get(),2,7)&&!ljstudio_vocal_preset(b.get(),0,16));
+    check(!ljstudio_vocal_preset(b.get(),4,7)&&!ljstudio_vocal_preset(b.get(),0,16));
     check(ljstudio_undo(b.get())&&ljstudio_domain(b.get())==2);
+    // Natural vocal reduction/focus are supported modes 2 and 3.
+    // Verify their active domain, selective cut, preserved headroom and
+    // undo, rather than rejecting a now-valid mode.
+    for(uint32_t mode:{2u,3u}){
+        check(ljstudio_reset(b.get())&&ljstudio_set_preamp(b.get(),-3));
+        check(ljstudio_vocal_preset(b.get(),mode,7));
+        check(ljstudio_domain(b.get())==2&&ljstudio_active(b.get())==(mode==2?1u:0u));
+        check(ljstudio_preamp(b.get())==-3);
+        for(uint32_t i=0;i<16;++i){check(ljstudio_get(b.get(),i,&got)&&got.gain==0);}
+        check(ljstudio_select_domain(b.get(),mode==2?0u:1u)&&ljstudio_preamp(b.get())==-3);
+        unsigned cuts=0;
+        for(uint32_t i=0;i<16;++i){
+            check(ljstudio_get(b.get(),i,&got)&&got.gain<=0);
+            if(got.gain<0)++cuts;
+        }
+        check(cuts==1);
+        check(ljstudio_undo(b.get())&&ljstudio_domain(b.get())==0&&ljstudio_preamp(b.get())==-3);
+    }
     check(ljstudio_reset(b.get()));
     LJBand high{};check(ljstudio_get(b.get(),15,&high));
     high.hz=16000;high.gain=-12;check(ljstudio_set(b.get(),15,high));

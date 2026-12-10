@@ -1,0 +1,66 @@
+name: macOS native - build and tests only
+on:
+  push:
+    branches: [development/macos-native]
+    paths:
+      - '.github/workflows/macos-native-tests.yml'
+      - 'native/**'
+permissions:
+  contents: read
+concurrency:
+  group: macos-native-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos-native:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Verify exact revision and Apple Silicon toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          xcrun swiftc --version
+          cmake --version
+      - name: Configure Apple SDK native targets
+        run: |
+          cmake -S native -B macos-qa -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 \
+            -DBUILD_TESTING=ON -DLJEQ_MACOS_PCM_TRIAL=ON \
+            -DLJEQ_MACOS_TAP_TRIAL=ON -DLJEQ_MACOS_STUDIO=ON
+      - name: Compile and link SwiftUI, Core Audio, DSP and test targets
+        run: cmake --build macos-qa --parallel 3
+      - name: Run synthetic regressions (no physical audio or performance certification)
+        run: |
+          ctest --test-dir macos-qa --output-on-failure --no-tests=error \
+            -E '^(macos_output_probe|native_.*budget)$'
+      - name: Compile and run Swift release logic tests
+        run: |
+          xcrun swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
+            native/macos/MacRelease.swift native/macos/MacReleaseTest.swift \
+            -o macos-qa/macos-release-test
+          macos-qa/macos-release-test
+      - name: Verify temporary Studio build architecture and metadata
+        run: |
+          set -euo pipefail
+          app="macos-qa/LJ-EQ Studio.app"
+          test -x "$app/Contents/MacOS/LJEQStudio"
+          plutil -lint "$app/Contents/Info.plist"
+          xcrun lipo "$app/Contents/MacOS/LJEQStudio" -verify_arch arm64
+          xcrun lipo "$app/Contents/Frameworks/libljeq_native.dylib" -verify_arch arm64
+      - name: Record validation limits and remove temporary build
+        if: always()
+        run: |
+          echo 'CI only: no capture, playback, hardware activation, distribution signing, notarization, packaging or artifact upload.'
+          echo 'Hardware output probe and timing budgets require local validation.'
+          rm -rf macos-qa

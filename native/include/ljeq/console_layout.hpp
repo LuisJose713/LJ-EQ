@@ -2,8 +2,9 @@
 #include <algorithm>
 namespace ljeq {
 struct ConsoleRect {int x,y,w,h;};
-// Shared outer workspace gutter in logical DIPs, independent of screen DPI.
-inline constexpr int studio_margin=10,studio_panel_gap=10,studio_workspace_top=76;
+// Edge-to-edge workspace in logical DIPs. Keep only the narrow internal
+// panel dividers and a small inset for controls in the compact header.
+inline constexpr int studio_margin=0,studio_panel_gap=4,studio_workspace_top=69,studio_header_inset=8;
 struct ConsoleLayout {
     int width,height;
     constexpr bool enabled()const noexcept{return width>=1200&&height>=760;}

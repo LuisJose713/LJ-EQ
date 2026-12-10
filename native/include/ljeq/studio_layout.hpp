@@ -9,7 +9,7 @@ struct StudioLayout {
     int width,height;
     bool compact() const noexcept{return width<900||height<610;}
     ConsoleLayout console() const noexcept{return {width,height};}
-    StudioRect compact_profile() const noexcept{return {studio_margin,10,width-2*studio_margin,440};}
+    StudioRect compact_profile() const noexcept{return {studio_header_inset,10,width-2*studio_header_inset,440};}
     int band_toolbar_y() const noexcept {return height-78;}
     StudioRect graph_panel() const noexcept {if(console().enabled()){const auto r=console().panel();return {r.x,r.y,r.w,r.h};}return compact()?StudioRect{studio_margin,50,width-2*studio_margin,height-50-studio_margin}:StudioRect{studio_margin,studio_workspace_top,width-2*studio_margin-270-studio_panel_gap,height-92-studio_workspace_top};}
     GraphGeometry graph() const noexcept {

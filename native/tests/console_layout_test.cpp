@@ -4,7 +4,7 @@
 using namespace ljeq;
 bool contains(ConsoleRect a,ConsoleRect b){return b.w>0&&b.h>0&&b.x>=a.x&&b.y>=a.y&&b.x+b.w<=a.x+a.w&&b.y+b.h<=a.y+a.h;}
 bool overlaps(ConsoleRect a,ConsoleRect b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
-int main(){unsigned checks=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("console geometry");++checks;};
+int main(){static_assert(studio_margin==0&&studio_panel_gap==4&&studio_workspace_top==69);unsigned checks=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("console geometry");++checks;};
 for(int w:{420,899,900,1199,1200,1280,1440,1920,2560,3840,7680})for(int h:{240,609,610,759,760,820,1080,2160,4320}){
 ConsoleLayout l{w,h};check(l.enabled()==(w>=1200&&h>=760));if(!l.enabled())continue;
 const ConsoleRect client{0,0,w,h};auto n=l.navigation(),p=l.panel(),i=l.inspector(),b=l.bank(),g=l.gain();

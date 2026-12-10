@@ -22,11 +22,16 @@ unsigned validate(int w,int h){
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         const StudioRect toolbar{20,l.band_toolbar_y(),w-40,25};
-        check(!intersects(toolbar,g)&&!intersects(toolbar,p));
-        check(g.y==studio_workspace_top&&p.x+p.w<=w-studio_margin&&p.y==g.y&&p.h==g.h);
-        check(g.y+g.h<toolbar.y&&toolbar.y+toolbar.h<=h-43);
-        if(l.console().enabled())check(g.h==l.console().panel_height());
-        else check(g.x==studio_margin&&p.x+p.w==w-studio_margin&&p.x-(g.x+g.w)==studio_panel_gap&&g.y+g.h==h-92);
+        check(p.x+p.w<=w-studio_margin&&p.y==g.y&&p.h==g.h);
+        // The old filter toolbar is hidden in console mode.
+        if(l.console().enabled()){
+            check(g.y==l.console().content_top()&&g.h==l.console().panel_height()&&g.x==studio_margin);
+            check(g.y+g.h<=l.console().footer().y);
+        }else{
+            check(!intersects(toolbar,g)&&!intersects(toolbar,p));
+            check(g.y==studio_workspace_top&&g.y+g.h<toolbar.y&&toolbar.y+toolbar.h<=h-43);
+            check(g.x==studio_margin&&p.x+p.w==w-studio_margin&&p.x-(g.x+g.w)==studio_panel_gap&&g.y+g.h==h-92);
+        }
         if(l.console().enabled())check(l.graph().bottom+40<=l.console().bank().y);
         ++cases;
     }

@@ -1304,8 +1304,8 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     if(l.console().enabled()){
         const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain();
-        surface(dc,{n.x,n.y,n.w,n.h},panel,grid);
-        text(dc,n.x+13,n.y+8,L"ESTUDIO",muted);
+        fill_rect(dc,{n.x,n.y,n.x+n.w,n.y+n.h},panel);
+        line(dc,n.x,n.y+n.h-1,n.x+n.w,n.y+n.h-1,grid);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
         text(dc,g.x+8,m.y+6,L"GANANCIA DE SALIDA",muted);
@@ -1427,8 +1427,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.line(0,static_cast<float>(gp.y),static_cast<float>(l.width),static_cast<float>(gp.y),grid,.8f);
     if(l.console().enabled()){
         const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain(),status=l.console().status();
-        workspace(n.x,n.y,n.w,n.h);
-        c.label(L"ESTUDIO",n.x+13,n.y+4,n.w-26,22,muted,F::caption);
+        c.box(n.x,n.y,n.w,n.h,panel);
+        c.line(n.x,n.y+n.h-.5f,n.x+n.w,n.y+n.h-.5f,grid,.8f);
+        const auto last=l.console().navigation_item(7);
+        const float remaining=static_cast<float>(n.x+n.w-last.x-last.w-24);
+        if(remaining>=160.f)c.label(L"ESPACIO DE TRABAJO",last.x+last.w+12,n.y,remaining,n.h,muted,F::caption);
         c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid,.8f);
         c.box(m.x,m.y,m.w,m.h,panel);
         c.line(m.x,m.y+.5f,m.x+m.w,m.y+.5f,grid,.8f);
@@ -1465,6 +1468,13 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"GANANCIA DE SALIDA · PREAMP",section.x+4,section.y+1,section.w-8,20,muted,F::caption);
     }
     const int x=inspector.x+14,y=fader?gain_layout.editor_y:inspector.y+64+(l.console().enabled()&&has_precision_dials(a)?90:0);
+    if(l.console().enabled()){
+        if(has_precision_dials(a))c.line(x,y-5,inspector.x+inspector.w-14,y-5,grid,.8f);
+        c.line(x,y+220,inspector.x+inspector.w-14,y+220,grid,.8f);
+        const auto bank=l.console().bank();
+        const auto selected=l.console().fader(a.selected,a.model.draft().count);
+        if(selected.w>0)c.menu_fill(selected.x+3,bank.y-1,selected.w-6,2.f,accent,1.f);
+    }
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-2,y+(i/2)*48+17,119,30,panel,grid,4);
     if(!l.console().enabled()){
         c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
@@ -1784,7 +1794,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             const auto fill=highlighted?RGB(37,53,59):current?RGB(29,45,48):panel;
             const auto ink=current||highlighted?accent:muted;
             if(current||highlighted)c.menu_fill(1.f,1.f,w-2.f,height-2.f,fill,4.f);
-            if(current)c.menu_fill(1.f,5.f,2.f,height-10.f,accent,1.f);
+            if(current)c.menu_fill(10.f,height-3.f,w-20.f,2.f,accent,1.f);
             paint_console_nav_icon(c,index,9.f,(height-14.f)*.5f,ink,fill);
             c.menu_text(label,static_cast<UINT32>(std::wcslen(label)),31.f,0,w-36.f,height,current?fg:muted);
         }else{

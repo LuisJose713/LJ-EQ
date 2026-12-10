@@ -8,20 +8,26 @@ inline constexpr int studio_margin=0,studio_panel_gap=4,studio_workspace_top=56,
 struct ConsoleLayout {
     int width,height;
     constexpr bool enabled()const noexcept{return width>=1200&&height>=760;}
-    constexpr int panel_height()const noexcept{return footer().y-studio_panel_gap-studio_workspace_top;}
-    constexpr ConsoleRect navigation()const noexcept{return {studio_margin,studio_workspace_top,140,panel_height()};}
+    // Horizontal tool shelf. All eight existing commands stay accessible,
+    // while the graph recovers the full width of the former navigation rail.
+    constexpr int toolbar_height()const noexcept{return 38;}
+    constexpr int content_top()const noexcept{return studio_workspace_top+toolbar_height();}
+    constexpr int panel_height()const noexcept{return footer().y-studio_panel_gap-content_top();}
+    constexpr ConsoleRect navigation()const noexcept{return {studio_margin,studio_workspace_top,width-2*studio_margin,toolbar_height()};}
     constexpr ConsoleRect navigation_item(unsigned index)const noexcept{
         if(index>=8)return {};
-        const auto n=navigation();return {n.x+6,n.y+30+static_cast<int>(index)*36,n.w-12,32};
+        const auto n=navigation();
+        const int cell=std::min(148,(n.w-16)/8);
+        return {n.x+8+static_cast<int>(index)*cell,n.y+3,cell-4,32};
     }
     constexpr bool meters()const noexcept{return enabled()&&width>=1440;}
     constexpr int meter_space()const noexcept{return meters()?104+studio_panel_gap:0;}
     constexpr ConsoleRect panel()const noexcept{
-        const int x=navigation().x+navigation().w+studio_panel_gap;
-        return {x,studio_workspace_top,inspector().x-studio_panel_gap-x,panel_height()};
+        const int x=studio_margin;
+        return {x,content_top(),inspector().x-studio_panel_gap-x,panel_height()};
     }
-    constexpr ConsoleRect inspector()const noexcept{return {width-studio_margin-270-meter_space(),studio_workspace_top,270,panel_height()};}
-    constexpr ConsoleRect meter()const noexcept{return meters()?ConsoleRect{width-studio_margin-104,studio_workspace_top,104,panel_height()}:ConsoleRect{};}
+    constexpr ConsoleRect inspector()const noexcept{return {width-studio_margin-270-meter_space(),content_top(),270,panel_height()};}
+    constexpr ConsoleRect meter()const noexcept{return meters()?ConsoleRect{width-studio_margin-104,content_top(),104,panel_height()}:ConsoleRect{};}
     constexpr ConsoleRect bank()const noexcept{const auto p=panel();return {p.x+12,p.y+p.h-106,p.w-24,96};}
     constexpr ConsoleRect fader(unsigned index,unsigned count)const noexcept{
         if(count<5||count>16||index>=count)return {};

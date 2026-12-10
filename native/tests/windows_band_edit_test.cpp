@@ -76,7 +76,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;
             check(GetMenuInfo(menu,&info)&&info.hbrBack,"main menu has custom background");
             LOGBRUSH brush{};
-            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==RGB(23,28,37),"main menu uses dark Studio palette");
+            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==RGB(25,28,33),"main menu uses dark Studio palette");
             MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
             check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
             const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));

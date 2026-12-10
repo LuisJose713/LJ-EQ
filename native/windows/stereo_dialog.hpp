@@ -11,7 +11,7 @@
 
 namespace studio_ui {
 namespace stereo_detail {
-inline constexpr COLORREF bg=RGB(12,15,20),panel=RGB(20,25,33),edge=RGB(43,52,65),fg=RGB(233,239,246),muted=RGB(145,160,177),accent=RGB(68,222,194);
+inline constexpr COLORREF bg=RGB(16,18,22),panel=RGB(25,28,33),edge=RGB(48,53,59),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183);
 inline constexpr const wchar_t* channel_names[]={L"Estéreo",L"Mono (L+R)",L"Solo izquierda",L"Solo derecha",L"Intercambiar L/R"};
 struct State {
     ljeq_settings_v1* output;
@@ -57,7 +57,7 @@ inline bool draw_button(const DRAWITEMSTRUCT& d,const State& s){
     const bool chosen=mode&&s.mode==d.CtlID-IDC_MODE_STEREO;
     const bool primary=d.CtlID==IDOK,pressed=(d.itemState&ODS_SELECTED)!=0;
     const auto r=d.rcItem;const auto dc=d.hDC;fill(dc,r,bg);
-    const COLORREF color=primary?(pressed?RGB(43,168,146):accent):chosen?RGB(23,54,51):pressed?RGB(33,43,52):panel;
+    const COLORREF color=primary?(pressed?RGB(99,166,150):accent):chosen?RGB(29,45,48):pressed?RGB(33,43,52):panel;
     rounded(dc,r,color,primary||chosen?accent:edge,px(d.hwndItem,9));
     wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);
     auto font=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));auto previous=font?SelectObject(dc,font):nullptr;

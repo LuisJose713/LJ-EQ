@@ -5,7 +5,7 @@
 #include "studio_resources.h"
 namespace studio_ui {
 namespace message_detail {
-inline constexpr COLORREF bg=RGB(12,15,20),panel=RGB(20,25,33),edge=RGB(43,52,65),fg=RGB(233,239,246),muted=RGB(145,160,177),accent=RGB(68,222,194),warning=RGB(245,184,104);
+inline constexpr COLORREF bg=RGB(16,18,22),panel=RGB(25,28,33),edge=RGB(48,53,59),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183),warning=RGB(245,184,104);
 struct State{
     const wchar_t* title;const wchar_t* body;const wchar_t* primary;const wchar_t* secondary;bool cautious;
     HBRUSH background=CreateSolidBrush(bg);HFONT heading=nullptr;
@@ -40,7 +40,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(d.CtlID!=IDOK&&d.CtlID!=IDCANCEL)return FALSE;
         RECT r=d.rcItem;FillRect(d.hDC,&r,s->background);
         const bool primary=d.CtlID==IDOK,pressed=(d.itemState&ODS_SELECTED)!=0;
-        const auto color=primary?(pressed?RGB(43,168,146):s->cautious?warning:accent):pressed?edge:panel;
+        const auto color=primary?(pressed?RGB(99,166,150):s->cautious?warning:accent):pressed?edge:panel;
         auto brush=CreateSolidBrush(color);auto pen=CreatePen(PS_SOLID,1,primary?color:edge);
         if(brush&&pen){auto b=SelectObject(d.hDC,brush),p=SelectObject(d.hDC,pen);RoundRect(d.hDC,r.left,r.top,r.right,r.bottom,10,10);SelectObject(d.hDC,p);SelectObject(d.hDC,b);}
         if(brush)DeleteObject(brush);if(pen)DeleteObject(pen);

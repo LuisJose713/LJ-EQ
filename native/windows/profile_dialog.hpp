@@ -128,7 +128,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);RECT r=d.rcItem;
             const bool focus=(d.itemState&ODS_FOCUS)!=0,sel=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&ODS_DISABLED)!=0;
             const bool primary=d.CtlID==IDOK;
-            chrome::fill(d.hDC,r,primary?RGB(68,222,194):sel?chrome::hover:chrome::line);
+            chrome::fill(d.hDC,r,primary?RGB(128,203,183):sel?chrome::hover:chrome::line);
             wchar_t label[1024]{};
             if(d.CtlType==ODT_LISTBOX){
                 if(d.itemID==UINT(-1))return TRUE;

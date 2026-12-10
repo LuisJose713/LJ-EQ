@@ -12,8 +12,8 @@ struct RouteDialog {
     ljeq::Endpoint input, output;
     std::wstring default_name,apo_selector;
     bool apo_installed=false,apo_linked=false;
-    HBRUSH background=CreateSolidBrush(RGB(12,15,20));
-    HBRUSH field=CreateSolidBrush(RGB(20,25,33));
+    HBRUSH background=CreateSolidBrush(RGB(16,18,22));
+    HBRUSH field=CreateSolidBrush(RGB(25,28,33));
     ~RouteDialog(){if(background)DeleteObject(background);if(field)DeleteObject(field);}
     RouteDialog()=default;
     RouteDialog(const RouteDialog&)=delete;
@@ -86,7 +86,7 @@ inline bool update_route_status(HWND dlg,const RouteDialog& route){
 }
 
 inline bool draw_route_control(const DRAWITEMSTRUCT& d,const RouteDialog& route){
-    constexpr auto bg=RGB(12,15,20),fg=RGB(233,239,246),muted=RGB(145,160,177),accent=RGB(68,222,194),edge=RGB(43,52,65);
+    constexpr auto bg=RGB(16,18,22),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183),edge=RGB(48,53,59);
     if(d.CtlType!=ODT_BUTTON&&d.CtlType!=ODT_COMBOBOX)return false;
     RECT r=d.rcItem;
     const bool disabled=(d.itemState&ODS_DISABLED)!=0;
@@ -108,7 +108,7 @@ inline bool draw_route_control(const DRAWITEMSTRUCT& d,const RouteDialog& route)
             }
         }
     }else GetWindowTextW(d.hwndItem,label,512);
-    const auto color=disabled?RGB(20,25,33):primary?(selected?RGB(43,168,146):accent):selected?RGB(29,57,57):RGB(20,25,33);
+    const auto color=disabled?RGB(25,28,33):primary?(selected?RGB(99,166,150):accent):selected?RGB(29,45,48):RGB(25,28,33);
     auto brush=CreateSolidBrush(color);auto pen=CreatePen(PS_SOLID,1,primary&&!disabled?accent:edge);
     if(brush&&pen){
         auto ob=SelectObject(dc,brush),op=SelectObject(dc,pen);
@@ -133,7 +133,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(route->background);
         if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN||msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLOREDIT){
             auto dc=reinterpret_cast<HDC>(wp);const bool field=msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLOREDIT;
-            SetBkColor(dc,field?RGB(20,25,33):RGB(12,15,20));SetTextColor(dc,RGB(233,239,246));
+            SetBkColor(dc,field?RGB(25,28,33):RGB(16,18,22));SetTextColor(dc,RGB(228,231,235));
             return reinterpret_cast<INT_PTR>(field?route->field:route->background);
         }
         if(msg==WM_DRAWITEM&&lp&&draw_route_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*route))return TRUE;

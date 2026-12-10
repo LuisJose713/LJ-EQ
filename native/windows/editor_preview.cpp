@@ -1103,11 +1103,11 @@ void layout(HWND hwnd,App& a){
         return;
     }
     const int x=panel_rect.x+14,y=fader&&!console?gain_layout.editor_y:panel_rect.y+64+(console&&has_precision_dials(a)?90:0),col=115;
-    place(a.count,s.width-124,23,114,440);
-    place(a.preset,s.width-558,23,224,440);
-    place(a.save,s.width-324,23,76,30);
-    place(a.load,s.width-238,23,104,30);
-    place(a.stereo,s.width-640,23,72,30);
+    place(a.count,s.width-124,18,114,440);
+    place(a.preset,s.width-558,18,224,440);
+    place(a.save,s.width-324,18,76,30);
+    place(a.load,s.width-238,18,104,30);
+    place(a.stereo,s.width-640,18,72,30);
     const auto test=s.graph_action(true),route=s.graph_action(false);
     place(a.test,test.x,test.y,test.w,test.h);place(a.route,route.x,route.y,route.w,route.h);
     HWND editors[]={a.kind,a.hz,a.gain,a.q,a.slope,a.preamp};
@@ -1294,12 +1294,12 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
     if(!l.compact()){
-    text(dc,55,12,L"LJ-EQ Studio",fg);
+    text(dc,49,5,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,22,45,L"Desarrollado por LJ · DSP nativo",muted);
-    text(dc,l.width-558,6,L"Perfil de escucha",muted);
-    text(dc,l.width-124,6,L"Filtros activos",muted);
-    line(dc,ljeq::studio_margin,68,l.width-ljeq::studio_margin,68,grid);
+    text(dc,49,32,L"Desarrollado por LJ · DSP nativo",muted);
+    text(dc,l.width-558,1,L"Perfil de escucha",muted);
+    text(dc,l.width-124,1,L"Filtros activos",muted);
+    // Panel top edges form the header boundary; no duplicate horizontal rule.
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     if(l.console().enabled()){
@@ -1307,9 +1307,9 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         surface(dc,{n.x,n.y,n.w,n.h},panel,grid);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
-        text(dc,g.x+8,m.y+12,L"GANANCIA DE SALIDA",muted);
-        text(dc,l.console().status().x,m.y+12,L"ESTADO DE AUDIO",muted);
-        line(dc,g.x+g.w+8,m.y+14,g.x+g.w+8,m.y+m.h-14,grid);
+        text(dc,g.x+8,m.y+6,L"GANANCIA DE SALIDA",muted);
+        text(dc,l.console().status().x,m.y+6,L"ESTADO DE AUDIO",muted);
+        line(dc,g.x+g.w+8,m.y+8,g.x+g.w+8,m.y+m.h-8,grid);
         if(l.console().meters()){
             const auto p=l.console().meter();surface(dc,{p.x,p.y,p.w,p.h},panel,grid);
             paint_console_meter(a,l.console(),
@@ -1410,11 +1410,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto l=studio(hwnd);c.clear(bg);
     const auto& r=a.reading;
     if(!l.compact()){
-    c.label(L"LJ-EQ Studio",55,8,190,34,fg,F::title);
-    c.label(L"Desarrollado por LJ · DSP nativo",22,43,225,21,muted,F::caption);
-    c.label(L"Perfil de escucha",l.width-558,3,224,18,muted,F::caption);
-    c.label(L"Filtros activos",l.width-124,3,114,18,muted,F::caption);
-    c.line(ljeq::studio_margin,68,l.width-ljeq::studio_margin,68,grid);
+    c.label(L"LJ-EQ Studio",49,1,205,32,fg,F::title);
+    c.label(L"Desarrollado por LJ · DSP nativo",49,32,230,18,muted,F::caption);
+    c.label(L"Perfil de escucha",l.width-558,0,224,17,muted,F::caption);
+    c.label(L"Filtros activos",l.width-124,0,114,17,muted,F::caption);
+    // The workspace already has a top edge; avoid a second line above it.
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid,5);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid,5);
     if(l.console().enabled()){
@@ -1422,9 +1422,9 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.surface(n.x,n.y,n.w,n.h,panel,grid,5);
         c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid);
         c.surface(m.x,m.y,m.w,m.h,panel,grid,4);
-        c.label(L"GANANCIA DE SALIDA",g.x+8,m.y+9,g.w-16,24,muted,F::caption);
-        c.label(L"ESTADO DE AUDIO",status.x,m.y+9,status.w,24,muted,F::caption);
-        c.line(g.x+g.w+8,m.y+14,g.x+g.w+8,m.y+m.h-14,grid);
+        c.label(L"GANANCIA DE SALIDA",g.x+8,m.y+4,g.w-16,18,muted,F::caption);
+        c.label(L"ESTADO DE AUDIO",status.x,m.y+4,status.w,18,muted,F::caption);
+        c.line(g.x+g.w+8,m.y+8,g.x+g.w+8,m.y+m.h-8,grid,.8f);
         if(l.console().meters()){
             const auto p=l.console().meter();c.surface(p.x,p.y,p.w,p.h,panel,grid,5);
             paint_console_meter(a,l.console(),
@@ -1561,7 +1561,7 @@ void logical_dc(HDC dc,unsigned dpi_value){
 void paint_logo(HWND hwnd,HDC dc){
     const auto d=dpi(hwnd);
     const auto icon=reinterpret_cast<HICON>(GetClassLongPtrW(hwnd,GCLP_HICON));
-    if(icon)DrawIconEx(dc,d.px(20),d.px(9),icon,d.px(30),d.px(30),0,nullptr,DI_NORMAL);
+    if(icon)DrawIconEx(dc,d.px(10),d.px(10),icon,d.px(30),d.px(30),0,nullptr,DI_NORMAL);
 }
 void paint(HWND hwnd,App& a){
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);const auto l=studio(hwnd);

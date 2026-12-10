@@ -4,7 +4,7 @@ namespace ljeq {
 struct ConsoleRect {int x,y,w,h;};
 // Edge-to-edge workspace in logical DIPs. Keep only the narrow internal
 // panel dividers and a small inset for controls in the compact header.
-inline constexpr int studio_margin=0,studio_panel_gap=4,studio_workspace_top=69,studio_header_inset=8;
+inline constexpr int studio_margin=0,studio_panel_gap=4,studio_workspace_top=56,studio_header_inset=8,studio_footer_height=62;
 struct ConsoleLayout {
     int width,height;
     constexpr bool enabled()const noexcept{return width>=1200&&height>=760;}
@@ -25,8 +25,8 @@ struct ConsoleLayout {
         return {x+2,b.y+3,next-x-4,b.h-26};
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{auto f=fader(index,count);if(!f.w)return {};return {f.x,f.y+f.h,f.w,19};}
-    constexpr ConsoleRect footer()const noexcept{return {studio_margin,height-studio_margin-106,width-2*studio_margin,106};}
-    constexpr ConsoleRect gain()const noexcept{const auto f=footer();return {f.x+8,f.y+36,280,34};}
-    constexpr ConsoleRect status()const noexcept{const auto f=footer();return {f.x+304,f.y+36,f.w-316,34};}
+    constexpr ConsoleRect footer()const noexcept{return {studio_margin,height-studio_margin-studio_footer_height,width-2*studio_margin,studio_footer_height};}
+    constexpr ConsoleRect gain()const noexcept{const auto f=footer();return {f.x+8,f.y+24,280,30};}
+    constexpr ConsoleRect status()const noexcept{const auto f=footer();return {f.x+304,f.y+24,f.w-316,30};}
 };
 }

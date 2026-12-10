@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/console_layout.hpp>
 namespace ljeq {
 // Coordinates in logical DIPs. The first row is the persistent gain strip.
 struct GainStrip {int x,y,w,h;};
@@ -7,8 +8,8 @@ struct StudioGainLayout {
     int editor_y=0;
 };
 inline constexpr StudioGainLayout studio_gain_layout(int width,bool compact) noexcept {
-    if(compact)return {{12,10,width-226,30},{width-208,10,92,30},{width-114,10,102,30},{0,0,0,0},0};
-    const int x=width-276;
-    return {{},{x,165,136,30},{x+138,165,102,30},{x-4,143,248,59},214};
+    if(compact)return {{studio_margin,10,width-2*studio_margin-202,30},{width-studio_margin-196,10,92,30},{width-studio_margin-102,10,102,30},{0,0,0,0},0};
+    const int x=width-studio_margin-270+14,y=studio_workspace_top;
+    return {{},{x,y+83,136,30},{x+138,y+83,102,30},{x-4,y+61,248,59},y+132};
 }
 }

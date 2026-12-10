@@ -23,7 +23,10 @@ unsigned validate(int w,int h){
         }
         const StudioRect toolbar{20,l.band_toolbar_y(),w-40,25};
         check(!intersects(toolbar,g)&&!intersects(toolbar,p));
-        check(g.h==h-(l.console().enabled()?218:174)&&g.y+g.h<toolbar.y&&toolbar.y+toolbar.h<=h-43);
+        check(g.y==studio_workspace_top&&p.x+p.w<=w-studio_margin&&p.y==g.y&&p.h==g.h);
+        check(g.y+g.h<toolbar.y&&toolbar.y+toolbar.h<=h-43);
+        if(l.console().enabled())check(g.h==l.console().panel_height());
+        else check(g.x==studio_margin&&p.x+p.w==w-studio_margin&&p.x-(g.x+g.w)==studio_panel_gap&&g.y+g.h==h-92);
         if(l.console().enabled())check(l.graph().bottom+40<=l.console().bank().y);
         ++cases;
     }

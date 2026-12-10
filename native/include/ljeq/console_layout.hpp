@@ -2,15 +2,21 @@
 #include <algorithm>
 namespace ljeq {
 struct ConsoleRect {int x,y,w,h;};
+// Shared outer workspace gutter in logical DIPs, independent of screen DPI.
+inline constexpr int studio_margin=10,studio_panel_gap=10,studio_workspace_top=76;
 struct ConsoleLayout {
     int width,height;
     constexpr bool enabled()const noexcept{return width>=1200&&height>=760;}
-    constexpr ConsoleRect navigation()const noexcept{return {20,82,140,height-218};}
+    constexpr int panel_height()const noexcept{return footer().y-studio_panel_gap-studio_workspace_top;}
+    constexpr ConsoleRect navigation()const noexcept{return {studio_margin,studio_workspace_top,140,panel_height()};}
     constexpr bool meters()const noexcept{return enabled()&&width>=1440;}
-    constexpr int meter_space()const noexcept{return meters()?116:0;}
-    constexpr ConsoleRect panel()const noexcept{return {172,82,width-478-meter_space(),height-218};}
-    constexpr ConsoleRect inspector()const noexcept{return {width-290-meter_space(),82,270,height-218};}
-    constexpr ConsoleRect meter()const noexcept{return meters()?ConsoleRect{width-124,82,104,height-218}:ConsoleRect{};}
+    constexpr int meter_space()const noexcept{return meters()?104+studio_panel_gap:0;}
+    constexpr ConsoleRect panel()const noexcept{
+        const int x=navigation().x+navigation().w+studio_panel_gap;
+        return {x,studio_workspace_top,inspector().x-studio_panel_gap-x,panel_height()};
+    }
+    constexpr ConsoleRect inspector()const noexcept{return {width-studio_margin-270-meter_space(),studio_workspace_top,270,panel_height()};}
+    constexpr ConsoleRect meter()const noexcept{return meters()?ConsoleRect{width-studio_margin-104,studio_workspace_top,104,panel_height()}:ConsoleRect{};}
     constexpr ConsoleRect bank()const noexcept{const auto p=panel();return {p.x+12,p.y+p.h-106,p.w-24,96};}
     constexpr ConsoleRect fader(unsigned index,unsigned count)const noexcept{
         if(count<5||count>16||index>=count)return {};
@@ -18,8 +24,8 @@ struct ConsoleLayout {
         return {x+2,b.y+3,next-x-4,b.h-26};
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{auto f=fader(index,count);if(!f.w)return {};return {f.x,f.y+f.h,f.w,19};}
-    constexpr ConsoleRect footer()const noexcept{return {20,height-126,width-40,106};}
-    constexpr ConsoleRect gain()const noexcept{return {28,height-90,280,34};}
-    constexpr ConsoleRect status()const noexcept{return {324,height-90,width-356,34};}
+    constexpr ConsoleRect footer()const noexcept{return {studio_margin,height-studio_margin-106,width-2*studio_margin,106};}
+    constexpr ConsoleRect gain()const noexcept{const auto f=footer();return {f.x+8,f.y+36,280,34};}
+    constexpr ConsoleRect status()const noexcept{const auto f=footer();return {f.x+304,f.y+36,f.w-316,34};}
 };
 }

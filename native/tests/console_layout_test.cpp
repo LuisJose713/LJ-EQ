@@ -9,7 +9,11 @@ for(int w:{420,899,900,1199,1200,1280,1440,1920,2560,3840,7680})for(int h:{240,6
 ConsoleLayout l{w,h};check(l.enabled()==(w>=1200&&h>=760));if(!l.enabled())continue;
 const ConsoleRect client{0,0,w,h};auto n=l.navigation(),p=l.panel(),i=l.inspector(),b=l.bank(),g=l.gain();
 for(auto r:{n,p,i,g}){check(contains(client,r));}check(!overlaps(n,p)&&!overlaps(p,i)&&!overlaps(p,g)&&!overlaps(i,g));check(contains(p,b));check(l.meters()==(w>=1440));if(l.meters()){auto m=l.meter();check(contains(client,m)&&!overlaps(p,m)&&!overlaps(i,m)&&!overlaps(n,m)&&!overlaps(g,m));}else check(l.meter().w==0);check(b.y>p.y+97+120);
-const auto footer=l.footer(),status=l.status();check(contains(client,footer));check(contains(footer,g)&&contains(footer,status));check(!overlaps(g,status));check(!overlaps(footer,n)&&!overlaps(footer,p)&&!overlaps(footer,i));if(l.meters())check(!overlaps(footer,l.meter()));
+const auto footer=l.footer(),status=l.status();check(contains(client,footer));
+check(n.x==studio_margin&&footer.x==studio_margin&&footer.x+footer.w==w-studio_margin&&footer.y+footer.h==h-studio_margin);
+check(n.y==studio_workspace_top&&p.y==n.y&&i.y==n.y&&p.h==n.h&&i.h==n.h);
+check(p.x-(n.x+n.w)==studio_panel_gap&&i.x-(p.x+p.w)==studio_panel_gap&&footer.y-(p.y+p.h)==studio_panel_gap);
+if(l.meters()){const auto m=l.meter();check(m.x-(i.x+i.w)==studio_panel_gap&&m.x+m.w==w-studio_margin&&m.y==p.y&&m.h==p.h);}else check(i.x+i.w==w-studio_margin);check(contains(footer,g)&&contains(footer,status));check(!overlaps(g,status));check(!overlaps(footer,n)&&!overlaps(footer,p)&&!overlaps(footer,i));if(l.meters())check(!overlaps(footer,l.meter()));
 for(int editorY:{i.y+64,i.y+154}){const ConsoleRect solo{i.x+14,editorY+250,115,30},domain{i.x+139,editorY+250,115,30},channel{i.x+14,editorY+286,240,30};check(contains(i,solo)&&contains(i,domain)&&contains(i,channel));check(!overlaps(solo,domain)&&!overlaps(solo,channel)&&!overlaps(domain,channel));}
 for(unsigned count=5;count<=16;++count)for(unsigned k=0;k<count;++k){auto f=l.fader(k,count),v=l.value(k,count);check(contains(b,f)&&contains(b,v));check(!overlaps(f,v));if(k)check(!overlaps(f,l.fader(k-1,count)));}
 check(l.fader(0,0).w==0&&l.fader(16,16).w==0);

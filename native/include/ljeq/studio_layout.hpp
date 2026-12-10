@@ -9,9 +9,9 @@ struct StudioLayout {
     int width,height;
     bool compact() const noexcept{return width<900||height<610;}
     ConsoleLayout console() const noexcept{return {width,height};}
-    StudioRect compact_profile() const noexcept{return {12,10,width-24,440};}
+    StudioRect compact_profile() const noexcept{return {studio_margin,10,width-2*studio_margin,440};}
     int band_toolbar_y() const noexcept {return height-78;}
-    StudioRect graph_panel() const noexcept {if(console().enabled()){const auto r=console().panel();return {r.x,r.y,r.w,r.h};}return compact()?StudioRect{12,50,width-24,height-62}:StudioRect{20,82,width-326,height-174};}
+    StudioRect graph_panel() const noexcept {if(console().enabled()){const auto r=console().panel();return {r.x,r.y,r.w,r.h};}return compact()?StudioRect{studio_margin,50,width-2*studio_margin,height-50-studio_margin}:StudioRect{studio_margin,studio_workspace_top,width-2*studio_margin-270-studio_panel_gap,height-92-studio_workspace_top};}
     GraphGeometry graph() const noexcept {
         const auto r=graph_panel();
         if(compact())return {double(r.x+12),double(r.y+12),double(r.x+r.w-12),double(r.y+r.h-12)};
@@ -34,7 +34,7 @@ struct StudioLayout {
         return {left,r.y+45,right-left-6,43};
     }
     bool sparse_graph_labels() const noexcept {return graph_panel().w<720;}
-    StudioRect inspector() const noexcept {if(console().enabled()){const auto r=console().inspector();return {r.x,r.y,r.w,r.h};}return {width-290,82,270,height-174};}
+    StudioRect inspector() const noexcept {if(console().enabled()){const auto r=console().inspector();return {r.x,r.y,r.w,r.h};}return {width-studio_margin-270,studio_workspace_top,270,height-92-studio_workspace_top};}
 
 };
 }

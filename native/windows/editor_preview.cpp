@@ -1103,11 +1103,11 @@ void layout(HWND hwnd,App& a){
         return;
     }
     const int x=panel_rect.x+14,y=fader&&!console?gain_layout.editor_y:panel_rect.y+64+(console&&has_precision_dials(a)?90:0),col=115;
-    place(a.count,s.width-134,23,114,440);
-    place(a.preset,s.width-568,23,224,440);
-    place(a.save,s.width-334,23,76,30);
-    place(a.load,s.width-248,23,104,30);
-    place(a.stereo,s.width-650,23,72,30);
+    place(a.count,s.width-124,23,114,440);
+    place(a.preset,s.width-558,23,224,440);
+    place(a.save,s.width-324,23,76,30);
+    place(a.load,s.width-238,23,104,30);
+    place(a.stereo,s.width-640,23,72,30);
     const auto test=s.graph_action(true),route=s.graph_action(false);
     place(a.test,test.x,test.y,test.w,test.h);place(a.route,route.x,route.y,route.w,route.h);
     HWND editors[]={a.kind,a.hz,a.gain,a.q,a.slope,a.preamp};
@@ -1297,9 +1297,9 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     text(dc,55,12,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     text(dc,22,45,L"Desarrollado por LJ · DSP nativo",muted);
-    text(dc,l.width-568,6,L"Perfil de escucha",muted);
-    text(dc,l.width-134,6,L"Filtros activos",muted);
-    line(dc,20,68,l.width-20,68,grid);
+    text(dc,l.width-558,6,L"Perfil de escucha",muted);
+    text(dc,l.width-124,6,L"Filtros activos",muted);
+    line(dc,ljeq::studio_margin,68,l.width-ljeq::studio_margin,68,grid);
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
     if(l.console().enabled()){
@@ -1412,9 +1412,9 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(!l.compact()){
     c.label(L"LJ-EQ Studio",55,8,190,34,fg,F::title);
     c.label(L"Desarrollado por LJ · DSP nativo",22,43,225,21,muted,F::caption);
-    c.label(L"Perfil de escucha",l.width-568,3,224,18,muted,F::caption);
-    c.label(L"Filtros activos",l.width-134,3,114,18,muted,F::caption);
-    c.line(20,68,l.width-20,68,grid);
+    c.label(L"Perfil de escucha",l.width-558,3,224,18,muted,F::caption);
+    c.label(L"Filtros activos",l.width-124,3,114,18,muted,F::caption);
+    c.line(ljeq::studio_margin,68,l.width-ljeq::studio_margin,68,grid);
     const auto gp=l.graph_panel(),inspector=l.inspector();
     c.surface(gp.x,gp.y,gp.w,gp.h,panel,grid,5);c.surface(inspector.x,inspector.y,inspector.w,inspector.h,panel,grid,5);
     if(l.console().enabled()){

@@ -51,6 +51,7 @@ class Canvas {
     std::array<ComPtr<IDWriteTextFormat>,4> formats;
     std::array<ComPtr<IDWriteInlineObject>,4> ellipses;
     ComPtr<IDWriteTextFormat> menu_format;
+    ComPtr<IDWriteTypography> numeric_typography;
     ComPtr<ID2D1StrokeStyle> menu_stroke;
     bool active=false;
     bool initialize_menu_format(){
@@ -140,6 +141,22 @@ public:
         auto* f=formats[font].Get();f->SetTextAlignment(center?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_LEADING);
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         target->DrawText(str,static_cast<UINT32>(std::wcslen(str)),f,rect(x,y,w,h),color(c),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    // Tabular figures prevent readouts from shifting when audio levels change.
+    void instrument_number(const wchar_t* str,float x,float y,float w,float h,COLORREF c){
+        if(!active||w<=0||h<=0)return;
+        auto* format=formats[value].Get();
+        const auto count=static_cast<UINT32>(std::wcslen(str));
+        if(!count)return;
+        ComPtr<IDWriteTextLayout> layout;
+        if(FAILED(writer->CreateTextLayout(str,count,format,w,h,layout.GetAddressOf()))){label(str,x,y,w,h,c,value,true);return;}
+        layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if(!numeric_typography&&SUCCEEDED(writer->CreateTypography(numeric_typography.ReleaseAndGetAddressOf()))){
+            if(FAILED(numeric_typography->AddFontFeature(DWRITE_FONT_FEATURE{DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,1})))numeric_typography.Reset();
+        }
+        if(numeric_typography)layout->SetTypography(numeric_typography.Get(),DWRITE_TEXT_RANGE{0,count});
+        target->DrawTextLayout(D2D1::Point2F(x,y),layout.Get(),color(c),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     void path(std::span<const D2D1_POINT_2F> points,COLORREF c,bool fill,float width=2.f,float alpha=1.f){
         if(points.size()<2)return;

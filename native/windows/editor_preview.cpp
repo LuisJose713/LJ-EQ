@@ -1308,8 +1308,8 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         line(dc,n.x,n.y+n.h-1,n.x+n.w,n.y+n.h-1,grid);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
-        text(dc,g.x+8,m.y+6,L"GANANCIA DE SALIDA",muted);
-        text(dc,l.console().status().x,m.y+6,L"ESTADO DE AUDIO",muted);
+        text(dc,g.x+8,m.y+2,L"GANANCIA DE SALIDA",muted);
+        text(dc,l.console().status().x,m.y+2,L"ESTADO DE AUDIO",muted);
         line(dc,g.x+g.w+8,m.y+8,g.x+g.w+8,m.y+m.h-8,grid);
         if(l.console().meters()){
             const auto p=l.console().meter();surface(dc,{p.x,p.y,p.w,p.h},panel,grid);
@@ -1429,14 +1429,17 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         const auto n=l.console().navigation(),b=l.console().bank(),m=l.console().footer(),g=l.console().gain(),status=l.console().status();
         c.box(n.x,n.y,n.w,n.h,panel);
         c.line(n.x,n.y+n.h-.5f,n.x+n.w,n.y+n.h-.5f,grid,.8f);
-        const auto last=l.console().navigation_item(7);
-        const float remaining=static_cast<float>(n.x+n.w-last.x-last.w-24);
-        if(remaining>=160.f)c.label(L"ESPACIO DE TRABAJO",last.x+last.w+12,n.y,remaining,n.h,muted,F::caption);
+        // Group processing, profile management and monitoring without fake tabs.
+        for(unsigned index:{3u,5u}){
+            const auto item=l.console().navigation_item(index),next=l.console().navigation_item(index+1);
+            const float x=(item.x+item.w+next.x)*.5f;
+            c.line(x,n.y+8.f,x,n.y+n.h-8.f,grid,.8f);
+        }
         c.line(b.x,b.y-5,b.x+b.w,b.y-5,grid,.8f);
         c.box(m.x,m.y,m.w,m.h,panel);
         c.line(m.x,m.y+.5f,m.x+m.w,m.y+.5f,grid,.8f);
-        c.label(L"GANANCIA DE SALIDA",g.x+8,m.y+4,g.w-16,18,muted,F::caption);
-        c.label(L"ESTADO DE AUDIO",status.x,m.y+4,status.w,18,muted,F::caption);
+        c.label(L"GANANCIA DE SALIDA",g.x+8,m.y+1,g.w-16,16,muted,F::caption);
+        c.label(L"ESTADO DE AUDIO",status.x,m.y+1,status.w,16,muted,F::caption);
         c.line(g.x+g.w+8,m.y+8,g.x+g.w+8,m.y+m.h-8,grid,.8f);
         if(l.console().meters()){
             const auto p=l.console().meter();workspace(p.x,p.y,p.w,p.h);
@@ -1457,6 +1460,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted,F::value);
+    if(l.console().enabled()){
+        const auto state=chosen.enabled?L"ACTIVO":L"INACTIVO";
+        c.circle(inspector.x+183,inspector.y+22,2.5f,chosen.enabled?accent:muted,chosen.enabled?accent:muted,1.f);
+        c.label(state,inspector.x+191,inspector.y+9,65,26,muted,F::caption);
+    }
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
     c.line(inspector.x+14,inspector.y+59,inspector.x+inspector.w-14,inspector.y+59,grid);
@@ -1489,8 +1497,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     // Shared instrument readout: keep the overload indication independent of
     // the visibility preference, and do not paint an empty card for each value.
     const auto first_metric=l.metric(0),last_metric=l.metric(5);
-    if(a.workspace_view.show_meter(false))
-        c.menu_fill(first_metric.x,first_metric.y,last_metric.x+last_metric.w-first_metric.x,first_metric.h,RGB(19,22,26),4.f);
+    if(a.workspace_view.show_meter(false)){
+        c.box(first_metric.x,first_metric.y,last_metric.x+last_metric.w-first_metric.x,first_metric.h,RGB(19,22,26));
+        c.line(first_metric.x,first_metric.y+first_metric.h-.5f,last_metric.x+last_metric.w,first_metric.y+first_metric.h-.5f,grid,.7f);
+    }
     for(unsigned i=0;i<6;++i){
         const auto cell=l.metric(i);
         const bool overload=i==0&&valid[i]&&values[i]>=0.;
@@ -1500,7 +1510,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         if(i)c.line(cell.x-3.f,cell.y+7.f,cell.x-3.f,cell.y+cell.h-7.f,grid,.8f);
         c.label(names[i],cell.x+3,cell.y+2,cell.w-6,17,muted,F::caption,true);
         wchar_t val[32]{};metric_value(val,valid[i],values[i]);
-        c.label(val,cell.x+4,cell.y+18,cell.w-8,24,meter_color,F::value,true);
+        c.instrument_number(val,cell.x+4,cell.y+18,cell.w-8,24,meter_color);
     }
     }else{const auto p=l.graph_panel();c.surface(p.x,p.y,p.w,p.h,panel,grid);}
     const auto g=geometry(hwnd);if(!g.valid())return;
@@ -1791,15 +1801,15 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             const unsigned index=d.CtlID-console_nav_base;
             // Other entries open tools; only the equalizer is the persistent workspace.
             const bool current=index==0;
-            const auto fill=highlighted?RGB(37,53,59):current?RGB(29,45,48):panel;
+            const auto fill=highlighted?RGB(37,48,52):current?RGB(29,40,43):panel;
             const auto ink=current||highlighted?accent:muted;
-            if(current||highlighted)c.menu_fill(1.f,1.f,w-2.f,height-2.f,fill,4.f);
-            if(current)c.menu_fill(10.f,height-3.f,w-20.f,2.f,accent,1.f);
+            if(current||highlighted)c.menu_fill(1.f,1.f,w-2.f,height-2.f,fill,3.f);
+            if(current)c.menu_fill(8.f,height-2.f,w-16.f,1.5f,accent,.75f);
             paint_console_nav_icon(c,index,9.f,(height-14.f)*.5f,ink,fill);
-            c.menu_text(label,static_cast<UINT32>(std::wcslen(label)),31.f,0,w-36.f,height,current?fg:muted);
+            c.menu_text(label,static_cast<UINT32>(std::wcslen(label)),29.f,0,w-33.f,height,(d.itemState&ODS_DISABLED)?muted:current?fg:RGB(200,207,214));
         }else{
-            const auto fill=highlighted?RGB(35,63,63):toggle&&on?RGB(25,55,52):RGB(28,32,37);
-            if(button)c.surface(0,0,w,height,fill,toggle&&on?accent:grid,5);
+            const auto fill=highlighted?RGB(35,55,56):toggle&&on?RGB(25,49,46):RGB(28,31,36);
+            if(button)c.surface(0,0,w,height,fill,toggle&&on?RGB(91,158,144):grid,3);
             else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
             c.label(label,button?3.f:8.f,0,w-(button?6.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:fg,F::body,button);
         }

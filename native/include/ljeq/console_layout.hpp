@@ -1,24 +1,28 @@
 #pragma once
 #include <algorithm>
+#include <array>
 namespace ljeq {
 struct ConsoleRect {int x,y,w,h;};
 // Edge-to-edge workspace in logical DIPs. Keep only the narrow internal
 // panel dividers and a small inset for controls in the compact header.
-inline constexpr int studio_margin=0,studio_panel_gap=4,studio_workspace_top=56,studio_header_inset=8,studio_footer_height=62;
+inline constexpr int studio_margin=0,studio_panel_gap=2,studio_workspace_top=56,studio_header_inset=8,studio_footer_height=48;
 struct ConsoleLayout {
     int width,height;
     constexpr bool enabled()const noexcept{return width>=1200&&height>=760;}
     // Horizontal tool shelf. All eight existing commands stay accessible,
     // while the graph recovers the full width of the former navigation rail.
-    constexpr int toolbar_height()const noexcept{return 38;}
+    constexpr int toolbar_height()const noexcept{return 34;}
     constexpr int content_top()const noexcept{return studio_workspace_top+toolbar_height();}
     constexpr int panel_height()const noexcept{return footer().y-studio_panel_gap-content_top();}
     constexpr ConsoleRect navigation()const noexcept{return {studio_margin,studio_workspace_top,width-2*studio_margin,toolbar_height()};}
     constexpr ConsoleRect navigation_item(unsigned index)const noexcept{
         if(index>=8)return {};
         const auto n=navigation();
-        const int cell=std::min(148,(n.w-16)/8);
-        return {n.x+8+static_cast<int>(index)*cell,n.y+3,cell-4,32};
+        // Natural label widths, with extra separation at workflow boundaries.
+        constexpr std::array<int,8> widths{122,76,104,76,132,98,82,98};
+        int x=n.x+8;
+        for(unsigned i=0;i<index;++i)x+=widths[i]+((i==3||i==5)?16:4);
+        return {x,n.y+2,widths[index],30};
     }
     constexpr bool meters()const noexcept{return enabled()&&width>=1440;}
     constexpr int meter_space()const noexcept{return meters()?104+studio_panel_gap:0;}
@@ -36,7 +40,7 @@ struct ConsoleLayout {
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{auto f=fader(index,count);if(!f.w)return {};return {f.x,f.y+f.h,f.w,19};}
     constexpr ConsoleRect footer()const noexcept{return {studio_margin,height-studio_margin-studio_footer_height,width-2*studio_margin,studio_footer_height};}
-    constexpr ConsoleRect gain()const noexcept{const auto f=footer();return {f.x+8,f.y+24,280,30};}
-    constexpr ConsoleRect status()const noexcept{const auto f=footer();return {f.x+304,f.y+24,f.w-316,30};}
+    constexpr ConsoleRect gain()const noexcept{const auto f=footer();return {f.x+8,f.y+17,280,26};}
+    constexpr ConsoleRect status()const noexcept{const auto f=footer();return {f.x+304,f.y+17,f.w-316,26};}
 };
 }

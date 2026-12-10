@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <algorithm>
+#include <cmath>
+#include "studio_render.hpp"
 
 namespace studio_ui {
 // Keep the native trackbar's keyboard, mouse, focus and accessibility behavior.
@@ -28,9 +30,30 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background) noexce
         const int top=static_cast<int>(client.top)+px(9),bottom=static_cast<int>(client.bottom)-px(9);
         if(bottom>top){
             const int x=(client.left+client.right)/2,y=std::clamp(cy,top,bottom),zero=(top+bottom)/2;
-            fill(RECT{x-px(2),top,x+px(2),bottom},track);
-            fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
-            fill(RECT{x-px(7),y-px(3),x+px(7),y+px(3)},accent);
+            // Preserve native thumb position and hit testing. A vector cap and
+            // fine center mark communicate the actual gain at every DPI.
+            static thread_local Canvas canvas;
+            static thread_local BackBuffer buffer;
+            const int w=client.right-client.left,hh=client.bottom-client.top;
+            auto mem=buffer.acquire(d.hdc,w,hh);
+            bool painted=false;
+            if(mem&&canvas.begin(mem,client,dpi?dpi:96)){
+                const float q=96.f/static_cast<float>(dpi?dpi:96);
+                const float xx=x*q,yy=y*q,zz=zero*q,t=top*q,b=bottom*q;
+                canvas.clear(background);
+                canvas.menu_fill(xx-1.5f,t,3.f,b-t,track,1.5f);
+                canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.5f);
+                canvas.line(xx-9.f,zz,xx-4.f,zz,RGB(93,102,112),1.f);
+                canvas.line(xx+4.f,zz,xx+9.f,zz,RGB(93,102,112),1.f);
+                canvas.surface(xx-8.f,yy-4.f,16.f,8.f,enabled?RGB(177,209,201):RGB(110,120,129),enabled?accent:track,2.f);
+                canvas.line(xx-4.f,yy,xx+4.f,yy,RGB(48,70,68),1.f);
+                painted=canvas.end()&&BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY);
+            }
+            if(!painted){
+                fill(RECT{x-px(2),top,x+px(2),bottom},track);
+                fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
+                fill(RECT{x-px(7),y-px(3),x+px(7),y+px(3)},accent);
+            }
         }
         if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}
         return CDRF_SKIPDEFAULT;

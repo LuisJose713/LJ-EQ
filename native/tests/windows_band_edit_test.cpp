@@ -76,9 +76,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;
             check(GetMenuInfo(menu,&info)&&info.hbrBack,"main menu has custom background");
             LOGBRUSH brush{};
-            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==RGB(25,28,33),"main menu uses dark Studio palette");
+            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==RGB(16,18,22),"main menu uses unified Studio canvas");
             MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
             check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
+            MEASUREITEMSTRUCT bar_measure{};bar_measure.CtlType=ODT_MENU;bar_measure.itemData=mi.dwItemData;
+            check(SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&bar_measure))==TRUE&&bar_measure.itemHeight==static_cast<UINT>(MulDiv(34,GetDpiForWindow(window),96)),"menu height scales with monitor DPI");
             const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));
             check(HIWORD(mnemonic)==MNC_EXECUTE&&LOWORD(mnemonic)==3,"configuration mnemonic selects correct menu");
         }

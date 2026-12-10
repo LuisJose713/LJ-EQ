@@ -80,8 +80,22 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
             check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
             MEASUREITEMSTRUCT bar_measure{};bar_measure.CtlType=ODT_MENU;bar_measure.itemData=mi.dwItemData;
-            check(SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&bar_measure))==TRUE&&bar_measure.itemHeight==static_cast<UINT>(MulDiv(26,GetDpiForWindow(window),96)),"menu height scales with monitor DPI");
-            check(bar_measure.itemWidth>static_cast<UINT>(MulDiv(32,GetDpiForWindow(window),96)),"menu reserves DPI-scaled vector and label space");
+            check(SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&bar_measure))==TRUE&&bar_measure.itemHeight==static_cast<UINT>(MulDiv(28,GetDpiForWindow(window),96)),"menu height scales with monitor DPI");
+            check(bar_measure.itemWidth>static_cast<UINT>(MulDiv(47,GetDpiForWindow(window),96)),"menu reserves DPI-scaled vector and label space");
+            // Verify the actual paint callback into an off-screen DC, including
+            // the selected-state background (not a screenshot or hardware test).
+            HDC screen=GetDC(window);
+            HDC memory=screen?CreateCompatibleDC(screen):nullptr;
+            HBITMAP bitmap=screen?CreateCompatibleBitmap(screen,bar_measure.itemWidth,bar_measure.itemHeight):nullptr;
+            check(screen&&memory&&bitmap,"menu paint test surface");
+            auto previous=SelectObject(memory,bitmap);
+            DRAWITEMSTRUCT sample{};sample.CtlType=ODT_MENU;sample.itemAction=ODA_DRAWENTIRE;sample.itemState=ODS_SELECTED|ODS_NOACCEL;
+            sample.itemData=mi.dwItemData;sample.hDC=memory;
+            sample.rcItem={0,0,static_cast<LONG>(bar_measure.itemWidth),static_cast<LONG>(bar_measure.itemHeight)};
+            const auto painted=SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&sample));
+            const auto fill_color=GetPixel(memory,static_cast<int>(bar_measure.itemWidth)-MulDiv(6,GetDpiForWindow(window),96),static_cast<int>(bar_measure.itemHeight)/2);
+            SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
+            check(painted==TRUE&&(fill_color==RGB(29,38,44)||fill_color==RGB(30,39,45)),"selected menu item uses the Studio highlight");
             const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));
             check(HIWORD(mnemonic)==MNC_EXECUTE&&LOWORD(mnemonic)==3,"configuration mnemonic selects correct menu");
         }

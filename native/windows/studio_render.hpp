@@ -51,11 +51,12 @@ class Canvas {
     std::array<ComPtr<IDWriteTextFormat>,4> formats;
     std::array<ComPtr<IDWriteInlineObject>,4> ellipses;
     ComPtr<IDWriteTextFormat> menu_format;
+    ComPtr<ID2D1StrokeStyle> menu_stroke;
     bool active=false;
     bool initialize_menu_format(){
         if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
         if(!menu_format){
-            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13.f,L"es-CO",menu_format.ReleaseAndGetAddressOf())))return false;
+            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13.5f,L"es-CO",menu_format.ReleaseAndGetAddressOf())))return false;
             menu_format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         }
         return true;
@@ -148,6 +149,20 @@ public:
         sink->AddLines(points.data()+1,static_cast<UINT32>(points.size()-1));sink->EndFigure(fill?D2D1_FIGURE_END_CLOSED:D2D1_FIGURE_END_OPEN);
         if(FAILED(sink->Close()))return;
         if(fill)target->FillGeometry(shape.Get(),color(c,alpha));else target->DrawGeometry(shape.Get(),color(c,alpha),width);
+    }
+    // Menu glyphs use rounded caps and joins to stay clean at small DPI sizes.
+    void menu_path(std::span<const D2D1_POINT_2F> points,COLORREF c,float width){
+        if(!active||points.size()<2)return;
+        if(!menu_stroke){
+            const auto props=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND,2.f,D2D1_DASH_STYLE_SOLID,0.f);
+            if(FAILED(factory->CreateStrokeStyle(&props,nullptr,0,menu_stroke.ReleaseAndGetAddressOf()))){path(points,c,false,width);return;}
+        }
+        ComPtr<ID2D1PathGeometry> shape;ComPtr<ID2D1GeometrySink> sink;
+        if(FAILED(factory->CreatePathGeometry(shape.GetAddressOf()))||FAILED(shape->Open(sink.GetAddressOf())))return;
+        sink->BeginFigure(points.front(),D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLines(points.data()+1,static_cast<UINT32>(points.size()-1));
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        if(SUCCEEDED(sink->Close()))target->DrawGeometry(shape.Get(),color(c),width,menu_stroke.Get());
     }
     void push_clip(float x,float y,float w,float h){target->PushAxisAlignedClip(rect(x,y,w,h),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);}
     void pop_clip(){target->PopAxisAlignedClip();}

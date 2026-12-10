@@ -324,7 +324,8 @@ if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE AND NOT LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
   message(FATAL_ERROR "VirtualLock backend requires resident APO engine")
 endif()
 option(LJEQ_WINDOWS_EDITOR_PREVIEW "Build the native Windows Studio" OFF)
-option(LJEQ_WINDOWS_INSTALLER_CANDIDATE "Enable unsigned NSIS installer for isolated QA only" OFF)
+option(LJEQ_WINDOWS_INSTALLER_CANDIDATE "Build the unsigned Windows Studio setup (NSIS)" OFF)
+option(LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO "Offer optional external APO installation during Studio setup" OFF)
 if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND (LJEQ_WINDOWS_APO_COM_TRIAL OR LJEQ_WINDOWS_EDITOR_PREVIEW))
   add_library(ljeq_native_preflight STATIC windows/apo_preflight.cpp)
   target_link_libraries(ljeq_native_preflight PUBLIC ljeq_dsp ole32 uuid propsys advapi32 cfgmgr32)
@@ -432,9 +433,13 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     # Only Studio files and the opt-in external-engine setup helper are installed.
     # Do not register experimental APO, remove third-party effects, or delete LocalAppData.
     set(CPACK_GENERATOR NSIS)
-    set(CPACK_PACKAGE_FILE_NAME "LJ-EQ-Studio-${PROJECT_VERSION}-x64-UNSIGNED-QA")
+    set(CPACK_PACKAGE_FILE_NAME "LJ-EQ-Studio-${PROJECT_VERSION}-x64-Setup-UNSIGNED")
     set(CPACK_PACKAGE_INSTALL_DIRECTORY "LJ-EQ Studio")
     set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
+    set(CPACK_NSIS_INSTALLED_ICON_NAME "ljeq_editor_preview.exe")
+    set(CPACK_CREATE_DESKTOP_LINKS "ljeq_editor_preview")
+    set(CPACK_NSIS_FINISH_TITLE "LJ-EQ Studio instalado")
+    set(CPACK_NSIS_FINISH_TITLE_3LINES OFF)
     set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
     set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
     set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
@@ -453,11 +458,12 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     ]=])
 
 
-    # Only interactive Studio setup offers the external engine. Silent CI and
-    # unattended deployments must never download or activate audio effects.
+    # Preserve the working audio route by default. Keep the helper available
+    # for explicit in-app setup; only an opt-in installer offers it at install.
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" DESTINATION .)
     set(CPACK_VERBATIM_VARIABLES ON)
-    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+    if(LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO)
+      set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
       IfSilent ljeq_apo_skip
       SetRegView 64
       ClearErrors
@@ -481,7 +487,8 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       ljeq_apo_done:
       SetRegView 32
       ljeq_apo_skip:
-    ]=])
+      ]=])
+    endif()
 
   endif()
   set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})

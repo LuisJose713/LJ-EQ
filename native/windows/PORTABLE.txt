@@ -1,8 +1,18 @@
 LJ-EQ Studio para Windows x64
 La versión exacta aparece en Studio y en el nombre del paquete.
 
-Extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja ljeq_native.dll en
-la misma carpeta. Los perfiles están en %LOCALAPPDATA%\LJ-EQ\Profiles.
+Instalación permanente (Windows x64)
+Desde el repositorio, ejecuta Crear-native-installer.cmd con Visual Studio,
+CMake y NSIS instalados. Cierra Studio antes de ejecutar el Setup generado
+en native-packages. Acepta UAC y conserva la ruta predeterminada:
+C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
+Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
+El acceso directo al escritorio es opcional. El Setup local no está firmado.
+Por defecto el instalador no descarga, registra ni modifica motores de audio.
+
+Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja
+ljeq_native.dll en la misma carpeta. Los perfiles de ambos modos están
+en %LOCALAPPDATA%\LJ-EQ\Profiles y no se borran al desinstalar Studio.
 
 Escuchar por la salida predeterminada de Windows
 

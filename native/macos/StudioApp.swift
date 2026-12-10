@@ -159,7 +159,11 @@ private enum StudioPalette {
             var left = [Float](repeating: -100, count: 96), right = left
             var frame: UInt64 = 0, dropped: UInt64 = 0, gaps: UInt64 = 0
             if ljroute_spectrum(route, &left, &right, 96, &frame, &dropped, &gaps) != 0 {
-                if frame != spectrumFrame { spectrumLeft = left; spectrumRight = right; spectrumFrame = frame }
+                if frame != spectrumFrame {
+                    spectrumFrame = frame
+                    if spectrumLeft != left { spectrumLeft = left }
+                    if spectrumRight != right { spectrumRight = right }
+                }
                 let message = dropped > 0 || gaps > 0 ? "Espectro de salida · pérdidas de análisis" : "Espectro de salida · L/R · dBFS"
                 if spectrumStatus != message { spectrumStatus = message }
             } else { clearSpectrum("Espectro esperando datos") }
@@ -745,18 +749,20 @@ private enum StudioPalette {
             let next = Array(peaks.prefix(Int(channels)))
             if checkPeaks != next { checkPeaks = next }
         } else if !checkPeaks.isEmpty { checkPeaks = [] }
+        // Publish only changed status strings, preserving terminal events.
+        var nextStatus = checkStatus
         switch state {
-        case 1: checkStatus = audibleTrial ? "Hi-Fi · preparando ruta verificada…" : toneRole == nil ? "Comprobando dispositivo y formato…" : "Preparando tono…"
+        case 1: nextStatus = audibleTrial ? "Hi-Fi · preparando ruta verificada…" : toneRole == nil ? "Comprobando dispositivo y formato…" : "Preparando tono…"
         case 2,3:
             if let role = toneRole {
-                checkStatus = "Identificando canal \(channelMap[role]+1)…"
+                nextStatus = "Identificando canal \(channelMap[role]+1)…"
             } else {
                 if continuousHiFi && liveEditing {
-                    checkStatus = String(format:"Hi-Fi continuo · %.1f kHz · %@",Double(reading.sample_rate)/1000,reading.processed == requestedHiFiRevision ? "EQ aplicado" : "Actualizando EQ")
-                } else { checkStatus = String(format:audibleTrial ? "Hi-Fi · validación en curso · %.1f kHz · %llu cuadros · %u s" : "Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
+                    nextStatus = String(format:"Hi-Fi continuo · %.1f kHz · %@",Double(reading.sample_rate)/1000,reading.processed == requestedHiFiRevision ? "EQ aplicado" : "Actualizando EQ")
+                } else { nextStatus = String(format:audibleTrial ? "Hi-Fi · validación en curso · %.1f kHz · %llu cuadros · %u s" : "Diagnóstico silencioso · %.1f kHz · %llu cuadros · %u s",
                     Double(reading.sample_rate)/1000,reading.frames,reading.remaining_seconds) }
             }
-        case 4: checkStatus = "Cerrando diagnóstico…"
+        case 4: nextStatus = "Cerrando diagnóstico…"
         case 5,6:
             if state == 5 && reading.processed == 1 && !checkCancelled {
                 var identity = [CChar](repeating:0,count:4096)
@@ -765,19 +771,20 @@ private enum StudioPalette {
                     let next = identity.withUnsafeBytes { Data($0.prefix(Int(count))) }
                     if observedIdentity != next { confirmedRoles = []; observedIdentity = next }
                     pendingListeningRole = toneRole
-                    checkStatus = audibleTrial ? "Prueba terminada · verifica sonido y retorno del audio original" : toneRole == nil ? "Formato compatible · confirmados por ti: \(confirmedRoles.count)/\(outputCount)" : "¿Sonó únicamente el altavoz indicado?"
+                    nextStatus = audibleTrial ? "Prueba terminada · verifica sonido y retorno del audio original" : toneRole == nil ? "Formato compatible · confirmados por ti: \(confirmedRoles.count)/\(outputCount)" : "¿Sonó únicamente el altavoz indicado?"
                 } else {
-                    invalidateCheck(); checkStatus = "No se pudo comprobar la identidad de la salida"
+                    invalidateCheck(); nextStatus = "No se pudo comprobar la identidad de la salida"
                 }
             } else if state == 5 {
-                pendingListeningRole = nil; checkStatus = "Diagnóstico cancelado"
+                pendingListeningRole = nil; nextStatus = "Diagnóstico cancelado"
             } else {
                 let reasons: [UInt32:String] = [1:"Permiso, formato o dispositivo incompatible",2:"Captura detenida",3:"Salida modificada",4:"Búfer PCM incompatible",5:"Reloj inconsistente",6:"El DSP no confirmó el cambio de EQ",7:"Limpieza incompleta · reinicia LJ-EQ",8:"No se recibieron cuadros PCM",9:"La entrada contiene canales adicionales activos o PCM inválido; usa una fuente estéreo en canales 1 y 2"]
-                invalidateCheck(); checkStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
+                invalidateCheck(); nextStatus = "Diagnóstico no superado · " + (reasons[reading.failure] ?? "Error de ruta")
             }
             ljroute_destroy(route); checkRoute = nil; checking = false; toneRole = nil; audibleTrial = false; continuousHiFi = false; liveEditing = false
         default: break
         }
+        if checkStatus != nextStatus { checkStatus = nextStatus }
     }
     private func refresh() {
         guard let handle else { status = "Editor no disponible"; return }
@@ -1260,17 +1267,23 @@ struct StudioView: View {
         .onDisappear { endConsoleDrag() }
     }
     private func consoleNavigation() -> some View {
-        VStack(alignment:.leading,spacing:8) {
-            Text("LJ-EQ STUDIO").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.bottom,8)
-            Label("Ecualizador",systemImage:"waveform").foregroundStyle(StudioPalette.accent)
-                .padding(8)
+        ScrollView(.horizontal,showsIndicators:false) {
+        HStack(spacing:14) {
+            Label("Ecualizador",systemImage:"waveform")
+                .foregroundStyle(StudioPalette.accent)
+                .padding(.horizontal,9).padding(.vertical,6)
+                .background(StudioPalette.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:3))
+                .overlay(alignment:.bottom) {
+                    Rectangle().fill(StudioPalette.accent).frame(height:1.5).padding(.horizontal,6)
+                }
             Button { showHiFi=true } label: { Label("Hi-Fi",systemImage:"speaker.2") }
             Button(action:model.editDynamic) { Label("Dinámica",systemImage:"waveform.path") }.disabled(model.routeState != 0)
             Button(action:model.togglePhase) { Label("Fase",systemImage:"waveform.path.ecg") }
+            Divider().frame(height:18)
             Button(action:model.compareReference) { Label("Comparar A/B",systemImage:"square.on.square") }
                 .disabled(!model.hasReference || model.routeState != 0)
             Button(action:model.openProfile) { Label("Perfiles",systemImage:"folder") }.disabled(model.routeState != 0)
+            Divider().frame(height:18)
             Menu {
                 Toggle("Prueba 5 min",isOn:$model.extendedTest).disabled(model.routeState != 0)
                 if model.routeState == 0 {
@@ -1290,12 +1303,15 @@ struct StudioView: View {
                     advisorReport=model.spectrumAdviceReport(); showAdvisor=true
                 } label: { Label("Análisis",systemImage:"chart.bar.xaxis") }
             }
-            Spacer()
         }
+        .font(.system(size:13))
         .buttonStyle(.plain)
-        .padding(12)
-        .frame(width:148,alignment:.leading)
+        .fixedSize(horizontal:true,vertical:false)
+        .padding(.horizontal,8)
+        }.frame(height:34)
+        .frame(maxWidth:.infinity,alignment:.leading)
         .background(StudioPalette.panel)
+        .overlay(alignment:.bottom) { Rectangle().fill(StudioPalette.edge).frame(height:1) }
         .disabled(graphGestureActive || consoleDragIndex != nil)
     }
     private func consoleStereoMeter() -> some View {
@@ -1576,14 +1592,12 @@ struct StudioView: View {
                 }.padding(12)
             } else if geometry.size.width >= 1360 && geometry.size.height >= 760 {
                 VStack(spacing:0) {
-                    HStack(spacing:0) {
-                        consoleNavigation()
-                        ScrollView {
-                            fullEditor(availableHeight:geometry.size.height-56,console:true)
-                        }
+                    consoleNavigation()
+                    ScrollView {
+                        fullEditor(availableHeight:geometry.size.height-82,console:true)
                     }
                     Divider()
-                    masterStrip(console:true).padding(.horizontal,12).padding(.vertical,6)
+                    masterStrip(console:true).padding(.horizontal,8).padding(.vertical,3)
                 }
             } else {
                 // Keep every existing control reachable at smaller sizes.
@@ -1608,7 +1622,7 @@ struct StudioView: View {
                 // No periodic wakeups at all when no route is active.
                 guard model.routeState != 0 || hifi.checking else { return }
                 while !Task.isCancelled {
-                    let hidden = minimized || NSApp.isHidden
+                    let hidden = minimized || applicationHidden || NSApp.isHidden
                     model.pollAudio(visual:!hidden)
                     hifi.pollCheck(visual:!hidden)
                     do { try await Task.sleep(nanoseconds:hidden ? 1_000_000_000 : 200_000_000) }
@@ -1665,11 +1679,11 @@ struct StudioView: View {
                 }.frame(maxWidth:.infinity,alignment:.leading)
             } else { Spacer(minLength:8) }
         }
-        .padding(8)
-        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
+        .padding(console ? 4 : 8)
+        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:3))
     }
     private func fullEditor(availableHeight: CGFloat, console: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: console ? 10 : 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("LJ-EQ Studio").font(.system(size: 23, weight: .semibold))
@@ -1777,8 +1791,8 @@ struct StudioView: View {
             }
             if !console { masterStrip() }
             if console {
-                HStack(alignment:.top,spacing:12) {
-                    VStack(spacing:8) {
+                HStack(alignment:.top,spacing:6) {
+                    VStack(spacing:6) {
                         responseGraph(compact:false)
                             .frame(height:max(290,availableHeight-570))
                         consoleBandBank()

@@ -57,6 +57,7 @@
 #include <cwctype>
 #include <cerrno>
 #include <algorithm>
+#include <initializer_list>
 #include <memory>
 #include <vector>
 #include <chrono>
@@ -204,7 +205,7 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
 }
 // Keep native menu interaction, but render the application palette ourselves.
 // Original strings remain in the menu for accessibility and inspection.
-struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;};
+struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;int glyph=-1;};
 using MenuPaintItems=std::vector<std::unique_ptr<MenuPaintItem>>;
 const MenuPaintItem* owned_menu_item(ULONG_PTR data,const MenuPaintItems& owned,const MenuPaintItems* pending=nullptr){
     if(!data)return nullptr;
@@ -223,7 +224,7 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
         MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_SUBMENU|MIIM_STRING;mi.dwTypeData=label;mi.cch=255;
         if(!GetMenuItemInfoW(menu,i,TRUE,&mi))return false;
         if(mi.fType&MFT_SEPARATOR)continue;
-        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;
+        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;data->glyph=bar?i:-1;
         auto* ptr=data.get();items.push_back(std::move(data));
         MENUITEMINFOW style{};style.cbSize=sizeof(style);style.fMask=MIIM_FTYPE|MIIM_DATA;
         style.fType=mi.fType|MFT_OWNERDRAW;style.dwItemData=reinterpret_cast<ULONG_PTR>(ptr);
@@ -246,9 +247,42 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     RECT r{};DrawTextW(dc,item.label.c_str(),-1,&r,DT_CALCRECT|DT_SINGLELINE|DT_EXPANDTABS);
     if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);ReleaseDC(hwnd,dc);
     // Keep the five sections compact enough for the miniature workspace.
-    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?24:76));
+    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?38:76));
     m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?36:32));
     return true;
+}
+// Vector paths use a 16-DIP viewport; Direct2D rasterizes at the current
+// monitor DPI, with per-primitive antialiasing. No stored bitmap/icon font.
+void draw_menu_vector(HWND hwnd,HDC dc,RECT pixels,int glyph,COLORREF fg_color,COLORREF backdrop){
+    if(glyph<0||glyph>4)return;
+    static thread_local studio_ui::Canvas canvas;
+    if(!canvas.begin(dc,pixels,GetDpiForWindow(hwnd)))return;
+    canvas.clear(backdrop);
+    const auto path=[&](std::initializer_list<D2D1_POINT_2F> points){
+        canvas.path(std::span<const D2D1_POINT_2F>(points.begin(),points.size()),fg_color,false,1.4f);
+    };
+    const auto line=[&](float x,float y,float xx,float yy){canvas.line(x,y,xx,yy,fg_color,1.4f);};
+    const auto circle=[&](float x,float y,float radius){canvas.circle(x,y,radius,backdrop,fg_color,1.4f);};
+    switch(glyph){
+    case 0: // Folder
+        path({{1.5f,13},{1.5f,3.5f},{6,3.5f},{8,5.5f},{14.5f,5.5f},{14.5f,13},{1.5f,13}});break;
+    case 1: // Audio
+        path({{1,8},{3,8},{5,3},{8,13},{11,5},{13,8},{15,8}});break;
+    case 2: // Tools
+        for(int i=0;i<3;++i){
+            const float x=3.f+5.f*i,y=i==1?10.f:5.f;
+            line(x,1.5f,x,y-1.8f);line(x,y+1.8f,x,14.5f);
+            path({{x-1.7f,y-1.8f},{x+1.7f,y-1.8f},{x+1.7f,y+1.8f},{x-1.7f,y+1.8f},{x-1.7f,y-1.8f}});
+        }break;
+    case 3: // Settings: cog silhouette and bore
+        path({{6,1.5f},{10,1.5f},{10.5f,3.7f},{12,4.5f},{14,4},{15.2f,7},{13.5f,8.5f},{13.5f,10},{14.5f,11.5f},{12.3f,14},{10.2f,13.2f},{8.5f,14.5f},{6,14.5f},{5.5f,12.8f},{3.5f,12},{1.5f,12.5f},{.8f,9.5f},{2.5f,8},{2.5f,6.5f},{1.5f,4.8f},{4,3},{5.5f,3.5f},{6,1.5f}});
+        circle(8,8,2.5f);break;
+    case 4: // Help
+        circle(8,8,6.5f);
+        path({{5.7f,5.8f},{6.5f,4.7f},{9.4f,4.7f},{10.5f,6.1f},{9.5f,7.4f},{8,8.5f},{8,9.7f}});
+        line(8,11.5f,8,12.5f);break;
+    }
+    canvas.end();
 }
 bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH popup_background,const MenuPaintItems& owned,const MenuPaintItems* pending){
     if(d.CtlType!=ODT_MENU)return false;
@@ -277,8 +311,16 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     auto f=menu_font(hwnd,item.bar);if(f)SelectObject(dc,f);
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?RGB(100,113,128):highlighted?accent:item.bar?RGB(221,226,233):fg);
     RECT r=d.rcItem;
-    if(item.bar){r.left+=menu_px(hwnd,10);r.right-=menu_px(hwnd,10);}
-    else{r.left+=menu_px(hwnd,29);r.right-=menu_px(hwnd,24);}
+    if(item.bar){
+        const int size=menu_px(hwnd,16),left=r.left+menu_px(hwnd,8),top=(r.top+r.bottom-size)/2;
+        const RECT glyph_rect{left,top,left+size,top+size};
+        if(glyph_rect.right<=r.right&&glyph_rect.bottom<=r.bottom){
+            draw_menu_vector(hwnd,dc,glyph_rect,item.glyph,
+                disabled?RGB(100,113,128):highlighted?accent:RGB(180,193,205),
+                highlighted?RGB(31,39,47):bg);
+        }
+        r.left+=menu_px(hwnd,30);r.right-=menu_px(hwnd,8);
+    }else{r.left+=menu_px(hwnd,29);r.right-=menu_px(hwnd,24);}
     const auto tab=item.label.find(L'\t');
     // Keep the native mnemonic strings and handling; hide visual cues on the
     // bar until Alt is pressed, unless the user prefers permanent cues.
@@ -286,7 +328,7 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
     const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)):(d.itemState&ODS_NOACCEL)!=0;
     const UINT flags=DT_SINGLELINE|DT_VCENTER|(hide_cues?DT_HIDEPREFIX:0);
-    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|(item.bar?DT_CENTER:DT_LEFT));
+    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|DT_LEFT);
     else{
         DrawTextW(dc,item.label.c_str(),static_cast<int>(tab),&r,flags|DT_LEFT);
         SetTextColor(dc,disabled?RGB(100,113,128):muted);
@@ -336,6 +378,7 @@ struct App {
     ljeq::WorkspaceVisibility workspace_view;
     MenuPaintItems menu_paint_items;
     const MenuPaintItems* pending_menu_paint_items=nullptr;
+    bool menu_loop_active=false,menu_dpi_dirty=false;
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
@@ -2142,6 +2185,12 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();
         const auto* r=reinterpret_cast<const RECT*>(lp);sync_fonts(hwnd,*a);
         SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
+        // USER32 caches owner-draw measurements. Rebuild at the new DPI,
+        // but never destroy a menu while its native tracking loop is active.
+        if(GetMenu(hwnd)){
+            if(a->menu_loop_active)a->menu_dpi_dirty=true;
+            else a->menu_dpi_dirty=!install_main_menu(hwnd,*a);
+        }
         update_display_mode(hwnd,*a,true);
         if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
     }
@@ -2172,6 +2221,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
     case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m&&measure_menu(hwnd,*m,a->menu_paint_items,a->pending_menu_paint_items))return TRUE;if(m&&m->CtlType==ODT_COMBOBOX&&(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id)){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
+    case WM_ENTERMENULOOP:a->menu_loop_active=true;break;
+    case WM_EXITMENULOOP:
+        a->menu_loop_active=false;
+        if(a->menu_dpi_dirty)a->menu_dpi_dirty=!install_main_menu(hwnd,*a);
+        break;
     case WM_MENUCHAR:
         if(const auto result=menu_mnemonic(reinterpret_cast<HMENU>(lp),static_cast<wchar_t>(LOWORD(wp)),a->menu_paint_items))return *result;
         break;

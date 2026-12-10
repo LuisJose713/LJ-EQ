@@ -57,7 +57,6 @@
 #include <cwctype>
 #include <cerrno>
 #include <algorithm>
-#include <initializer_list>
 #include <memory>
 #include <vector>
 #include <chrono>
@@ -205,7 +204,7 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
 }
 // Keep native menu interaction, but render the application palette ourselves.
 // Original strings remain in the menu for accessibility and inspection.
-struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;int bar_index=-1;};
+struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;};
 using MenuPaintItems=std::vector<std::unique_ptr<MenuPaintItem>>;
 const MenuPaintItem* owned_menu_item(ULONG_PTR data,const MenuPaintItems& owned,const MenuPaintItems* pending=nullptr){
     if(!data)return nullptr;
@@ -224,7 +223,7 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
         MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_SUBMENU|MIIM_STRING;mi.dwTypeData=label;mi.cch=255;
         if(!GetMenuItemInfoW(menu,i,TRUE,&mi))return false;
         if(mi.fType&MFT_SEPARATOR)continue;
-        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;data->bar_index=bar?i:-1;
+        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;
         auto* ptr=data.get();items.push_back(std::move(data));
         MENUITEMINFOW style{};style.cbSize=sizeof(style);style.fMask=MIIM_FTYPE|MIIM_DATA;
         style.fType=mi.fType|MFT_OWNERDRAW;style.dwItemData=reinterpret_cast<ULONG_PTR>(ptr);
@@ -234,7 +233,10 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
     return true;
 }
 int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
-HFONT menu_font(HWND hwnd,bool bar){return font(menu_px(hwnd,13),bar?FW_MEDIUM:FW_NORMAL);}
+HFONT menu_font(HWND hwnd,bool bar){
+    // Grayscale antialiasing avoids colored fringes on the dark menu surface.
+    return CreateFontW(-menu_px(hwnd,bar?14:13),0,0,0,bar?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+}
 bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,const MenuPaintItems* pending){
     if(m.CtlType!=ODT_MENU)return false;
     const auto* data=owned_menu_item(m.itemData,owned,pending);if(!data)return false;
@@ -244,40 +246,9 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     RECT r{};DrawTextW(dc,item.label.c_str(),-1,&r,DT_CALCRECT|DT_SINGLELINE|DT_EXPANDTABS);
     if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);ReleaseDC(hwnd,dc);
     // Keep the five sections compact enough for the miniature workspace.
-    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?32:76));
-    m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?34:32));
+    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?24:76));
+    m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?36:32));
     return true;
-}
-// Small monochrome vector glyphs: no emoji, icon font, or external assets.
-// Coordinates are normalized to a 16px box and scale with monitor DPI.
-void draw_menu_glyph(HWND hwnd,HDC dc,int index,int x,int y,COLORREF color){
-    const auto p=[&](int a,int b){return POINT{x+menu_px(hwnd,a),y+menu_px(hwnd,b)};};
-    auto pen=CreatePen(PS_SOLID,std::max(1,menu_px(hwnd,1)),color);if(!pen)return;
-    const auto previous=SelectObject(dc,pen),brush=SelectObject(dc,GetStockObject(NULL_BRUSH));
-    const auto path=[&](std::initializer_list<POINT> points){if(points.size()>1)Polyline(dc,points.begin(),static_cast<int>(points.size()));};
-    const auto rect=[&](int l,int t,int r,int b){const auto a=p(l,t),z=p(r,b);Rectangle(dc,a.x,a.y,z.x,z.y);};
-    const auto circle=[&](int l,int t,int r,int b){const auto a=p(l,t),z=p(r,b);Ellipse(dc,a.x,a.y,z.x,z.y);};
-    switch(index){
-    case 0: // Folder
-        path({p(1,13),p(1,4),p(6,4),p(8,6),p(15,6),p(15,13),p(1,13)});break;
-    case 1: // Audio waveform
-        path({p(1,8),p(3,8),p(5,3),p(8,13),p(11,5),p(13,8),p(15,8)});break;
-    case 2: // Precision sliders
-        for(int i=0;i<3;++i){const int cx=3+5*i,cy=i==1?10:5;
-            path({p(cx,1),p(cx,cy-2)});path({p(cx,cy+2),p(cx,15)});
-            rect(cx-2,cy-2,cx+3,cy+3);
-        }break;
-    case 3: // Configuration
-        circle(3,3,13,13);circle(6,6,10,10);
-        path({p(8,1),p(8,3)});path({p(8,13),p(8,15)});
-        path({p(1,8),p(3,8)});path({p(13,8),p(15,8)});
-        path({p(2,2),p(4,4)});path({p(12,12),p(14,14)});
-        path({p(12,4),p(14,2)});path({p(2,14),p(4,12)});break;
-    case 4: // Help
-        circle(1,1,15,15);path({p(5,5),p(7,4),p(10,4),p(11,6),p(8,9),p(8,10)});
-        path({p(8,12),p(8,13)});break;
-    }
-    SelectObject(dc,brush);SelectObject(dc,previous);DeleteObject(pen);
 }
 bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH popup_background,const MenuPaintItems& owned,const MenuPaintItems* pending){
     if(d.CtlType!=ODT_MENU)return false;
@@ -289,24 +260,25 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     const bool highlighted=!disabled&&(selected||(d.itemState&ODS_HOTLIGHT)!=0);
     if(highlighted){
         RECT tile=d.rcItem;
-        InflateRect(&tile,-menu_px(hwnd,item.bar?2:5),-menu_px(hwnd,item.bar?4:2));
+        InflateRect(&tile,-menu_px(hwnd,item.bar?2:5),-menu_px(hwnd,item.bar?3:2));
         if(tile.right>tile.left&&tile.bottom>tile.top){
-            if(auto brush=CreateSolidBrush(item.bar?RGB(34,43,51):RGB(36,48,56))){
+            if(auto brush=CreateSolidBrush(item.bar?RGB(31,39,47):RGB(36,48,56))){
                 const auto old_brush=SelectObject(dc,brush);
                 const auto old_pen=SelectObject(dc,GetStockObject(NULL_PEN));
                 RoundRect(dc,tile.left,tile.top,tile.right,tile.bottom,menu_px(hwnd,8),menu_px(hwnd,8));
                 SelectObject(dc,old_pen);SelectObject(dc,old_brush);DeleteObject(brush);
             }
+            if(item.bar&&selected){
+                RECT rule{tile.left+menu_px(hwnd,9),tile.bottom-menu_px(hwnd,2),tile.right-menu_px(hwnd,9),tile.bottom};
+                if(rule.right>rule.left){if(auto brush=CreateSolidBrush(accent)){FillRect(dc,&rule,brush);DeleteObject(brush);}}
+            }
         }
     }
     auto f=menu_font(hwnd,item.bar);if(f)SelectObject(dc,f);
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?RGB(100,113,128):highlighted?accent:item.bar?RGB(196,204,214):fg);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?RGB(100,113,128):highlighted?accent:item.bar?RGB(221,226,233):fg);
     RECT r=d.rcItem;
-    if(item.bar){
-        const int center=(r.top+r.bottom)/2;
-        draw_menu_glyph(hwnd,dc,item.bar_index,r.left+menu_px(hwnd,6),center-menu_px(hwnd,8),highlighted?accent:RGB(137,155,170));
-        r.left+=menu_px(hwnd,26);r.right-=menu_px(hwnd,5);
-    }else{r.left+=menu_px(hwnd,29);r.right-=menu_px(hwnd,24);}
+    if(item.bar){r.left+=menu_px(hwnd,10);r.right-=menu_px(hwnd,10);}
+    else{r.left+=menu_px(hwnd,29);r.right-=menu_px(hwnd,24);}
     const auto tab=item.label.find(L'\t');
     // Keep the native mnemonic strings and handling; hide visual cues on the
     // bar until Alt is pressed, unless the user prefers permanent cues.
@@ -314,7 +286,7 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
     const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)):(d.itemState&ODS_NOACCEL)!=0;
     const UINT flags=DT_SINGLELINE|DT_VCENTER|(hide_cues?DT_HIDEPREFIX:0);
-    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|DT_LEFT);
+    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|(item.bar?DT_CENTER:DT_LEFT));
     else{
         DrawTextW(dc,item.label.c_str(),static_cast<int>(tab),&r,flags|DT_LEFT);
         SetTextColor(dc,disabled?RGB(100,113,128):muted);

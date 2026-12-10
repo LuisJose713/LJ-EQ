@@ -18,19 +18,20 @@ struct StudioLayout {
         return {double(r.x+46),double(r.y+97),double(r.x+r.w-43),double(console().enabled()?console().bank().y-40:r.y+r.h-41)};
     }
     StudioRect graph_title() const noexcept {
-        const auto r=graph_panel();return {r.x+16,r.y+7,std::min(226,r.w-292),30};
+        const auto r=graph_panel();return {r.x+16,r.y+8,std::min(226,r.w-292),26};
     }
     StudioRect graph_action(bool test) const noexcept {
-        const auto r=graph_panel();return {r.x+r.w-(test?140:270),r.y+8,124,30};
+        const auto r=graph_panel();return {r.x+r.w-(test?140:270),r.y+8,124,26};
     }
     StudioRect graph_source() const noexcept {
-        const auto r=graph_panel();return {r.x+250,r.y+8,std::max(0,r.w-534),30};
+        const auto r=graph_panel();return {r.x+250,r.y+8,std::max(0,r.w-534),26};
     }
+    int graph_header_rule() const noexcept {return graph_panel().y+39;}
     StudioRect metric(unsigned i) const noexcept {
         const auto r=graph_panel();
         const int left=r.x+14+(r.w-28)*static_cast<int>(i)/6;
         const int right=r.x+14+(r.w-28)*static_cast<int>(i+1)/6;
-        return {left,r.y+42,right-left-6,44};
+        return {left,r.y+45,right-left-6,43};
     }
     bool sparse_graph_labels() const noexcept {return graph_panel().w<720;}
     StudioRect inspector() const noexcept {if(console().enabled()){const auto r=console().inspector();return {r.x,r.y,r.w,r.h};}return {width-290,82,270,height-174};}

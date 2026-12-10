@@ -654,6 +654,24 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
         PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
         const auto d=dpi(h);const bool opened=SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
         const bool focused=GetFocus()==h||opened;
+        // Use the same vector renderer as the editor, preserving the real
+        // combobox and its keyboard, accessibility and dropdown behavior.
+        wchar_t vector_label[256]{};const auto index=SendMessageW(h,CB_GETCURSEL,0,0);
+        if(index>=0){const auto n=SendMessageW(h,CB_GETLBTEXTLEN,index,0);if(n>=0&&n<256)SendMessageW(h,CB_GETLBTEXT,index,reinterpret_cast<LPARAM>(vector_label));}
+        static thread_local studio_ui::Canvas face_canvas;
+        static thread_local studio_ui::BackBuffer face_buffer;
+        const int pw=r.right-r.left,ph=r.bottom-r.top;
+        auto buffer=face_buffer.acquire(dc,pw,ph);
+        if(buffer&&face_canvas.begin(buffer,r,d.dpi)){
+            const float w=static_cast<float>(d.dip(pw)),height=static_cast<float>(d.dip(ph));
+            face_canvas.clear(panel);
+            face_canvas.surface(0,0,w,height,RGB(20,23,27),focused?accent:grid,5.f);
+            face_canvas.label(vector_label,10.f,0,w-36.f,height,IsWindowEnabled(h)?fg:muted,studio_ui::Canvas::body);
+            const float x=w-13.f,y=height*.5f;
+            const std::array<D2D1_POINT_2F,3> arrow{{{x-4.f,y-2.f},{x,y+2.f},{x+4.f,y-2.f}}};
+            face_canvas.menu_path(arrow,focused?accent:muted,1.4f);
+            if(face_canvas.end()&&BitBlt(dc,0,0,pw,ph,buffer,0,0,SRCCOPY)){EndPaint(h,&ps);return 0;}
+        }
         HBRUSH b=CreateSolidBrush(panel);if(b){FillRect(dc,&r,b);DeleteObject(b);}
         HBRUSH edge=CreateSolidBrush(focused?accent:grid);if(edge){FrameRect(dc,&r,edge);DeleteObject(edge);}
         const int arrow=d.px(26),cx=r.right-arrow/2,cy=(r.top+r.bottom)/2;
@@ -673,7 +691,11 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
     return result;
 }
 void sync_fonts(HWND hwnd,App& a){
-    const auto d=dpi(hwnd);auto body=font(d.px(14)),caption=font(d.px(12));
+    const auto d=dpi(hwnd);
+    // Match DirectWrite's grayscale smoothing on the remaining native input
+    // and label text; keep the existing sizes and normal weight.
+    const auto native_font=[&](int size){return CreateFontW(-d.px(size),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");};
+    auto body=native_font(14),caption=native_font(12);
     if(!body||!caption){if(body)DeleteObject(body);if(caption)DeleteObject(caption);return;}
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
@@ -1299,7 +1321,8 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         }
     }
     SelectObject(dc,a.body?a.body:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,gpanel.x+16,gpanel.y+14,L"Respuesta en frecuencia",fg);
+    text(dc,gpanel.x+16,gpanel.y+13,L"Respuesta en frecuencia",fg);
+    line(dc,gpanel.x+16,l.graph_header_rule(),gpanel.x+gpanel.w-16,l.graph_header_rule(),grid);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     const auto source=l.graph_source();
     if(source.w>=116){
@@ -1411,14 +1434,14 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     }
     const auto title_rect=l.graph_title();
     c.label(L"Respuesta en frecuencia",title_rect.x,title_rect.y,title_rect.w,title_rect.h,fg,F::body);
-    c.line(gp.x+16,gp.y+37,gp.x+gp.w-16,gp.y+37,grid);
+    c.line(gp.x+16,l.graph_header_rule(),gp.x+gp.w-16,l.graph_header_rule(),grid,.8f);
     const auto source=l.graph_source();
     if(source.w>=116){
         const auto source_color=graph_source_color(a);
         const float width=static_cast<float>(std::min(source.w,206));
-        c.surface(source.x,source.y+2,width,26,RGB(16,18,22),grid,7);
-        c.circle(source.x+12,source.y+15,3.5f,source_color,source_color,1.f);
-        c.label(graph_source(a),source.x+23,source.y+2,width-29,26,source_color,F::caption);
+        c.surface(source.x,source.y,width,source.h,RGB(16,18,22),grid,6);
+        c.circle(source.x+12,source.y+source.h*.5f,3.f,source_color,source_color,1.f);
+        c.label(graph_source(a),source.x+23,source.y,width-29,source.h,source_color,F::caption);
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted,F::value);
@@ -1433,7 +1456,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         c.label(L"GANANCIA DE SALIDA · PREAMP",section.x+4,section.y+1,section.w-8,20,muted,F::caption);
     }
     const int x=inspector.x+14,y=fader?gain_layout.editor_y:inspector.y+64+(l.console().enabled()&&has_precision_dials(a)?90:0);
-    for(int i=1;i<6;++i)c.surface(x+(i%2)*125-1,y+(i/2)*48+18,117,28,panel,grid,4);
+    for(int i=1;i<6;++i)c.surface(x+(i%2)*125-2,y+(i/2)*48+17,119,30,panel,grid,4);
     if(!l.console().enabled()){
         c.label(L"Filtros",20,l.band_toolbar_y()-2,64,27,muted,F::caption);
         c.line(20,l.height-43,l.width-20,l.height-43,grid);

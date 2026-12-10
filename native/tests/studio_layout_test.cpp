@@ -12,10 +12,13 @@ unsigned validate(int w,int h){
         check(g.w>=574&&g.h>=308&&p.w==270&&!intersects(g,p)&&l.graph().valid());
         const auto title=l.graph_title(),route=l.graph_action(false),test=l.graph_action(true),source=l.graph_source();
         check(!intersects(title,route)&&!intersects(route,test)&&title.w>0);
+        check(route.y==test.y&&route.h==test.h&&route.y+route.h+5<=l.graph_header_rule());
+        check(title.y+title.h+5<=l.graph_header_rule());
         if(source.w>0)check(!intersects(source,title)&&!intersects(source,route)&&!intersects(source,test));
         for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
             check(m.w>=75&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y+m.h<=l.graph().top);
+            check(m.y>=l.graph_header_rule()+6&&!intersects(m,route)&&!intersects(m,test));
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         const StudioRect toolbar{20,l.band_toolbar_y(),w-40,25};

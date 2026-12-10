@@ -6,6 +6,7 @@
 #include <array>
 #include <new>
 #include <numbers>
+#include "studio_render.hpp"
 namespace studio_ui {
 // Native trackbar accessibility and keyboard behavior, rotary appearance.
 // Drag vertically relative to the initial position (no click-to-jump).
@@ -50,8 +51,50 @@ inline bool install_dial_drag(HWND h) noexcept {
     if(!SetWindowSubclass(h,dial_drag,1,reinterpret_cast<DWORD_PTR>(state))){delete state;return false;}
     return true;
 }
+// Draw the same logical arc geometry as the native fallback, but in
+// floating-point DIPs with antialiased curves, round strokes and DirectWrite.
+inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF background,const wchar_t* name) {
+    const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
+    const unsigned dpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;
+    const int pw=r.right-r.left,ph=r.bottom-r.top;
+    if(pw<=0||ph<=0)return false;
+    const float w=pw*96.f/dpi,height=ph*96.f/dpi;
+    const float cx=w*.5f,cy=(height-19.f)*.5f;
+    const float radius=std::min(w*.5f-9.f,cy-5.f);
+    if(radius<6.f)return false;
+    static thread_local Canvas canvas;
+    static thread_local BackBuffer buffer;
+    auto dc=buffer.acquire(d.hdc,pw,ph);
+    if(!dc||!canvas.begin(dc,r,dpi))return false;
+    const bool enabled=IsWindowEnabled(h)!=FALSE;
+    const COLORREF accent=enabled?RGB(128,203,183):RGB(104,111,118);
+    const COLORREF edge=RGB(58,64,70),body=RGB(34,39,44);
+    const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
+    const auto at=[&](double t,float rad){
+        const double a=(135.+270.*t)*std::numbers::pi/180.;
+        return D2D1::Point2F(cx+rad*static_cast<float>(std::cos(a)),cy+rad*static_cast<float>(std::sin(a)));
+    };
+    canvas.clear(background);
+    const auto arc=[&](double end,COLORREF color,float stroke){
+        if(end<=0.)return;
+        std::array<D2D1_POINT_2F,97> points{};
+        const auto segments=std::max(2u,static_cast<unsigned>(std::ceil(end*96.)));
+        for(unsigned i=0;i<=segments;++i)points[i]=at(end*i/segments,radius);
+        canvas.menu_path(std::span<const D2D1_POINT_2F>(points.data(),segments+1),color,stroke);
+    };
+    arc(1.,edge,2.f);arc(u,accent,2.1f);
+    const float inner=radius-5.f;
+    canvas.circle(cx,cy,inner,body,edge,.9f);
+    const std::array<D2D1_POINT_2F,2> pointer{{at(u,inner*.38f),at(u,std::max(1.f,inner-3.f))}};
+    canvas.menu_path(pointer,accent,1.8f);
+    canvas.label(name,0,height-19.f,w,18.f,enabled?RGB(228,231,235):RGB(160,168,176),Canvas::caption,true);
+    if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
+    if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
+    return true;
+}
 inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,const wchar_t* name) noexcept {
     if(d.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
+    try{if(paint_precision_dial_vector(d,background,name))return CDRF_SKIPDEFAULT;}catch(...){}
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const auto dpi=GetDpiForWindow(h);const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
     const bool enabled=IsWindowEnabled(h)!=FALSE;

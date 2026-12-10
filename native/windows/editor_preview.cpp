@@ -233,17 +233,17 @@ bool theme_menu(HMENU menu,HBRUSH background,MenuPaintItems& items,bool bar){
     return true;
 }
 int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
-HFONT menu_font(HWND hwnd){return font(menu_px(hwnd,14));}
+HFONT menu_font(HWND hwnd,bool bar){return font(menu_px(hwnd,bar?13:14),bar?FW_SEMIBOLD:FW_NORMAL);}
 bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,const MenuPaintItems* pending){
     if(m.CtlType!=ODT_MENU)return false;
     const auto* data=owned_menu_item(m.itemData,owned,pending);if(!data)return false;
     const auto& item=*data;
     auto dc=GetDC(hwnd);if(!dc)return false;
-    auto f=menu_font(hwnd);auto prev=f?SelectObject(dc,f):nullptr;
+    auto f=menu_font(hwnd,item.bar);auto prev=f?SelectObject(dc,f):nullptr;
     RECT r{};DrawTextW(dc,item.label.c_str(),-1,&r,DT_CALCRECT|DT_SINGLELINE|DT_EXPANDTABS);
     if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);ReleaseDC(hwnd,dc);
-    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?20:70));
-    m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?27:29));
+    m.itemWidth=static_cast<UINT>(r.right-r.left+menu_px(hwnd,item.bar?26:70));
+    m.itemHeight=static_cast<UINT>(menu_px(hwnd,item.bar?30:31));
     return true;
 }
 bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH background,const MenuPaintItems& owned,const MenuPaintItems* pending){
@@ -252,15 +252,31 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH background,const MenuPai
     const auto& item=*data;
     const bool selected=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&(ODS_DISABLED|ODS_GRAYED))!=0;
     const auto dc=d.hDC;const int saved=SaveDC(dc);if(!saved)return false;
-    auto selection=selected?CreateSolidBrush(RGB(36,57,65)):nullptr;
-    FillRect(dc,&d.rcItem,selection?selection:background);
-    if(selection)DeleteObject(selection);
-    auto f=menu_font(hwnd);if(f)SelectObject(dc,f);
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?RGB(100,113,128):selected?accent:fg);
-    RECT r=d.rcItem;r.left+=menu_px(hwnd,item.bar?10:26);r.right-=menu_px(hwnd,item.bar?10:22);
+    FillRect(dc,&d.rcItem,background);
+    const bool highlighted=!disabled&&(selected||(d.itemState&ODS_HOTLIGHT)!=0);
+    if(highlighted){
+        RECT tile=d.rcItem;
+        InflateRect(&tile,-menu_px(hwnd,item.bar?3:4),-menu_px(hwnd,2));
+        if(tile.right>tile.left&&tile.bottom>tile.top){
+            if(auto brush=CreateSolidBrush(RGB(36,57,65))){
+                const auto old_brush=SelectObject(dc,brush);
+                const auto old_pen=SelectObject(dc,GetStockObject(NULL_PEN));
+                RoundRect(dc,tile.left,tile.top,tile.right,tile.bottom,menu_px(hwnd,7),menu_px(hwnd,7));
+                SelectObject(dc,old_pen);SelectObject(dc,old_brush);DeleteObject(brush);
+            }
+        }
+    }
+    auto f=menu_font(hwnd,item.bar);if(f)SelectObject(dc,f);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?RGB(100,113,128):highlighted?accent:fg);
+    RECT r=d.rcItem;r.left+=menu_px(hwnd,item.bar?13:26);r.right-=menu_px(hwnd,item.bar?13:22);
     const auto tab=item.label.find(L'\t');
-    const UINT flags=DT_SINGLELINE|DT_VCENTER|((d.itemState&ODS_NOACCEL)?DT_HIDEPREFIX:0);
-    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|DT_LEFT);
+    // Keep the native mnemonic strings and handling; hide visual cues on the
+    // bar until Alt is pressed, unless the user prefers permanent cues.
+    BOOL always_cues=FALSE;
+    if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
+    const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)):(d.itemState&ODS_NOACCEL)!=0;
+    const UINT flags=DT_SINGLELINE|DT_VCENTER|(hide_cues?DT_HIDEPREFIX:0);
+    if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|(item.bar?DT_CENTER:DT_LEFT));
     else{
         DrawTextW(dc,item.label.c_str(),static_cast<int>(tab),&r,flags|DT_LEFT);
         SetTextColor(dc,disabled?RGB(100,113,128):muted);

@@ -68,6 +68,18 @@ inline void draw(HWND h,const State& state) noexcept {
     fill(dc,RECT{0,g.caption.top,g.client.left,g.outer.bottom},canvas);
     fill(dc,RECT{g.client.right,g.caption.top,g.outer.right,g.outer.bottom},canvas);
     fill(dc,RECT{g.client.left,g.client.bottom,g.client.right,g.outer.bottom},canvas);
+    // Recolor only the non-client divider under the native Studio menu.
+    // Never extend this strip into the client or the menu item hit area.
+    if(GetMenu(h)&&g.client.top>g.caption.bottom){
+        MENUBARINFO menu{};menu.cbSize=sizeof(menu);
+        RECT window{};
+        if(GetMenuBarInfo(h,OBJID_MENU,0,&menu)&&GetWindowRect(h,&window)){
+            const LONG menu_bottom=menu.rcBar.bottom-window.top;
+            if(menu_bottom<g.client.top){
+                fill(dc,RECT{g.client.left,std::max(menu_bottom,g.client.top-std::max(1,px(h,1))),g.client.right,g.client.top},RGB(38,47,58));
+            }
+        }
+    }
     IntersectClipRect(dc,g.caption.left,g.caption.top,g.caption.right,g.caption.bottom);
     fill(dc,g.caption,canvas);
     RECT title=g.caption;title.left+=px(h,14);

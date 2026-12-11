@@ -32,4 +32,12 @@ int main(){
         check(!parse_channel(content),"invalid channel");
     check(!parse_channel(std::string(header)+"0.7.0\n"+std::string(501,'x')),"bounded notes");
     check(!parse_channel(std::string(2049,'x')),"bounded response");
+    const std::string hash(64,'a');
+    const std::string v2="LJEQ-WINDOWS-2\n0.10.1\nInstaller release\n";
+    const auto setup=parse_channel(v2+hash+"\n");
+    check(setup&&setup->package==WindowsPackage::signed_installer&&setup->sha256==hash,"installer manifest");
+    check(check_release(*setup,"0.10.0",[](const auto& name){return name=="LJ-EQ-Studio-0.10.1-x64-Setup.exe";})==UpdateStatus::available,"installer package path");
+    check(!parse_channel(v2)&&!parse_channel(v2+std::string(64,'g'))&&!parse_channel(v2+hash+"\nextra"),"reject invalid digest or trailing data");
+    auto tampered=*setup;tampered.sha256.clear();
+    check(check_release(tampered,"0.10.0",[](const auto&){throw std::runtime_error("invalid installer probed");return true;})==UpdateStatus::unavailable,"revalidate installer digest");
 }

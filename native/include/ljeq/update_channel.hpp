@@ -20,7 +20,13 @@ inline std::optional<ReleaseVersion> release_version(std::string_view text) noex
     }
     return version;
 }
-struct WindowsRelease {ReleaseVersion number;std::string version,notes;};
+enum class WindowsPackage { portable_zip, signed_installer };
+struct WindowsRelease {ReleaseVersion number;std::string version,notes;WindowsPackage package=WindowsPackage::portable_zip;std::string sha256;};
+inline bool valid_sha256(std::string_view s) noexcept {
+    if(s.size()!=64)return false;
+    for(char c:s)if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+    return true;
+}
 inline std::optional<WindowsRelease> parse_channel(std::string_view body){
     if(body.size()>2048||body.find('\0')!=body.npos)return {};
     const auto line=[&](){
@@ -29,14 +35,21 @@ inline std::optional<WindowsRelease> parse_channel(std::string_view body){
         if(text.ends_with('\r'))text.remove_suffix(1);
         return text;
     };
-    if(line()!="LJEQ-WINDOWS-1")return {};
+    const auto header=line();
+    if(header!="LJEQ-WINDOWS-1"&&header!="LJEQ-WINDOWS-2")return {};
+    const bool installer=header=="LJEQ-WINDOWS-2";
     const auto text=line();const auto version=release_version(text);const auto notes=line();
-    if(!version||notes.empty()||notes.size()>500||!body.empty())return {};
+    const auto digest=installer?line():std::string_view{};
+    if(!version||notes.empty()||notes.size()>500||!body.empty()||(installer&&!valid_sha256(digest)))return {};
     for(unsigned char c:notes)if(c<32||c==127)return {};
-    return WindowsRelease{*version,std::string(text),std::string(notes)};
+    return WindowsRelease{*version,std::string(text),std::string(notes),installer?WindowsPackage::signed_installer:WindowsPackage::portable_zip,std::string(digest)};
 }
 inline std::string windows_zip(const WindowsRelease& release){
     return "LJ-EQ-Studio-"+release.version+"-x64.zip";
+}
+inline std::string windows_package(const WindowsRelease& release){
+    if(release.package==WindowsPackage::signed_installer)return "LJ-EQ-Studio-"+release.version+"-x64-Setup.exe";
+    return windows_zip(release);
 }
 enum class UpdateStatus { current, available, unavailable };
 template<class ArchiveExists>
@@ -47,7 +60,9 @@ UpdateStatus check_release(const WindowsRelease& release, std::string_view insta
     // WindowsRelease directly. An inconsistent version must not produce
     // an archive path or trigger a network request.
     if(!local||!remote||*remote!=release.number)return UpdateStatus::unavailable;
+    if(release.package==WindowsPackage::signed_installer&&!valid_sha256(release.sha256))return UpdateStatus::unavailable;
+    if(release.package!=WindowsPackage::signed_installer&&release.package!=WindowsPackage::portable_zip)return UpdateStatus::unavailable;
     if(release.number<=*local)return UpdateStatus::current;
-    return archive_exists(windows_zip(release))?UpdateStatus::available:UpdateStatus::unavailable;
+    return archive_exists(windows_package(release))?UpdateStatus::available:UpdateStatus::unavailable;
 }
 }

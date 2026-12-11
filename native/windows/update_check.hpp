@@ -19,7 +19,7 @@ inline std::wstring utf8_text(std::string_view text){
     return result;
 }
 inline std::wstring download_url(const ljeq::WindowsRelease& release){
-    return std::wstring(L"https://")+channel_host+channel_dir+utf8_text(ljeq::windows_zip(release));
+    return std::wstring(L"https://")+channel_host+channel_dir+utf8_text(ljeq::windows_package(release));
 }
 struct InternetCloser {void operator()(void* h)const{WinHttpCloseHandle(h);}};
 using Internet=std::unique_ptr<void,InternetCloser>;

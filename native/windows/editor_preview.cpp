@@ -2095,7 +2095,8 @@ void update_tick(App& a){
 void update_clicked(HWND hwnd,App& a){
     if(const auto* release=a.updates.available()){
         const auto url=studio_ui::download_url(*release);
-        const auto message=L"LJ-EQ Studio "+studio_ui::utf8_text(release->version)+L"\r\n\r\n"+studio_ui::utf8_text(release->notes)+L"\r\n\r\n¿Descargar el ZIP para Windows?";
+        const bool installer=release->package==ljeq::WindowsPackage::signed_installer;
+        const auto message=L"LJ-EQ Studio "+studio_ui::utf8_text(release->version)+L"\r\n\r\n"+studio_ui::utf8_text(release->notes)+(installer?L"\r\n\r\nDescarga el instalador y verifica su firma digital antes de ejecutarlo. SHA-256 publicado:\r\n"+studio_ui::utf8_text(release->sha256):std::wstring(L"\r\n\r\n¿Descargar el ZIP portátil para Windows?"));
         if(studio_ui::message(hwnd,L"Actualización disponible",message.c_str(),L"Abrir descarga",L"Más tarde")!=IDYES)return;
         // Persist the user's real profile before handing off to a new version.
         // Never save temporary audition/probe settings or stop the current audio.

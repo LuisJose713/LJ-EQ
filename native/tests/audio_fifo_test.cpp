@@ -15,7 +15,7 @@ template<std::size_t Channels> void variable_blocks(){
     std::uint64_t dropped=0,missing=0;
     unsigned sequence=0;
     for(unsigned step=0;step<4096;++step){
-        const std::size_t offered=(step*7+3)%14,wanted=(step*5+1)%14;
+        const std::size_t offered=(step*3+3)%14,wanted=(step*5+1)%14;
         for(std::size_t f=0;f<offered;++f){++sequence;for(std::size_t c=0;c<Channels;++c)input[f*Channels+c]=c?-float(sequence):float(sequence);}
         const auto accepted=std::min(offered,8-reference.size()/Channels);
         check(fifo.push(input.data(),offered)==accepted);

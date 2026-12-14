@@ -13,6 +13,7 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <stop_token>
 #include <chrono>
 #include <utility>
 #include <ljeq/route_policy.hpp>
@@ -29,8 +30,20 @@ struct Apartment {
 };
 struct TaskFree {void operator()(void* p)const noexcept{CoTaskMemFree(p);}};
 struct Event {
-    HANDLE value=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    HANDLE value;
+    explicit Event(bool manual_reset=false):value(CreateEventW(nullptr,manual_reset?TRUE:FALSE,FALSE,nullptr)){}
+    Event(const Event&)=delete;Event& operator=(const Event&)=delete;
     ~Event(){if(value)CloseHandle(value);}
+};
+// Callback destruction synchronizes with any concurrent stop request before
+// closing the event. The callback never accesses a stream or UI object.
+class StopSignal {
+    struct Notify {HANDLE handle;void operator()()const noexcept{if(handle)SetEvent(handle);}};
+    Event event{true};
+    std::stop_callback<Notify> callback;
+public:
+    explicit StopSignal(std::stop_token token):callback(token,Notify{event.value}){}
+    HANDLE get()const noexcept{return event.value;}
 };
 struct Stream {
     Event ready;
@@ -147,6 +160,9 @@ private:
     }
 template<std::size_t Channels>
 HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
+    StopSignal cancelled(stop);
+    if(!cancelled.get())return E_FAIL;
+    if(stop.stop_requested())return S_OK;
     auto* engine=playback.get();
     // Single event worker owns both capture and render; use adaptive mode only for this two-endpoint route.
     const auto target=std::clamp<std::size_t>(input.info.mix->rate/50,128,4096);
@@ -160,7 +176,9 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
     BYTE* first=nullptr;hr=render->GetBuffer(output.capacity,&first);if(FAILED(hr))return hr;
     hr=render->ReleaseBuffer(output.capacity,AUDCLNT_BUFFERFLAGS_SILENT);if(FAILED(hr))return hr;
     StopGuard guard{input,output};
+    if(stop.stop_requested())return S_OK;
     hr=input.start();if(FAILED(hr))return hr;
+    if(stop.stop_requested())return S_OK;
     hr=output.start();if(FAILED(hr))return hr;
     const HANDLE endpoints[]={input.ready.value,output.ready.value};
     ljeq::StreamEventOrder event_order;
@@ -182,14 +200,15 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
         dropped.store(counters.dropped_frames,std::memory_order_relaxed);
         missing.store(counters.missing_frames,std::memory_order_relaxed);
         if(watchdog.check(now,counters.missing_frames,counters.dropped_frames)!=ljeq::StreamFault::none)break;
-        const HANDLE events[]={endpoints[event_order.first()],endpoints[event_order.second()]};
-        const DWORD event=WaitForMultipleObjects(2,events,FALSE,100);
-        if(event==WAIT_TIMEOUT)continue;
+        const HANDLE events[]={cancelled.get(),endpoints[event_order.first()],endpoints[event_order.second()]};
+        const DWORD event=WaitForMultipleObjects(3,events,FALSE,100);
         if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
-        if(event!=WAIT_OBJECT_0&&event!=WAIT_OBJECT_0+1)return E_FAIL;
-        const auto endpoint=event_order.service(static_cast<unsigned>(event-WAIT_OBJECT_0));
+        if(event==WAIT_OBJECT_0||stop.stop_requested())break;
+        if(event==WAIT_TIMEOUT)continue;
+        if(event!=WAIT_OBJECT_0+1&&event!=WAIT_OBJECT_0+2)return E_FAIL;
+        const auto endpoint=event_order.service(static_cast<unsigned>(event-WAIT_OBJECT_0-1));
         if(endpoint==0){
-            for(unsigned packet=0;packet<8;++packet){
+            for(unsigned packet=0;packet<8&&!stop.stop_requested();++packet){
                 UINT32 available=0;hr=capture->GetNextPacketSize(&available);if(FAILED(hr))return hr;if(!available)break;
                 BYTE* data=nullptr;UINT32 frames=0;DWORD flags=0;
                 hr=capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr);if(FAILED(hr))return hr;

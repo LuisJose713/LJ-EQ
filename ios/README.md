@@ -18,7 +18,7 @@ Seleccionar el esquema LJEQStudio, un simulador iOS 17 o posterior y ejecutar. E
 - Sesión de reproducción y modo de audio de fondo; pendiente validación física.
 - Desconexión de auriculares e interrupciones detienen la reproducción; no se reanuda automáticamente.
 - FLAC, ALAC y WAV dependen del decodificador del sistema y deben comprobarse con muestras reales.
-- No procesa TIDAL, Spotify, YouTube ni audio global. AUv3, controles de pantalla bloqueada y DSP compartido quedan pendientes.
+- No procesa TIDAL, Spotify, YouTube ni audio global. AUv3 y DSP compartido quedan pendientes; controles de pantalla bloqueada implementados, pendientes de validación.
 
 ## Puertas de validación antes de distribuir
 Compilar y ejecutar tests en Xcode; escuchar cambios de cada banda y bypass con tonos y música; medir la salida PCM y picos, latencia de edición, CPU, memoria y batería. Probar Bluetooth, DAC USB-C, cambios de frecuencia, interrupciones y ruta, bloqueo de pantalla, importaciones de iCloud, archivos inválidos y grandes, y iPad en orientación horizontal/vertical. No afirmar Hi-Res, bit-perfect ni protección true peak sin medición. No hay IPA ni firma de distribución en este MVP.
@@ -34,3 +34,6 @@ La regresión PCM de las 16 bandas usa ahora la misma función de edición indiv
 
 ## Balance y renegociación de salida
 Control de balance de salida mediante AVAudioMixerNode y grafo de salida estéreo explícito. El campo opcional del perfil v1 permite leer perfiles anteriores; el bypass desactiva la EQ, no el balance. Los medidores actuales se toman antes de este mezclador. Ante una notificación de cambio de configuración del motor activo se detiene la reproducción para evitar conservar un grafo inválido; el usuario debe volver a iniciar la pista. No es EQ independiente por canal ni aislamiento certificado. Las pruebas de migración y balance PCM están escritas, pendientes de Xcode y validación física.
+
+## Audio persistente en segundo plano
+El proyecto ya declara UIBackgroundModes=audio y activa AVAudioSession.playback únicamente al reproducir. El grafo mantiene EQ y balance durante la reproducción real al bloquear o cambiar de app; el analizador visual se suspende fuera de primer plano. Se añaden metadatos Now Playing y comandos de reproducción/pausa desde pantalla bloqueada, Centro de Control y accesorios compatibles. La pausa libera la sesión; una interrupción, desconexión de auriculares o cambio de configuración puede detener la pista. No se reproduce silencio para retener ejecución, no se inicia al arrancar iOS y no se garantiza que el sistema conserve el proceso en reposo. Los perfiles siguen persistiendo. La API no permite interceptar otras apps. Pendiente compilar y validar en dispositivo: bloqueo durante una pista, transición a segundo plano, pausa/reanudación remota, llamada, cambio de ruta y consumo energético.

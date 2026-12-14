@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import MediaPlayer
 
 @MainActor
 final class StudioAudio: ObservableObject {
@@ -22,6 +23,8 @@ final class StudioAudio: ObservableObject {
     private var generation = UUID()
     private var pendingSave: Task<Void, Never>?
     private var sessionActive = false
+    private var remoteTargets: [(MPRemoteCommand, Any)] = []
+    private var pausedPosition: Double = 0
     private var analysisVisible = true
     private var analysisTask: Task<Void, Never>?
     private var analysisTapInstalled = false
@@ -61,6 +64,7 @@ final class StudioAudio: ObservableObject {
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
             sessionActive = true
+            let resuming = paused
             if paused, let engine, let player {
                 try engine.start()
                 player.play()
@@ -100,6 +104,8 @@ final class StudioAudio: ObservableObject {
             playing = true
             paused = false
             startAnalysisIfNeeded()
+            installRemoteCommands()
+            publishNowPlaying(elapsed: resuming ? pausedPosition : 0, rate: 1)
             error = nil
             refreshRoute()
         } catch {
@@ -110,11 +116,14 @@ final class StudioAudio: ObservableObject {
 
     func pause() {
         guard playing else { return }
+        pausedPosition = elapsedPosition()
         stopAnalysis()
         player?.pause()
         engine?.pause()
         playing = false
         paused = true
+        deactivateSession()
+        publishNowPlaying(elapsed: pausedPosition, rate: 0)
     }
     func stop() {
         generation = UUID()
@@ -127,10 +136,72 @@ final class StudioAudio: ObservableObject {
         engine = nil
         playing = false
         paused = false
-        if sessionActive {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        pausedPosition = 0
+        deactivateSession()
+        removeRemoteCommands()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+    private func deactivateSession() {
+        guard sessionActive else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
+        } catch {
+            // Conservar el estado para reintentar al detener.
         }
+    }
+    private func elapsedPosition() -> Double {
+        guard let player, let file, let time = player.lastRenderTime,
+              let position = player.playerTime(forNodeTime: time),
+              position.sampleRate > 0 else { return pausedPosition }
+        return min(Double(file.length) / file.processingFormat.sampleRate,
+                   max(0, Double(position.sampleTime) / position.sampleRate))
+    }
+    private func publishNowPlaying(elapsed: Double, rate: Double) {
+        guard let file else { return }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyArtist: "LJ-EQ Studio",
+            MPMediaItemPropertyPlaybackDuration: Double(file.length) / file.processingFormat.sampleRate,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: rate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0
+        ]
+        let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.isEnabled = paused
+        commands.pauseCommand.isEnabled = playing
+        commands.togglePlayPauseCommand.isEnabled = playing || paused
+    }
+    private func installRemoteCommands() {
+        guard remoteTargets.isEmpty else { return }
+        let commands = MPRemoteCommandCenter.shared()
+        let play = commands.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.paused else { return }
+                self.togglePlayback()
+            }
+            return .success
+        }
+        let pause = commands.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        let toggle = commands.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.playing || self.paused else { return }
+                self.togglePlayback()
+            }
+            return .success
+        }
+        remoteTargets = [(commands.playCommand, play), (commands.pauseCommand, pause),
+                         (commands.togglePlayPauseCommand, toggle)]
+    }
+    private func removeRemoteCommands() {
+        for (command, target) in remoteTargets {
+            command.removeTarget(target)
+            command.isEnabled = false
+        }
+        remoteTargets.removeAll()
     }
     func close() {
         stop()
@@ -183,7 +254,11 @@ final class StudioAudio: ObservableObject {
     }
     func interruption(_ notification: Notification) {
         if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
-            AVAudioSession.InterruptionType.began.rawValue { stop() }
+            AVAudioSession.InterruptionType.began.rawValue {
+            // iOS ya desactivó la sesión. No reanudar sin orden del usuario.
+            sessionActive = false
+            stop()
+        }
     }
     func setBand(_ index: Int, _ value: Float) {
         guard settings.gains.indices.contains(index), value.isFinite else { return }

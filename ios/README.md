@@ -46,3 +46,6 @@ Barra de progreso con búsqueda al soltar el control, tiempo transcurrido y dura
 
 ## Validación automática iOS
 El script Validar-iOS.sh puede ejecutarse sin argumentos: selecciona un simulador iPhone disponible con iOS 17 o posterior; también acepta un destino explícito de simulador. Ejecuta XCTest sin firma ni distribución. El flujo ios-validation.yml solo afecta a cambios de iOS y usa macOS con Xcode; no publica IPA, no modifica Windows ni representa una prueba física. Confirmar el resultado del run para el SHA exacto antes de considerar una revisión compilada.
+
+### Diagnóstico de CI
+Las primeras dos ejecuciones se detuvieron en checkout con `fatal: couldn't find remote ref` al solicitar identificadores de 64 caracteres. Se alinea la inicialización Git con el formato SHA-256 empleado por el flujo Windows y se comprueba la revisión exacta del evento antes de compilar. Esta corrección requiere una ejecución nueva para confirmar el diagnóstico; no se han ejecutado XCTest ni la compilación de Swift en las ejecuciones fallidas. En pull_request, GITHUB_SHA corresponde al commit de integración de prueba; en push corresponde a la revisión de la rama.

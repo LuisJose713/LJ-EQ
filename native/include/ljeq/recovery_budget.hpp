@@ -2,6 +2,21 @@
 #include <cstdint>
 #include <limits>
 namespace ljeq {
+// The read-only default-output monitor may retry indefinitely. Unlike an
+// audible route, it never resumes an authorization or writes audio settings.
+// Bound rapid invalidation/reopen cycles while keeping genuine changes fast.
+class MonitorRetry {
+    unsigned rapid_=0;
+public:
+    constexpr unsigned delay_ms(bool failed,bool normal_exit,std::uint64_t elapsed_ms) noexcept {
+        if(normal_exit){rapid_=0;return 0;}
+        if(elapsed_ms>=3000)rapid_=0;
+        const unsigned delay=100u<<rapid_;
+        if(rapid_<5)++rapid_;
+        const unsigned capped=delay>2000u?2000u:delay;
+        return failed&&capped<1000u?1000u:capped;
+    }
+};
 class RecoveryBudget {
     unsigned failures_=0;
     std::uint64_t next_=0;

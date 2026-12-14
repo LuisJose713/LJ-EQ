@@ -27,9 +27,20 @@ on:
       - 'native/src/**'
       - 'native/include/**'
       - 'native/tests/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-apo-tests.yml'
+      - 'native/**'
+      - 'Validar-apo-propio.ps1'
+      - 'Comprobar-APO-local.*'
+      - 'Preparar-APO-privado.ps1'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: windows-apo-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   windows-apo:
     runs-on: windows-2025

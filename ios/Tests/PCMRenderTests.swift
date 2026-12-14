@@ -6,8 +6,8 @@ final class PCMRenderTests: XCTestCase {
     // Render PCM offline mediante la misma clase de Audio Unit de Studio.
     @MainActor private func render(frequency: Float, initial: EQSettings,
                                    updated: EQSettings? = nil,
-                                   rightSilent: Bool = false, liveBand: Int? = nil) throws -> [(Double, Double)] {
-        let rate = 48000.0
+                                   rightSilent: Bool = false, liveBand: Int? = nil,
+                                   rate: Double = 48000) throws -> [(Double, Double)] {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
         let block: AVAudioFrameCount = 1024
         let blocks = 128
@@ -42,7 +42,7 @@ final class PCMRenderTests: XCTestCase {
             guard attempts <= blocks + 32 else { throw RenderError.stalled }
             if count == 64, let updated {
                 if let liveBand {
-                    StudioAudio.updateBand(eq, settings: updated, index: liveBand)
+                    StudioAudio.updateBand(eq, settings: updated, index: liveBand, sampleRate: rate)
                 } else {
                     StudioAudio.configure(eq, settings: updated, sampleRate: rate)
                 }
@@ -105,6 +105,16 @@ final class PCMRenderTests: XCTestCase {
         let values = try render(frequency: 1000, initial: flat, rightSilent: true)
         XCTAssertGreaterThan(rms(values, range: 100..<124), 0.08)
         XCTAssertLessThan(rms(values, range: 100..<124, right: true), 0.00001)
+    }
+    @MainActor func testUnavailableBoostLeavesPCMUnchanged() throws {
+        let flat = EQSettings()
+        var edited = flat
+        edited.gains[15] = 24
+        let values = try render(frequency: 1000, initial: flat, updated: edited, liveBand: 15, rate: 22050)
+        let before = rms(values, range: 32..<60)
+        let after = rms(values, range: 100..<124)
+        XCTAssertGreaterThan(before, 0.02)
+        XCTAssertEqual(after, before, accuracy: 0.0001)
     }
     @MainActor func testHighBandsDisabledAtLowSampleRate() {
         let eq = AVAudioUnitEQ(numberOfBands: 16)

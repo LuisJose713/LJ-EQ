@@ -16,6 +16,7 @@ final class StudioAudio: ObservableObject {
     @Published private(set) var signal = SignalReading()
     @Published private(set) var duration: Double = 0
     @Published private(set) var progress: Double = 0
+    var eqSampleRate: Double? { file?.processingFormat.sampleRate }
     private var file: AVAudioFile?
     private var scopedURL: URL?
     private var engine: AVAudioEngine?
@@ -330,8 +331,8 @@ final class StudioAudio: ObservableObject {
         guard settings.gains[index] != gain else { return }
         settings.gains[index] = gain
         // No reconfigurar los otros quince filtros al arrastrar una banda.
-        if let eq, eq.bands.indices.contains(index) {
-            Self.updateBand(eq, settings: settings, index: index)
+        if let eq, let rate = eqSampleRate {
+            Self.updateBand(eq, settings: settings, index: index, sampleRate: rate)
         }
         scheduleSave()
     }
@@ -379,17 +380,17 @@ final class StudioAudio: ObservableObject {
         Self.configure(eq, settings: settings, sampleRate: file.processingFormat.sampleRate)
     }
     // Comparte la ruta de edición en vivo con las pruebas de regresión.
-    static func updateBand(_ eq: AVAudioUnitEQ, settings: EQSettings, index: Int) {
-        guard settings.isValid, settings.gains.indices.contains(index),
+    static func updateBand(_ eq: AVAudioUnitEQ, settings: EQSettings, index: Int, sampleRate: Double) {
+        guard sampleRate.isFinite, sampleRate > 0, settings.isValid, settings.gains.indices.contains(index),
               eq.bands.indices.contains(index) else { return }
-        let target = settings.effectivePreamp
+        let target = settings.effectivePreamp(at: sampleRate)
         if target < eq.globalGain { eq.globalGain = target }
         eq.bands[index].gain = settings.gains[index]
         if target > eq.globalGain { eq.globalGain = target }
     }
     static func configure(_ eq: AVAudioUnitEQ, settings: EQSettings, sampleRate: Double) {
         guard settings.isValid, sampleRate.isFinite, sampleRate > 0 else { return }
-        let target = settings.effectivePreamp
+        let target = settings.effectivePreamp(at: sampleRate)
         if target < eq.globalGain { eq.globalGain = target }
         for (i, band) in eq.bands.enumerated() where EQSettings.frequencies.indices.contains(i) {
             band.filterType = .parametric
@@ -397,7 +398,7 @@ final class StudioAudio: ObservableObject {
             band.frequency = min(frequency, Float(sampleRate * 0.45))
             band.bandwidth = 0.67
             band.gain = settings.gains[i]
-            band.bypass = settings.bypass || Double(frequency) >= sampleRate * 0.45
+            band.bypass = settings.bypass || !EQSettings.supports(i, at: sampleRate)
         }
         eq.globalGain = target
     }

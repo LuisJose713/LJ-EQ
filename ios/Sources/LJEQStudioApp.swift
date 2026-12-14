@@ -80,7 +80,7 @@ struct StudioView: View {
                     Slider(value: Binding(get: { audio.settings.preamp }, set: { audio.setPreamp($0) }),
                            in: -24...0, step: 0.5).tint(accent)
                     Toggle("Margen automático (estimado)", isOn: Binding(get: { audio.settings.autoHeadroom }, set: { audio.setAuto($0) }))
-                    Text(String(format: "Ganancia efectiva: %.1f dB", audio.settings.effectivePreamp))
+                    Text(String(format: "Ganancia efectiva: %.1f dB", audio.settings.effectivePreamp(at: audio.eqSampleRate)))
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
                 }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 Text("Procesa archivos abiertos en Studio. No modifica el audio de otras aplicaciones. El margen automático no es un limitador true peak.")

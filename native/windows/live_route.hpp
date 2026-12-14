@@ -172,7 +172,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
     unsigned discontinuities=0;bool first_packet=true;
     while(!stop.stop_requested()){
         const auto now=GetTickCount64();
-        const auto counters=bridge->stats();
+        const auto counters=bridge->playback_stats();
         if(now-last_device_check>=250){
             DWORD a=0,b=0;
             if(FAILED(input.device->GetState(&a))||FAILED(output.device->GetState(&b))||a!=DEVICE_STATE_ACTIVE||b!=DEVICE_STATE_ACTIVE)watchdog.fail(ljeq::StreamFault::device_lost);
@@ -180,7 +180,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
         }
         if(watchdog.check(now,counters.missing_frames,counters.dropped_frames)!=ljeq::StreamFault::none)break;
         dropped.store(counters.dropped_frames,std::memory_order_relaxed);
-        missing.store(bridge->missing_after_start(),std::memory_order_relaxed);
+        missing.store(counters.missing_frames,std::memory_order_relaxed);
         const DWORD event=WaitForMultipleObjects(2,events,FALSE,100);
         if(event==WAIT_TIMEOUT)continue;
         if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
@@ -215,7 +215,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
     // Stop both streams before reporting; no callback runs after this function.
     const auto render_stop=output.stop(),capture_stop=input.stop();
     if(FAILED(render_stop))return render_stop;if(FAILED(capture_stop))return capture_stop;
-    const auto stats=bridge->stats();dropped.store(stats.dropped_frames);missing.store(bridge->missing_after_start());
+    const auto stats=bridge->playback_stats();dropped.store(stats.dropped_frames);missing.store(stats.missing_frames);
     if(watchdog.status()!=ljeq::StreamFault::none){fault.store(static_cast<unsigned>(watchdog.status()));return E_FAIL;}
     return S_OK;
 }

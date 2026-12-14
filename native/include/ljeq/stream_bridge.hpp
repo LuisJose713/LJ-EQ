@@ -40,7 +40,11 @@ class StreamBridge {
     bool started=false;
     std::uint64_t startup_silence=0;
     static bool compatible(ljeq_engine* e,const WaveFormat& in,const WaveFormat& out) noexcept {
-        return e&&in.channels==Channels&&out.channels==Channels&&in.rate==out.rate&&decode_wave_pcm(in,{}, {},0)&&decode_wave_pcm(out,{}, {},0);
+        // ljeq_process consumes frames * engine channels, while the storage
+        // here is sized for Channels. Validate all three participants once.
+        return in.channels==Channels&&out.channels==Channels&&in.rate==out.rate&&
+            ljeq_check_format(e,in.rate,in.channels)==LJEQ_OK&&
+            decode_wave_pcm(in,{}, {},0)&&decode_wave_pcm(out,{}, {},0);
     }
 public:
     StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output) noexcept requires (!Adaptive):engine(e),in(input),out(output),valid(compatible(e,in,out)){}
@@ -71,9 +75,13 @@ public:
         if(!encode_wave_pcm(out,render,bytes,frames))return LJEQ_INVALID;
         return status;
     }
-    std::uint64_t missing_after_start() const noexcept requires Adaptive {
-        return fifo.stats().missing_frames-startup_silence;
-    }
+    // Raw FIFO statistics include the initial silence. Use playback_stats
+    // for both the watchdog and the UI so they agree on genuine underruns.
     auto stats() const noexcept {return fifo.stats();}
+    auto playback_stats() const noexcept requires Adaptive {
+        auto result=fifo.stats();
+        result.missing_frames-=startup_silence;
+        return result;
+    }
 };
 }

@@ -108,6 +108,9 @@ LJEQ_API int32_t ljeq_defaults(ljeq_settings_v1* settings, uint32_t bytes);
 /* Create/destroy outside the audio callback; quiesce producer and consumer before destroy. */
 LJEQ_API int32_t ljeq_create(uint32_t rate, uint32_t channels, const ljeq_settings_v1* settings, ljeq_engine** out);
 LJEQ_API void ljeq_destroy(ljeq_engine* engine);
+/* Check the immutable interleaved PCM layout before binding a bridge.
+   Returns LJEQ_OK on an exact match, LJEQ_INVALID otherwise. */
+LJEQ_API int32_t ljeq_check_format(const ljeq_engine* engine, uint32_t rate, uint32_t channels);
 /* Optional linked sample-peak limiter. Configure only while audio/control are quiescent.
    enabled=0/1; ceiling -12..0 dBFS, release 10..1000 ms. No lookahead/true-peak. */
 LJEQ_API int32_t ljeq_configure_limiter(ljeq_engine* engine, uint32_t enabled, double ceiling_db, double release_ms);

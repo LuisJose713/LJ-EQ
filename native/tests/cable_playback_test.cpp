@@ -1,5 +1,6 @@
 #include <ljeq/cable_playback.hpp>
 #include <ljeq/stream_bridge.hpp>
+#include <ljeq/stream_watchdog.hpp>
 #include <atomic>
 #include <iostream>
 #include <numbers>
@@ -30,7 +31,7 @@ void verify_bridge(unsigned rate){
     std::vector<float> pcm(2*block);
     std::vector<uint8_t> bytes(8*block);
     REQUIRE(bridge->pull(bytes,block)==LJEQ_OK);
-    REQUIRE(!bridge->missing_after_start()&&!player.processed());
+    REQUIRE(!bridge->playback_stats().missing_frames&&!player.processed());
     REQUIRE(bridge->push({},target,true));
     // Each 10 ms block contains exactly ten cycles. Compare both output
     // channels with the input RMS after settling, including the resampler.
@@ -50,7 +51,7 @@ void verify_bridge(unsigned rate){
         }
         const auto db=[&](unsigned c){return 10*std::log10(power[c]/(.005*5*block));};
         REQUIRE(std::abs(db(0)-left)<.05&&std::abs(db(1)-right)<.05);
-        REQUIRE(player.processed()==player.requested()&&!bridge->missing_after_start());
+        REQUIRE(player.processed()==player.requested()&&!bridge->playback_stats().missing_frames);
     };
     measure(0,0);
     p.domain=LJEQ_EQ_LR;p.first.preamp_db=-3;p.second.preamp_db=-12;
@@ -76,9 +77,38 @@ void verify_bridge(unsigned rate){
     REQUIRE(player.update(flat()));
     measure(0,0);
     for(int i=0;i<4;++i)REQUIRE(bridge->pull(bytes,block)==LJEQ_OK);
-    REQUIRE(bridge->missing_after_start()>0);
-    REQUIRE(bridge->stats().missing_frames==block+bridge->missing_after_start());
+    REQUIRE(bridge->playback_stats().missing_frames>0);
+    REQUIRE(bridge->stats().missing_frames==block+bridge->playback_stats().missing_frames);
     std::cout<<rate<<" Hz: linked, L/R, M/S, bypass, 16 dynamic slots and removal within 0.05 dB\n";
+}
+void verify_startup(){
+    constexpr unsigned block=480,rate=48000;
+    const WaveFormat format{SampleType::ieee_float,rate,1,32,32,4};
+    CablePlayback player;
+    REQUIRE(player.start(rate,1,flat()));
+    auto bridge=std::make_unique<StreamBridge<1,true>>(player.get(),format,format,2*block);
+    REQUIRE(bridge->ready());
+    std::array<uint8_t,4*block> buffer{};
+    StreamWatchdog watchdog(0,2000,rate/2);
+    auto check_render=[&](unsigned now){
+        REQUIRE(bridge->pull(buffer,block)==LJEQ_OK);
+        watchdog.rendered(now,block);
+        const auto counters=bridge->playback_stats();
+        return watchdog.check(now,counters.missing_frames,counters.dropped_frames);
+    };
+    // Render starts 550 ms before the first packet. The two-second stall
+    // timeout is still in force, but the 500 ms playback loss budget is intact.
+    for(unsigned i=1;i<=55;++i)REQUIRE(check_render(i*10)==StreamFault::none);
+    REQUIRE(!player.processed()&&bridge->stats().missing_frames==55*block);
+    REQUIRE(bridge->push({},3*block,true));
+    watchdog.captured(560,3*block);
+    REQUIRE(check_render(560)==StreamFault::none&&player.processed()==1);
+    REQUIRE(bridge->playback_stats().missing_frames==0);
+    // Refill silence after the first real packet must count. A genuine
+    // outage still trips the original fault threshold.
+    for(unsigned i=1;i<60&&watchdog.status()==StreamFault::none;++i)check_render(560+i*10);
+    REQUIRE(watchdog.status()==StreamFault::excessive_underrun);
+    REQUIRE(bridge->playback_stats().missing_frames>rate/2);
 }
 void verify_control(){
     CablePlayback player;
@@ -197,6 +227,7 @@ int main(int argc,char** argv){
     try{
         if(argc==2&&std::string_view(argv[1])=="--soak"){soak();return 0;}
         REQUIRE(argc==1);
+        verify_startup();
         verify_control();
         for(unsigned rate:{44100,48000,96000,192000})verify_bridge(rate);
         stress();

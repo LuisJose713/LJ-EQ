@@ -169,6 +169,9 @@ int32_t ljeq_submit_playback(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t r
     return LJEQ_OK;
 }
 void ljeq_destroy(ljeq_engine* e){destroy_engine(e);}
+int32_t ljeq_check_format(const ljeq_engine* e,uint32_t rate,uint32_t channels){
+    return e&&e->rate==rate&&e->channels==channels?LJEQ_OK:LJEQ_INVALID;
+}
 // Resident builds reuse their locked engine during a quiescent reset.
 // Validated settings precede mutation; no second locked allocation or
 // analysis-worker recreation. Not part of the public DLL ABI.

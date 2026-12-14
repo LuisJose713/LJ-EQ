@@ -46,6 +46,33 @@ int main(){
     const auto huge_count=count_files();
     check(!save_profile_protected(huge,first,48000)&&count_files()==huge_count);
     check(std::filesystem::file_size(huge)==ljeq::AdvancedProfileCodec::max_bytes+1);
+    // Recovery from an interrupted write that left no primary bytes.
+    const auto interrupted=dir/L"interrupted.ljeq",copy=profile_backup(interrupted);
+    check(save_profile_protected(interrupted,first,48000));
+    {std::ofstream f(interrupted,std::ios::binary|std::ios::trunc);check(f.good());}
+    check(recover_profile(interrupted,48000,out,selected)==Recovery::backup);
+    check(save_profile_protected(interrupted,second,48000));
+    check(read_profile_bytes(interrupted,raw)&&raw==second);
+    check(read_profile_bytes(copy,raw)&&raw==first);
+    // A healthy primary does not authorize silently discarding an unknown
+    // backup. Keep each payload once, even across retries.
+    const auto archive=std::filesystem::path(copy.wstring()+L".damaged-recovery");
+    const std::string future="LJEQ-DYNAMIC/99|future document";
+    check(save_profile(copy,future)&&save_profile_protected(interrupted,first,48000));
+    check(read_profile_bytes(archive,raw)&&raw==future);
+    check(read_profile_bytes(copy,raw)&&raw==second);
+    const auto before_retry=count_files();
+    for(unsigned i=0;i<3;++i){
+        check(save_profile(copy,"another damaged backup"));
+        check(save_profile_protected(interrupted,first,48000));
+        check(read_profile_bytes(copy,raw)&&raw==first);
+    }
+    check(count_files()==before_retry+1&&read_profile_bytes(archive,raw)&&raw==future);
+    // Fail closed when the backup cannot be preserved.
+    {std::ofstream f(copy,std::ios::binary);f<<std::string(ljeq::AdvancedProfileCodec::max_bytes+1,'b');}
+    check(!save_profile_protected(interrupted,second,48000));
+    check(read_profile_bytes(interrupted,raw)&&raw==first);
+    check(std::filesystem::file_size(copy)==ljeq::AdvancedProfileCodec::max_bytes+1);
     // A split primary must not be downgraded to a legacy backup by old UI.
     const auto stereo_path=dir/L"stereo.ljeq";
     ljeq::AdvancedProfile p{};p.domain=LJEQ_EQ_LR;p.first=a;p.second=b;p.active=1;p.second_selected=3;

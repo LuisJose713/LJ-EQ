@@ -22,6 +22,8 @@ El bypass omite los filtros estáticos y el preamp del canal seleccionado. La di
 
 El diagnóstico distingue la revisión solicitada de la que terminó su transición sobre PCM. El silencio de arranque mientras se llena el búfer queda fuera de los cortes. Ante una pérdida posterior se ocultan la sonoridad integrada y el rango de la sesión. El nombre del dispositivo se muestra en pantalla y se excluye del diagnóstico copiado.
 
+Antes de empezar, el puente comprueba que el motor, la entrada y la salida coincidan en número de canales y frecuencia. Un arranque lento queda sujeto a la detección de inactividad de dos segundos. Tras el primer bloque procesado, el controlador de continuidad y la pantalla usan el mismo recuento de pérdidas, con parada al superar medio segundo de cuadros ausentes acumulados.
+
 ## Parámetros y perfiles
 
 - Escritorio admite de 5 a 16 filtros. Los perfiles musicales de 16 bandas usan 25, 38, 58, 90, 140, 220, 340, 530, 820, 1250, 1900, 2900, 4400, 6700, 10300 y 17000 Hz. El primero y el último son estantes de graves y agudos. Los demás son campanas. Q inicial de 1 y pendiente de 0,85. Una distribución plana nueva usa una separación logarítmica entre 40 y 16000 Hz. Redimensionar conserva las bandas existentes y añade centros en los huecos mayores.
@@ -29,6 +31,10 @@ El diagnóstico distingue la revisión solicitada de la que terminó su transici
 - El [perfil de escritorio](../native/include/ljeq/profile_codec.hpp) admite cabeceras v1 a v4 y escribe v4. Separa las filas con punto y coma y los campos con coma. La cabecera v4 contiene versión, selección desde cero, bypass, etiqueta, preamp, modo, balance y anchura. Cada fila contiene tipo, habilitación, frecuencia, ganancia, Q y pendiente. El lector valida el documento antes de sustituir el estado. [LJEQ-STEREO/1 y LJEQ-DYNAMIC/1](../native/include/ljeq/advanced_profile.hpp) incorporan suma de comprobación y validan sus campos adicionales.
 - En iOS el perfil local JSON `studio.eq.v1` guarda las 16 ganancias, el preamp, el margen automático, el bypass y el balance opcional. Sus frecuencias fijas son 25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 12500 y 16000 Hz. Copiar las ganancias de escritorio por índice cambiaría las frecuencias.
 - [Hi-Fi 4.2](../native/HIFI-MULTICHANNEL.md) designa cuatro salidas principales y dos de graves. Se parte de música estéreo y la pareja trasera replica la señal con atenuación inicial de 6 dB. Hay que verificar el mapa físico de las seis salidas. La ruta automática mono/estéreo de Windows suspende el perfil si detecta un formato multicanal.
+
+### Recuperación de perfiles en Windows
+
+Si la sesión quedó vacía tras una interrupción, Studio puede recuperar la copia válida `.bak` y volver a guardar el archivo principal. Antes de sustituir un archivo principal dañado o una copia de seguridad desconocida, Studio conserva sus bytes en un archivo con el sufijo `.damaged-recovery`. Si ya existe otro contenido, añade una suma de comprobación al nombre. Cuando la conservación falla, se cancela la escritura. Si las dos copias son ilegibles, se mantienen los archivos originales.
 
 ## Pruebas reproducibles
 

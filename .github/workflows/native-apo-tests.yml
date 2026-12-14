@@ -14,6 +14,7 @@ on:
       - 'native/windows/hifi_workspace_window.hpp'
       - 'native/windows/route_dialog.hpp'
       - 'native/windows/live_route.hpp'
+      - 'native/windows/stream_trial.cpp'
       - 'native/windows/studio_resources.rc'
       - 'native/windows/dependency_install.hpp'
       - 'native/windows/install-external-apo.ps1'
@@ -58,12 +59,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Checkout SHA mismatch' }
-          cmake -S native -B apo-qa -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=OFF -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON
+          cmake -S native -B apo-qa -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=OFF -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON -DLJEQ_WINDOWS_STREAM_TRIAL=ON
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
       - name: Compile native APO, Studio objects and test executables (no Studio EXE)
         shell: pwsh
         run: |
-          cmake --build apo-qa --config Release --parallel --target ljeq_regression_tests ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_control_pipe_trial
+          cmake --build apo-qa --config Release --parallel --target ljeq_regression_tests ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_control_pipe_trial ljeq_stream_trial
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh

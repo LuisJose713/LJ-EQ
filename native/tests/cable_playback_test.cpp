@@ -1,0 +1,150 @@
+#include <ljeq/cable_playback.hpp>
+#include <ljeq/stream_bridge.hpp>
+#include <atomic>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+using namespace ljeq;
+
+#define REQUIRE(x) do { if(!(x))throw std::runtime_error(#x); } while(false)
+AdvancedProfile flat(){
+    AdvancedProfile p{};
+    REQUIRE(ljeq_defaults(&p.first,sizeof(p.first))==LJEQ_OK);
+    p.second=p.first;
+    return p;
+}
+ljeq_dynamic_band_v1 cut(double db){
+    return {sizeof(ljeq_dynamic_band_v1),1,1000,4,-60,db,2,50};
+}
+void verify_bridge(unsigned rate){
+    CablePlayback player;
+    auto p=flat();
+    REQUIRE(player.start(rate,2,p)&&player.supports_split());
+    const WaveFormat format{SampleType::ieee_float,rate,2,32,32,8};
+    const unsigned block=rate/100,target=rate/50;
+    auto bridge=std::make_unique<StreamBridge<2,true>>(player.get(),format,format,target);
+    REQUIRE(bridge->ready());
+    std::vector<float> pcm(2*block);
+    std::vector<uint8_t> bytes(8*block);
+    REQUIRE(bridge->pull(bytes,block)==LJEQ_OK);
+    REQUIRE(!bridge->missing_after_start()&&!player.processed());
+    REQUIRE(bridge->push({},target,true));
+    // Each 10 ms block contains exactly ten cycles. Compare both output
+    // channels with the input RMS after settling, including the resampler.
+    auto measure=[&](double left,double right,bool opposite=false){
+        double power[2]{};
+        for(unsigned n=0;n<20;++n){
+            for(unsigned i=0;i<block;++i){
+                pcm[2*i]=float(.1*std::sin(2*std::numbers::pi*1000*i/rate));
+                pcm[2*i+1]=opposite?-pcm[2*i]:pcm[2*i];
+            }
+            REQUIRE(encode_wave_pcm(format,pcm,bytes,block)&&bridge->push(bytes,block));
+            REQUIRE(bridge->pull(bytes,block)==LJEQ_OK&&decode_wave_pcm(format,bytes,pcm,block));
+            for(unsigned i=0;i<pcm.size();++i){
+                REQUIRE(std::isfinite(pcm[i]));
+                if(n>=15)power[i%2]+=double(pcm[i])*pcm[i];
+            }
+        }
+        const auto db=[&](unsigned c){return 10*std::log10(power[c]/(.005*5*block));};
+        REQUIRE(std::abs(db(0)-left)<.05&&std::abs(db(1)-right)<.05);
+        REQUIRE(player.processed()==player.requested()&&!bridge->missing_after_start());
+    };
+    measure(0,0);
+    p.domain=LJEQ_EQ_LR;p.first.preamp_db=-3;p.second.preamp_db=-12;
+    REQUIRE(player.update(p));
+    measure(-3,-12);
+    p.second.bypass=1;
+    REQUIRE(player.update(p));
+    measure(-3,0);
+    p.second.bypass=0;p.domain=LJEQ_EQ_MS;
+    REQUIRE(player.update(p));
+    measure(-3,-3);
+    measure(-12,-12,true);
+    p.dynamic.back()=cut(-9);
+    REQUIRE(player.update(p));
+    measure(-12,-12);
+    const auto accepted=player.requested();
+    auto bad=p;bad.first.preamp_db=0;bad.dynamic[0]=cut(-3);bad.dynamic.back().q=0;
+    REQUIRE(!player.update(bad)&&player.edit_rejected()&&player.requested()==accepted);
+    measure(-12,-12);
+    p=flat();p.dynamic.fill(cut(-1));
+    REQUIRE(player.update(p)&&!player.edit_rejected());
+    measure(-16,-16);
+    REQUIRE(player.update(flat()));
+    measure(0,0);
+    for(int i=0;i<4;++i)REQUIRE(bridge->pull(bytes,block)==LJEQ_OK);
+    REQUIRE(bridge->missing_after_start()>0);
+    REQUIRE(bridge->stats().missing_frames==block+bridge->missing_after_start());
+    std::cout<<rate<<" Hz: linked, L/R, M/S, bypass, 16 dynamic slots and removal within 0.05 dB\n";
+}
+void verify_control(){
+    CablePlayback player;
+    auto p=flat();p.domain=LJEQ_EQ_LR;
+    REQUIRE(!player.start(48000,1,p));
+    p.domain=0;
+    REQUIRE(player.start(48000,1,p)&&!player.supports_split());
+    p.domain=LJEQ_EQ_MS;
+    REQUIRE(!player.update(p));
+    player.stop();
+    p=flat();p.first.bypass=1;p.dynamic[0]=cut(-6);
+    REQUIRE(player.start(48000,2,p));
+    auto* e=player.get();
+    REQUIRE(ljeq_submit(e,&p.first)==LJEQ_INVALID&&ljeq_enable_latest_control(e)==LJEQ_INVALID);
+    REQUIRE(ljeq_submit_dynamic_band(e,0,&p.dynamic[0])==LJEQ_INVALID);
+    ljeq_playback_v1 v{};v.first=p.first;
+    REQUIRE(ljeq_submit_playback(e,&v,2)==LJEQ_INVALID);
+    v.struct_size=sizeof(v);
+    REQUIRE(ljeq_submit_playback(e,&v,1)==LJEQ_INVALID);
+    v.dynamic_bands[15].enabled=1;
+    REQUIRE(ljeq_submit_playback(e,&v,2)==LJEQ_INVALID);
+    std::array<float,1920> pcm{};
+    REQUIRE(ljeq_process(e,pcm.data(),0)==LJEQ_OK&&!player.processed());
+    REQUIRE(ljeq_process(e,pcm.data(),1)==LJEQ_OK&&player.processed()==1);
+    REQUIRE(player.update(flat()));
+    REQUIRE(ljeq_process(e,pcm.data(),959)==LJEQ_OK&&player.processed()==1);
+    REQUIRE(ljeq_process(e,pcm.data(),1)==LJEQ_OK&&player.processed()==2);
+    pcm.fill(1.5f);
+    REQUIRE(ljeq_process(e,pcm.data(),960)>=0);
+    const double ceiling=std::pow(10.,-1./20);
+    for(float x:pcm)REQUIRE(std::abs(x)<=ceiling+1e-6&&x>.8);
+}
+void stress(){
+    CablePlayback player;
+    REQUIRE(player.start(48000,2,flat()));
+    std::atomic<bool> done{false};
+    std::jthread writer([&]{
+        auto p=flat();
+        for(unsigned n=0;n<10000;++n){
+            p.domain=n%3;p.first.preamp_db=-double(n%20);
+            p.dynamic[n%16]=cut(-double(n%6));
+            REQUIRE(player.update(p));
+        }
+        p=flat();p.domain=LJEQ_EQ_LR;p.second.preamp_db=-6;
+        REQUIRE(player.update(p));
+        done.store(true);
+    });
+    std::array<float,256> pcm{};
+    uint64_t last=0;
+    unsigned tail=0;
+    while(tail<60){
+        if(done.load())++tail;
+        pcm.fill(.1f);
+        REQUIRE(ljeq_process(player.get(),pcm.data(),128)==LJEQ_OK);
+        const auto current=player.processed();
+        REQUIRE(current>=last&&current<=10002);
+        last=current;
+        for(float x:pcm)REQUIRE(std::isfinite(x)&&std::abs(x)<.9);
+    }
+    writer.join();
+    REQUIRE(last==10002&&last==player.requested());
+    REQUIRE(std::abs(pcm[0]-.1)<1e-6&&std::abs(pcm[1]-.05011872)<1e-6);
+}
+int main(){
+    try{
+        verify_control();
+        for(unsigned rate:{44100,48000,96000,192000})verify_bridge(rate);
+        stress();
+    }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}
+}

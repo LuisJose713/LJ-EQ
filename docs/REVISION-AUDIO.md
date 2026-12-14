@@ -14,6 +14,14 @@ Revisión del 14 de diciembre de 2026. Las bases inspeccionadas son [Windows](ht
 
 En Windows, **Banda sí** indica que el filtro está habilitado en el editor. **Bypass** omite la ecualización del canal editado. El encabezado de la gráfica identifica la ruta y el pie detalla el dispositivo. Los puntos representan ajustes individuales. La curva muestra la respuesta estática combinada con el preamplificador. Un valor positivo de «Máx. EQ» indica riesgo de saturación y conviene revisar el margen. La medición de la música y la curva calculada son magnitudes distintas.
 
+## Windows con VB-CABLE
+
+Con una entrada y una salida estéreo del mismo muestreo, el [motor de reproducción](../native/include/ljeq/cable_playback.hpp) admite EQ enlazado, L/R y M/S en vivo. En mono solo admite el modo enlazado. La aplicación valida las dos curvas que se usan y los 16 espacios dinámicos antes de publicar el perfil. Si falla algún parámetro se conserva la última revisión válida. Las ediciones rápidas pueden sustituir a otras pendientes. Los cambios se preparan fuera del hilo de audio y se suavizan en el DSP.
+
+El bypass omite los filtros estáticos y el preamp del canal seleccionado. La dinámica global usa un detector estéreo enlazado después de reconstruir L/R. El limitador de picos de muestra tiene techo de −1 dBFS y liberación de 100 ms. No garantiza el techo entre muestras. La gráfica estática excluye la reducción dependiente de la señal. La salida automática con Equalizer APO externo no ejecuta esta dinámica.
+
+El diagnóstico distingue la revisión solicitada de la que terminó su transición sobre PCM. El silencio de arranque mientras se llena el búfer queda fuera de los cortes. Ante una pérdida posterior se ocultan la sonoridad integrada y el rango de la sesión. El nombre del dispositivo se muestra en pantalla y se excluye del diagnóstico copiado.
+
 ## Parámetros y perfiles
 
 - Escritorio admite de 5 a 16 filtros. Los perfiles musicales de 16 bandas usan 25, 38, 58, 90, 140, 220, 340, 530, 820, 1250, 1900, 2900, 4400, 6700, 10300 y 17000 Hz. El primero y el último son estantes de graves y agudos. Los demás son campanas. Q inicial de 1 y pendiente de 0,85. Una distribución plana nueva usa una separación logarítmica entre 40 y 16000 Hz. Redimensionar conserva las bandas existentes y añade centros en los huecos mayores.
@@ -35,7 +43,12 @@ ctest --test-dir build-check -C Release -V -R native_music_presets
 
 La prueba de [perfiles musicales](../native/tests/music_presets_test.cpp) compara 21 frecuencias logarítmicas de 20 Hz a 20 kHz en Rock, Metal y Jazz a 44,1, 48, 96 y 192 kHz. Para cada tono de amplitud 0,025, el motor recibe bloques de hasta 512 cuadros por el canal izquierdo. La prueba descarta 0,5 s y ajusta seno y coseno durante 0,25 s. Verifica silencio a la derecha y compara la ganancia en dB con la curva del editor, con tolerancia de 0,001 dB. Los 252 casos miden la salida de DirectEffect en memoria. No incluyen el controlador ni el DAC.
 
+La [prueba de reproducción con cable](../native/tests/cable_playback_test.cpp) se ejecuta con `ctest --test-dir build-check -C Release -V -R native_cable_playback`. Usa el puente adaptativo en memoria con un tono de 1 kHz en fase y en contrafase, con tolerancia de 0,05 dB a 44,1, 48, 96 y 192 kHz. Comprueba cambios de modo, bypass, dinámica, perfiles inválidos, vaciado del búfer y una ráfaga de 10 001 ediciones durante el procesamiento. No abre dispositivos.
+
 ## Aceptación pendiente en equipos reales
+
+Con VB-CABLE, reproducir una fuente conocida a volumen bajo, desactivar «Escuchar este dispositivo» y verificar la salida elegida. Probar un recorte solo a la izquierda, una fuente mono duplicada con Mid atenuado y una banda dinámica. Comparar A/B, minimizar y restaurar. Desconectar la salida y confirmar que la ruta se detiene, sin enviar audio a otra salida. Restaurar manualmente la salida de Windows al terminar.
+
 
 1. En Windows, con volumen bajo y reproducción compartida, comprobar la salida, el enlace y las mejoras. Iniciar el diagnóstico y cambiar de dispositivo antes de confirmar. Debe cancelarse sin aplicar atenuación a la nueva salida. Repetir sin cambiar de dispositivo y comprobar la restauración a los ocho segundos.
 2. Interrumpir el formato y regresar al mismo dispositivo estéreo a 48 kHz. Debe recuperarse el perfil tras detectar el formato válido. Comprobar también mono, L/R, M/S y la transición a seis canales. Registrar dispositivo, formato, versión y resultado audible.

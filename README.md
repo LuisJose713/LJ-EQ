@@ -42,7 +42,7 @@ Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audi
 ## Audio y límites
 
 - Salida automática: WASAPI mide la mezcla compartida; Equalizer APO aplica los filtros mientras el motor propio no esté certificado. Selecciona la salida física y activa las mejoras de Windows. TIDAL debe usar modo compartido.
-- VB-CABLE: alternativa voluntaria, con DSP de LJ-EQ y salida física seleccionada.
+- Con VB-CABLE, el DSP de LJ-EQ procesa el perfil y envía la mezcla a la salida física elegida. En estéreo admite EQ enlazado, L/R y Mid/Side. La EQ dinámica tiene 16 bandas globales y el limitador de picos de muestra actúa a −1 dBFS. Consulta las [pruebas y límites](docs/REVISION-AUDIO.md).
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
 - Dynamic EQ y protección avanzada no deben confundirse con efectos activos en la ruta externa.
 

@@ -13,6 +13,8 @@ on:
       - 'native/windows/editor_preview.cpp'
       - 'native/windows/hifi_workspace_window.hpp'
       - 'native/windows/route_dialog.hpp'
+      - 'native/windows/live_route.hpp'
+      - 'native/windows/studio_resources.rc'
       - 'native/windows/dependency_install.hpp'
       - 'native/windows/install-external-apo.ps1'
       - 'native/windows/build_version.hpp.in'

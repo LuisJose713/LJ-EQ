@@ -49,6 +49,18 @@ public:
     // Quiescent only.
     void clear() noexcept {writer=0;reader=2;middle.store(1,std::memory_order_relaxed);}
 };
+// Allocated only by the desktop playback mode. The producer never edits
+// consumer scratch or the current bank. All filters arrive in one exchange.
+struct PlaybackPacket {
+    Prepared filters{};
+    std::array<DynamicEq::PreparedBand,max_bands> bands{};
+};
+struct PlaybackControl {
+    LatestSnapshot<PlaybackPacket> mailbox;
+    std::uint64_t submitted=0; // producer only
+    PlaybackPacket incoming{}; // audio thread only
+    std::array<DynamicEq::PreparedBand,max_bands> active{};
+};
 // Drain only a bounded number of queued updates at each block boundary.
 // Use only prepared snapshots at the current sample rate.
 class RealtimeControl {
@@ -81,19 +93,36 @@ public:
     void enable_latest() noexcept {latest_mode=true;}
     bool submit(const Prepared& p) noexcept {if(latest_mode){latest.push(p);return true;}return queue.push(p);}
     std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
-    bool process(float* samples,std::size_t frames) noexcept {
+    void initialize_playback(PlaybackControl& state,const PlaybackPacket& initial) noexcept {
+        state.submitted=initial.filters.revision;
+        state.active=initial.bands;
+        for(const auto& band:state.active)engine.install_dynamic(band);
+    }
+    bool process(float* samples,std::size_t frames,PlaybackControl* playback=nullptr) noexcept {
         // Empty callbacks cannot advance PCM or acknowledge a revision.
         if(!samples||!frames)return false;
-        DynamicEq::PreparedBand dynamic{};
-        for(unsigned i=0;i<7&&dynamic_queue.pop(dynamic);++i)engine.offer_dynamic(dynamic);
-        Prepared value{};
-        for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
-        if(latest_mode&&latest.pop(value)){pending=value;has_pending=true;}
-        if(has_pending&&!engine.transitioning()){
-            if(engine.transition(pending))transition_revision=pending.revision;
-            // With no transition in flight, rejection means this snapshot is
-            // incompatible with the current engine. Do not retry on every block.
-            has_pending=false;
+        if(playback){
+            // The static fade lasts at least as long as each dynamic fade.
+            // Never acknowledge an edit while any part of it is still queued.
+            auto& p=playback->incoming;
+            if(!engine.transitioning()&&playback->mailbox.pop(p)&&engine.transition(p.filters)){
+                for(std::size_t i=0;i<p.bands.size();++i){
+                    if(p.bands[i]==playback->active[i])continue;
+                    engine.offer_dynamic(p.bands[i]);
+                    playback->active[i]=p.bands[i];
+                }
+                transition_revision=p.filters.revision;
+            }
+        }else{
+            DynamicEq::PreparedBand dynamic{};
+            for(unsigned i=0;i<7&&dynamic_queue.pop(dynamic);++i)engine.offer_dynamic(dynamic);
+            Prepared value{};
+            for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
+            if(latest_mode&&latest.pop(value)){pending=value;has_pending=true;}
+            if(has_pending&&!engine.transitioning()){
+                if(engine.transition(pending))transition_revision=pending.revision;
+                has_pending=false;
+            }
         }
         const bool was_transitioning=engine.transitioning();
         const bool clipped=engine.process(samples,frames);

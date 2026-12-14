@@ -45,9 +45,14 @@ Ruta con VB-CABLE y el motor nativo de Studio
    Si necesitas un punto de partida, usa estéreo a 48 000 Hz.
 2. Desactiva «Escuchar este dispositivo» en CABLE Output. Baja el volumen
    físico, pulsa Iniciar con cable y elige CABLE Input como salida de Windows.
-3. Esta ruta usa el limitador del motor de Studio. Al detenerla, vuelve a
-   seleccionar tus audífonos como salida de Windows. Al usar la ruta directa,
-   los filtros se ejecutan en Equalizer APO.
+3. En estéreo puedes alternar EQ enlazado, L/R y M/S en marcha. En mono
+   usa el modo enlazado. Omitir EQ desactiva filtros y preamp del canal.
+   La dinámica global y el limitador de muestras a −1 dBFS son independientes.
+4. «Esperando PCM» indica que aún no se ha procesado el primer bloque.
+   «Actualizando» indica un cambio pendiente. «DSP nativo» confirma que
+   se procesó la revisión. Comprueba la salida física a volumen bajo.
+5. Al detener la ruta, vuelve a seleccionar tus audífonos en Windows.
+   En la ruta directa con Equalizer APO externo no se aplica la EQ dinámica.
 
 Motor propio (laboratorio)
 

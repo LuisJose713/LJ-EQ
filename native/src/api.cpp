@@ -17,6 +17,7 @@
 
 struct ljeq_engine {
     ljeq::RealtimeControl control;
+    std::unique_ptr<ljeq::PlaybackControl> playback;
     ljeq::Meter meter;
     std::unique_ptr<ljeq::SpectrumTap> spectrum;
     std::unique_ptr<ljeq::LoudnessTap> loudness;
@@ -43,6 +44,25 @@ bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,c
     p.domain=domain==LJEQ_EQ_LR?ljeq::EqDomain::independent:ljeq::EqDomain::mid_side;
     p.second=other.stages;p.second_count=other.count;p.second_gain=other.gain;
     out=p;return true;
+}
+bool prepare_playback(const ljeq_playback_v1* p,uint32_t rate,uint32_t channels,
+                      uint64_t revision,ljeq::PlaybackPacket& packet) noexcept {
+    if(!p||p->struct_size!=sizeof(*p)||!revision||(channels!=1&&channels!=2))return false;
+    if(p->domain){
+        if(channels!=2||!convert_split(rate,p->domain,&p->first,&p->second,packet.filters))return false;
+    }else if(!convert(&p->first,rate,packet.filters))return false;
+    packet.filters.revision=revision;
+    for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
+        const auto& b=p->dynamic_bands[i];
+        auto& prepared=packet.bands[i];
+        if(b.struct_size){
+            if(!ljeq::DynamicEq::prepare(rate,i,b,prepared))return false;
+        }else{
+            if(b.enabled)return false;
+            prepared.slot=i;prepared.fade_frames=rate/50;
+        }
+    }
+    return true;
 }
 // Allocate/destroy only on quiescent control paths. The optional APO-only
 // build uses the Windows audio engine's locked allocation, with explicit
@@ -122,6 +142,32 @@ int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* 
     if(!convert_split(rate,domain,first,second,p))return LJEQ_INVALID;
     return make_engine(rate,2,p,out);
 }
+int32_t ljeq_create_playback(uint32_t rate,uint32_t channels,const ljeq_playback_v1* p,uint64_t revision,ljeq_engine** out){
+    if(!out)return LJEQ_INVALID;
+    *out=nullptr;
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+    // This optional desktop mailbox is not part of the resident system APO.
+    return LJEQ_INVALID;
+#else
+    ljeq::PlaybackPacket initial{};
+    if(!prepare_playback(p,rate,channels,revision,initial))return LJEQ_INVALID;
+    std::unique_ptr<ljeq::PlaybackControl> playback(new(std::nothrow) ljeq::PlaybackControl{});
+    if(!playback)return LJEQ_NO_MEMORY;
+    const auto status=make_engine(rate,channels,initial.filters,out);
+    if(status!=LJEQ_OK)return status;
+    (*out)->control.initialize_playback(*playback,initial);
+    (*out)->playback=std::move(playback);
+    return LJEQ_OK;
+#endif
+}
+int32_t ljeq_submit_playback(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision){
+    if(!e||!e->playback||revision<=e->playback->submitted)return LJEQ_INVALID;
+    ljeq::PlaybackPacket next{};
+    if(!prepare_playback(p,e->rate,e->channels,revision,next))return LJEQ_INVALID;
+    e->playback->mailbox.push(next);
+    e->playback->submitted=revision;
+    return LJEQ_OK;
+}
 void ljeq_destroy(ljeq_engine* e){destroy_engine(e);}
 // Resident builds reuse their locked engine during a quiescent reset.
 // Validated settings precede mutation; no second locked allocation or
@@ -137,10 +183,10 @@ int32_t ljeq_reset_resident(ljeq_engine* e,uint32_t domain,const ljeq_settings_v
 }
 #endif
 
-int32_t ljeq_configure_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){return e&&band&&e->control.configure_dynamic(slot,*band)?LJEQ_OK:LJEQ_INVALID;}
+int32_t ljeq_configure_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){return e&&!e->playback&&band&&e->control.configure_dynamic(slot,*band)?LJEQ_OK:LJEQ_INVALID;}
 int32_t ljeq_submit_dynamic_band(ljeq_engine* e,uint32_t slot,const ljeq_dynamic_band_v1* band){
     ljeq::DynamicEq::PreparedBand p{};
-    if(!e||!band||!ljeq::DynamicEq::prepare(e->rate,slot,*band,p))return LJEQ_INVALID;
+    if(!e||e->playback||!band||!ljeq::DynamicEq::prepare(e->rate,slot,*band,p))return LJEQ_INVALID;
     return e->control.submit_dynamic(p)?LJEQ_OK:LJEQ_BUSY;
 }
 int32_t ljeq_configure_limiter(ljeq_engine* e,uint32_t enabled,double ceiling_db,double release_ms){
@@ -157,18 +203,18 @@ int32_t ljeq_latency_frames(ljeq_engine* e,uint32_t* frames){
     *frames=static_cast<uint32_t>(e->control.latency_frames());return LJEQ_OK;
 }
 int32_t ljeq_enable_latest_control(ljeq_engine* e){
-    if(!e)return LJEQ_INVALID;e->control.enable_latest();return LJEQ_OK;
+    if(!e||e->playback)return LJEQ_INVALID;e->control.enable_latest();return LJEQ_OK;
 }
 int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
     return ljeq_submit_revision(e,s,0);
 }
 int32_t ljeq_submit_revision(ljeq_engine* e,const ljeq_settings_v1* s,uint64_t revision){
-    ljeq::Prepared p{};if(!e||!convert(s,e->rate,p))return LJEQ_INVALID;
+    ljeq::Prepared p{};if(!e||e->playback||!convert(s,e->rate,p))return LJEQ_INVALID;
     p.revision=revision;
     return e->control.submit(p)?LJEQ_OK:LJEQ_BUSY;
 }
 int32_t ljeq_submit_split(ljeq_engine* e,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second,uint64_t revision){
-    if(!e||e->channels!=2||(domain!=LJEQ_EQ_LR&&domain!=LJEQ_EQ_MS))return LJEQ_INVALID;
+    if(!e||e->playback||e->channels!=2||(domain!=LJEQ_EQ_LR&&domain!=LJEQ_EQ_MS))return LJEQ_INVALID;
     ljeq::Prepared p{};
     if(!convert_split(e->rate,domain,first,second,p))return LJEQ_INVALID;
     p.revision=revision;
@@ -180,7 +226,7 @@ int32_t ljeq_processed_revision(ljeq_engine* e,uint64_t* revision){
 }
 int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     if(!e||!samples||frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
-    const bool clipped=e->control.process(samples,frames);
+    const bool clipped=e->control.process(samples,frames,e->playback.get());
     e->meter.publish(samples,frames,e->channels,clipped,static_cast<float>(e->control.min_gain()),static_cast<float>(e->control.end_gain()));
     if(e->spectrum)e->spectrum->push({samples,std::size_t(frames)*e->channels},frames);
     if(e->loudness)e->loudness->push({samples,std::size_t(frames)*e->channels},frames);

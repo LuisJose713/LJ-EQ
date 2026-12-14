@@ -162,14 +162,15 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
     StopGuard guard{input,output};
     hr=input.start();if(FAILED(hr))return hr;
     hr=output.start();if(FAILED(hr))return hr;
-    const HANDLE events[]={input.ready.value,output.ready.value};
+    const HANDLE endpoints[]={input.ready.value,output.ready.value};
+    ljeq::StreamEventOrder event_order;
     state.store(State::playing,std::memory_order_release);
     std::jthread analyzer([this,e=engine](std::stop_token token){analyze(e,token);});
     struct Priority {DWORD index=0;HANDLE task=AvSetMmThreadCharacteristicsW(L"Audio",&index);~Priority(){if(task)AvRevertMmThreadCharacteristics(task);}} priority;
     const auto started=GetTickCount64();
     ljeq::StreamWatchdog watchdog(started,2000,input.info.mix->rate/2);
     auto last_device_check=started;
-    unsigned discontinuities=0;bool first_packet=true;
+    uint64_t discontinuities=0;bool first_packet=true;
     while(!stop.stop_requested()){
         const auto now=GetTickCount64();
         const auto counters=bridge->playback_stats();
@@ -178,13 +179,16 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
             if(FAILED(input.device->GetState(&a))||FAILED(output.device->GetState(&b))||a!=DEVICE_STATE_ACTIVE||b!=DEVICE_STATE_ACTIVE)watchdog.fail(ljeq::StreamFault::device_lost);
             last_device_check=now;
         }
-        if(watchdog.check(now,counters.missing_frames,counters.dropped_frames)!=ljeq::StreamFault::none)break;
         dropped.store(counters.dropped_frames,std::memory_order_relaxed);
         missing.store(counters.missing_frames,std::memory_order_relaxed);
+        if(watchdog.check(now,counters.missing_frames,counters.dropped_frames)!=ljeq::StreamFault::none)break;
+        const HANDLE events[]={endpoints[event_order.first()],endpoints[event_order.second()]};
         const DWORD event=WaitForMultipleObjects(2,events,FALSE,100);
         if(event==WAIT_TIMEOUT)continue;
         if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
-        if(event==WAIT_OBJECT_0){
+        if(event!=WAIT_OBJECT_0&&event!=WAIT_OBJECT_0+1)return E_FAIL;
+        const auto endpoint=event_order.service(static_cast<unsigned>(event-WAIT_OBJECT_0));
+        if(endpoint==0){
             for(unsigned packet=0;packet<8;++packet){
                 UINT32 available=0;hr=capture->GetNextPacketSize(&available);if(FAILED(hr))return hr;if(!available)break;
                 BYTE* data=nullptr;UINT32 frames=0;DWORD flags=0;
@@ -202,7 +206,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
                 if(!accepted){watchdog.fail(bridge->stats().dropped_frames?ljeq::StreamFault::overflow:ljeq::StreamFault::device_lost);break;}
                 watchdog.captured(GetTickCount64(),frames);
             }
-        }else if(event==WAIT_OBJECT_0+1){
+        }else{
             UINT32 padding=0;hr=output.client->GetCurrentPadding(&padding);if(FAILED(hr))return hr;
             if(padding>output.capacity)return E_FAIL;const UINT32 n=output.capacity-padding;if(!n)continue;
             BYTE* data=nullptr;hr=render->GetBuffer(n,&data);if(FAILED(hr))return hr;
@@ -210,13 +214,14 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
             hr=render->ReleaseBuffer(n,status<0?AUDCLNT_BUFFERFLAGS_SILENT:0);if(FAILED(hr))return hr;
             if(status<0)return E_FAIL;
             watchdog.rendered(GetTickCount64(),n);
-        }else return E_FAIL;
+        }
     }
     // Stop both streams before reporting; no callback runs after this function.
     const auto render_stop=output.stop(),capture_stop=input.stop();
-    if(FAILED(render_stop))return render_stop;if(FAILED(capture_stop))return capture_stop;
     const auto stats=bridge->playback_stats();dropped.store(stats.dropped_frames);missing.store(stats.missing_frames);
-    if(watchdog.status()!=ljeq::StreamFault::none){fault.store(static_cast<unsigned>(watchdog.status()));return E_FAIL;}
+    if(watchdog.status()!=ljeq::StreamFault::none)fault.store(static_cast<unsigned>(watchdog.status()));
+    if(FAILED(render_stop))return render_stop;if(FAILED(capture_stop))return capture_stop;
+    if(watchdog.status()!=ljeq::StreamFault::none)return E_FAIL;
     return S_OK;
 }
     HRESULT run(std::stop_token stop,const std::wstring& in,const std::wstring& out,ljeq::WaveFormat input_mix,ljeq::WaveFormat output_mix){
@@ -259,7 +264,7 @@ public:
     bool edit_rejected() const noexcept{return playback.edit_rejected();}
     uint64_t requested() const noexcept{return playback.requested();}
     uint64_t processed() const noexcept{return playback.processed();}
-    ljeq::StudioSession::Reading read(){std::lock_guard lock(reading_mutex);auto r=latest;r.running=status()==State::playing;return r;}
+    ljeq::StudioSession::Reading read(){std::lock_guard lock(reading_mutex);if(status()!=State::playing)return {};auto r=latest;r.running=true;return r;}
     void stop(){if(worker.joinable()){worker.request_stop();worker.join();}playback.stop();state.store(State::idle,std::memory_order_release);}
 };
 }

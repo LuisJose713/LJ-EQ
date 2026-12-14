@@ -14,10 +14,23 @@ template<class T,std::size_t Capacity=64> class EditHistory {
         }
         std::optional<T> pop(){if(!size)return {};return data[--size];}
     } past,future;
+    // Una ruta activa puede rechazar la instantánea. Confirmar el cambio
+    // antes de mover el cursor conserva las dos pilas al rechazarlo.
+    template<class Restore>
+    static bool transfer(Stack& from,Stack& to,const T& current,Restore restore){
+        if(!from.size||!restore(from.data[from.size-1]))return false;
+        --from.size;
+        to.push(current);
+        return true;
+    }
 public:
     void record(const T& before){past.push(before);future.size=0;}
     bool can_undo()const{return past.size!=0;}
     bool can_redo()const{return future.size!=0;}
+    template<class Restore>
+    bool undo_if(const T& current,Restore restore){return transfer(past,future,current,restore);}
+    template<class Restore>
+    bool redo_if(const T& current,Restore restore){return transfer(future,past,current,restore);}
     std::optional<T> undo(const T& current){auto value=past.pop();if(value)future.push(current);return value;}
     std::optional<T> redo(const T& current){auto value=future.pop();if(value)past.push(current);return value;}
 };

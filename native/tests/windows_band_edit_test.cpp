@@ -46,6 +46,18 @@ void check_native_draft(const std::filesystem::path& session){
 }
 #endif
 bool exercised=false;
+// La prueba necesita la consola completa incluso en escritorios virtuales
+// pequeños. Ampliar solo el máximo de la ventana de prueba, sin simular controles.
+LRESULT CALLBACK allow_console_size(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
+    const auto result=DefSubclassProc(h,msg,wp,lp);
+    if(msg==WM_GETMINMAXINFO){
+        auto& limit=reinterpret_cast<MINMAXINFO*>(lp)->ptMaxTrackSize;
+        const ljeq::DpiGeometry d{GetDpiForWindow(h)};
+        limit.x=std::max<LONG>(limit.x,d.px(1500));
+        limit.y=std::max<LONG>(limit.y,d.px(1000));
+    }
+    return result;
+}
 double dragged_gain=0,dragged_hz=0;
 BOOL CALLBACK find_editor(HWND hwnd,LPARAM data){
     wchar_t cls[64]{};
@@ -292,11 +304,20 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         // La consola amplia usa perillas nativas. Comprobar el último punto
         // incluso si Windows agrupa todos los mensajes de movimiento.
         RECT wide_bounds{0,0,dpi.px(1280),dpi.px(800)};
-        AdjustWindowRectExForDpi(&wide_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
-        SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left,wide_bounds.bottom-wide_bounds.top,
-                     SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        check(AdjustWindowRectExForDpi(&wide_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi),"dimensiones de la consola");
+        check(SetWindowSubclass(window,allow_console_size,1,0),"preparar consola de prueba");
+        const auto resized=SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left,wide_bounds.bottom-wide_bounds.top,
+                                       SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        RemoveWindowSubclass(window,allow_console_size,1);
+        RECT wide_client{};
+        check(resized&&GetClientRect(window,&wide_client),"redimensionar consola");
+        const ljeq::ConsoleLayout console{dpi.extent(wide_client.right),dpi.extent(wide_client.bottom)};
+        if(!console.enabled())std::cerr<<"Cliente en DIP: "<<console.width<<" x "<<console.height<<'\n';
+        check(console.enabled(),"activar consola amplia");
         const auto dial=GetDlgItem(window,6441);
-        check(dial&&IsWindowVisible(dial)&&IsWindowEnabled(dial),"perilla de ganancia visible");
+        check(dial!=nullptr,"crear perilla de ganancia");
+        check(IsWindowVisible(dial),"perilla de ganancia visible");
+        check(IsWindowEnabled(dial),"perilla de ganancia habilitada");
         const auto tick=static_cast<int>(SendMessageW(dial,TBM_GETPOS,0,0));
         const auto anchor=MAKELPARAM(dpi.px(30),dpi.px(40));
         const auto up=MAKELPARAM(dpi.px(30),dpi.px(4));

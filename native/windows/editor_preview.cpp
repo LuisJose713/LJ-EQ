@@ -46,6 +46,7 @@
 #include "route_dialog.hpp"
 #include <numbers>
 #include <ljeq/headroom.hpp>
+#include <ljeq/curve_readout.hpp>
 #include <ljeq/audio_advisor.hpp>
 #include <ljeq/spectrum_advisor.hpp>
 #include <limits>
@@ -501,6 +502,7 @@ struct App {
     studio_ui::BackBuffer main_buffer,control_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
     ljeq::EditorCurveCache curve_cache;
+    ljeq::CurveReadout curve_readout;
     bool vector_rendered=false,curve_valid=false,curve_has_phase=false;
     std::array<double,4096> cached_curve{},cached_phase{};
     unsigned curve_count=601;
@@ -1174,6 +1176,8 @@ bool ensure_curve(HWND hwnd,App& a){
         a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),
             std::span(a.cached_phase).first(phase?n:0),&a.curve_cache);
         a.curve_has_phase=phase&&a.curve_valid;
+        const auto& s=a.model.draft();
+        a.curve_readout=a.curve_valid?ljeq::curve_readout(std::span(a.cached_curve).first(n),s.preamp_db,s.bypass!=0):ljeq::CurveReadout{};
     }
     return a.curve_valid;
 }
@@ -1309,15 +1313,50 @@ void paint_console_meter(const App& a,const ljeq::ConsoleLayout& l,Box box,Label
     }
     label(available?L"Medición":L"Sin datos",p.x+4,p.y+p.h-25,p.w-8,18,muted);
 }
+// Resumen de la curva visible. Las mediciones de la señal se muestran aparte.
+const wchar_t* response_mode(const App& a,wchar_t (&label)[64]){
+    const wchar_t* channel=a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):
+        a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):L"Estéreo";
+    swprintf_s(label,L"%ls · %.5g kHz%ls",channel,a.live_rate/1000.,a.model.draft().bypass?L" · BYPASS":L"");
+    return label;
+}
+const wchar_t* graph_legend(const App& a){
+    if(a.show_phase)return L"EQ · dB     /     Fase · ±180°";
+    if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
+        return a.frozen_spectrum?L"EQ en vivo · FFT congelada":L"EQ · dB     /     FFT · dBFS";
+    return L"Mayús · ganancia    Ctrl · frecuencia";
+}
+COLORREF response_summary(const App& a,wchar_t (&label)[96]){
+    const auto& r=a.curve_readout;
+    if(a.model.draft().bypass){wcscpy_s(label,L"BYPASS · EQ omitido");return muted;}
+    if(!a.curve_valid||!r.valid){wcscpy_s(label,L"Curva no disponible");return muted;}
+    if(r.limited)swprintf_s(label,L"Máx. EQ %+.1f dB · Reduce realces",r.peak_db);
+    else if(r.hz>0){
+        wchar_t hz[32]{};frequency_label(hz,r.hz);
+        swprintf_s(label,L"Máx. EQ %+.1f dB · %ls",r.peak_db,hz);
+    }else swprintf_s(label,L"Curva plana · %+.1f dB",r.peak_db);
+    return r.limited?RGB(248,115,112):r.boost?RGB(235,184,104):accent;
+}
+template<class Draw>
+void band_markers(const App& a,const ljeq::ConsoleLayout& layout,Draw draw){
+    const auto& s=a.model.draft();
+    for(unsigned i=0;i<s.count;++i){
+        const auto f=layout.fader(i,s.count);
+        const bool selected=i==a.selected;
+        const auto color=s.bands[i].enabled&&!s.bypass?(a.uniform_bands?accent:colors[i]):muted;
+        const int width=selected?f.w-6:std::min(14,f.w-6);
+        draw(f.x+(f.w-width)/2,f.y-4,width,selected?3:2,selected?color:tint(color,panel,65));
+    }
+}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
     if(!l.compact()){
     text(dc,49,5,L"LJ-EQ Studio",fg);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    text(dc,49,32,L"Desarrollado por LJ · DSP nativo",muted);
+    wchar_t mode[64]{};text(dc,49,32,response_mode(a,mode),muted);
     text(dc,l.width-558,1,L"Perfil de escucha",muted);
-    text(dc,l.width-124,1,L"Filtros activos",muted);
+    text(dc,l.width-124,1,L"Bandas",muted);
     // Panel top edges form the header boundary; no duplicate horizontal rule.
     auto gpanel=l.graph_panel(),inspector=l.inspector();
     surface(dc,gpanel,panel,grid);surface(dc,inspector,panel,grid);
@@ -1326,6 +1365,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         fill_rect(dc,{n.x,n.y,n.x+n.w,n.y+n.h},panel);
         line(dc,n.x,n.y+n.h-1,n.x+n.w,n.y+n.h-1,grid);
         line(dc,b.x,b.y-5,b.x+b.w,b.y-5,grid);
+        band_markers(a,l.console(),[&](int x,int y,int w,int h,COLORREF color){fill_rect(dc,{x,y,x+w,y+h},color);});
         surface(dc,{m.x,m.y,m.w,m.h},panel,grid);
         text(dc,g.x+8,m.y+2,L"GANANCIA DE SALIDA",muted);
         text(dc,l.console().status().x,m.y+2,L"ESTADO DE AUDIO",muted);
@@ -1429,17 +1469,25 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 }
             }
         }
-        if(l.compact()){/* No additional panels or legends. */}
-        else if(a.show_phase){
+        if(!l.compact()){
+            wchar_t summary[96]{};
+            const auto color=response_summary(a,summary);
+            SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
+            RECT legend{left,bottom+21,right-266,bottom+39},readout{right-260,bottom+21,right,bottom+39};
+            SetBkMode(dc,TRANSPARENT);
+            SetTextColor(dc,a.frozen_spectrum&&!a.show_phase?accent:muted);
+            DrawTextW(dc,graph_legend(a),-1,&legend,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+            SetTextColor(dc,color);
+            DrawTextW(dc,summary,-1,&readout,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        }
+        if(!l.compact()&&a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
-            text(dc,left,bottom+23,L"EQ (dB) / Fase teórica (°)",muted);
-        }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
+        }else if(!l.compact()&&a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
             const COLORREF fft_color=RGB(111,138,164);
             text(dc,right+3,top-7,L"0",fft_color);
             text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
             text(dc,right+3,bottom-7,L"-100",fft_color);
-            text(dc,left,bottom+23,a.frozen_spectrum?L"FFT CONGELADA · EQ en directo":L"EQ (dB) / FFT (dBFS, azul)",a.frozen_spectrum?accent:muted);
-        }else text(dc,left,bottom+23,a.workspace_view.spectrum&&a.reading.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",muted);
+        }
     }
     SelectObject(dc,oldfont);
 }
@@ -1455,9 +1503,9 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto& r=a.reading;
     if(!l.compact()){
     c.label(L"LJ-EQ Studio",49,1,205,32,fg,F::title);
-    c.label(L"Desarrollado por LJ · DSP nativo",49,32,230,18,muted,F::caption);
+    wchar_t mode[64]{};c.label(response_mode(a,mode),49,32,205,18,muted,F::caption);
     c.label(L"Perfil de escucha",l.width-558,0,224,17,muted,F::caption);
-    c.label(L"Filtros activos",l.width-124,0,114,17,muted,F::caption);
+    c.label(L"Bandas",l.width-124,0,114,17,muted,F::caption);
     // The workspace already has a top edge; avoid a second line above it.
     const auto gp=l.graph_panel(),inspector=l.inspector();
     // A continuous console surface, separated by hairlines rather than cards.
@@ -1522,9 +1570,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(l.console().enabled()){
         if(has_precision_dials(a))c.line(x,y-5,inspector.x+inspector.w-14,y-5,grid,.8f);
         c.line(x,y+220,inspector.x+inspector.w-14,y+220,grid,.8f);
-        const auto bank=l.console().bank();
-        const auto selected=l.console().fader(a.selected,a.model.draft().count);
-        if(selected.w>0)c.menu_fill(selected.x+3,bank.y-1,selected.w-6,2.f,accent,1.f);
+        band_markers(a,l.console(),[&](int x,int y,int w,int h,COLORREF color){c.menu_fill(x,y,w,h,color,1.f);});
     }
     for(int i=1;i<6;++i)c.surface(x+(i%2)*125-2,y+(i/2)*48+17,119,30,panel,grid,4);
     if(!l.console().enabled()){
@@ -1628,17 +1674,19 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         }
     }
     if(l.compact())return;
+    wchar_t summary[96]{};
+    const auto color=response_summary(a,summary);
+    c.label(graph_legend(a),left,bottom+21,right-left-266,18,a.frozen_spectrum&&!a.show_phase?accent:muted,F::caption);
+    c.menu_text(summary,static_cast<UINT32>(std::wcslen(summary)),right-260,bottom+21,260,18,color,true);
     if(a.show_phase){
         c.label(L"+180°",right+3,top-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"-180°",right+3,bottom-9,40,18,RGB(205,159,245),F::caption);
-        c.label(L"EQ (dB) / Fase teórica (°), no latencia",left,bottom+22,right-left,18,muted,F::caption);
     }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
         c.label(L"0",right+3,top-9,37,18,RGB(111,138,164),F::caption);
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,RGB(111,138,164),F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,RGB(111,138,164),F::caption);
-        c.label(a.frozen_spectrum?L"FFT CONGELADA · EQ y medidores en directo":L"EQ (dB) / FFT (dBFS, azul) / LRA* provisional",left,bottom+22,right-left,18,a.frozen_spectrum?accent:muted,F::caption);
-    }else c.label(a.workspace_view.spectrum&&r.running?L"FFT esperando señal válida · EQ en directo":L"Arrastra los puntos · RePág/AvPág: seleccionar filtro",left,bottom+22,right-left,18,muted,F::caption);
+    }
 }
 // GDI fallback uses logical coordinates mapped directly onto physical pixels.
 void logical_dc(HDC dc,unsigned dpi_value){
@@ -2121,7 +2169,8 @@ void monitor_tick(HWND hwnd,App& a){
     else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
     else status+=a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
-    if(!a.model.draft().bypass&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&*std::max_element(a.cached_curve.begin(),a.cached_curve.begin()+a.curve_count)>0.5)status+=L" · Riesgo de saturación: baja Preamp";
+    if(a.apo.linked()&&!guid.empty()&&a.curve_valid&&a.curve_readout.valid&&a.curve_readout.peak_db>0.5)
+        status+=a.curve_readout.limited?L" · Reduce los realces":L" · Riesgo de saturación: baja Preamp";
     if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}
     if(a.solo)status+=L" · SOLO temporal | -12 dB | Pulsa Solo para volver";
     if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";
@@ -2820,14 +2869,24 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id>=undo_cmd&&id<=store_a_cmd&&(lp==0||event==BN_CLICKED)){
             if(a->dragging)return 0;
             const auto before=snapshot(*a);
-            if(id!=store_a_cmd)cancel_solo(*a);
             if(id==store_a_cmd){a->compare_slot=before;update_history_buttons(*a);SetWindowTextW(a->status,L"Referencia A guardada | Edita el EQ y compara A/B");return 0;}
-            std::optional<EditSnapshot> next;
-            if(id==undo_cmd)next=a->history.undo(before);
-            else if(id==redo_cmd)next=a->history.redo(before);
-            else next=a->compare_slot;
-            if(!next){SetWindowTextW(a->status,id==compare_cmd?L"Guarda primero la referencia A":L"No hay más cambios");return 0;}
-            if((!a->live.active()||!next->domain)&&restore(*a,*next)){
+            const auto apply=[&](const EditSnapshot& next){
+                if(a->live.active()&&next.domain){
+                    SetWindowTextW(a->status,L"Detén la ruta para restaurar L/R o M/S · historial conservado");
+                    return false;
+                }
+                cancel_solo(*a);
+                if(restore(*a,next))return true;
+                SetWindowTextW(a->status,L"No se pudo restaurar el perfil · historial conservado");
+                return false;
+            };
+            if((id==undo_cmd&&!a->history.can_undo())||(id==redo_cmd&&!a->history.can_redo())||
+               (id==compare_cmd&&!a->compare_slot)){
+                SetWindowTextW(a->status,id==compare_cmd?L"Guarda primero la referencia A":L"No hay más cambios");return 0;
+            }
+            const bool changed=id==undo_cmd?a->history.undo_if(before,apply):
+                id==redo_cmd?a->history.redo_if(before,apply):apply(*a->compare_slot);
+            if(changed){
                 if(id==compare_cmd){a->history.record(before);a->compare_slot=before;}
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
                 SetWindowTextW(a->status,id==undo_cmd?L"Cambio deshecho":id==redo_cmd?L"Cambio rehecho":L"A/B alternado | Niveles originales, sin igualar volumen");

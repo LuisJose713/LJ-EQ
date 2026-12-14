@@ -512,3 +512,11 @@ if(BUILD_TESTING)
   target_link_libraries(ljeq_hifi_multichannel_test PRIVATE ljeq_dsp)
   add_test(NAME native_hifi_multichannel COMMAND ljeq_hifi_multichannel_test)
 endif()
+
+# Compilar todas las pruebas registradas por convención, sin crear ni empaquetar Studio.
+if(BUILD_TESTING)
+  get_property(ljeq_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  list(FILTER ljeq_targets INCLUDE REGEX "^ljeq_.*_test$")
+  add_custom_target(ljeq_regression_tests)
+  add_dependencies(ljeq_regression_tests ${ljeq_targets})
+endif()

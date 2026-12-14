@@ -27,6 +27,7 @@
 #endif
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
+#include <ljeq/menu_layout.hpp>
 #include <ljeq/studio_gain_layout.hpp>
 #include <ljeq/console_meter.hpp>
 #include <ljeq/workspace_visibility.hpp>
@@ -206,7 +207,7 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
 }
 // Keep native menu interaction, but render the application palette ourselves.
 // Original strings remain in the menu for accessibility and inspection.
-struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;int glyph=-1;};
+struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;int glyph=-1;mutable UINT measured_width=0;};
 using MenuPaintItems=std::vector<std::unique_ptr<MenuPaintItem>>;
 const MenuPaintItem* owned_menu_item(ULONG_PTR data,const MenuPaintItems& owned,const MenuPaintItems* pending=nullptr){
     if(!data)return nullptr;
@@ -235,15 +236,7 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
     return true;
 }
 int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
-// One DIP specification for measuring and drawing; no independent magic
-// offsets that drift as the window moves between monitors.
-struct MenuStyle {
-    static constexpr int bar_height=28,popup_height=28;
-    static constexpr int bar_left=32,bar_right=12,popup_left=26,popup_right=24;
-    static constexpr int icon_left=9,icon_size=15,shortcut_gap=22,text_reserve=3;
-    static constexpr int padding(bool bar){return bar?bar_left+bar_right:popup_left+popup_right;}
-    static constexpr int height(bool bar){return bar?bar_height:popup_height;}
-};
+using ljeq::MenuStyle;
 struct MenuLabel {std::wstring text,shortcut;UINT32 mnemonic=UINT32(-1);};
 MenuLabel menu_label(const std::wstring& raw){
     MenuLabel result;
@@ -272,8 +265,8 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     auto& canvas=menu_canvas();
     if(canvas.menu_measure(label_text.text.c_str(),static_cast<UINT32>(label_text.text.size()),label_width)&&
        (label_text.shortcut.empty()||canvas.menu_measure(label_text.shortcut.c_str(),static_cast<UINT32>(label_text.shortcut.size()),shortcut_width))){
-        const float width=label_width+shortcut_width+(label_text.shortcut.empty()?0.f:static_cast<float>(MenuStyle::shortcut_gap));
-        m.itemWidth=static_cast<UINT>(menu_px(hwnd,static_cast<int>(std::ceil(width))+MenuStyle::padding(item.bar)+MenuStyle::text_reserve));
+        m.itemWidth=static_cast<UINT>(menu_px(hwnd,MenuStyle::width(item.bar,label_width,shortcut_width)));
+        item.measured_width=m.itemWidth;
         m.itemHeight=static_cast<UINT>(menu_px(hwnd,MenuStyle::height(item.bar)));return true;
     }
     auto dc=GetDC(hwnd);if(!dc)return false;
@@ -288,6 +281,7 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);ReleaseDC(hwnd,dc);
     // USER32 may constrain the physical bar height; drawing fits the actual row.
     m.itemWidth=static_cast<UINT>(width+menu_px(hwnd,MenuStyle::padding(item.bar)+MenuStyle::text_reserve));
+    item.measured_width=m.itemWidth;
     m.itemHeight=static_cast<UINT>(menu_px(hwnd,MenuStyle::height(item.bar)));
     return true;
 }
@@ -342,10 +336,11 @@ bool paint_menu_d2d(HWND hwnd,const DRAWITEMSTRUCT& d,const MenuPaintItem& item)
     BOOL always_cues=FALSE;
     if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
     const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)&&(d.itemState&ODS_NOACCEL)!=0):(d.itemState&ODS_NOACCEL)!=0;
-    const float left=static_cast<float>(item.bar?MenuStyle::bar_left:MenuStyle::popup_left),right=static_cast<float>(item.bar?MenuStyle::bar_right:MenuStyle::popup_right);
+    const float shift=item.bar&&item.measured_width?MenuStyle::offset(width,item.measured_width*factor):0.f;
+    const float left=shift+static_cast<float>(item.bar?MenuStyle::bar_left:MenuStyle::popup_left),right=static_cast<float>(item.bar?MenuStyle::bar_right:MenuStyle::popup_right);
     if(item.bar){
         const float size=std::min(static_cast<float>(MenuStyle::icon_size),height-4.f);
-        paint_menu_vector(canvas,MenuStyle::icon_left+(MenuStyle::icon_size-size)*.5f,(height-size)*.5f,size,item.glyph,
+        paint_menu_vector(canvas,shift+MenuStyle::inset+(MenuStyle::icon_size-size)*.5f,(height-size)*.5f,size,item.glyph,
             disabled?RGB(100,113,128):highlighted?text_color:RGB(164,178,192),highlighted?highlight:background);
     }
     float shortcut_width=0;
@@ -399,7 +394,8 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     if(item.bar){
         const int available=static_cast<int>(r.bottom-r.top)-2*std::max(1,menu_px(hwnd,2));
         const int size=std::min(menu_px(hwnd,MenuStyle::icon_size),available);
-        const int left=r.left+menu_px(hwnd,MenuStyle::icon_left)+(menu_px(hwnd,MenuStyle::icon_size)-size)/2,top=(r.top+r.bottom-size)/2;
+        if(item.measured_width)r.left+=static_cast<int>(MenuStyle::offset(float(r.right-r.left),float(item.measured_width)));
+        const int left=r.left+menu_px(hwnd,MenuStyle::inset)+(menu_px(hwnd,MenuStyle::icon_size)-size)/2,top=(r.top+r.bottom-size)/2;
         const RECT glyph_rect{left,top,left+size,top+size};
         if(size>=menu_px(hwnd,8)&&glyph_rect.right<=r.right&&glyph_rect.bottom<=r.bottom){
             draw_menu_vector(hwnd,dc,glyph_rect,item.glyph,
@@ -483,6 +479,7 @@ struct App {
     bool native_lab_failed=false;
 #endif
     bool background_services=true,system_dirty=true,native_lab=false;
+    const wchar_t* monitor_label=L"Buscando salida";
     bool minimized=false;
     ULONGLONG startup_deadline=0;
     std::string output_guid;
@@ -918,18 +915,18 @@ void submit_system_profile(App& a,bool priority=false){
     // virtual endpoints and empty GUIDs must remove stale filters, not leave
     // the previous non-neutral profile behind.
     const bool usable=!current.id.empty()&&!current.name.empty()&&!current.cable&&
-        ljeq::endpoint_guid(current.guid)&&current.rate>=44100&&current.rate<=192000&&
-        (current.channels==1||current.channels==2);
+        ljeq::endpoint_guid(current.guid)&&ljeq::deployment::output_format(current.rate,current.channels).supported();
     const auto stage=current.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
     const bool same=current.id==a.output_id&&current.guid==a.output_guid&&
         current.rate==a.live_rate&&current.channels==a.output_channels&&stage==a.output_stage;
     using namespace ljeq::deployment;
     if(external_profile_action(current.native,usable,same)!=ExternalProfileAction::apply||
        !allow_external_profile(a.output_native)){
-        // Clear only LJ-EQ's owned profile. Keep a changed usable target
-        // pending so monitor_tick can bind it before the next non-flat edit.
+        // A newer monitor snapshot can arrive mid-edit. If the previous
+        // binding is still eligible, retry on the next tick even if Windows
+        // restores it before we ever observe the intermediate format again.
         a.apo.publish(std::string(ljeq::system_profile_header),true);
-        a.system_dirty=usable&&!same&&allow_external_profile(current.native);
+        a.system_dirty=!a.output_guid.empty()&&a.output_channels!=0&&allow_external_profile(a.output_native);
         return;
     }
     if(!a.profile_recovery.allowed(GetTickCount64()))return;
@@ -1277,7 +1274,7 @@ void clear_spectrum_hold(HWND hwnd,App& a){
 const wchar_t* graph_source(const App& a){
     if(a.live.active())return L"DSP nativo · WASAPI";
     if(a.session.running())return L"Señal de prueba";
-    if(a.monitor.running())return L"Medición de Windows";
+    if(a.monitor.running())return a.monitor_label;
     return L"Sin señal";
 }
 COLORREF graph_source_color(const App& a){return a.live.active()?accent:a.session.running()?RGB(205,159,245):muted;}
@@ -1385,7 +1382,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     line(dc,gpanel.x+16,l.graph_header_rule(),gpanel.x+gpanel.w-16,l.graph_header_rule(),grid);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     const auto source=l.graph_source();
-    if(source.w>=116){
+    if(source.w>=176){
         RECT sr{source.x,source.y,source.x+source.w,source.y+source.h};
         SetTextColor(dc,graph_source_color(a));DrawTextW(dc,graph_source(a),-1,&sr,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
     }
@@ -1543,18 +1540,20 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     c.label(L"Respuesta en frecuencia",title_rect.x,title_rect.y,title_rect.w,title_rect.h,fg,F::body);
     c.line(gp.x+16,l.graph_header_rule(),gp.x+gp.w-16,l.graph_header_rule(),grid,.8f);
     const auto source=l.graph_source();
-    if(source.w>=116){
+    if(source.w>=176){
         const auto source_color=graph_source_color(a);
-        const float width=static_cast<float>(std::min(source.w,206));
+        const float width=static_cast<float>(std::min(source.w,254));
         c.circle(source.x+10,source.y+source.h*.5f,3.f,source_color,source_color,1.f);
         c.label(graph_source(a),source.x+20,source.y,width-24,source.h,source_color,F::caption);
     }
     const auto& chosen=a.model.draft().bands[a.selected];wchar_t band_title[32]{};frequency_label(band_title,chosen.hz);
     c.label(band_title,inspector.x+14,inspector.y+7,145,31,chosen.enabled?(a.uniform_bands?accent:colors[a.selected]):muted,F::value);
     if(l.console().enabled()){
-        const auto state=chosen.enabled?L"ACTIVO":L"INACTIVO";
-        c.circle(inspector.x+183,inspector.y+22,2.5f,chosen.enabled?accent:muted,chosen.enabled?accent:muted,1.f);
-        c.label(state,inspector.x+191,inspector.y+9,65,26,muted,F::caption);
+        const bool bypass=a.model.draft().bypass!=0;
+        const auto state=bypass?L"BYPASS":chosen.enabled?L"BANDA SÍ":L"BANDA NO";
+        const auto ink=chosen.enabled&&!bypass?accent:muted;
+        c.circle(inspector.x+170,inspector.y+22,2.5f,ink,ink,1.f);
+        c.label(state,inspector.x+178,inspector.y+9,82,26,ink,F::caption);
     }
     wchar_t detail[80]{};swprintf_s(detail,L"%ls · %ls",zone_name(chosen.hz),kind_name(chosen.kind));
     c.label(detail,inspector.x+14,inspector.y+38,240,18,muted,F::caption);
@@ -1816,7 +1815,7 @@ void drag_visual_tick(HWND hwnd,App& a){
         else if(a.monitor.running()&&!a.session.running()){
             const auto current=a.monitor.read();
             // Do not show old-device samples against a different endpoint curve.
-            publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate?
+            publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate&&current.channels==a.output_channels?
                 current.audio:ljeq::StudioSession::Reading{});
         }
     }
@@ -1977,6 +1976,7 @@ void start_default(App& a){
     if(a.monitor.running())return;
     a.output_native=ljeq::deployment::NativePresence::unknown;
     a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;
+    a.monitor_label=L"Buscando salida";
     a.monitor.start();
 }
 bool pause_default(HWND hwnd,App& a){
@@ -2037,6 +2037,19 @@ void offer_dependency(HWND hwnd,App& a){
             L"El asistente verificado requiere LJ-EQ instalado en Program Files. La edición portátil no ejecuta scripts elevados.":
             L"No se inició el instalador. Puedes volver a intentar desde Ruta de audio.",L"Entendido");
 }
+// Recheck the actual endpoint after modal UI and before temporary changes.
+// The monitoring thread can publish a different format while the dialog is open.
+bool audition_available(App& a,const studio_ui::DefaultReading& m){
+    using E=studio_ui::EndpointEffect;
+    return !a.native_lab&&!a.live.active()&&!a.session.running()&&a.monitor.running()&&
+        a.apo.linked()&&!m.cable&&!m.name.empty()&&!m.id.empty()&&m.id==a.output_id&&
+        !a.output_guid.empty()&&m.guid==a.output_guid&&
+        ljeq::deployment::audition_format(m.rate,m.channels,a.live_rate,a.output_channels,a.domain!=0)&&
+        ljeq::deployment::allow_external_profile(m.native)&&ljeq::deployment::allow_external_profile(a.output_native)&&
+        a.profile_recovery.allowed(GetTickCount64())&&m.effect!=E::disabled&&m.effect!=E::absent&&
+        (m.effect==E::pre_mix?(a.apo.supports_pre_mix()&&a.output_stage==ljeq::ApoStage::pre_mix):
+                             a.output_stage==ljeq::ApoStage::post_mix);
+}
 void monitor_tick(HWND hwnd,App& a){
     if(!a.background_services||a.dependency_prompt)return;
     const bool audio_busy=a.live.active()||a.session.running()||!IsWindowEnabled(a.test);
@@ -2089,15 +2102,26 @@ void monitor_tick(HWND hwnd,App& a){
     // Loopback is a meter, not the playback effect. A transient capture failure
     // must not remove a valid profile from the still-present playback endpoint.
     const bool identified=!m.id.empty()&&!m.name.empty();
-    const bool format_known=m.rate>=44100&&m.rate<=192000&&(m.channels==1||m.channels==2);
-    // The APO recalculates the parametric filters at its own rate. A fallback
-    // graph rate is sufficient when WASAPI cannot expose its monitoring format.
-    // A known unsupported channel layout is not a stereo endpoint. Retain
-    // unknown format as 0 channels for split EQ, and neutralize known multichannel.
-    const unsigned rate=format_known?m.rate:48000;
-    const unsigned channels=format_known?m.channels:(m.channels?m.channels:(a.domain?0u:2u));
+    const auto format=ljeq::deployment::output_format(m.rate,m.channels);
+    const bool format_known=format.supported();
+    const unsigned rate=format.graph_rate,channels=format.channels;
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
     const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
+    if((a.audio_probe||a.solo)&&!audition_available(a,m)){
+        cancel_audio_probe(a);cancel_solo(a);
+    }
+    if(!identified)a.monitor_label=L"Sin salida identificada";
+    else if(!format_known)a.monitor_label=L"EQ suspendido · formato";
+    else if(!ready)a.monitor_label=L"Medidor no disponible";
+    else if(a.native_lab)a.monitor_label=L"APO propio · prueba";
+    else if(m.native==ljeq::deployment::NativePresence::present)a.monitor_label=L"APO propio · detectado";
+    else if(!ljeq::deployment::allow_external_profile(m.native))a.monitor_label=L"Efectos sin confirmar";
+    else if(m.cable||guid.empty()||!a.apo.linked()||
+            m.effect==studio_ui::EndpointEffect::disabled||m.effect==studio_ui::EndpointEffect::absent||
+            (m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())||(a.domain&&channels!=2))
+        a.monitor_label=L"Solo medición · Windows";
+    else if(a.apo.state()==studio_ui::ApoLink::WriteState::failed)a.monitor_label=L"Error al guardar EQ";
+    else a.monitor_label=L"EQ externo · sin verificar";
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
         // Do not carry drag coordinates or a selected-band edit across a
         // device/format rebind. Any already accepted settings remain intact.
@@ -2162,16 +2186,19 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.dependency.running())status+=L" · Instalando motor de respaldo";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
+    else if(!format_known)status+=L" · EQ suspendido · Se requiere formato mono o estéreo de 44,1 a 192 kHz";
+    else if(a.domain&&channels!=2)status+=L" · EQ avanzado suspendido · Se requiere estéreo";
     else if(a.profile_recovery.exhausted())status+=L" · Reparación agotada · Abre Ruta de audio para reintentar";
     else if(a.apo.state()==WriteState::failed)status+=L" · Recuperando perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
     else if(m.effect==studio_ui::EndpointEffect::absent)status+=L" · APO no registrado en esta salida";
     else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
-    else status+=a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
+    else if(m.effect==studio_ui::EndpointEffect::unknown)status+=L" · Registro del APO externo sin confirmar · Revisa Audio";
+    else status+=!a.system_dirty&&a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
-    if(a.apo.linked()&&!guid.empty()&&a.curve_valid&&a.curve_readout.valid&&a.curve_readout.peak_db>0.5)
+    if(format_known&&(!a.domain||channels==2)&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&a.curve_readout.valid&&a.curve_readout.peak_db>0.5)
         status+=a.curve_readout.limited?L" · Reduce los realces":L" · Riesgo de saturación: baja Preamp";
-    if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels!=2)status+=L" · EQ avanzado suspendido: salida no estéreo";else status+=L" · Sin limitador en APO externo";}
+    if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels==2)status+=L" · Sin limitador en APO externo";}
     if(a.solo)status+=L" · SOLO temporal | -12 dB | Pulsa Solo para volver";
     if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";
     if(advanced(a).dynamic_enabled())status+=L" · Dynamic EQ no disponible en APO externo";
@@ -2349,14 +2376,15 @@ void audio_diagnostic(HWND hwnd,App& a){
     report+=L"\nAcceso escritura raíz / perfil (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
     report+=state==W::applied?L"\nÚltima escritura: verificada":state==W::failed?L"\nÚltima escritura: error":state==W::pending?L"\nÚltima escritura: pendiente":L"\nÚltima escritura: sin cambios";
     report+=L"\nBypass del canal editado: "+std::wstring(a.model.draft().bypass?L"Sí":L"No");
-    const bool possible=a.monitor.running()&&a.apo.linked()&&!m.cable&&!a.output_guid.empty()&&m.guid==a.output_guid&&
-        !a.live.active()&&!a.session.running()&&(!a.domain||a.output_channels==2)&&m.effect!=E::disabled&&m.effect!=E::absent&&
-        (m.effect!=E::pre_mix||a.apo.supports_pre_mix())&&!ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage).empty();
+    const bool possible=audition_available(a,m)&&!ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage).empty();
     if(!possible){report+=L"\n\nNo se puede iniciar la prueba. Revisa el dispositivo, las mejoras y los permisos. En TIDAL desactiva el modo exclusivo.";studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Entendido");return;}
     report+=L"\n\nReproduce música en modo compartido, a volumen bajo. La prueba añade -18 dB durante 8 segundos y luego restaura tu perfil. Si no oyes cambio, el efecto no está comprobado. No subas el volumen durante la prueba.";
     if(studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Probar -18 dB",L"Cerrar")!=IDYES)return;
     const auto latest=a.monitor.read();
-    if(latest.id!=m.id||latest.guid!=m.guid||latest.effect!=m.effect||a.output_guid!=m.guid)return;
+    if(latest.id!=m.id||latest.guid!=m.guid||latest.effect!=m.effect||latest.rate!=m.rate||
+       latest.channels!=m.channels||!audition_available(a,latest)){
+        SetWindowTextW(a.status,L"La ruta cambió. Vuelve a comprobar la salida antes de probar el audio.");return;
+    }
     a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;if(a.gain_slider)EnableWindow(a.gain_slider,FALSE);sync_console_bank(a);a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
     SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
 }
@@ -2816,7 +2844,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id==solo_id&&event==BN_CLICKED){
             cancel_audio_probe(*a);
             if(a->solo){cancel_solo(*a);SetWindowTextW(a->status,L"Escucha normal restaurada");return 0;}
-            if(a->live.active()||a->session.running()||!a->monitor.running()||!a->apo.linked()||a->output_guid.empty()||a->domain){SetWindowTextW(a->status,L"Solo requiere salida automática vinculada y EQ Stereo");return 0;}
+            if(a->domain||!audition_available(*a,a->monitor.read())){SetWindowTextW(a->status,L"Solo requiere salida compatible y vinculada. Revisa Audio y usa EQ Stereo.");return 0;}
             a->solo=true;a->solo_deadline=GetTickCount64()+30000;if(a->gain_slider)EnableWindow(a->gain_slider,FALSE);sync_console_bank(*a);set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);
             SetWindowTextW(a->status,L"Solo solicitado | -12 dB | 30 s | Audición física no verificada");return 0;
         }

@@ -1,4 +1,5 @@
 #include <ljeq/studio_layout.hpp>
+#include <ljeq/menu_layout.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <stdexcept>
 #include <iostream>
@@ -39,6 +40,21 @@ unsigned validate(int w,int h){
 }
 int main(){
     unsigned cases=0;
+    // Exercise fractional text widths, DPI rounding and extra OS padding.
+    for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u,384u}){
+        const DpiGeometry d{dpi};
+        for(float label:{31.5f,48.f,85.25f,98.75f})for(int extra:{0,4,12}){
+            const auto measured=d.px(MenuStyle::width(true,label));
+            const auto actual=measured+extra;
+            const auto shift=MenuStyle::offset(actual,measured);
+            const auto icon=shift+d.px(MenuStyle::inset);
+            const auto text=shift+d.px(MenuStyle::bar_left);
+            check(text>=icon+d.px(MenuStyle::icon_size)+d.px(5));
+            check(actual-text-d.px(label)>=d.px(MenuStyle::inset));
+            check(d.px(MenuStyle::height(true))>=d.px(MenuStyle::icon_size)+d.px(10));
+            check(MenuStyle::width(false,label,40)==MenuStyle::width(false,label)+40+MenuStyle::shortcut_gap);
+        }
+    }
     for(const auto l:{StudioLayout{420,240},StudioLayout{900,610},StudioLayout{1920,1080},StudioLayout{3840,2160}}){
         const auto g=l.graph();
         for(double hz:{20.,25.,630.,16000.,20000.})for(double db:{-24.,-6.,0.,14.,24.}){

@@ -1,0 +1,44 @@
+# LJ-EQ Studio · Rutas, bandas y pruebas de audio
+
+Revisión del 14 de diciembre de 2026. Las bases inspeccionadas son [Windows](https://github.com/LuisJose713/LJ-EQ/commit/e210cff9a81ed542dedcfe60262f69b6470e8c21279d83272dfbeac1063bdf08), [macOS](https://github.com/LuisJose713/LJ-EQ/commit/9efca8deed2bd0c854544cdc364992930dc6d120d86d16171ec0601157c9b1f4) e [iOS](https://github.com/LuisJose713/LJ-EQ/commit/15582140ae10b1a1125678216e34565688ae0ade6a198fefae716647d95a8851). Las correcciones se revisan por separado para cada plataforma.
+
+## Qué procesa el audio
+
+| Ruta | Punto de procesamiento | Comprobación |
+| --- | --- | --- |
+| Windows automático | WASAPI loopback mide la mezcla. Studio escribe la configuración del dispositivo para Equalizer APO cuando la ruta lo permite. | Un archivo guardado acredita la escritura. La prueba temporal de −18 dB permite comprobar el efecto en la salida seleccionada. |
+| Windows con cable | CABLE Output → DSP de LJ-EQ → salida física elegida en Studio. | Verificar que la aplicación fuente envía al cable y que solo se escucha la salida procesada. |
+| Windows con APO propio | Componente nativo y transporte de perfiles CAPX en laboratorio. | El host de prueba procesa PCM sintético. El registro, la firma, la coexistencia OEM y la reproducción física se validan por separado. |
+| macOS estéreo | Tap privado de Core Audio → DSP → protección estéreo → salida del agregado. | El modo audible requiere comprobación previa. Verificar la revisión procesada, la salida y la restauración al detener. |
+| iOS y iPadOS | Archivo local → AVAudioUnitEQ → medición → mezclador de balance → salida. | La disponibilidad de bandas depende de la pista. El audio de otras aplicaciones queda fuera de esta ruta. |
+
+En Windows, **Banda sí** indica que el filtro está habilitado en el editor. **Bypass** omite la ecualización del canal editado. El encabezado de la gráfica identifica la ruta y el pie detalla el dispositivo. Los puntos representan ajustes individuales. La curva muestra la respuesta estática combinada con el preamplificador. Un valor positivo de «Máx. EQ» indica riesgo de saturación y conviene revisar el margen. La medición de la música y la curva calculada son magnitudes distintas.
+
+## Parámetros y perfiles
+
+- Escritorio admite de 5 a 16 filtros. Los perfiles musicales de 16 bandas usan 25, 38, 58, 90, 140, 220, 340, 530, 820, 1250, 1900, 2900, 4400, 6700, 10300 y 17000 Hz. El primero y el último son estantes de graves y agudos. Los demás son campanas. Q inicial de 1 y pendiente de 0,85. Una distribución plana nueva usa una separación logarítmica entre 40 y 16000 Hz. Redimensionar conserva las bandas existentes y añade centros en los huecos mayores.
+- El [motor](../native/include/ljeq/engine.hpp) admite de 20 a 20000 Hz por debajo de Nyquist, ±24 dB por banda, Q de 0,25 a 10, pendiente de 0,1 a 1 y preamplificación de −24 a 0 dB. [Auto Preamp](../native/include/ljeq/headroom.hpp) busca un margen estático de 1 dB y conserva una atenuación previa mayor. Si el realce combinado supera 23 dB, bajar solo el preamplificador puede ser insuficiente.
+- El [perfil de escritorio](../native/include/ljeq/profile_codec.hpp) admite cabeceras v1 a v4 y escribe v4. Separa las filas con punto y coma y los campos con coma. La cabecera v4 contiene versión, selección desde cero, bypass, etiqueta, preamp, modo, balance y anchura. Cada fila contiene tipo, habilitación, frecuencia, ganancia, Q y pendiente. El lector valida el documento antes de sustituir el estado. [LJEQ-STEREO/1 y LJEQ-DYNAMIC/1](../native/include/ljeq/advanced_profile.hpp) incorporan suma de comprobación y validan sus campos adicionales.
+- En iOS el perfil local JSON `studio.eq.v1` guarda las 16 ganancias, el preamp, el margen automático, el bypass y el balance opcional. Sus frecuencias fijas son 25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 12500 y 16000 Hz. Copiar las ganancias de escritorio por índice cambiaría las frecuencias.
+- [Hi-Fi 4.2](../native/HIFI-MULTICHANNEL.md) designa cuatro salidas principales y dos de graves. Se parte de música estéreo y la pareja trasera replica la señal con atenuación inicial de 6 dB. Hay que verificar el mapa físico de las seis salidas. La ruta automática mono/estéreo de Windows suspende el perfil si detecta un formato multicanal.
+
+## Pruebas reproducibles
+
+Desde la raíz de cada rama de escritorio, con CMake y un compilador C++20, se puede ejecutar la parte portátil.
+
+```sh
+cmake -S native -B build-check -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build-check --config Release --parallel 4
+ctest --test-dir build-check -C Release --output-on-failure --no-tests=error
+ctest --test-dir build-check -C Release -V -R native_music_presets
+```
+
+La prueba de [perfiles musicales](../native/tests/music_presets_test.cpp) compara 21 frecuencias logarítmicas de 20 Hz a 20 kHz en Rock, Metal y Jazz a 44,1, 48, 96 y 192 kHz. Para cada tono de amplitud 0,025, el motor recibe bloques de hasta 512 cuadros por el canal izquierdo. La prueba descarta 0,5 s y ajusta seno y coseno durante 0,25 s. Verifica silencio a la derecha y compara la ganancia en dB con la curva del editor, con tolerancia de 0,001 dB. Los 252 casos miden la salida de DirectEffect en memoria. No incluyen el controlador ni el DAC.
+
+## Aceptación pendiente en equipos reales
+
+1. En Windows, con volumen bajo y reproducción compartida, comprobar la salida, el enlace y las mejoras. Iniciar el diagnóstico y cambiar de dispositivo antes de confirmar. Debe cancelarse sin aplicar atenuación a la nueva salida. Repetir sin cambiar de dispositivo y comprobar la restauración a los ocho segundos.
+2. Interrumpir el formato y regresar al mismo dispositivo estéreo a 48 kHz. Debe recuperarse el perfil tras detectar el formato válido. Comprobar también mono, L/R, M/S y la transición a seis canales. Registrar dispositivo, formato, versión y resultado audible.
+3. Revisar los cinco menús con ratón y teclado en Full HD, QHD y UHD al 100 %, 125 %, 150 % y 200 %. Comprobar los iconos, el foco, los atajos y el cambio de monitor. Los ensayos geométricos no sustituyen esta revisión.
+4. En Mac, comprobar el aviso de limitación, detener la ruta, desconectar y reconectar el dispositivo y verificar que vuelve la salida original. En iOS, alternar archivos de 22.050 y 48.000 Hz con la banda de 16 kHz realzada, comprobar el volumen y probar interrupciones.
+5. Antes de distribuir, medir latencia, consumo y continuidad durante una sesión prolongada, verificar instalación limpia y recuperación de perfiles, y comprobar firmas y reversión. Esta revisión mantiene el canal de descarga actual.

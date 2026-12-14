@@ -119,6 +119,23 @@ enum class NativePresence { unknown, absent_in_inspected_slots, present };
 inline bool allow_external_profile(NativePresence presence) noexcept {
     return presence==NativePresence::absent_in_inspected_slots;
 }
+struct OutputFormat {
+    unsigned graph_rate, channels;
+    constexpr bool supported() const noexcept {return channels!=0;}
+};
+// A fallback rate is for drawing only. An unknown clock must never compare
+// equal to a verified 48 kHz stereo binding, even on the same device.
+constexpr OutputFormat output_format(unsigned rate,unsigned channels) noexcept {
+    if(rate<44100||rate>192000||(channels!=1&&channels!=2))return {48000,0};
+    return {rate,channels};
+}
+// Temporary audition must expire on a device/format change or a change
+// in effects, even if Windows keeps the same endpoint identifier.
+constexpr bool audition_format(unsigned rate,unsigned channels,unsigned bound_rate,
+                               unsigned bound_channels,bool split) noexcept {
+    return output_format(rate,channels).supported()&&rate==bound_rate&&channels==bound_channels&&
+        (!split||channels==2);
+}
 // A usable physical endpoint and a matching, current editor binding are
 // required before publishing a non-neutral external profile.
 enum class ExternalProfileAction { neutralize, apply };

@@ -20,6 +20,18 @@ int main(){
     b[0]=1;b[1]=1;r=effect.process({},b,1);check(r.status==LJEQ_INVALID&&r.silent&&b[0]==0&&b[1]==0);
     b[0]=.75f;r=effect.process(a,b,2);check(r.status==LJEQ_INVALID&&b[0]==.75f);
     check(effect.process(a,b,0).silent);
+    // El último cuadro debe caber entero. No tocar los extremos del búfer del host.
+    std::array<float,6> guarded{1,2,3,4,5,6};
+    auto middle=std::span(guarded).subspan(1,4);
+    for(bool silence:{false,true}){
+        const auto original=guarded;
+        r=effect.process({},middle.first(3),2,silence);
+        check(r.status==LJEQ_INVALID&&!r.silent&&guarded==original);
+        r=effect.process({},middle,std::numeric_limits<uint32_t>::max(),silence);
+        check(r.status==LJEQ_INVALID&&!r.silent&&guarded==original);
+    }
+    r=effect.process(a,middle,2);
+    check(r.status==LJEQ_INVALID&&r.silent&&guarded==std::array<float,6>{1,0,0,0,0,6});
     s.bands[6].gain_db=-6;check(effect.submit(s)==LJEQ_OK);
     std::array<float,960> x{},y{};double input=0,output=0;
     for(int k=0;k<100;++k){for(int i=0;i<480;++i)x[i*2]=.2f*std::sin(2*std::numbers::pi*8000*(k*480+i)/48000);r=effect.process(x,y,480);check(r.status==LJEQ_OK);if(k>50)for(int i=0;i<480;++i){input+=double(x[i*2])*x[i*2];output+=double(y[i*2])*y[i*2];check(y[i*2+1]==0);}}

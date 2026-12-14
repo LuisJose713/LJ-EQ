@@ -21,7 +21,7 @@ int main(){
         auto s=split.read();check(s.momentary==m.momentary&&s.short_term==m.short_term);
         check(!l.configure(rate,3)&&l.read().short_term==m.short_term);
         l.reset();check(!l.read().momentary_ready&&!l.read().short_ready);
-        std::fill(x.begin(),x.end(),0);x[0]=std::numeric_limits<float>::quiet_NaN();check(l.push(x));s=l.read();check(s.short_ready&&std::isinf(s.short_term)&&s.short_term<0&&std::isinf(s.momentary));
+        std::fill(x.begin(),x.end(),0.f);x[0]=std::numeric_limits<float>::quiet_NaN();check(l.push(x));s=l.read();check(s.short_ready&&std::isinf(s.short_term)&&s.short_term<0&&std::isinf(s.momentary));
         std::cout<<rate<<" Hz / "<<channels<<" ch: M "<<m.momentary<<" S "<<m.short_term<<" LUFS\n";++cases;
     }
     auto ptr=std::make_unique<Loudness>();auto& l=*ptr;check(!l.configure(48001,2)&&!l.push({}));

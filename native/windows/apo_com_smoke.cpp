@@ -33,16 +33,25 @@ bool matches_inf(const APO_REG_PROPERTIES& p,const wchar_t* path){
     if(p.u32NumAPOInterfaces!=1)return false;
     wchar_t guid[40]{},clsid[40]{};
     if(!StringFromGUID2(p.iidAPOInterfaceList[0],guid,40)||!StringFromGUID2(p.clsid,clsid,40))return false;
-    for(auto& ch:guid)ch=static_cast<wchar_t>(std::towupper(ch));
-    std::wstring class_id(clsid);
-    for(auto& ch:class_id)ch=static_cast<wchar_t>(std::towlower(ch));
+    // StringFromGUID2 produce solo dígitos hexadecimales, llaves y guiones ASCII.
+    const auto ascii_guid=[](const wchar_t* text,bool upper){
+        std::string result;
+        for(;*text;++text){
+            const auto c=upper?std::towupper(*text):std::towlower(*text);
+            if(c>0x7f)return std::string{};
+            result.push_back(static_cast<char>(c));
+        }
+        return result;
+    };
+    const auto interface_id=ascii_guid(guid,true),class_id=ascii_guid(clsid,false);
+    if(interface_id.empty()||class_id.empty())return false;
     return p.u32NumAPOInterfaces==1&&contains_line(prefix+"Flags,0x00010001,"+flags)&&
         number("MajorVersion",p.u32MajorVersion)&&number("MinorVersion",p.u32MinorVersion)&&
         number("MinInputConnections",p.u32MinInputConnections)&&number("MaxInputConnections",p.u32MaxInputConnections)&&
         number("MinOutputConnections",p.u32MinOutputConnections)&&number("MaxOutputConnections",p.u32MaxOutputConnections)&&
         number("MaxInstances",p.u32MaxInstances)&&number("NumAPOInterfaces",p.u32NumAPOInterfaces)&&
-        contains_line(prefix+"APOInterface0,,\""+std::string(guid,guid+std::wcslen(guid))+"\"")&&
-        contains_line("SystemCLSID=\""+std::string(class_id.begin(),class_id.end())+"\"")&&
+        contains_line(prefix+"APOInterface0,,\""+interface_id+"\"")&&
+        contains_line("SystemCLSID=\""+class_id+"\"")&&
         contains_line("%ComponentName%=LJEQ_Install,APO\\VEN_LJEQ&CID_LAB_APO");
 }
 int wmain(int argc,wchar_t** argv){

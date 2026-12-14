@@ -71,6 +71,85 @@ jobs:
         run: |
           ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^(native_|windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)$)' -E '^native_.*budget$'
           if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+      - name: Verify deterministic recovery and filter transition budgets
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^native_(recovery|transition)_budget
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
+          & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
+          Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
+      - name: Verify local diagnostic entry points without changing runner audio
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
+          if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
+          }
+          exit 0
+      - name: Verify read-only OEM backup planning
+        shell: pwsh
+        run: |
+          python native/windows/test_plan_oem_apo.py
+          if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
+      - name: Exercise 30 minutes of synthetic WASAPI bridge PCM offline
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_cable_playback_test.exe --soak
+          if ($LASTEXITCODE -ne 0) { throw 'Cable PCM continuity regression' }
+      - name: Confirm no distributable EXE or package
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath apo-qa/Release/ljeq_editor_preview.exe) { throw 'Unexpected Studio executable' }
+          Write-Output 'No Studio EXE, installer, release or uploaded binary. Test executables are temporary on the runner.'
+
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery or transition regression' }
+      - name: Record synthetic DSP performance and verify signal invariants
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --verbose --no-tests=error -R '^native_(realtime|full_dsp|live_analysis)_budget
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
+          & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
+          Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
+      - name: Verify local diagnostic entry points without changing runner audio
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
+          if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
+          }
+          exit 0
+      - name: Verify read-only OEM backup planning
+        shell: pwsh
+        run: |
+          python native/windows/test_plan_oem_apo.py
+          if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
+      - name: Exercise 30 minutes of synthetic WASAPI bridge PCM offline
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_cable_playback_test.exe --soak
+          if ($LASTEXITCODE -ne 0) { throw 'Cable PCM continuity regression' }
+      - name: Confirm no distributable EXE or package
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath apo-qa/Release/ljeq_editor_preview.exe) { throw 'Unexpected Studio executable' }
+          Write-Output 'No Studio EXE, installer, release or uploaded binary. Test executables are temporary on the runner.'
+
+          if ($LASTEXITCODE -ne 0) { throw 'DSP performance harness functional regression' }
+          Write-Output 'Timing statistics on hosted CI are informational, not hardware latency or CPU certification.'
       - name: Verify all 16 bands through native system APO on synthetic PCM
         shell: pwsh
         run: |

@@ -18,6 +18,7 @@ final class StudioAudio: ObservableObject {
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var eq: AVAudioUnitEQ?
+    private var balanceMixer: AVAudioMixerNode?
     private var generation = UUID()
     private var pendingSave: Task<Void, Never>?
     private var sessionActive = false
@@ -67,14 +68,22 @@ final class StudioAudio: ObservableObject {
                 let engine = AVAudioEngine()
                 let player = AVAudioPlayerNode()
                 let eq = AVAudioUnitEQ(numberOfBands: EQSettings.frequencies.count)
+                let balanceMixer = AVAudioMixerNode()
                 engine.attach(player)
                 engine.attach(eq)
+                engine.attach(balanceMixer)
                 engine.connect(player, to: eq, format: file.processingFormat)
-                engine.connect(eq, to: engine.mainMixerNode, format: file.processingFormat)
+                engine.connect(eq, to: balanceMixer, format: file.processingFormat)
+                // Mezclador estéreo explícito: la fuente mono también permite balance.
+                let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: file.processingFormat.sampleRate, channels: 2)
+                guard let stereoFormat else { throw StudioError.unsupported }
+                engine.connect(balanceMixer, to: engine.mainMixerNode, format: stereoFormat)
                 self.engine = engine
                 self.player = player
                 self.eq = eq
+                self.balanceMixer = balanceMixer
                 applyEQ()
+                balanceMixer.pan = settings.balance
                 engine.prepare()
                 try engine.start()
                 let ticket = UUID()
@@ -114,6 +123,7 @@ final class StudioAudio: ObservableObject {
         engine?.stop()
         player = nil
         eq = nil
+        balanceMixer = nil
         engine = nil
         playing = false
         paused = false
@@ -185,6 +195,21 @@ final class StudioAudio: ObservableObject {
             Self.updateBand(eq, settings: settings, index: index)
         }
         scheduleSave()
+    }
+    func setBalance(_ value: Float) {
+        guard value.isFinite else { return }
+        let next = min(1, max(-1, value))
+        guard settings.balance != next else { return }
+        settings.stereoBalance = next
+        balanceMixer?.pan = next
+        scheduleSave()
+    }
+    func engineConfigurationChanged(_ notification: Notification) {
+        guard let changedEngine = notification.object as? AVAudioEngine,
+              let engine, changedEngine === engine, playing || paused else { return }
+        // No conservar un grafo potencialmente inválido tras renegociar el hardware.
+        stop()
+        refreshRoute()
     }
     func setPreamp(_ value: Float) {
         guard value.isFinite else { return }

@@ -31,3 +31,6 @@ Panel post-EQ y antes del mezclador/salida física: picos de muestra y RMS L/R, 
 
 ## Edición en vivo
 La regresión PCM de las 16 bandas usa ahora la misma función de edición individual que los controles de Studio, en lugar de reconfigurar todo el ecualizador. Se añade una prueba de preservación de filtros vecinos, bypass y margen. Pendiente ejecución en Xcode.
+
+## Balance y renegociación de salida
+Control de balance de salida mediante AVAudioMixerNode y grafo de salida estéreo explícito. El campo opcional del perfil v1 permite leer perfiles anteriores; el bypass desactiva la EQ, no el balance. Los medidores actuales se toman antes de este mezclador. Ante una notificación de cambio de configuración del motor activo se detiene la reproducción para evitar conservar un grafo inválido; el usuario debe volver a iniciar la pista. No es EQ independiente por canal ni aislamiento certificado. Las pruebas de migración y balance PCM están escritas, pendientes de Xcode y validación física.

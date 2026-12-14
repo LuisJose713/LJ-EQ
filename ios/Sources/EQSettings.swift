@@ -6,6 +6,9 @@ struct EQSettings: Codable, Equatable {
     var preamp: Float = -6
     var autoHeadroom = true
     var bypass = false
+    // Opcional para decodificar perfiles v1 sin balance guardado.
+    var stereoBalance: Float? = nil
+    var balance: Float { stereoBalance ?? 0 }
 
     // Estimación conservadora; no sustituye un limitador true peak.
     var effectivePreamp: Float {
@@ -16,7 +19,8 @@ struct EQSettings: Codable, Equatable {
     var isValid: Bool {
         gains.count == Self.frequencies.count &&
         gains.allSatisfy { $0.isFinite && (-24...24).contains($0) } &&
-        preamp.isFinite && (-24...0).contains(preamp)
+        preamp.isFinite && (-24...0).contains(preamp) &&
+        balance.isFinite && (-1...1).contains(balance)
     }
     static let presets: [(String, [Float])] = [
         ("Plano", Array(repeating: 0, count: 16)),

@@ -52,6 +52,23 @@ struct StudioView: View {
                     }.buttonStyle(.bordered)
                 }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 SignalPanel(reading: audio.signal, accent: accent)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Balance estéreo").font(.headline)
+                        Spacer()
+                        Button("Centrar") { audio.setBalance(0) }.font(.caption)
+                    }
+                    HStack {
+                        Text("L").font(.caption.monospaced())
+                        Slider(value: Binding(get: { audio.settings.balance },
+                                              set: { audio.setBalance($0) }),
+                               in: -1...1, step: 0.05)
+                            .accessibilityLabel("Balance estéreo")
+                        Text("R").font(.caption.monospaced())
+                    }
+                    Text("Ajuste de salida independiente del bypass. Los medidores post-EQ se toman antes del balance.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 HStack {
                     Text("16 BANDAS").font(.caption.monospaced().bold())
                     Spacer()
@@ -112,6 +129,7 @@ struct StudioView: View {
         } message: { Text(audio.error ?? "") }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { audio.routeChanged($0) }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { audio.interruption($0) }
+        .onReceive(NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange).receive(on: RunLoop.main)) { audio.engineConfigurationChanged($0) }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: RunLoop.main)) { _ in audio.close() }
         .onAppear { audio.setAnalysisVisible(phase == .active) }
         .onDisappear { audio.setAnalysisVisible(false) }

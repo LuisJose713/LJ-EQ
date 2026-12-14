@@ -16,6 +16,7 @@ private enum StudioPalette {
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
     @Published private(set) var curve: [Double] = []
+    private(set) var curveReadout = LJCurveReadout()
     @Published private(set) var phaseCurve: [Double] = []
     @Published private(set) var showPhase = false
     @Published private(set) var hasReference = false
@@ -32,6 +33,11 @@ private enum StudioPalette {
     @Published var selection = 0 {
         didSet {
             if oldValue != selection {
+                if let engine, bands.indices.contains(selection),
+                   ljstudio_selected(engine) != UInt32(selection),
+                   ljstudio_select_band(engine,UInt32(selection)) != 0 {
+                    saveSession()
+                }
                 editEpoch &+= 1
                 if soloActive, let route { ljroute_stop(route) }
             }
@@ -243,7 +249,8 @@ private enum StudioPalette {
             var band = LJBand()
             return ljstudio_get(engine, index, &band) != 0 ? band : nil
         }
-        if selection >= bands.count { selection = 0 }
+        let selected = Int(ljstudio_selected(engine))
+        if selection != selected { selection = selected }
         let gain = ljstudio_preamp(engine), bypassed = ljstudio_bypass(engine) != 0
         let undo = ljstudio_can_undo(engine) != 0, redo = ljstudio_can_redo(engine) != 0
         let mode = ljstudio_domain(engine), channel = ljstudio_active(engine)
@@ -260,16 +267,17 @@ private enum StudioPalette {
         guard graphVisible, let engine else { return }
         let count = UInt32(curveSampleCount)
         var next = [Double](repeating:0,count:curveSampleCount)
+        let ok: Bool
         if showPhase && !graphCompact {
             var phase = [Double](repeating:0,count:curveSampleCount)
-            let ok = ljstudio_render_curve(engine,responseRate,&next,&phase,count) != 0
-            curve = ok ? next : []
+            ok = ljstudio_render_curve(engine,responseRate,&next,&phase,count) != 0
             phaseCurve = ok ? phase : []
         } else {
-            let ok = ljstudio_render_curve(engine,responseRate,&next,nil,count) != 0
-            curve = ok ? next : []
+            ok = ljstudio_render_curve(engine,responseRate,&next,nil,count) != 0
             if !phaseCurve.isEmpty { phaseCurve = [] }
         }
+        curveReadout = ok ? ljstudio_curve_readout(engine,next,count) : LJCurveReadout()
+        curve = ok ? next : []
     }
     // Tanto la visibilidad como la escala Retina afectan solo al dibujo.
     func setGraphVisible(_ visible: Bool) {
@@ -355,9 +363,24 @@ private enum StudioPalette {
         return text
     }
     func autoHeadroom() {
-        guard let engine, ljstudio_headroom_at_rate(engine,responseRate) != 0 else { status = "Desactiva Bypass para calcular el margen"; return }
-        profileTitle = "Personalizado"; refresh(); saveSession()
-        status = "Preamp ajustado · margen estimado, no garantiza ausencia de picos"
+        guard !bypass else { status = "Desactiva Bypass para calcular el margen"; return }
+        guard !soloActive, domain == 0 || route == nil else {
+            status = "Detén la escucha de prueba antes de ajustar esta curva"; return
+        }
+        var result = LJPreampResult()
+        guard let engine, ljstudio_auto_preamp(engine,responseRate,&result) != 0 else {
+            status = "No se pudo estimar el margen de esta curva"; return
+        }
+        if result.changed != 0 {
+            editEpoch &+= 1
+            profileTitle = "Personalizado"; refresh(); saveSession()
+        }
+        if result.limited != 0 {
+            status = "Margen insuficiente incluso a −24 dB · reduce los realces"
+        } else {
+            let action = result.changed != 0 ? "ajustado" : "sin cambios"
+            status = String(format:"Preamp %@ · %+.1f dB · margen estimado",action,result.preamp_db)
+        }
     }
     func editStereo() {
         guard let engine, domain == 0 else { return }
@@ -618,7 +641,7 @@ private enum StudioPalette {
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "ljeq") ?? .data]
         panel.nameFieldStringValue = "Mi sonido.ljeq"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try encoded().write(to: url, options: .atomic); status = "Perfil guardado · audio no conectado" }
+        do { try encoded().write(to: url, options: .atomic); status = "Perfil guardado" }
         catch { status = "No se pudo guardar el perfil" }
     }
 }
@@ -1064,7 +1087,7 @@ struct HiFiWorkspaceView: View {
                 }
             }
             if model.bands.indices.contains(Int(model.band)) {
-                let token = model.epoch, i = Int(model.band), b = model.bands[Int(model.band)]
+                let token = model.epoch, b = model.bands[Int(model.band)]
                 HStack(spacing: 16) {
                     VStack(alignment:.leading) {
                         Text(String(format:"Ganancia · %+.1f dB",b.gain))
@@ -1203,18 +1226,23 @@ struct StudioView: View {
         Color(red:160/255.0,green:225/255.0,blue:113/255.0),
         Color(red:184/255.0,green:163/255.0,blue:255/255.0)
     ]
-    private func plot(_ size: CGSize) -> LJGraphPlot {
-        ljstudio_graph_plot(Double(size.width),Double(size.height))
+    private func plot(_ size: CGSize, compact: Bool) -> LJGraphPlot {
+        var p = ljstudio_graph_plot(Double(size.width),Double(size.height))
+        // La curva, la selección y los gestos comparten el espacio libre entre ejes.
+        if !compact && size.width >= 300 && size.height >= 100 {
+            if showGainScale { p.left = 42 }
+            if showFrequencyScale { p.bottom -= 12; p.right -= 6 }
+        }
+        return p
     }
-    private func nodePosition(_ band: LJBand, in size: CGSize) -> CGPoint {
-        let p = plot(size)
+    private func nodePosition(_ band: LJBand, plot p: LJGraphPlot) -> CGPoint {
         return CGPoint(x:CGFloat(ljstudio_graph_x(p,band.hz)),y:CGFloat(ljstudio_graph_y(p,band.gain)))
     }
-    private func nearestNode(at location: CGPoint, in size: CGSize) -> Int? {
+    private func nearestNode(at location: CGPoint, plot: LJGraphPlot) -> Int? {
         var closest: Int? = nil
         var distance: CGFloat = 18 * 18
         for i in model.bands.indices {
-            let p = nodePosition(model.bands[i],in:size)
+            let p = nodePosition(model.bands[i],plot:plot)
             let dx = p.x-location.x, dy = p.y-location.y
             let d = dx*dx+dy*dy
             if d < distance || (d == distance && i == model.selection) {
@@ -1223,11 +1251,12 @@ struct StudioView: View {
         }
         return closest
     }
-    private func dragNode(_ value: DragGesture.Value, in size: CGSize) {
+    private func dragNode(_ value: DragGesture.Value, in size: CGSize,compact: Bool) {
+        let bounds = plot(size,compact:compact)
         if !graphGestureActive {
             guard !editingControl else { return }
             graphGestureActive = true
-            guard let i = nearestNode(at:value.startLocation,in:size) else { return }
+            guard let i = nearestNode(at:value.startLocation,plot:bounds) else { return }
             model.selection = i
             graphDrag = GraphDrag(token:model.editEpoch,bandIndex:i,originalGain:model.bands[i].gain,
                                   size:size,fine:NSEvent.modifierFlags.contains(.shift))
@@ -1244,7 +1273,7 @@ struct StudioView: View {
             drag.moved = true
             graphDrag = drag
         }
-        let gain = ljstudio_graph_drag_gain(plot(size),drag.originalGain,Double(value.translation.height),drag.fine ? 1 : 0)
+        let gain = ljstudio_graph_drag_gain(bounds,drag.originalGain,Double(value.translation.height),drag.fine ? 1 : 0)
         guard abs(model.bands[drag.bandIndex].gain-gain) > 0.000001 else { return }
         if model.change(drag.token,record:!drag.recorded,{$0.gain = gain}) {
             if !drag.recorded { drag.recorded = true; graphDrag = drag }
@@ -1260,11 +1289,11 @@ struct StudioView: View {
         alert.addButton(withTitle:"Entendido"); alert.runModal()
     }
     private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
-    private func drawBandReadout(_ context: GraphicsContext, _ size: CGSize) {
+    private func drawBandReadout(_ context: GraphicsContext, _ size: CGSize, _ plot: LJGraphPlot) {
         guard let drag = graphDrag, drag.moved, drag.size == size, drag.token == model.editEpoch,
               drag.bandIndex == model.selection, model.bands.indices.contains(drag.bandIndex) else { return }
         let band = model.bands[drag.bandIndex]
-        let point = nodePosition(band,in:size)
+        let point = nodePosition(band,plot:plot)
         let value = String(format:"%.1f Hz  %+.1f dB",band.hz,band.gain)
         let text = context.resolve(Text(value).font(.system(size:12,weight:.medium,design:.monospaced))
             .foregroundColor(StudioPalette.accent))
@@ -1279,10 +1308,14 @@ struct StudioView: View {
         context.stroke(bubble,with:.color(StudioPalette.edge),lineWidth:1)
         context.draw(text,at:CGPoint(x:frame.midX,y:frame.midY))
     }
-    private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
-        let b = model.bands[i], selected = i == model.selection
-        let color = b.enabled == 0 ? Color.secondary : (uniformBands ? StudioPalette.accent : bandColors[i % bandColors.count])
-        let p = nodePosition(b,in:size)
+    private func bandColor(_ i: Int) -> Color {
+        guard !model.bypass, model.bands.indices.contains(i), model.bands[i].enabled != 0 else { return .secondary }
+        return uniformBands ? accent : bandColors[i % bandColors.count]
+    }
+    private func drawNode(_ context: GraphicsContext, _ plot: LJGraphPlot, _ i: Int) {
+        let selected = i == model.selection
+        let color = bandColor(i)
+        let p = nodePosition(model.bands[i],plot:plot)
         let radius: CGFloat = selected ? 6.5 : 4
         if selected {
             context.fill(Path(ellipseIn:CGRect(x:p.x-9.5,y:p.y-9.5,width:19,height:19)),with:.color(color.opacity(0.10)))
@@ -1327,20 +1360,27 @@ struct StudioView: View {
                         } else { endConsoleDrag() }
                     })
                     .controlSize(.small)
-                    .tint(StudioPalette.accent)
+                    .tint(bandColor(i))
                     .frame(width:78,height:24)
                     .rotationEffect(.degrees(-90))
                     .frame(width:28,height:78)
                     .accessibilityLabel(Text(String(format:"Ganancia del filtro %.0f Hz",b.hz)))
                     .disabled(!canEditConsoleBand || b.enabled == 0 || (consoleDragIndex != nil && consoleDragIndex != i))
-                    Text(showGainScale ? String(format:"%+.1f",b.gain) : "—")
-                        .font(.system(size:10,design:.monospaced))
-                        .foregroundStyle(selected ? StudioPalette.accent : .secondary)
-                        .lineLimit(1)
+                    if showGainScale {
+                        Text(String(format:"%+.1f",b.gain))
+                            .font(.system(size:10,design:.monospaced))
+                            .foregroundStyle(selected ? bandColor(i) : .secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth:.infinity)
                 .padding(.vertical,4)
-                .background(selected ? StudioPalette.accent.opacity(0.08) : Color.clear,in:RoundedRectangle(cornerRadius:3))
+                .background(selected ? bandColor(i).opacity(0.08) : Color.clear,in:RoundedRectangle(cornerRadius:3))
+                .overlay(alignment:.top) {
+                    Capsule().fill(bandColor(i).opacity(selected ? 1 : 0.65))
+                        .frame(maxWidth:selected ? .infinity : 14).frame(height:selected ? 3 : 2)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .padding(6)
@@ -1361,6 +1401,8 @@ struct StudioView: View {
             Button { showHiFi=true } label: { Label("Hi-Fi",systemImage:"speaker.2") }
             Button(action:model.editDynamic) { Label("Dinámica",systemImage:"waveform.path") }.disabled(model.routeState != 0)
             Button(action:model.togglePhase) { Label("Fase",systemImage:"waveform.path.ecg") }
+                .foregroundStyle(model.showPhase ? Color.purple : Color.primary)
+                .accessibilityValue(model.showPhase ? "Visible" : "Oculta")
             Divider().frame(height:18)
             Button(action:model.compareReference) { Label("Comparar A/B",systemImage:"square.on.square") }
                 .disabled(!model.hasReference || model.routeState != 0)
@@ -1470,6 +1512,7 @@ struct StudioView: View {
                     }
                 }
                 Text(String(format:"%.0f Hz",b.hz)).font(.system(size:20,weight:.medium,design:.monospaced))
+                    .foregroundStyle(bandColor(model.selection))
                 Picker("Filtro",selection:Binding(get:{b.kind},set:{v in _=model.change(token){$0.kind=v}})) {
                     Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
                 }
@@ -1591,9 +1634,46 @@ struct StudioView: View {
         showFrequencyScale = (mask & 4) != 0
         showGainScale = (mask & 8) != 0
     }
+    private var responseHeader: some View {
+        let r = model.curveReadout
+        let color: Color = r.valid == 0 ? .secondary : r.limited != 0 ? .red : r.boost != 0 ? .orange : accent
+        return HStack(spacing:10) {
+            Text("Respuesta en frecuencia").font(.system(size:13,weight:.medium))
+            if model.showPhase {
+                Label("Fase ±180°",systemImage:"waveform.path.ecg").foregroundStyle(.purple)
+            }
+            Spacer(minLength:8)
+            Text(responseText(r)).foregroundStyle(color).monospacedDigit()
+                .help("Máximo estimado de la curva visible con preamp entre 20 Hz y 20 kHz. Los medidores indican el nivel de la señal.")
+            Button("Auto Preamp",action:model.autoHeadroom)
+                .controlSize(.small)
+                .disabled(editingControl || model.bypass || model.soloActive || (model.domain != 0 && model.routeState != 0))
+                .help("Reduce el preamp de esta curva para buscar 1 dB de margen estimado. Nunca sube la ganancia.")
+        }
+        .font(.caption).lineLimit(1)
+        .padding(.horizontal,12).frame(height:32)
+        .background(StudioPalette.panel)
+    }
+    private func responseText(_ r: LJCurveReadout) -> String {
+        if model.bypass { return "BYPASS · EQ omitido" }
+        guard r.valid != 0 else { return "Curva no disponible" }
+        if r.limited != 0 { return String(format:"Máx. EQ %+.1f dB · Reduce realces",r.peak_db) }
+        if r.hz == 0 { return String(format:"Curva plana · %+.1f dB",r.peak_db) }
+        let hz = r.hz >= 1000 ? String(format:"%.2f kHz",r.hz/1000) : String(format:"%.0f Hz",r.hz)
+        return String(format:"Máx. EQ %+.1f dB · %@",r.peak_db,hz)
+    }
     private func responseGraph(compact: Bool) -> some View {
+        VStack(spacing:0) {
+            if !compact { responseHeader }
+            responsePlot(compact:compact)
+        }
+        .background(Color(red:13/255,green:16/255,blue:20/255),in:RoundedRectangle(cornerRadius:6))
+        .clipShape(RoundedRectangle(cornerRadius:6))
+        .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
+    }
+    private func responsePlot(compact: Bool) -> some View {
         Canvas { context, size in
-                let p = plot(size)
+                let p = plot(size,compact:compact)
                 guard p.right > p.left, p.bottom > p.top else { return }
                 let left = CGFloat(p.left), right = CGFloat(p.right), top = CGFloat(p.top), bottom = CGFloat(p.bottom)
                 func y(_ db: Double) -> CGFloat { CGFloat(ljstudio_graph_y(p,db)) }
@@ -1622,7 +1702,15 @@ struct StudioView: View {
                         let point = CGPoint(x:left+(right-left)*CGFloat(i)/CGFloat(model.curve.count-1),y:y(db))
                         if i == 0 {line.move(to:point)} else {line.addLine(to:point)}
                     }
-                    context.stroke(line, with:.color(accent),style:StrokeStyle(lineWidth:2.5,lineCap:.round,lineJoin:.round))
+                    if !model.bypass {
+                        var area = line
+                        area.addLine(to:CGPoint(x:right,y:y(0)))
+                        area.addLine(to:CGPoint(x:left,y:y(0)))
+                        area.closeSubpath()
+                        context.fill(area,with:.color(accent.opacity(0.09)))
+                    }
+                    context.stroke(line,with:.color(model.bypass ? .secondary : accent),
+                                   style:StrokeStyle(lineWidth:2.2,lineCap:.round,lineJoin:.round))
                 }
                 if !compact && model.showPhase && model.phaseCurve.count > 1 {
                     var phase = Path()
@@ -1635,19 +1723,25 @@ struct StudioView: View {
                     }
                     context.stroke(phase,with:.color(.purple.opacity(0.9)),style:StrokeStyle(lineWidth:1.5,dash:[5,3]))
                 }
-                for i in model.bands.indices where i != model.selection { drawNode(context,size,i) }
-                if model.bands.indices.contains(model.selection) { drawNode(context,size,model.selection) }
-                drawBandReadout(context,size)
-            }.frame(minHeight: compact ? 150 : 290).background(StudioPalette.canvas,in:RoundedRectangle(cornerRadius:6))
-                .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
+                if model.bands.indices.contains(model.selection) {
+                    let x = nodePosition(model.bands[model.selection],plot:p).x
+                    var guide = Path()
+                    guide.move(to:CGPoint(x:x,y:top))
+                    guide.addLine(to:CGPoint(x:x,y:bottom))
+                    context.stroke(guide,with:.color(bandColor(model.selection).opacity(0.38)),lineWidth:1)
+                }
+                for i in model.bands.indices where i != model.selection { drawNode(context,p,i) }
+                if model.bands.indices.contains(model.selection) { drawNode(context,p,model.selection) }
+                drawBandReadout(context,size,p)
+            }.frame(minHeight:compact ? 150 : 250)
                 .overlay {
                     GeometryReader { proxy in
                         Color.clear.contentShape(Rectangle())
                             .gesture(DragGesture(minimumDistance:0)
                                 .updating($graphTracking) { _,state,_ in state = true }
-                                .onChanged { value in dragNode(value,in:proxy.size) }
+                                .onChanged { value in dragNode(value,in:proxy.size,compact:compact) }
                                 .onEnded { value in
-                                    if graphGestureActive { dragNode(value,in:proxy.size) }
+                                    if graphGestureActive { dragNode(value,in:proxy.size,compact:compact) }
                                     finishGraphGesture()
                                 })
                             .onChange(of:graphTracking) { _,active in if !active { finishGraphGesture() } }
@@ -1915,9 +2009,6 @@ struct StudioView: View {
             } else {
                 responseGraph(compact:false)
                     .frame(height:max(290,availableHeight-490))
-            }
-            if model.showPhase {
-                Text("Fase calculada · ±180° · curva violeta discontinua").font(.caption).foregroundStyle(.secondary)
             }
             if showSpectrum {
                 HStack {

@@ -63,7 +63,42 @@ static void check_graph_editing(){
     check(!ljstudio_render_curve(s,48000,db.data(),nullptr,4097));
     check(!ljstudio_render_curve(nullptr,48000,db.data(),nullptr,601));
 }
+static void check_session_and_preamp(){
+    std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> owner(ljstudio_create(),ljstudio_destroy);
+    auto* s=owner.get();
+    check(s&&ljstudio_select_band(s,3)&&!ljstudio_select_band(s,16)&&!ljstudio_can_undo(s));
+    check(ljstudio_set_domain(s,1)&&ljstudio_select_domain(s,1)&&ljstudio_selected(s)==3);
+    check(ljstudio_select_band(s,14)&&ljstudio_select_domain(s,0)&&ljstudio_selected(s)==3);
+    check(ljstudio_select_domain(s,1)&&ljstudio_selected(s)==14);
+    std::array<char,16384> bytes{};
+    const auto n=ljstudio_export(s,bytes.data(),bytes.size());
+    check(n&&ljstudio_reset(s)&&ljstudio_import(s,bytes.data(),n));
+    check(ljstudio_active(s)==1&&ljstudio_selected(s)==14);
+    check(ljstudio_select_domain(s,0)&&ljstudio_selected(s)==3);
+    check(ljstudio_set_domain(s,2)&&ljstudio_select_domain(s,1)&&ljstudio_selected(s)==14);
+    check(ljstudio_set_domain(s,0)&&ljstudio_selected(s)==3);
+    LJBand band{};
+    check(ljstudio_get(s,3,&band));
+    band.hz=1000;band.gain=24;
+    check(ljstudio_set(s,3,band)&&ljstudio_set(s,4,band));
+    ljstudio_clear_history(s);
+    LJPreampResult result{};
+    check(ljstudio_auto_preamp(s,96000,&result)&&result.limited&&result.changed&&result.preamp_db==-24);
+    check(ljstudio_auto_preamp(s,96000,&result)&&result.limited&&!result.changed);
+    std::array<double,601> db{};
+    check(ljstudio_render_curve(s,96000,db.data(),nullptr,db.size()));
+    const auto readout=ljstudio_curve_readout(s,db.data(),db.size());
+    check(readout.valid&&readout.limited&&readout.boost&&readout.peak_db>23.9);
+    check(ljstudio_select_band(s,7)&&ljstudio_undo(s)&&!ljstudio_can_undo(s));
+    check(ljstudio_selected(s)==3&&ljstudio_preamp(s)==0);
+    check(ljstudio_redo(s)&&ljstudio_selected(s)==7&&ljstudio_preamp(s)==-24);
+    check(ljstudio_set_bypass(s,1)&&!ljstudio_auto_preamp(s,96000,&result));
+    check(!ljstudio_curve_readout(s,db.data(),db.size()).valid);
+    check(ljstudio_reset(s)&&ljstudio_auto_preamp(s,48000,&result)&&!result.limited&&result.preamp_db==-1);
+    check(!ljstudio_auto_preamp(s,48000,nullptr)&&!ljstudio_auto_preamp(s,384000,&result));
+}
 int main(){
+    check_session_and_preamp();
     check_graph_editing();
     std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> a(ljstudio_create(),ljstudio_destroy),b(ljstudio_create(),ljstudio_destroy);
     check(a&&b&&ljstudio_count(a.get())==16);

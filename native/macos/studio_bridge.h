@@ -48,6 +48,8 @@ int ljstudio_vocal_intensity(LJStudio*,uint32_t mode,uint32_t selected,uint32_t 
 // Prepare a reversible crossfeed profile from linked stereo; never starts audio.
 int ljstudio_crossfeed(LJStudio*,uint32_t level,uint32_t selected,uint32_t* side_selected);
 uint32_t ljstudio_count(const LJStudio*);
+uint32_t ljstudio_selected(const LJStudio*);
+int ljstudio_select_band(LJStudio*,uint32_t index);
 // UI dial kinds: 0 frequency, 1 gain, 2 Q, 3 shelf slope.
 int32_t ljstudio_dial_position(uint32_t kind,double value);
 double ljstudio_dial_value(uint32_t kind,int32_t tick);
@@ -60,6 +62,16 @@ int ljstudio_stereo_get(const LJStudio*,uint32_t* mode,int32_t* balance,uint32_t
 int ljstudio_stereo_set(LJStudio*,uint32_t mode,int32_t balance,uint32_t width);
 int ljstudio_headroom(LJStudio*);
 int ljstudio_headroom_at_rate(LJStudio*,uint32_t rate);
+typedef struct LJPreampResult {
+    double preamp_db;
+    uint32_t limited,changed;
+} LJPreampResult;
+int ljstudio_auto_preamp(LJStudio*,uint32_t rate,LJPreampResult*);
+typedef struct LJCurveReadout {
+    double peak_db,hz;
+    uint32_t valid,boost,limited;
+} LJCurveReadout;
+LJCurveReadout ljstudio_curve_readout(const LJStudio*,const double* db,uint32_t count);
 // On-demand static profile estimate; never mutates the editor.
 typedef struct LJAudioAdvice {
     double eq_peak_db,current_preamp_db,recommended_preamp_db;

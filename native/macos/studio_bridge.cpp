@@ -3,6 +3,7 @@
 #include <ljeq/advanced_profile.hpp>
 #include <ljeq/edit_history.hpp>
 #include <ljeq/headroom.hpp>
+#include <ljeq/curve_readout.hpp>
 #include <ljeq/audio_advisor.hpp>
 #include <ljeq/spectrum_advisor.hpp>
 #include <ljeq/dpi_geometry.hpp>
@@ -154,6 +155,17 @@ int32_t ljstudio_dial_drag(int32_t start,double dy,uint32_t fine){
     return static_cast<int32_t>(std::lround(std::clamp(start-dy*step,0.,double(ljeq::dial_ticks))));
 }
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
+uint32_t ljstudio_selected(const LJStudio* p){
+    if(!p)return 0;
+    return p->profile.active?p->profile.second_selected:p->profile.first_selected;
+}
+int ljstudio_select_band(LJStudio* p,uint32_t index){
+    if(!p||index>=ljstudio_count(p))return 0;
+    // Cada curva recuerda su propio filtro. La selección no cambia el audio ni el historial.
+    if(p->profile.active)p->profile.second_selected=index;
+    else p->profile.first_selected=index;
+    return 1;
+}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){
     if(!p||!out||i>=ljstudio_count(p))return 0;
     const auto& b=p->model.draft().bands[i];*out={b.hz,b.gain_db,b.q,b.slope,b.kind,b.enabled};return 1;
@@ -173,10 +185,26 @@ int ljstudio_stereo_set(LJStudio* p,uint32_t mode,int32_t balance,uint32_t width
 }
 int ljstudio_headroom(LJStudio* p){return ljstudio_headroom_at_rate(p,LJStudio::rate);}
 int ljstudio_headroom_at_rate(LJStudio* p,uint32_t rate){
-    if(!p||rate<44100||rate>192000)return 0;auto s=p->model.draft();ljeq::Headroom h{};
+    LJPreampResult result{};
+    return ljstudio_auto_preamp(p,rate,&result);
+}
+int ljstudio_auto_preamp(LJStudio* p,uint32_t rate,LJPreampResult* result){
+    if(!p||!result||rate<44100||rate>192000)return 0;
+    auto s=p->model.draft();ljeq::Headroom h{};
     if(!ljeq::estimate_headroom(s,rate,h))return 0;
-    if(s.preamp_db==h.preamp_db)return 1;
-    s.preamp_db=h.preamp_db;return p->change(s);
+    const bool changed=s.preamp_db!=h.preamp_db;
+    if(changed){
+        s.preamp_db=h.preamp_db;
+        if(!p->change(s))return 0;
+    }
+    *result={h.preamp_db,h.limited,changed};
+    return 1;
+}
+LJCurveReadout ljstudio_curve_readout(const LJStudio* p,const double* db,uint32_t count){
+    if(!p||!db||count<2||count>4096)return {};
+    const auto& s=p->model.draft();
+    const auto r=ljeq::curve_readout({db,count},s.preamp_db,s.bypass!=0);
+    return {r.peak_db,r.hz,r.valid,r.boost,r.limited};
 }
 int ljstudio_advisor(const LJStudio* p,uint32_t rate,LJAudioAdvice* out){
     if(!p||!out||p->profile.domain||rate<44100||rate>192000)return 0;

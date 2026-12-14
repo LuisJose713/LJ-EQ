@@ -16,6 +16,12 @@ open -R "native-macos-local-build/LJ-EQ Studio.app"
 
 Si todo pasa, Finder seleccionará la app con firma local. Arrástrala a Aplicaciones, elige **Reemplazar** si ya existe y ábrela desde allí. Conserva la carpeta `~/Library/Application Support/LJ-EQ/`, que contiene `LastSession.ljeq` y su respaldo cuando está disponible. Si falla la validación, mantén la copia anterior. Descargar código con Git deja la app instalada tal como estaba.
 
+## Cómo leer la protección de salida
+
+En la ruta estéreo del tap, la protección actúa sobre los dos canales a la vez. Ante un pico de muestra por encima de 0,8 de escala completa, reduce la ganancia de inmediato y la recupera con una constante de 80 ms. El aviso dura un segundo de audio desde el último incremento del contador. El diagnóstico conserva el acumulado de muestras limitadas de la conexión. Esta protección no garantiza un límite de pico entre muestras.
+
+Para comprobar la recuperación, ejecuta `ctest --test-dir native-macos-local-build -R native_macos_output_guard --output-on-failure` tras la compilación. La prueba usa PCM sintético a 44,1, 48, 96 y 192 kHz. En un Mac, confirma también que el aviso desaparece al reducir la ganancia y que vuelve ante otro pico.
+
 ## Edición de bandas
 
 - Arrastra un punto verticalmente. Verás su frecuencia y ganancia hasta soltarlo, también en la vista compacta. Haz clic sin arrastrar para seleccionar.

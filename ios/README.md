@@ -43,3 +43,6 @@ La pausa, desconexión e interrupción conservan la última posición PCM observ
 
 ## Navegación temporal
 Barra de progreso con búsqueda al soltar el control, tiempo transcurrido y duración. Comando remoto de posición para superficies compatibles de iOS. El arrastre no reconstruye el grafo continuamente: solo al confirmar. La reproducción pausada permanece pausada al buscar; en reproducción se conserva la sesión al reconstruir el grafo. El refresco visual a 4 Hz solo se programa con la interfaz activa y la pista reproduciéndose. No se promete transición sin cortes: falta validar latencia, controles remotos y batería. Se añaden tres pruebas de límites y conversión de posiciones; pendientes de ejecución en Xcode.
+
+## Validación automática iOS
+El script Validar-iOS.sh puede ejecutarse sin argumentos: selecciona un simulador iPhone disponible con iOS 17 o posterior; también acepta un destino explícito de simulador. Ejecuta XCTest sin firma ni distribución. El flujo ios-validation.yml solo afecta a cambios de iOS y usa macOS con Xcode; no publica IPA, no modifica Windows ni representa una prueba física. Confirmar el resultado del run para el SHA exacto antes de considerar una revisión compilada.

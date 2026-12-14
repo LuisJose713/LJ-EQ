@@ -59,6 +59,26 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
 }
 
 int main(){
+    try{
+        using studio_ui::live_detail::StopSignal;
+        using studio_ui::live_detail::Event;
+        std::stop_source source;
+        StopSignal signal(source.get_token());
+        check(signal.get()&&WaitForSingleObject(signal.get(),0)==WAIT_TIMEOUT,"stop event starts clear");
+        Event capture,render;
+        check(capture.value&&render.value,"test stream events");
+        check(SetEvent(capture.value)&&SetEvent(render.value),"signal both stream events");
+        check(source.request_stop(),"request cancellation");
+        const HANDLE handles[]={signal.get(),capture.value,render.value};
+        check(WaitForMultipleObjects(3,handles,FALSE,0)==WAIT_OBJECT_0,"stop wins over both audio events");
+        check(WaitForSingleObject(signal.get(),0)==WAIT_OBJECT_0,"stop remains signaled");
+        StopSignal already_stopped(source.get_token());
+        check(already_stopped.get()&&WaitForSingleObject(already_stopped.get(),0)==WAIT_OBJECT_0,"pre-cancelled token signals on registration");
+        std::stop_source concurrent;
+        StopSignal wake(concurrent.get_token());
+        std::jthread stopper([&]{concurrent.request_stop();});
+        check(wake.get()&&WaitForSingleObject(wake.get(),5000)==WAIT_OBJECT_0,"cross-thread cancellation wakes wait");
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     studio_ui::RouteDialog route;
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),nullptr,test_proc,reinterpret_cast<LPARAM>(&route));
     if(result!=IDOK||route.input.id!=L"capture"||route.output.id!=L"phones")return 1;

@@ -48,3 +48,13 @@ Read-only compatibility review now reports existing legacy/composite effects, cu
 
 ### Windows 11 CAPX negotiation
 System class exposes the v2/v3 system effects interfaces and fixed EQ discovery; CI and initialized hardware discovery pending. No change to existing routes.
+
+
+## iOS / iPadOS — planned native edition (separate track)
+- [ ] SwiftUI app for iPhone and iPad, with adaptive dark Studio interface, 16 bands, live gain/preamp, bypass, genre profiles and local persistence.
+- [ ] Local, user-authorized audio playback via AVAudioEngine and AVAudioUnitEQ; validate FLAC, ALAC and WAV decoding, stereo processing, clipping protection and output format negotiation.
+- [ ] Evaluate reuse of the native C++ DSP through a Swift/Objective-C++ bridge; keep desktop audio routes unchanged.
+- [ ] Optional AUv3 effect for compatible host apps, with explicit host-controlled routing; no system-wide audio interception.
+- [ ] Validate AirPods/Bluetooth and wired USB-C DAC routes, interruptions, route changes, background playback, thermal behavior and battery consumption on physical devices.
+- [ ] Xcode build, simulator tests, physical iPhone/iPad acceptance, signing and distribution. Do not advertise support as available until validated.
+- Scope limitation: iOS public audio APIs do not provide an APO-style global EQ for arbitrary third-party app playback (including TIDAL, Spotify and YouTube). Do not claim system-wide processing, bit-perfect output with active EQ, or streaming integration without separate verified authorization and technical support.

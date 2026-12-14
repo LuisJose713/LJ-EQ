@@ -38,20 +38,22 @@ int main(){
             reduced|=m.audio.limiter_min_gain<.99f;
         }
         const uint64_t total=uint64_t(blocks)*frames;
-        // Drain remaining analysis; OS scheduling and overflow are observations,
-        // not reasons to declare audio correctness tests flaky.
+        // Las colas son independientes. Una pérdida en FFT no debe interrumpir
+        // el último cálculo de sonoridad, ni una pérdida de LUFS cortar la FFT.
+        const auto spectrum_end=total/2048*2048;
         const auto deadline=Clock::now()+std::chrono::seconds(2);
         auto a=worker.snapshot();
         while(Clock::now()<deadline){
-            if(a.loudness.end_frame==total&&a.spectrum.end_frame==total/2048*2048)break;
-            if(a.loudness.dropped_frames||a.spectrum.dropped_frames)break;
+            const bool loudness_done=a.loudness.end_frame==total||a.loudness.dropped_frames!=0;
+            const bool spectrum_done=a.spectrum.end_frame==spectrum_end||a.spectrum.dropped_frames!=0;
+            if(loudness_done&&spectrum_done)break;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));a=worker.snapshot();
         }
         worker.stop();a=worker.snapshot();check(reduced&&a.spectra>0&&a.loudness_updates>0&&a.spectrum.fft_size==2048);
         check(a.loudness.end_frame<=total&&a.spectrum.end_frame<=total);
         if(a.loudness.dropped_frames)check((a.loudness.flags&LJEQ_LOUD_LOSS)&&!(a.loudness.flags&(LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY)));
         else check(a.loudness.end_frame==total&&(a.loudness.flags&15)==15);
-        if(!a.spectrum.dropped_frames)check(a.spectra==total/2048&&a.spectrum.end_frame==total/2048*2048);
+        if(!a.spectrum.dropped_frames)check(a.spectra==total/2048&&a.spectrum.end_frame==spectrum_end);
         std::sort(elapsed.begin(),elapsed.end());const auto misses=std::count_if(elapsed.begin(),elapsed.end(),[&](double t){return t>budget;});
         std::cout<<rate<<" Hz / "<<frames<<" frames: blocks "<<blocks<<", budget "<<budget<<" us, p99 "<<elapsed[(elapsed.size()*99+99)/100-1]<<" us, max "<<elapsed.back()<<" us, processing misses "<<misses<<", scheduling late "<<late<<", FFT drops "<<a.spectrum.dropped_frames<<", LUFS drops "<<a.loudness.dropped_frames<<", spectra "<<a.spectra<<'\n';
     }

@@ -1,0 +1,24 @@
+# LJ-EQ Studio — iOS / iPadOS MVP
+
+Implementación independiente de Windows. SwiftUI + AVAudioEngine + AVAudioUnitEQ, con 16 bandas paramétricas de frecuencia fija y ganancia ajustable en tiempo real. No reutiliza todavía el DSP C++.
+
+## Compilar
+En macOS con Xcode y XcodeGen instalados:
+```sh
+cd ios
+xcodegen generate
+open LJEQStudio.xcodeproj
+```
+Seleccionar el esquema LJEQStudio, un simulador iOS 17 o posterior y ejecutar. En un dispositivo físico seleccionar el equipo de firma y, si hace falta, cambiar el identificador de paquete. El archivo de proyecto se genera desde project.yml. Las pruebas se ejecutan con Product > Test en Xcode.
+
+## Alcance
+- Importación desde Archivos/iCloud mediante selector del sistema y acceso autorizado.
+- Reproducción estéreo/mono local, pausa, parada y cierre; no hay cola ni búsqueda temporal todavía.
+- Perfil persistente, bypass, margen automático estimado, control de ganancia y presets.
+- Sesión de reproducción y modo de audio de fondo; pendiente validación física.
+- Desconexión de auriculares e interrupciones detienen la reproducción; no se reanuda automáticamente.
+- FLAC, ALAC y WAV dependen del decodificador del sistema y deben comprobarse con muestras reales.
+- No procesa TIDAL, Spotify, YouTube ni audio global. AUv3, controles de pantalla bloqueada y DSP compartido quedan pendientes.
+
+## Puertas de validación antes de distribuir
+Compilar y ejecutar tests en Xcode; escuchar cambios de cada banda y bypass con tonos y música; medir la salida PCM y picos, latencia de edición, CPU, memoria y batería. Probar Bluetooth, DAC USB-C, cambios de frecuencia, interrupciones y ruta, bloqueo de pantalla, importaciones de iCloud, archivos inválidos y grandes, y iPad en orientación horizontal/vertical. No afirmar Hi-Res, bit-perfect ni protección true peak sin medición. No hay IPA ni firma de distribución en este MVP.

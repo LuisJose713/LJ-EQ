@@ -1,0 +1,181 @@
+import AVFoundation
+import Combine
+import Foundation
+
+@MainActor
+final class StudioAudio: ObservableObject {
+    @Published private(set) var settings = EQSettings.load()
+    @Published private(set) var title = "Ningún archivo"
+    @Published private(set) var format = ""
+    @Published private(set) var playing = false
+    @Published private(set) var paused = false
+    @Published private(set) var loaded = false
+    @Published private(set) var route = ""
+    @Published var error: String?
+    private var file: AVAudioFile?
+    private var scopedURL: URL?
+    private var engine: AVAudioEngine?
+    private var player: AVAudioPlayerNode?
+    private var eq: AVAudioUnitEQ?
+    private var generation = UUID()
+    private var pendingSave: Task<Void, Never>?
+
+    init() { refreshRoute() }
+
+    func open(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        do {
+            let candidate = try AVAudioFile(forReading: url)
+            guard candidate.length > 0, (1...2).contains(candidate.processingFormat.channelCount) else {
+                throw StudioError.unsupported
+            }
+            stop()
+            file = nil
+            scopedURL?.stopAccessingSecurityScopedResource()
+            scopedURL = scoped ? url : nil
+            file = candidate
+            loaded = true
+            title = url.lastPathComponent
+            let fmt = candidate.fileFormat
+            format = "\(Int(fmt.sampleRate)) Hz · \(fmt.channelCount) canal(es)"
+            error = nil
+        } catch {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            self.error = error.localizedDescription
+        }
+    }
+
+    func togglePlayback() {
+        if playing { pause(); return }
+        guard let file else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+            if paused, let engine, let player {
+                try engine.start()
+                player.play()
+            } else {
+                let engine = AVAudioEngine()
+                let player = AVAudioPlayerNode()
+                let eq = AVAudioUnitEQ(numberOfBands: EQSettings.frequencies.count)
+                engine.attach(player)
+                engine.attach(eq)
+                engine.connect(player, to: eq, format: file.processingFormat)
+                engine.connect(eq, to: engine.mainMixerNode, format: file.processingFormat)
+                self.engine = engine
+                self.player = player
+                self.eq = eq
+                applyEQ()
+                engine.prepare()
+                try engine.start()
+                let ticket = UUID()
+                generation = ticket
+                file.framePosition = 0
+                player.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.generation == ticket else { return }
+                        self.stop()
+                    }
+                }
+                player.play()
+            }
+            playing = true
+            paused = false
+            error = nil
+            refreshRoute()
+        } catch {
+            stop()
+            self.error = error.localizedDescription
+        }
+    }
+
+    func pause() {
+        guard playing else { return }
+        player?.pause()
+        engine?.pause()
+        playing = false
+        paused = true
+    }
+    func stop() {
+        generation = UUID()
+        player?.stop()
+        engine?.stop()
+        player = nil
+        eq = nil
+        engine = nil
+        playing = false
+        paused = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    func close() {
+        stop()
+        file = nil
+        scopedURL?.stopAccessingSecurityScopedResource()
+        scopedURL = nil
+        loaded = false
+        title = "Ningún archivo"
+        format = ""
+    }
+    func refreshRoute() {
+        route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+    }
+    func routeChanged(_ notification: Notification) {
+        refreshRoute()
+        let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+            // No reanudar automáticamente por el altavoz al desconectar auriculares.
+            stop()
+        }
+    }
+    func interruption(_ notification: Notification) {
+        if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
+            AVAudioSession.InterruptionType.began.rawValue { stop() }
+    }
+    func setBand(_ index: Int, _ value: Float) {
+        guard settings.gains.indices.contains(index), value.isFinite else { return }
+        settings.gains[index] = min(24, max(-24, value))
+        changed()
+    }
+    func setPreamp(_ value: Float) {
+        guard value.isFinite else { return }
+        settings.preamp = min(0, max(-24, value))
+        changed()
+    }
+    func setAuto(_ value: Bool) { settings.autoHeadroom = value; changed() }
+    func setBypass(_ value: Bool) { settings.bypass = value; changed() }
+    func preset(_ name: String) {
+        guard let values = EQSettings.presets.first(where: { $0.0 == name })?.1 else { return }
+        settings.gains = values
+        changed()
+    }
+    func flushSettings() { pendingSave?.cancel(); settings.save() }
+    private func changed() {
+        applyEQ()
+        pendingSave?.cancel()
+        pendingSave = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            self?.settings.save()
+        }
+    }
+    private func applyEQ() {
+        guard let eq, let file else { return }
+        Self.configure(eq, settings: settings, sampleRate: file.processingFormat.sampleRate)
+    }
+    static func configure(_ eq: AVAudioUnitEQ, settings: EQSettings, sampleRate: Double) {
+        guard settings.isValid else { return }
+        for (i, band) in eq.bands.enumerated() where EQSettings.frequencies.indices.contains(i) {
+            band.filterType = .parametric
+            let frequency = EQSettings.frequencies[i]
+            band.frequency = min(frequency, Float(sampleRate * 0.45))
+            band.bandwidth = 0.67
+            band.gain = settings.gains[i]
+            band.bypass = settings.bypass || Double(frequency) >= sampleRate * 0.45
+        }
+        eq.globalGain = settings.effectivePreamp
+    }
+    enum StudioError: LocalizedError {
+        case unsupported
+        var errorDescription: String? { "Archivo vacío o formato no compatible con el reproductor estéreo." }
+    }
+}

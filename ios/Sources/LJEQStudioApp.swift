@@ -51,6 +51,7 @@ struct StudioView: View {
                             .disabled(!audio.loaded).accessibilityLabel("Cerrar archivo")
                     }.buttonStyle(.bordered)
                 }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                SignalPanel(reading: audio.signal, accent: accent)
                 HStack {
                     Text("16 BANDAS").font(.caption.monospaced().bold())
                     Spacer()
@@ -112,7 +113,12 @@ struct StudioView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { audio.routeChanged($0) }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { audio.interruption($0) }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification).receive(on: RunLoop.main)) { _ in audio.close() }
-        .onChange(of: phase) { _, next in if next != .active { audio.flushSettings() } }
+        .onAppear { audio.setAnalysisVisible(phase == .active) }
+        .onDisappear { audio.setAnalysisVisible(false) }
+        .onChange(of: phase) { _, next in
+            audio.setAnalysisVisible(next == .active)
+            if next != .active { audio.flushSettings() }
+        }
     }
     private func frequencyLabel(_ value: Float) -> String {
         value < 1000 ? "\(Int(value))" : String(format: "%gk", value / 1000)

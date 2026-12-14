@@ -25,3 +25,6 @@ Compilar y ejecutar tests en Xcode; escuchar cambios de cada banda y bypass con 
 
 ## Regresión PCM
 PCMRenderTests usa AVAudioEngine en modo manual offline para generar tonos estéreo y comparar RMS antes/después de cambios de las 16 bandas. Comprueba bypass, aislamiento de canales y bandas fuera de rango a baja frecuencia de muestreo. Son pruebas escritas, no resultados de ejecución. Las pruebas offline no certifican reproducción física, latencia, calidad del DAC ni rendimiento.
+
+## Medición de señal
+Panel post-EQ y antes del mezclador/salida física: picos de muestra y RMS L/R, indicación de amplitud >= 0 dBFS y 16 estimaciones espectrales Hann/Goertzel del canal izquierdo (o mono). No es FFT calibrada ni medición del DAC/true peak. Usa un buzón de 4096 muestras, bloqueo no esperante en el productor y refresco aproximado de 10 Hz en pantalla; se retira el tap al pausar, detener o salir de primer plano. El productor descarta muestras si el consumidor ocupa el buzón. Pendiente validar latencia, CPU, batería y comportamiento del tap en dispositivos reales; las pruebas nuevas no se han ejecutado.

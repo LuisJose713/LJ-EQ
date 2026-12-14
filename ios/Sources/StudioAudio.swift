@@ -12,6 +12,7 @@ final class StudioAudio: ObservableObject {
     @Published private(set) var loaded = false
     @Published private(set) var route = ""
     @Published var error: String?
+    @Published private(set) var signal = SignalReading()
     private var file: AVAudioFile?
     private var scopedURL: URL?
     private var engine: AVAudioEngine?
@@ -20,6 +21,9 @@ final class StudioAudio: ObservableObject {
     private var generation = UUID()
     private var pendingSave: Task<Void, Never>?
     private var sessionActive = false
+    private var analysisVisible = true
+    private var analysisTask: Task<Void, Never>?
+    private var analysisTapInstalled = false
 
     init() { refreshRoute() }
 
@@ -86,6 +90,7 @@ final class StudioAudio: ObservableObject {
             }
             playing = true
             paused = false
+            startAnalysisIfNeeded()
             error = nil
             refreshRoute()
         } catch {
@@ -96,6 +101,7 @@ final class StudioAudio: ObservableObject {
 
     func pause() {
         guard playing else { return }
+        stopAnalysis()
         player?.pause()
         engine?.pause()
         playing = false
@@ -103,6 +109,7 @@ final class StudioAudio: ObservableObject {
     }
     func stop() {
         generation = UUID()
+        stopAnalysis()
         player?.stop()
         engine?.stop()
         player = nil
@@ -123,6 +130,35 @@ final class StudioAudio: ObservableObject {
         loaded = false
         title = "Ningún archivo"
         format = ""
+    }
+    func setAnalysisVisible(_ visible: Bool) {
+        analysisVisible = visible
+        if visible { startAnalysisIfNeeded() } else { stopAnalysis() }
+    }
+    private func startAnalysisIfNeeded() {
+        guard analysisVisible, playing, !analysisTapInstalled, let eq else { return }
+        let format = eq.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, (1...2).contains(format.channelCount),
+              format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else { return }
+        let mailbox = SignalMailbox()
+        eq.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+            mailbox.ingest(buffer)
+        }
+        analysisTapInstalled = true
+        analysisTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                guard let self else { return }
+                if let reading = mailbox.consume() { self.signal = reading }
+            }
+        }
+    }
+    private func stopAnalysis() {
+        analysisTask?.cancel()
+        analysisTask = nil
+        if analysisTapInstalled { eq?.removeTap(onBus: 0) }
+        analysisTapInstalled = false
+        signal = SignalReading()
     }
     func refreshRoute() {
         route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")

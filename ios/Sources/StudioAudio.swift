@@ -19,6 +19,7 @@ final class StudioAudio: ObservableObject {
     private var eq: AVAudioUnitEQ?
     private var generation = UUID()
     private var pendingSave: Task<Void, Never>?
+    private var sessionActive = false
 
     init() { refreshRoute() }
 
@@ -26,7 +27,9 @@ final class StudioAudio: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         do {
             let candidate = try AVAudioFile(forReading: url)
-            guard candidate.length > 0, (1...2).contains(candidate.processingFormat.channelCount) else {
+            guard candidate.length > 0, (1...2).contains(candidate.processingFormat.channelCount),
+                  candidate.processingFormat.sampleRate.isFinite,
+                  (8000...192000).contains(candidate.processingFormat.sampleRate) else {
                 throw StudioError.unsupported
             }
             stop()
@@ -52,6 +55,7 @@ final class StudioAudio: ObservableObject {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
+            sessionActive = true
             if paused, let engine, let player {
                 try engine.start()
                 player.play()
@@ -106,7 +110,10 @@ final class StudioAudio: ObservableObject {
         engine = nil
         playing = false
         paused = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if sessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            sessionActive = false
+        }
     }
     func close() {
         stop()
@@ -134,8 +141,17 @@ final class StudioAudio: ObservableObject {
     }
     func setBand(_ index: Int, _ value: Float) {
         guard settings.gains.indices.contains(index), value.isFinite else { return }
-        settings.gains[index] = min(24, max(-24, value))
-        changed()
+        let gain = min(24, max(-24, value))
+        guard settings.gains[index] != gain else { return }
+        settings.gains[index] = gain
+        // No reconfigurar los otros quince filtros al arrastrar una banda.
+        if let eq, eq.bands.indices.contains(index) {
+            let target = settings.effectivePreamp
+            if target < eq.globalGain { eq.globalGain = target }
+            eq.bands[index].gain = gain
+            if target > eq.globalGain { eq.globalGain = target }
+        }
+        scheduleSave()
     }
     func setPreamp(_ value: Float) {
         guard value.isFinite else { return }
@@ -152,6 +168,9 @@ final class StudioAudio: ObservableObject {
     func flushSettings() { pendingSave?.cancel(); settings.save() }
     private func changed() {
         applyEQ()
+        scheduleSave()
+    }
+    private func scheduleSave() {
         pendingSave?.cancel()
         pendingSave = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
@@ -163,7 +182,9 @@ final class StudioAudio: ObservableObject {
         Self.configure(eq, settings: settings, sampleRate: file.processingFormat.sampleRate)
     }
     static func configure(_ eq: AVAudioUnitEQ, settings: EQSettings, sampleRate: Double) {
-        guard settings.isValid else { return }
+        guard settings.isValid, sampleRate.isFinite, sampleRate > 0 else { return }
+        let target = settings.effectivePreamp
+        if target < eq.globalGain { eq.globalGain = target }
         for (i, band) in eq.bands.enumerated() where EQSettings.frequencies.indices.contains(i) {
             band.filterType = .parametric
             let frequency = EQSettings.frequencies[i]
@@ -172,7 +193,7 @@ final class StudioAudio: ObservableObject {
             band.gain = settings.gains[i]
             band.bypass = settings.bypass || Double(frequency) >= sampleRate * 0.45
         }
-        eq.globalGain = settings.effectivePreamp
+        eq.globalGain = target
     }
     enum StudioError: LocalizedError {
         case unsupported

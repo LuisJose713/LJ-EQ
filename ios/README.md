@@ -22,3 +22,6 @@ Seleccionar el esquema LJEQStudio, un simulador iOS 17 o posterior y ejecutar. E
 
 ## Puertas de validación antes de distribuir
 Compilar y ejecutar tests en Xcode; escuchar cambios de cada banda y bypass con tonos y música; medir la salida PCM y picos, latencia de edición, CPU, memoria y batería. Probar Bluetooth, DAC USB-C, cambios de frecuencia, interrupciones y ruta, bloqueo de pantalla, importaciones de iCloud, archivos inválidos y grandes, y iPad en orientación horizontal/vertical. No afirmar Hi-Res, bit-perfect ni protección true peak sin medición. No hay IPA ni firma de distribución en este MVP.
+
+## Regresión PCM
+PCMRenderTests usa AVAudioEngine en modo manual offline para generar tonos estéreo y comparar RMS antes/después de cambios de las 16 bandas. Comprueba bypass, aislamiento de canales y bandas fuera de rango a baja frecuencia de muestreo. Son pruebas escritas, no resultados de ejecución. Las pruebas offline no certifican reproducción física, latencia, calidad del DAC ni rendimiento.

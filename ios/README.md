@@ -49,3 +49,6 @@ El script Validar-iOS.sh puede ejecutarse sin argumentos: selecciona un simulado
 
 ### Diagnóstico de CI
 Las primeras dos ejecuciones se detuvieron en checkout con `fatal: couldn't find remote ref` al solicitar identificadores de 64 caracteres. Se alinea la inicialización Git con el formato SHA-256 empleado por el flujo Windows y se comprueba la revisión exacta del evento antes de compilar. Esta corrección requiere una ejecución nueva para confirmar el diagnóstico; no se han ejecutado XCTest ni la compilación de Swift en las ejecuciones fallidas. En pull_request, GITHUB_SHA corresponde al commit de integración de prueba; en push corresponde a la revisión de la rama.
+
+## Alcance móvil ligero
+Priorizar estabilidad y las funciones existentes: 16 bandas, perfiles, preamplificación, balance, análisis de señal, reproducción local y de fondo, controles remotos y persistencia. Posponer AUv3, EQ independiente L/R y Mid/Side. El panel de EQ usa una fila de 16 bandas cuando hay ancho suficiente o dos filas de ocho en espacios compactos, con desplazamiento de respaldo. El nombre del perfil se calcula según las ganancias reales. Pendiente validar visualmente iPhone e iPad en ambas orientaciones y con tamaños de texto de accesibilidad. Dos pruebas de nombre de perfil añadidas; pendientes de CI.

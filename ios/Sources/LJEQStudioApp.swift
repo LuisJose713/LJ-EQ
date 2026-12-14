@@ -70,36 +70,7 @@ struct StudioView: View {
                     Text("Ajuste de salida independiente del bypass. Los medidores post-EQ se toman antes del balance.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                HStack {
-                    Text("16 BANDAS").font(.caption.monospaced().bold())
-                    Spacer()
-                    Menu {
-                        ForEach(EQSettings.presets.map { $0.0 }, id: \.self) { name in
-                            Button(name) { audio.preset(name) }
-                        }
-                    } label: { Label("Perfiles", systemImage: "slider.horizontal.3") }
-                }
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(EQSettings.frequencies.indices, id: \.self) { index in
-                            VStack(spacing: 9) {
-                                Text(String(format: "%+.0f", audio.settings.gains[index]))
-                                    .font(.caption2.monospacedDigit())
-                                Slider(value: Binding(get: { audio.settings.gains[index] },
-                                                      set: { audio.setBand(index, $0) }),
-                                       in: -24...24, step: 0.5)
-                                    .tint(accent)
-                                    .frame(width: 170)
-                                    .rotationEffect(.degrees(-90))
-                                    .frame(width: 44, height: 174)
-                                    .accessibilityLabel("Banda \(Int(EQSettings.frequencies[index])) hercios")
-                                    .accessibilityValue("\(audio.settings.gains[index]) decibelios")
-                                Text(frequencyLabel(EQSettings.frequencies[index]))
-                                    .font(.caption2.monospaced())
-                            }.frame(width: 46)
-                        }
-                    }.padding(.vertical, 12)
-                }.background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                EqualizerPanel(audio: audio, accent: accent)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("Preamplificación").font(.headline)
@@ -111,7 +82,6 @@ struct StudioView: View {
                     Toggle("Margen automático (estimado)", isOn: Binding(get: { audio.settings.autoHeadroom }, set: { audio.setAuto($0) }))
                     Text(String(format: "Ganancia efectiva: %.1f dB", audio.settings.effectivePreamp))
                         .font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Button("Restablecer bandas") { audio.preset("Plano") }.buttonStyle(.bordered)
                 }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 Text("Procesa archivos abiertos en Studio. No modifica el audio de otras aplicaciones. El margen automático no es un limitador true peak.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -138,8 +108,5 @@ struct StudioView: View {
             audio.setAnalysisVisible(next == .active)
             if next != .active { audio.flushSettings() }
         }
-    }
-    private func frequencyLabel(_ value: Float) -> String {
-        value < 1000 ? "\(Int(value))" : String(format: "%gk", value / 1000)
     }
 }

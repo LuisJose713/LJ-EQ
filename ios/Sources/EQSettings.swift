@@ -22,6 +22,10 @@ struct EQSettings: Codable, Equatable {
         preamp.isFinite && (-24...0).contains(preamp) &&
         balance.isFinite && (-1...1).contains(balance)
     }
+    // Mostrar el perfil real; una edición manual no conserva una etiqueta incorrecta.
+    var activePresetName: String {
+        Self.presets.first(where: { $0.1 == gains })?.0 ?? "Personalizado"
+    }
     static let presets: [(String, [Float])] = [
         ("Plano", Array(repeating: 0, count: 16)),
         ("Rock", [2,3,3,2,0,-1,-2,-1,0,1,2,3,3,2,1,0]),

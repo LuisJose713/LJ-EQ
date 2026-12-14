@@ -6,7 +6,7 @@ final class PCMRenderTests: XCTestCase {
     // Render PCM offline mediante la misma clase de Audio Unit de Studio.
     @MainActor private func render(frequency: Float, initial: EQSettings,
                                    updated: EQSettings? = nil,
-                                   rightSilent: Bool = false) throws -> [(Double, Double)] {
+                                   rightSilent: Bool = false, liveBand: Int? = nil) throws -> [(Double, Double)] {
         let rate = 48000.0
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
         let block: AVAudioFrameCount = 1024
@@ -41,7 +41,11 @@ final class PCMRenderTests: XCTestCase {
             attempts += 1
             guard attempts <= blocks + 32 else { throw RenderError.stalled }
             if count == 64, let updated {
-                StudioAudio.configure(eq, settings: updated, sampleRate: rate)
+                if let liveBand {
+                    StudioAudio.updateBand(eq, settings: updated, index: liveBand)
+                } else {
+                    StudioAudio.configure(eq, settings: updated, sampleRate: rate)
+                }
             }
             switch try engine.renderOffline(block, to: output) {
             case .success:
@@ -72,7 +76,7 @@ final class PCMRenderTests: XCTestCase {
             flat.preamp = 0
             var cut = flat
             cut.gains[index] = -12
-            let values = try render(frequency: hz, initial: flat, updated: cut)
+            let values = try render(frequency: hz, initial: flat, updated: cut, liveBand: index)
             let before = rms(values, range: 32..<60)
             let after = rms(values, range: 100..<124)
             XCTAssertGreaterThan(before, 0.05, "Sin señal de referencia")

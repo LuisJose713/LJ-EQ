@@ -28,3 +28,6 @@ PCMRenderTests usa AVAudioEngine en modo manual offline para generar tonos esté
 
 ## Medición de señal
 Panel post-EQ y antes del mezclador/salida física: picos de muestra y RMS L/R, indicación de amplitud >= 0 dBFS y 16 estimaciones espectrales Hann/Goertzel del canal izquierdo (o mono). No es FFT calibrada ni medición del DAC/true peak. Usa un buzón de 4096 muestras, bloqueo no esperante en el productor y refresco aproximado de 10 Hz en pantalla; se retira el tap al pausar, detener o salir de primer plano. El productor descarta muestras si el consumidor ocupa el buzón. Pendiente validar latencia, CPU, batería y comportamiento del tap en dispositivos reales; las pruebas nuevas no se han ejecutado.
+
+## Edición en vivo
+La regresión PCM de las 16 bandas usa ahora la misma función de edición individual que los controles de Studio, en lugar de reconfigurar todo el ecualizador. Se añade una prueba de preservación de filtros vecinos, bypass y margen. Pendiente ejecución en Xcode.

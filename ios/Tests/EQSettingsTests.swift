@@ -45,4 +45,22 @@ final class EQSettingsTests: XCTestCase {
         XCTAssertTrue(eq.bands.allSatisfy(\.bypass))
         XCTAssertEqual(eq.globalGain, 0)
     }
+    @MainActor func testLiveBandEditPreservesOtherFiltersAndBypass() {
+        var settings = EQSettings()
+        let eq = AVAudioUnitEQ(numberOfBands: 16)
+        StudioAudio.configure(eq, settings: settings, sampleRate: 22050)
+        settings.gains[8] = 12
+        StudioAudio.updateBand(eq, settings: settings, index: 8)
+        XCTAssertEqual(eq.bands[8].gain, 12)
+        XCTAssertEqual(eq.bands[7].gain, 0)
+        XCTAssertEqual(eq.globalGain, settings.effectivePreamp)
+        XCTAssertTrue(eq.bands[15].bypass)
+        settings.bypass = true
+        StudioAudio.configure(eq, settings: settings, sampleRate: 22050)
+        settings.gains[8] = -8
+        StudioAudio.updateBand(eq, settings: settings, index: 8)
+        XCTAssertEqual(eq.globalGain, 0)
+        XCTAssertTrue(eq.bands.allSatisfy(\.bypass))
+        XCTAssertEqual(eq.bands[8].gain, -8)
+    }
 }

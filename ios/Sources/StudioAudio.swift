@@ -182,10 +182,7 @@ final class StudioAudio: ObservableObject {
         settings.gains[index] = gain
         // No reconfigurar los otros quince filtros al arrastrar una banda.
         if let eq, eq.bands.indices.contains(index) {
-            let target = settings.effectivePreamp
-            if target < eq.globalGain { eq.globalGain = target }
-            eq.bands[index].gain = gain
-            if target > eq.globalGain { eq.globalGain = target }
+            Self.updateBand(eq, settings: settings, index: index)
         }
         scheduleSave()
     }
@@ -216,6 +213,15 @@ final class StudioAudio: ObservableObject {
     private func applyEQ() {
         guard let eq, let file else { return }
         Self.configure(eq, settings: settings, sampleRate: file.processingFormat.sampleRate)
+    }
+    // Comparte la ruta de edición en vivo con las pruebas de regresión.
+    static func updateBand(_ eq: AVAudioUnitEQ, settings: EQSettings, index: Int) {
+        guard settings.isValid, settings.gains.indices.contains(index),
+              eq.bands.indices.contains(index) else { return }
+        let target = settings.effectivePreamp
+        if target < eq.globalGain { eq.globalGain = target }
+        eq.bands[index].gain = settings.gains[index]
+        if target > eq.globalGain { eq.globalGain = target }
     }
     static func configure(_ eq: AVAudioUnitEQ, settings: EQSettings, sampleRate: Double) {
         guard settings.isValid, sampleRate.isFinite, sampleRate > 0 else { return }

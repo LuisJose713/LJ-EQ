@@ -25,6 +25,8 @@ final class StudioAudio: ObservableObject {
     private var sessionActive = false
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
     private var pausedPosition: Double = 0
+    private var segmentStart: AVAudioFramePosition = 0
+    private var lastObservedPosition: Double = 0
     private var analysisVisible = true
     private var analysisTask: Task<Void, Never>?
     private var analysisTapInstalled = false
@@ -35,7 +37,7 @@ final class StudioAudio: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         do {
             let candidate = try AVAudioFile(forReading: url)
-            guard candidate.length > 0, (1...2).contains(candidate.processingFormat.channelCount),
+            guard candidate.length > 0, candidate.length <= Int64(UInt32.max), (1...2).contains(candidate.processingFormat.channelCount),
                   candidate.processingFormat.sampleRate.isFinite,
                   (8000...192000).contains(candidate.processingFormat.sampleRate) else {
                 throw StudioError.unsupported
@@ -64,11 +66,8 @@ final class StudioAudio: ObservableObject {
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
             sessionActive = true
-            let resuming = paused
-            if paused, let engine, let player {
-                try engine.start()
-                player.play()
-            } else {
+            let resumeAt = paused ? pausedPosition : 0
+            do {
                 let engine = AVAudioEngine()
                 let player = AVAudioPlayerNode()
                 let eq = AVAudioUnitEQ(numberOfBands: EQSettings.frequencies.count)
@@ -92,8 +91,13 @@ final class StudioAudio: ObservableObject {
                 try engine.start()
                 let ticket = UUID()
                 generation = ticket
-                file.framePosition = 0
-                player.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                let start = PlaybackPosition.startFrame(seconds: resumeAt, rate: file.processingFormat.sampleRate, length: file.length)
+                segmentStart = start
+                lastObservedPosition = Double(start) / file.processingFormat.sampleRate
+                pausedPosition = lastObservedPosition
+                player.scheduleSegment(file, startingFrame: start,
+                                       frameCount: AVAudioFrameCount(file.length - start), at: nil,
+                                       completionCallbackType: .dataPlayedBack) { [weak self] _ in
                     Task { @MainActor in
                         guard let self, self.generation == ticket else { return }
                         self.stop()
@@ -105,27 +109,32 @@ final class StudioAudio: ObservableObject {
             paused = false
             startAnalysisIfNeeded()
             installRemoteCommands()
-            publishNowPlaying(elapsed: resuming ? pausedPosition : 0, rate: 1)
+            publishNowPlaying(elapsed: lastObservedPosition, rate: 1)
             error = nil
             refreshRoute()
         } catch {
-            stop()
+            if loaded { suspendPlayback(at: lastObservedPosition) } else { stop() }
             self.error = error.localizedDescription
         }
     }
 
     func pause() {
         guard playing else { return }
-        pausedPosition = elapsedPosition()
-        stopAnalysis()
-        player?.pause()
-        engine?.pause()
+        suspendPlayback(at: elapsedPosition())
+    }
+    private func suspendPlayback(at position: Double) {
+        guard loaded else { stop(); return }
+        tearDownGraph()
+        pausedPosition = position
+        lastObservedPosition = position
         playing = false
         paused = true
         deactivateSession()
-        publishNowPlaying(elapsed: pausedPosition, rate: 0)
+        installRemoteCommands()
+        publishNowPlaying(elapsed: position, rate: 0)
     }
-    func stop() {
+    private func tearDownGraph() {
+        // Invalida los callbacks de segmentos cancelados antes de detener el nodo.
         generation = UUID()
         stopAnalysis()
         player?.stop()
@@ -134,9 +143,14 @@ final class StudioAudio: ObservableObject {
         eq = nil
         balanceMixer = nil
         engine = nil
+    }
+    func stop() {
+        tearDownGraph()
         playing = false
         paused = false
         pausedPosition = 0
+        segmentStart = 0
+        lastObservedPosition = 0
         deactivateSession()
         removeRemoteCommands()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -153,9 +167,12 @@ final class StudioAudio: ObservableObject {
     private func elapsedPosition() -> Double {
         guard let player, let file, let time = player.lastRenderTime,
               let position = player.playerTime(forNodeTime: time),
-              position.sampleRate > 0 else { return pausedPosition }
-        return min(Double(file.length) / file.processingFormat.sampleRate,
-                   max(0, Double(position.sampleTime) / position.sampleRate))
+              position.sampleRate > 0 else { return lastObservedPosition }
+        let observed = PlaybackPosition.elapsed(start: segmentStart,
+                                                renderedSeconds: Double(position.sampleTime) / position.sampleRate,
+                                                rate: file.processingFormat.sampleRate, length: file.length)
+        lastObservedPosition = max(lastObservedPosition, observed)
+        return lastObservedPosition
     }
     private func publishNowPlaying(elapsed: Double, rate: Double) {
         guard let file else { return }
@@ -230,6 +247,7 @@ final class StudioAudio: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
                 guard let self else { return }
+                _ = self.elapsedPosition()
                 if let reading = mailbox.consume() { self.signal = reading }
             }
         }
@@ -249,7 +267,7 @@ final class StudioAudio: ObservableObject {
         let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
         if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
             // No reanudar automáticamente por el altavoz al desconectar auriculares.
-            stop()
+            if playing { suspendPlayback(at: elapsedPosition()) }
         }
     }
     func interruption(_ notification: Notification) {
@@ -257,7 +275,7 @@ final class StudioAudio: ObservableObject {
             AVAudioSession.InterruptionType.began.rawValue {
             // iOS ya desactivó la sesión. No reanudar sin orden del usuario.
             sessionActive = false
-            stop()
+            if playing { suspendPlayback(at: elapsedPosition()) }
         }
     }
     func setBand(_ index: Int, _ value: Float) {
@@ -283,7 +301,7 @@ final class StudioAudio: ObservableObject {
         guard let changedEngine = notification.object as? AVAudioEngine,
               let engine, changedEngine === engine, playing || paused else { return }
         // No conservar un grafo potencialmente inválido tras renegociar el hardware.
-        stop()
+        suspendPlayback(at: elapsedPosition())
         refreshRoute()
     }
     func setPreamp(_ value: Float) {
@@ -339,6 +357,6 @@ final class StudioAudio: ObservableObject {
     }
     enum StudioError: LocalizedError {
         case unsupported
-        var errorDescription: String? { "Archivo vacío o formato no compatible con el reproductor estéreo." }
+        var errorDescription: String? { "Archivo vacío, demasiado largo o formato no compatible con el reproductor estéreo." }
     }
 }

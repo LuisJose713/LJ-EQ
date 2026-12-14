@@ -25,7 +25,12 @@ int main(){
             check(guard.process(in,out,limited)&&out[0]>=last&&out[0]<=.5f);
             check(std::abs(out[1]*2-out[0])<.00001f);last=out[0];
         }
-        check(out[0]>.499f);
+        // At high rates a float release can stall below unity indefinitely.
+        check(out[0]>.49999f&&limited==0);
+        check(!guard.prepare(32000));
+        check(!guard.process(in,out,limited)&&out[0]==0&&out[1]==0&&!limited);
+        check(guard.prepare(rate));
+        check(guard.process(in,out,limited)&&out[0]<.01f&&!limited);
         in[0]=std::numeric_limits<float>::infinity();
         check(!guard.process(in,out,limited)&&out[0]==0&&out[1]==0);
         std::array<float,3> odd{1,1,1};check(!guard.process(odd,odd,limited));

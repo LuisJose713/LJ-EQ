@@ -52,6 +52,7 @@ private enum StudioPalette {
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
     @Published private(set) var routeTelemetry = ""
     private var lastEngineReading = LJRouteReading()
+    private var lastReductionFrame: UInt64?
     private var lastEngineState: UInt32 = 0
     private var lastEngineRevision: UInt64 = 0
     private var lastEngineRecovery: UInt32 = 0
@@ -127,6 +128,8 @@ private enum StudioPalette {
             soloActive = solo; continuousAudio = continuous
             requestedRevision = 1
             spectrumFrame = 0; recoveryCount = 0
+            lastReductionFrame = nil
+            lastEngineReading = LJRouteReading()
             pollAudio()
         } catch { routeStatus = "No se pudo preparar el perfil" }
     }
@@ -146,10 +149,16 @@ private enum StudioPalette {
         if routeState != state { routeState = state }
         let recovered = ljroute_recoveries(route)
         if recovered != recoveryCount {
+            lastReductionFrame = nil
             recoveryCount = recovered; clearSpectrum("Espectro esperando datos")
         }
         var reading = LJRouteReading()
         let hasReading = ljroute_read(route, &reading) != 0
+        // The bridge returns a cumulative counter. Keep the warning visible
+        // for one second of rendered audio after the last increase.
+        if hasReading && routeState == 3 && reading.limited_samples > lastEngineReading.limited_samples {
+            lastReductionFrame = reading.frames
+        }
         if hasReading { lastEngineReading = reading; lastEngineState = routeState; lastEngineRevision = requestedRevision; lastEngineRecovery = recovered }
         let liveRate: UInt32 = hasReading && routeState == 3 && !soloActive && reading.sample_rate >= 44100 && reading.sample_rate <= 192000 ? reading.sample_rate : 48000
         // A hidden window may consume the final route event before it is shown again.
@@ -160,7 +169,10 @@ private enum StudioPalette {
             telemetry = String(format: "Ruta PCM Float32 · %.1f kHz · %llu cuadros · %u s restantes",
                 Double(reading.sample_rate) / 1000, reading.frames, reading.remaining_seconds)
             if continuousAudio { telemetry = String(format:"PCM Float32 · %.1f kHz · %llu cuadros · continuo",Double(reading.sample_rate)/1000,reading.frames) }
-            if reading.limited_samples > 0 { telemetry += " · Reduce preamp" }
+            if routeState == 3, let frame = lastReductionFrame, reading.frames >= frame,
+               reading.frames - frame < UInt64(reading.sample_rate) {
+                telemetry += " · Limitación reciente · Reduce preamp"
+            }
         }
         if routeTelemetry != telemetry { routeTelemetry = telemetry }
         if visual && routeState == 3 {
@@ -172,7 +184,8 @@ private enum StudioPalette {
                     if spectrumLeft != left { spectrumLeft = left }
                     if spectrumRight != right { spectrumRight = right }
                 }
-                let message = dropped > 0 || gaps > 0 ? "Espectro de salida · pérdidas de análisis" : "Espectro de salida · L/R · dBFS"
+                let message = dropped > 0 ? "Espectro de salida · pérdidas de análisis" :
+                    (gaps > 0 ? "Espectro de salida · L/R · dBFS · reanudado" : "Espectro de salida · L/R · dBFS")
                 if spectrumStatus != message { spectrumStatus = message }
             } else { clearSpectrum("Espectro esperando datos") }
         } else { clearSpectrum("Espectro sin señal") }

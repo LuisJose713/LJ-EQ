@@ -39,6 +39,10 @@ struct EqualizerPanel: View {
                 ScrollView(.horizontal) { compactRows }
             }
             .frame(maxWidth: .infinity)
+            if !EQSettings.supports(EQSettings.frequencies.count - 1, at: audio.eqSampleRate) {
+                Text("Las bandas con raya quedan fuera del rango de esta pista. El perfil conserva sus ajustes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Restablecer bandas") { audio.preset("Plano") }
                 .font(.caption)
         }
@@ -57,18 +61,21 @@ struct EqualizerPanel: View {
     private func bandRow(_ indices: Range<Int>) -> some View {
         HStack(spacing: 2) {
             ForEach(indices, id: \.self) { index in
+                let available = EQSettings.supports(index, at: audio.eqSampleRate)
                 VStack(spacing: 6) {
-                    Text(String(format: "%+.0f", audio.settings.gains[index]))
+                    Text(available ? String(format: "%+.1f", audio.settings.gains[index]) : "—")
                         .font(.caption2.monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.75)
                     Slider(value: Binding(get: { audio.settings.gains[index] },
                                           set: { audio.setBand(index, $0) }),
                            in: -24...24, step: 0.5)
+                        .disabled(!available)
                         .tint(accent)
                         .frame(width: 116)
                         .rotationEffect(.degrees(-90))
                         .frame(width: 44, height: 120)
                         .accessibilityLabel("Banda \(Int(EQSettings.frequencies[index])) hercios")
-                        .accessibilityValue("\(audio.settings.gains[index]) decibelios")
+                        .accessibilityValue(Text(available ? "\(audio.settings.gains[index]) decibelios" : "Fuera del rango de la pista"))
                     Text(frequencyLabel(EQSettings.frequencies[index]))
                         .font(.caption2.monospaced())
                         .lineLimit(1)

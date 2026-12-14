@@ -52,3 +52,9 @@ Las primeras dos ejecuciones se detuvieron en checkout con `fatal: couldn't find
 
 ## Alcance móvil ligero
 Priorizar estabilidad y las funciones existentes: 16 bandas, perfiles, preamplificación, balance, análisis de señal, reproducción local y de fondo, controles remotos y persistencia. Posponer AUv3, EQ independiente L/R y Mid/Side. El panel de EQ usa una fila de 16 bandas cuando hay ancho suficiente o dos filas de ocho en espacios compactos, con desplazamiento de respaldo. El nombre del perfil se calcula según las ganancias reales. Pendiente validar visualmente iPhone e iPad en ambas orientaciones y con tamaños de texto de accesibilidad. Dos pruebas de nombre de perfil añadidas; pendientes de CI.
+
+## Bandas disponibles por pista
+
+El ecualizador usa la frecuencia de muestreo de la pista antes de la mezcla de salida. Solo aplica bandas con centro inferior al 45 % de esa frecuencia. Para una pista de 22.050 Hz quedan 13 bandas disponibles. Las de 10, 12,5 y 16 kHz aparecen con una raya y no reducen la ganancia automática. Sus ajustes se conservan para la siguiente pista compatible. Los controles muestran pasos de 0,5 dB. Sin pista se pueden editar todas las bandas.
+
+La prueba PCM de regresión compara el nivel de un tono de 1 kHz a 22.050 Hz antes y después de subir 24 dB la banda de 16 kHz. El nivel debe permanecer igual dentro de una tolerancia RMS de 0,0001. Requiere el simulador de iOS o un dispositivo con XCTest.

@@ -10,11 +10,23 @@ struct EQSettings: Codable, Equatable {
     var stereoBalance: Float? = nil
     var balance: Float { stereoBalance ?? 0 }
 
-    // Estimación conservadora; no sustituye un limitador true peak.
-    var effectivePreamp: Float {
+    // Sin pista se puede editar todo el perfil. El límite lo fija el formato
+    // de la fuente que recibe AVAudioUnitEQ, antes del mezclador de salida.
+    static func supports(_ index: Int, at sampleRate: Double?) -> Bool {
+        guard frequencies.indices.contains(index) else { return false }
+        guard let sampleRate else { return true }
+        return sampleRate.isFinite && Double(frequencies[index]) < sampleRate * 0.45
+    }
+
+    // Estimación conservadora de las bandas disponibles. No es un limitador.
+    func effectivePreamp(at sampleRate: Double?) -> Float {
         guard !bypass else { return 0 }
-        let totalBoost = gains.reduce(Float(0)) { $0 + max(0, $1) }
-        return autoHeadroom ? max(-96, min(preamp, -totalBoost - 3)) : preamp
+        guard autoHeadroom else { return preamp }
+        var totalBoost: Float = 0
+        for i in gains.indices where Self.supports(i, at: sampleRate) {
+            totalBoost += max(0, gains[i])
+        }
+        return max(-96, min(preamp, -totalBoost - 3))
     }
     var isValid: Bool {
         gains.count == Self.frequencies.count &&

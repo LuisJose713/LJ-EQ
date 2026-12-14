@@ -26,8 +26,9 @@ struct SignalReading: Equatable {
             windowSum += w
             return Double(sample.isFinite ? sample : 0) * w
         }
-        return EQSettings.frequencies.map { frequency in
-            guard Double(frequency) < rate * 0.45 else { return -90 }
+        return EQSettings.frequencies.indices.map { index in
+            guard EQSettings.supports(index, at: rate) else { return -90 }
+            let frequency = EQSettings.frequencies[index]
             let coefficient = 2 * cos(2 * Double.pi * Double(frequency) / rate)
             var a = 0.0, b = 0.0
             for sample in windowed {

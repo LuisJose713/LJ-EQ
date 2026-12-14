@@ -13,7 +13,7 @@ Seleccionar el esquema LJEQStudio, un simulador iOS 17 o posterior y ejecutar. E
 
 ## Alcance
 - Importación desde Archivos/iCloud mediante selector del sistema y acceso autorizado.
-- Reproducción estéreo/mono local, pausa, parada y cierre; no hay cola ni búsqueda temporal todavía.
+- Reproducción estéreo/mono local, pausa, parada y cierre; búsqueda temporal y duración; no hay cola todavía.
 - Perfil persistente, bypass, margen automático estimado, control de ganancia y presets.
 - Sesión de reproducción y modo de audio de fondo; pendiente validación física.
 - Desconexión de auriculares e interrupciones detienen la reproducción; no se reanuda automáticamente.
@@ -40,3 +40,6 @@ El proyecto ya declara UIBackgroundModes=audio y activa AVAudioSession.playback 
 
 ## Continuidad de reproducción
 La pausa, desconexión e interrupción conservan la última posición PCM observada, destruyen el grafo y permiten reanudar por orden explícita mediante un nuevo segmento. No se reanuda automáticamente por el altavoz. Si el reloj del nodo ya no está disponible, se usa el último punto observado, que puede quedar atrasado; no es garantía de continuidad exacta en segundo plano. Se rechazan pistas superiores a UInt32.max frames hasta implementar encadenamiento seguro de segmentos. La posición se conserva en memoria, no tras cierre forzado. Tres pruebas de cálculo de posición añadidas; pendiente Xcode y prueba física de interrupciones y rutas.
+
+## Navegación temporal
+Barra de progreso con búsqueda al soltar el control, tiempo transcurrido y duración. Comando remoto de posición para superficies compatibles de iOS. El arrastre no reconstruye el grafo continuamente: solo al confirmar. La reproducción pausada permanece pausada al buscar; en reproducción se conserva la sesión al reconstruir el grafo. El refresco visual a 4 Hz solo se programa con la interfaz activa y la pista reproduciéndose. No se promete transición sin cortes: falta validar latencia, controles remotos y batería. Se añaden tres pruebas de límites y conversión de posiciones; pendientes de ejecución en Xcode.

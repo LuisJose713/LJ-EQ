@@ -38,6 +38,7 @@ struct StudioView: View {
                     Text(audio.title).font(.headline).lineLimit(2)
                     Text([audio.format, audio.route].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
+                    TrackPositionView(audio: audio, active: phase == .active)
                     HStack {
                         Button { importing = true } label: { Label("Abrir", systemImage: "folder") }
                         Spacer()

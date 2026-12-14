@@ -14,6 +14,8 @@ final class StudioAudio: ObservableObject {
     @Published private(set) var route = ""
     @Published var error: String?
     @Published private(set) var signal = SignalReading()
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var progress: Double = 0
     private var file: AVAudioFile?
     private var scopedURL: URL?
     private var engine: AVAudioEngine?
@@ -48,6 +50,8 @@ final class StudioAudio: ObservableObject {
             scopedURL = scoped ? url : nil
             file = candidate
             loaded = true
+            duration = Double(candidate.length) / candidate.processingFormat.sampleRate
+            progress = 0
             title = url.lastPathComponent
             let fmt = candidate.fileFormat
             format = "\(Int(fmt.sampleRate)) Hz · \(fmt.channelCount) canal(es)"
@@ -109,6 +113,7 @@ final class StudioAudio: ObservableObject {
             paused = false
             startAnalysisIfNeeded()
             installRemoteCommands()
+            progress = lastObservedPosition
             publishNowPlaying(elapsed: lastObservedPosition, rate: 1)
             error = nil
             refreshRoute()
@@ -127,6 +132,7 @@ final class StudioAudio: ObservableObject {
         tearDownGraph()
         pausedPosition = position
         lastObservedPosition = position
+        progress = position
         playing = false
         paused = true
         deactivateSession()
@@ -151,6 +157,7 @@ final class StudioAudio: ObservableObject {
         pausedPosition = 0
         segmentStart = 0
         lastObservedPosition = 0
+        progress = 0
         deactivateSession()
         removeRemoteCommands()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -162,6 +169,31 @@ final class StudioAudio: ObservableObject {
             sessionActive = false
         } catch {
             // Conservar el estado para reintentar al detener.
+        }
+    }
+    func refreshProgress() {
+        if playing { progress = elapsedPosition() }
+    }
+    func seek(to seconds: Double) {
+        guard let file, seconds.isFinite else { return }
+        let frame = PlaybackPosition.seekFrame(seconds: seconds,
+                                               rate: file.processingFormat.sampleRate, length: file.length)
+        let target = Double(frame) / file.processingFormat.sampleRate
+        let wasPlaying = playing
+        // Cancela la antigua programación sin aceptar sus callbacks tardíos.
+        // Si estaba sonando, conserva la sesión activa al reconstruir el grafo.
+        tearDownGraph()
+        playing = false
+        paused = true
+        pausedPosition = target
+        lastObservedPosition = target
+        progress = target
+        if wasPlaying {
+            togglePlayback()
+        } else {
+            deactivateSession()
+            installRemoteCommands()
+            publishNowPlaying(elapsed: target, rate: 0)
         }
     }
     private func elapsedPosition() -> Double {
@@ -188,6 +220,7 @@ final class StudioAudio: ObservableObject {
         commands.playCommand.isEnabled = paused
         commands.pauseCommand.isEnabled = playing
         commands.togglePlayPauseCommand.isEnabled = playing || paused
+        commands.changePlaybackPositionCommand.isEnabled = playing || paused
     }
     private func installRemoteCommands() {
         guard remoteTargets.isEmpty else { return }
@@ -210,8 +243,19 @@ final class StudioAudio: ObservableObject {
             }
             return .success
         }
+        let seek = commands.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent,
+                  event.positionTime.isFinite else { return .commandFailed }
+            let seconds = event.positionTime
+            Task { @MainActor in
+                guard let self, self.playing || self.paused else { return }
+                self.seek(to: seconds)
+            }
+            return .success
+        }
         remoteTargets = [(commands.playCommand, play), (commands.pauseCommand, pause),
-                         (commands.togglePlayPauseCommand, toggle)]
+                         (commands.togglePlayPauseCommand, toggle),
+                         (commands.changePlaybackPositionCommand, seek)]
     }
     private func removeRemoteCommands() {
         for (command, target) in remoteTargets {
@@ -226,12 +270,14 @@ final class StudioAudio: ObservableObject {
         scopedURL?.stopAccessingSecurityScopedResource()
         scopedURL = nil
         loaded = false
+        duration = 0
+        progress = 0
         title = "Ningún archivo"
         format = ""
     }
     func setAnalysisVisible(_ visible: Bool) {
         analysisVisible = visible
-        if visible { startAnalysisIfNeeded() } else { stopAnalysis() }
+        if visible { refreshProgress(); startAnalysisIfNeeded() } else { refreshProgress(); stopAnalysis() }
     }
     private func startAnalysisIfNeeded() {
         guard analysisVisible, playing, !analysisTapInstalled, let eq else { return }

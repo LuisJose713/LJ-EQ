@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <ljeq/effect_registry.hpp>
 #include <ljeq/deployment_gate.hpp>
+#include <ljeq/recovery_budget.hpp>
 
 namespace studio_ui {
 enum class EndpointEffect { unknown, absent, disabled, pre_mix, post_mix };
@@ -193,7 +194,8 @@ class DefaultOutput {
                 if(!refresh_binding())return S_FALSE;
                 last_effect=now;
             }
-            if(event==WAIT_OBJECT_0)for(unsigned packet=0;packet<16;++packet){
+            if(event!=WAIT_OBJECT_0&&event!=WAIT_TIMEOUT)return E_UNEXPECTED;
+            if(event==WAIT_OBJECT_0)for(unsigned packet=0;packet<16&&!token.stop_requested();++packet){
                 UINT32 available=0;hr=client->GetNextPacketSize(&available);
                 if(FAILED(hr))return hr;
                 if(!available)break;
@@ -216,7 +218,7 @@ class DefaultOutput {
                 if(frames){last_packet=now;received_audio=true;}
             }
             if(now-last_publish>=45){
-                info.audio=now-last_packet>250?ljeq::StudioSession::Reading{}:session.read();
+                info.audio=!received_audio||now-last_packet>250?ljeq::StudioSession::Reading{}:session.read();
                 if(gap)info.audio.analysis.loudness.flags&=~(LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY|LJEQ_LOUD_R_60S);
                 publish(info);last_publish=now;
             }
@@ -229,7 +231,9 @@ class DefaultOutput {
         DefaultReading setup;
         setup.status=FAILED(apartment.hr)?apartment.hr:CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(enumerator.GetAddressOf()));
         if(setup.status!=S_OK||!enumerator){if(SUCCEEDED(setup.status))setup.status=E_UNEXPECTED;publish(setup);return;}
+        ljeq::MonitorRetry retry;
         while(!token.stop_requested()){
+            const auto started=GetTickCount64();
             DefaultReading current;
             auto hr=default_render_id(enumerator.Get(),current.id);
             if(SUCCEEDED(hr))hr=capture(enumerator.Get(),current,token);
@@ -245,9 +249,13 @@ class DefaultOutput {
             if(hr==S_FALSE)current={};
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);
-            // Normal capture/metadata mode changes rebuild immediately.
-            if(hr==S_FALSE)for(unsigned i=0;i<2&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            else if(FAILED(hr))for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            // Keep genuine mode changes immediate, but throttle repeated
+            // invalidations. Sleep in short slices for responsive shutdown.
+            const auto delay=retry.delay_ms(FAILED(hr),hr==S_OK,GetTickCount64()-started);
+            for(unsigned remaining=delay;remaining&&!token.stop_requested();){
+                const auto slice=std::min(remaining,50u);
+                std::this_thread::sleep_for(std::chrono::milliseconds(slice));remaining-=slice;
+            }
         }
     }
 public:

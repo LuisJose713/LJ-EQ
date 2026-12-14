@@ -500,7 +500,8 @@ struct App {
     bool audio_probe=false;ULONGLONG probe_deadline=0;
     studio_ui::BackBuffer main_buffer,control_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
-    bool vector_rendered=false,curve_valid=false;
+    ljeq::EditorCurveCache curve_cache;
+    bool vector_rendered=false,curve_valid=false,curve_has_phase=false;
     std::array<double,4096> cached_curve{},cached_phase{};
     unsigned curve_count=601;
     bool show_phase=false;
@@ -1168,12 +1169,20 @@ bool ensure_curve(HWND hwnd,App& a){
     const auto g=geometry(hwnd);
     const auto n=ljeq::response_samples((g.right-g.left)*dpi(hwnd).factor());
     if(n!=a.curve_count){a.curve_count=n;a.curve_valid=false;}
-    if(!a.curve_valid)a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),std::span(a.cached_phase).first(n));
+    const bool phase=a.show_phase&&!studio(hwnd).compact();
+    if(!a.curve_valid||(phase&&!a.curve_has_phase)){
+        a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),
+            std::span(a.cached_phase).first(phase?n:0),&a.curve_cache);
+        a.curve_has_phase=phase&&a.curve_valid;
+    }
     return a.curve_valid;
 }
 void frequency_label(wchar_t (&out)[32],double hz){
     if(hz>=1000)swprintf_s(out,L"%.3g kHz",hz/1000.);
     else swprintf_s(out,L"%.4g Hz",hz);
+}
+void band_readout_label(wchar_t (&out)[64],const ljeq_band_v1& b){
+    swprintf_s(out,L"%.1f Hz   ·   %+.1f dB",b.hz,std::abs(b.gain_db)<.05?0.:b.gain_db);
 }
 void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned index,bool selected,bool uniform=false){
     const int x=static_cast<int>(std::lround(g.x(b.hz))),y=static_cast<int>(std::lround(g.y(b.gain_db))),radius=selected?8:5;
@@ -1199,6 +1208,10 @@ template<class Draw>
 void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,unsigned samples,Draw draw,bool uniform=false){
     if(samples<2)return;
     if(s.bypass||!s.count){draw(0u,samples-1,muted);return;}
+    if(uniform&&std::all_of(s.bands,s.bands+s.count,[](const auto& b){return b.enabled!=0;})){
+        draw(0u,samples-1,accent);
+        return;
+    }
     std::array<double,LJEQ_MAX_BANDS> centres{};
     for(unsigned i=0;i<s.count;++i)centres[i]=g.x(s.bands[i].hz);
     const auto band_at=[&](unsigned segment){
@@ -1383,14 +1396,38 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 },a.uniform_bands);
                 if(!l.compact()&&a.show_phase){
                     const auto yp=[&](double v){return top+static_cast<int>(std::lround((180.-v)/360.*(bottom-top)));};
-                    for(unsigned i=1;i<a.curve_count;++i)if(std::abs(a.cached_phase[i]-a.cached_phase[i-1])<=180)
-                        line(dc,points[i-1].x,yp(a.cached_phase[i-1]),points[i].x,yp(a.cached_phase[i]),RGB(205,159,245));
+                    // Reutilizar el trazado y una sola pluma GDI por cuadro.
+                    if(auto pen=CreatePen(PS_SOLID,1,RGB(205,159,245))){
+                        const auto old=SelectObject(dc,pen);
+                        unsigned first=0;
+                        for(unsigned i=0;i<a.curve_count;++i){
+                            points[i].y=yp(a.cached_phase[i]);
+                            if(i&&std::abs(a.cached_phase[i]-a.cached_phase[i-1])>180){
+                                if(i-first>1)Polyline(dc,points.data()+first,static_cast<int>(i-first));
+                                first=i;
+                            }
+                        }
+                        if(a.curve_count-first>1)Polyline(dc,points.data()+first,static_cast<int>(a.curve_count-first));
+                        SelectObject(dc,old);DeleteObject(pen);
+                    }
                 }
                 RestoreDC(dc,clip);
             }
             const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,tint(a.uniform_bands?accent:colors[a.selected],grid,38));
             for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false,a.uniform_bands);
             node(dc,g,b,a.selected,true,a.uniform_bands);
+            if(a.dragging){
+                const auto tag=l.band_readout(b.hz,b.gain_db);
+                if(tag.w){
+                    wchar_t value[64]{};band_readout_label(value,b);
+                    surface(dc,tag,panel,a.uniform_bands?accent:colors[a.selected]);
+                    RECT bounds{tag.x,tag.y,tag.x+tag.w,tag.y+tag.h};
+                    const auto font_before=SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
+                    SetTextColor(dc,fg);SetBkMode(dc,TRANSPARENT);
+                    DrawTextW(dc,value,-1,&bounds,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+                    SelectObject(dc,font_before);
+                }
+            }
         }
         if(l.compact()){/* No additional panels or legends. */}
         else if(a.show_phase){
@@ -1580,6 +1617,15 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         };
         for(unsigned i=0;i<s.count;++i)if(i!=a.selected)draw_node(i);
         draw_node(a.selected);
+        if(a.dragging){
+            const auto& b=s.bands[a.selected];
+            const auto tag=l.band_readout(b.hz,b.gain_db);
+            if(tag.w){
+                wchar_t value[64]{};band_readout_label(value,b);
+                c.surface(tag.x,tag.y,tag.w,tag.h,panel,a.uniform_bands?accent:colors[a.selected],5.f);
+                c.label(value,tag.x,tag.y,tag.w,tag.h,fg,F::caption,true);
+            }
+        }
     }
     if(l.compact())return;
     if(a.show_phase){
@@ -1674,6 +1720,14 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual={};a.next_drag_meter=0;
     a.drag_start_x=x;a.drag_start_y=y;a.drag_moved=false;
     InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,a.drag_axis==App::DragAxis::gain?L"Solo ganancia · Frecuencia bloqueada":a.drag_axis==App::DragAxis::frequency?L"Solo frecuencia · Ganancia bloqueada":L"Arrastre libre · Shift: ganancia · Ctrl: frecuencia (antes de arrastrar)");
+}
+void finish_graph_drag(HWND hwnd,App& a){
+    if(!a.dragging)return;
+    a.dragging=false;
+    if(GetCapture()==hwnd)ReleaseCapture();
+    // Una selección sin cambios no debe forzar otra escritura al motor.
+    if(a.drag_recorded){a.system_dirty=true;submit_system_profile(a,true);}
+    InvalidateRect(hwnd,nullptr,FALSE);
 }
 void reset_node(HWND hwnd,App& a,double x,double y){
     const unsigned hit=hit_band(hwnd,a,x,y);
@@ -2386,7 +2440,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
                 if(minimized){
                     a->reading={};clear_spectrum_hold(hwnd,*a);
-                    a->main_buffer.release();a->control_buffer.release();
+                    a->main_buffer.release();a->control_buffer.release();a->curve_cache.release();
                     if(a->session_dirty)save_session(*a);
                 }else{a->next_spectrum_sample=0;a->startup_deadline=0;}
             }
@@ -2419,9 +2473,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_LBUTTONDBLCLK:reset_node(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
     case WM_LBUTTONDOWN:begin_drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)),wp);return 0;
     case WM_MOUSEMOVE:if(a->dragging)drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;
-    case WM_LBUTTONUP:if(a->dragging){drag(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));a->dragging=false;a->system_dirty=true;submit_system_profile(*a,true);if(GetCapture()==hwnd)ReleaseCapture();}return 0;
-    case WM_CAPTURECHANGED:if(a->dragging){a->dragging=false;a->system_dirty=true;submit_system_profile(*a,true);}return 0;
-    case WM_CANCELMODE:a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();return 0;
+    case WM_LBUTTONUP:
+        if(a->dragging){
+            const auto d=dpi(hwnd);
+            drag(hwnd,*a,d.dip(GET_X_LPARAM(lp)),d.dip(GET_Y_LPARAM(lp)));
+            finish_graph_drag(hwnd,*a);
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:finish_graph_drag(hwnd,*a);return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:
         if(wp==system_timer){monitor_tick(hwnd,*a);if(!a->minimized)update_tick(*a);return 0;}
@@ -2516,14 +2576,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_COMMAND:{
         const auto captured=GetCapture();
-        if(!a->syncing_fields&&captured&&std::find(a->precision_dials.begin(),a->precision_dials.end(),captured)!=a->precision_dials.end())return 0;
-        if(!a->syncing_fields&&a->band_tracking>=0&&captured==a->band_faders[static_cast<unsigned>(a->band_tracking)])return 0;
-        if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;a->dial_tracking=-1;}
         const auto id=LOWORD(wp),event=HIWORD(wp);
-        if(a->dragging&&!a->syncing_fields){
-            // A captured gesture owns its original curve until release.
-            // Reject menus, shortcuts and synthetic combo changes that might
-            // replace the profile or active domain under the pointer.
+        // Mantener el perfil y el canal durante todo el gesto, incluso antes
+        // del primer movimiento de una perilla o del control de ganancia.
+        const bool control_capture=captured&&(captured==a->gain_slider||
+            std::find(a->precision_dials.begin(),a->precision_dials.end(),captured)!=a->precision_dials.end()||
+            std::find(a->band_faders.begin(),a->band_faders.end(),captured)!=a->band_faders.end());
+        if((a->dragging||control_capture)&&!a->syncing_fields){
             if(id==preset_id&&event==CBN_SELCHANGE)
                 set_combo_if_changed(a->preset,a->active_preset);
             if(id==count_id&&event==CBN_SELCHANGE)
@@ -2532,6 +2591,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 set_combo_if_changed(a->kind,a->model.draft().bands[a->selected].kind);
             return 0;
         }
+        if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;a->dial_tracking=-1;}
         if(id>=console_nav_base&&id<console_nav_base+console_commands.size()&&event==BN_CLICKED){
             if(!studio(hwnd).console().enabled())return 0;
             const auto command=console_commands[id-console_nav_base];

@@ -5,6 +5,13 @@ namespace ljeq {
 // UI mapping only; the editor still validates the actual filter settings.
 enum class DialKind { frequency, gain, quality, slope };
 inline constexpr int dial_ticks=1000;
+// El desplazamiento se mide desde el inicio del gesto. Con Mayús, un
+// píxel lógico equivale a un paso, independientemente de la escala de Windows.
+inline int dial_drag_tick(int start,int delta_y,unsigned dpi,bool fine) noexcept {
+    const double dip=double(delta_y)*96./(dpi?dpi:96);
+    const double tick=start+dip*(fine?1.:dial_ticks/180.);
+    return static_cast<int>(std::lround(std::clamp(tick,0.,double(dial_ticks))));
+}
 inline double dial_value(DialKind kind,int tick) noexcept {
     const double u=std::clamp(tick,0,dial_ticks)/double(dial_ticks);
     switch(kind){

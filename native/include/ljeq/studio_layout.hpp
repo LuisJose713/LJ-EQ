@@ -17,6 +17,18 @@ struct StudioLayout {
         if(compact())return {double(r.x+12),double(r.y+12),double(r.x+r.w-12),double(r.y+r.h-12)};
         return {double(r.x+46),double(r.y+97),double(r.x+r.w-43),double(console().enabled()?console().bank().y-40:r.y+r.h-41)};
     }
+    // Lectura temporal en coordenadas lógicas. Dejar el nodo y el cursor libres
+    // también en las esquinas de la vista compacta.
+    StudioRect band_readout(double hz,double db) const noexcept {
+        const auto g=graph();
+        constexpr int w=164,h=28,gap=18,inset=4;
+        if(g.right-g.left<w+2*inset||g.bottom-g.top<2*(h+gap+inset))return {};
+        const auto cx=static_cast<int>(std::lround(g.x(hz)));
+        const auto cy=static_cast<int>(std::lround(g.y(db)));
+        const int x=std::clamp(cx-w/2,int(g.left)+inset,int(g.right)-w-inset);
+        const int y=cy-gap-h>=g.top+inset?cy-gap-h:cy+gap;
+        return {x,y,w,h};
+    }
     StudioRect graph_title() const noexcept {
         const auto r=graph_panel();return {r.x+16,r.y+8,std::min(226,r.w-292),26};
     }

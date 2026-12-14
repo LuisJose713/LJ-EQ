@@ -14,5 +14,16 @@ for(auto kind:{DialKind::frequency,DialKind::gain,DialKind::quality,DialKind::sl
 check(std::abs(dial_value(DialKind::frequency,500)-std::sqrt(20.*20000.))<1e-10);
 check(dial_value(DialKind::gain,500)==0);
 check(std::abs(dial_value(DialKind::quality,500)-std::sqrt(.25*10.))<1e-12);
+for(unsigned dpi:{96u,120u,144u,192u,240u,288u}){
+    const int pixels=static_cast<int>(36*dpi/96);
+    check(dial_drag_tick(500,-pixels,dpi,false)==300);
+    check(dial_drag_tick(500,pixels,dpi,false)==700);
+    check(dial_drag_tick(500,-pixels,dpi,true)==464);
+    check(dial_drag_tick(500,pixels,dpi,true)==536);
+    check(dial_drag_tick(500,0,dpi,true)==500);
+    check(dial_drag_tick(3,-pixels,dpi,true)==0);
+    check(dial_drag_tick(999,pixels,dpi,true)==dial_ticks);
+}
+check(dial_drag_tick(500,-1,0,true)==499);
 std::cout<<"PASS: "<<n<<" precision dial checks\n";
 }

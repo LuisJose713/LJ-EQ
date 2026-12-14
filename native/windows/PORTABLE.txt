@@ -58,10 +58,16 @@ No desactives el motor externo que ya funciona ni las protecciones de Windows.
 
 Edición y actualizaciones
 
-Los puntos del gráfico permiten cambiar frecuencia y ganancia con el ratón.
-También puedes escribir los valores mientras suena el audio. Deshacer,
-Rehacer y Comparar A/B están sobre las bandas. Studio guarda la última curva
-para la próxima sesión. Prueba señal genera una señal interna para los medidores.
+Al arrastrar un punto verás su frecuencia y ganancia junto al cursor.
+En el gráfico, mantén Mayús al empezar para mover solo la ganancia o Ctrl
+para mover solo la frecuencia. En la vista compacta el arrastre normal es
+vertical. Haz doble clic en un punto para devolver su ganancia a 0 dB.
+
+En la consola amplia, arrastra las perillas verticalmente. Si empiezas con
+Mayús, el ajuste es más fino hasta soltar el ratón. También puedes escribir
+los valores mientras suena el audio. Cada arrastre se deshace en un paso
+desde Herramientas. Studio guarda la última curva para la próxima sesión.
+Prueba señal genera una señal interna para los medidores.
 
 Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
 un ZIP disponible. Pulsa Nueva versión para leer los cambios y descargarla.

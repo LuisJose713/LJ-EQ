@@ -10,7 +10,7 @@
 namespace studio_ui {
 // Native trackbar accessibility and keyboard behavior, rotary appearance.
 // Drag vertically relative to the initial position (no click-to-jump).
-struct DialGesture {int start_y=0,start_tick=0;bool active=false;};
+struct DialGesture {int start_y=0,start_tick=0;unsigned dpi=96;bool active=false,fine=false;};
 inline LRESULT CALLBACK dial_drag(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
     auto* g=reinterpret_cast<DialGesture*>(data);
     auto finish=[&](){
@@ -25,20 +25,21 @@ inline LRESULT CALLBACK dial_drag(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR i
     }
     if(msg==WM_LBUTTONDOWN&&IsWindowEnabled(h)){
         SetFocus(h);g->start_y=GET_Y_LPARAM(lp);
+        g->dpi=GetDpiForWindow(h);g->fine=(wp&MK_SHIFT)!=0;
         g->start_tick=static_cast<int>(SendMessageW(h,TBM_GETPOS,0,0));
         SetCapture(h);g->active=GetCapture()==h;return 0;
     }
-    if(msg==WM_MOUSEMOVE&&g->active&&GetCapture()==h){
-        const auto d=GetDpiForWindow(h);
-        const double delta=double(GET_Y_LPARAM(lp)-g->start_y)*96./(d?d:96);
-        const int tick=std::clamp(g->start_tick+static_cast<int>(std::lround(delta*ljeq::dial_ticks/180.)),0,ljeq::dial_ticks);
+    // Windows puede agrupar los movimientos. Usar también la posición final
+    // del botón, sin reinterpretar Mayús si se soltó durante el arrastre.
+    if((msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP)&&g->active&&GetCapture()==h){
+        const int tick=ljeq::dial_drag_tick(g->start_tick,GET_Y_LPARAM(lp)-g->start_y,g->dpi,g->fine);
         if(tick!=SendMessageW(h,TBM_GETPOS,0,0)){
             SendMessageW(h,TBM_SETPOS,TRUE,tick);
             SendMessageW(GetParent(h),WM_VSCROLL,MAKEWPARAM(TB_THUMBTRACK,tick),reinterpret_cast<LPARAM>(h));
         }
+        if(msg==WM_LBUTTONUP){finish();if(GetCapture()==h)ReleaseCapture();}
         return 0;
     }
-    if(msg==WM_LBUTTONUP&&g->active){finish();if(GetCapture()==h)ReleaseCapture();return 0;}
     if(msg==WM_CAPTURECHANGED||msg==WM_CANCELMODE||(msg==WM_ENABLE&&!wp)){
         finish();if(GetCapture()==h)ReleaseCapture();
     }

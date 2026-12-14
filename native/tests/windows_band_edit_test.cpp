@@ -6,6 +6,8 @@
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
 #include <ljeq/music_presets.hpp>
+#include <ljeq/precision_dial.hpp>
+#include <commctrl.h>
 #include <ljeq/studio_layout.hpp>
 #include <cmath>
 #include <iostream>
@@ -287,6 +289,34 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
+        // La consola amplia usa perillas nativas. Comprobar el último punto
+        // incluso si Windows agrupa todos los mensajes de movimiento.
+        RECT wide_bounds{0,0,dpi.px(1280),dpi.px(800)};
+        AdjustWindowRectExForDpi(&wide_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
+        SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left,wide_bounds.bottom-wide_bounds.top,
+                     SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        const auto dial=GetDlgItem(window,6441);
+        check(dial&&IsWindowVisible(dial)&&IsWindowEnabled(dial),"perilla de ganancia visible");
+        const auto tick=static_cast<int>(SendMessageW(dial,TBM_GETPOS,0,0));
+        const auto anchor=MAKELPARAM(dpi.px(30),dpi.px(40));
+        const auto up=MAKELPARAM(dpi.px(30),dpi.px(4));
+        SendMessageW(dial,WM_LBUTTONDOWN,MK_LBUTTON|MK_SHIFT,anchor);
+        check(GetCapture()==dial,"captura de la perilla");
+        select(window,113,5);
+        check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"conservar perfil durante el gesto");
+        SendMessageW(dial,WM_LBUTTONUP,0,up);
+        const auto fine_tick=ljeq::dial_drag_tick(tick,dpi.px(4)-dpi.px(40),dpi.dpi,true);
+        check(GetCapture()!=dial&&SendMessageW(dial,TBM_GETPOS,0,0)==fine_tick,"ajuste fino hasta soltar el botón");
+        const auto target_gain=ljeq::dial_value(ljeq::DialKind::gain,ljeq::dial_ticks-fine_tick);
+        check(std::abs(std::stod(value(gain))-target_gain)<.0001&&value(hz)==prior_hz,"ganancia final sin cambio de frecuencia");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(gain)==prior_gain,"deshacer ajuste fino");
+        SendMessageW(dial,WM_LBUTTONDOWN,MK_LBUTTON,anchor);
+        SendMessageW(dial,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(dpi.px(30),dpi.px(32)));
+        SendMessageW(dial,WM_LBUTTONUP,0,up);
+        check(std::stod(value(gain))>target_gain,"recorrido normal de la perilla");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(gain)==prior_gain&&value(hz)==prior_hz,"un solo paso por arrastre");
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);

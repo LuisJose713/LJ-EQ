@@ -39,6 +39,15 @@ unsigned validate(int w,int h){
 }
 int main(){
     unsigned cases=0;
+    for(const auto l:{StudioLayout{420,240},StudioLayout{900,610},StudioLayout{1920,1080},StudioLayout{3840,2160}}){
+        const auto g=l.graph();
+        for(double hz:{20.,25.,630.,16000.,20000.})for(double db:{-24.,-6.,0.,14.,24.}){
+            const auto r=l.band_readout(hz,db);
+            check(r.w>0&&r.h>0&&r.x>=g.left&&r.y>=g.top&&r.x+r.w<=g.right&&r.y+r.h<=g.bottom);
+            check(r.y+r.h<=g.y(db)-16||r.y>=g.y(db)+16);
+        }
+    }
+    check(StudioLayout{100,80}.band_readout(630,0).w==0);
     for(int w:{900,1100,1440,1919,1920,2560,3840})for(int h:{610,760,900,1440,2160})cases+=validate(w,h);
     for(int width:{1920,2560,3840})for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u}){
         const int height=width==1920?1080:width==2560?1440:2160;

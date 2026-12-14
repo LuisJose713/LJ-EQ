@@ -1,0 +1,5 @@
+# LJ-EQ Studio — Carbon
+
+Visual direction approved 2026-12-14: graphite background #141619, panel #1B1D21, steel #5B6068, bronze #C8A97F, silver #E3E4E5. Technical hierarchy: horizontal navigation, profiles and commands, secondary frequency response, dominant 5–16 band vertical faders, precision editor and one master/status strip. Keep actual route and measurements, compact mode, multicolor preference, native keyboard/accessibility, independent channels and DSP unchanged.
+
+This first Windows increment changes palette, fader height, caps/ticks and frequency/value readouts. The existing inspector and meter positions are intentionally retained pending native screenshot review; the final horizontal precision strip and full-width bank from the approved concept are not yet implemented. No installer, release or DSP changes. Verify layout at 1200×760 and larger, DPI 100–200%, 5/16 bands, disabled/bypass/focus, graph drag, compact window, and visibility preferences. Require native build and actual screenshot review before merge.

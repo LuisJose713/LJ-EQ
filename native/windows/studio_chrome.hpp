@@ -9,7 +9,7 @@
 
 namespace studio_ui {
 namespace chrome {
-inline constexpr COLORREF canvas=RGB(13,16,22),ink=RGB(240,244,249),muted=RGB(161,175,193),hover=RGB(36,57,65),line=RGB(23,28,37);
+inline constexpr COLORREF canvas=RGB(13,15,17),ink=RGB(227,228,229),muted=RGB(160,164,170),hover=RGB(52,46,39),line=RGB(48,51,56);
 struct State {int hot=HTNOWHERE,pressed=HTNOWHERE;};
 struct Geometry {
     RECT caption{},outer{},client{};std::array<RECT,3> buttons{};
@@ -206,7 +206,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
         const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
-        const auto border=focus?RGB(68,222,194):RGB(43,52,65);
+        const auto border=focus?RGB(200,169,127):RGB(43,52,65);
         chrome::fill(dc,r,combo?chrome::line:chrome::canvas);
         wchar_t label[1024]{};
         RECT text=r;
@@ -222,7 +222,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
             const int d=chrome::px(h,14),y=(r.top+r.bottom-d)/2;
             RECT box{r.left+2,y,r.left+2+d,y+d};
             const bool checked=SendMessageW(h,BM_GETCHECK,0,0)==BST_CHECKED;
-            chrome::fill(dc,box,checked?RGB(68,222,194):chrome::line);
+            chrome::fill(dc,box,checked?RGB(200,169,127):chrome::line);
             auto b=CreateSolidBrush(border);if(b){FrameRect(dc,&box,b);DeleteObject(b);}
             if(checked){if(auto p=CreatePen(PS_SOLID,2,chrome::canvas)){auto old=SelectObject(dc,p);MoveToEx(dc,box.left+d/5,box.top+d/2,nullptr);LineTo(dc,box.left+d*2/5,box.top+d*3/4);LineTo(dc,box.left+d*4/5,box.top+d/4);SelectObject(dc,old);DeleteObject(p);}}
             text.left=box.right+chrome::px(h,7);

@@ -32,13 +32,13 @@ struct ConsoleLayout {
     }
     constexpr ConsoleRect inspector()const noexcept{return {width-studio_margin-270-meter_space(),content_top(),270,panel_height()};}
     constexpr ConsoleRect meter()const noexcept{return meters()?ConsoleRect{width-studio_margin-104,content_top(),104,panel_height()}:ConsoleRect{};}
-    constexpr ConsoleRect bank()const noexcept{const auto p=panel();return {p.x+12,p.y+p.h-106,p.w-24,96};}
+    constexpr ConsoleRect bank()const noexcept{const auto p=panel();const int h=std::clamp(p.h/3,160,240);return {p.x+12,p.y+p.h-h-10,p.w-24,h};}
     constexpr ConsoleRect fader(unsigned index,unsigned count)const noexcept{
         if(count<5||count>16||index>=count)return {};
         const auto b=bank();const int x=b.x+b.w*int(index)/int(count),next=b.x+b.w*int(index+1)/int(count);
-        return {x+2,b.y+3,next-x-4,b.h-26};
+        return {x+2,b.y+3,next-x-4,b.h-42};
     }
-    constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{auto f=fader(index,count);if(!f.w)return {};return {f.x,f.y+f.h,f.w,19};}
+    constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{auto f=fader(index,count);if(!f.w)return {};return {f.x,f.y+f.h,f.w,35};}
     constexpr ConsoleRect footer()const noexcept{return {studio_margin,height-studio_margin-studio_footer_height,width-2*studio_margin,studio_footer_height};}
     constexpr ConsoleRect gain()const noexcept{const auto f=footer();return {f.x+8,f.y+17,280,26};}
     constexpr ConsoleRect status()const noexcept{const auto f=footer();return {f.x+304,f.y+17,f.w-316,26};}

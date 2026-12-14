@@ -58,12 +58,16 @@ public:
     int32_t processed_revision(uint64_t& revision) const noexcept{return ljeq_processed_revision(engine,&revision);}
     // Configure only with processing and control threads quiescent.
     int32_t configure_dynamic_band(uint32_t slot,const ljeq_dynamic_band_v1& band) noexcept {
+        if(slot>=dynamic_bands.size())return LJEQ_INVALID;
         const auto rc=ljeq_configure_dynamic_band(engine,slot,&band);
-        if(rc==LJEQ_OK)dynamic_bands[slot]=band;return rc;
+        if(rc==LJEQ_OK)dynamic_bands[slot]=band;
+        return rc;
     }
     int32_t submit_dynamic_band(uint32_t slot,const ljeq_dynamic_band_v1& band) noexcept {
+        if(slot>=dynamic_bands.size())return LJEQ_INVALID;
         const auto rc=ljeq_submit_dynamic_band(engine,slot,&band);
-        if(rc==LJEQ_OK)dynamic_bands[slot]=band;return rc;
+        if(rc==LJEQ_OK)dynamic_bands[slot]=band;
+        return rc;
     }
     int32_t configure_limiter(uint32_t enabled,double ceiling,double release) noexcept {
         const auto rc=ljeq_configure_limiter(engine,enabled,ceiling,release);
@@ -142,8 +146,10 @@ public:
     // Accept exact alias and overlap via memmove. Invalid input produces silence
     // when the output range is valid; invalid output is left untouched.
     Result process(std::span<const float> input,std::span<float> output,uint32_t frames,bool silent_input=false) noexcept {
-        if(!engine||frames>maximum||frames>output.size()/channels)return {LJEQ_INVALID,false};
+        if(!engine||frames>maximum||channels<1||channels>2)return {LJEQ_INVALID,false};
+        // El bloqueo limita los cuadros a LJEQ_MAX_BLOCK_FRAMES y los canales a dos.
         const auto n=std::size_t(frames)*channels;
+        if(n>output.size())return {LJEQ_INVALID,false};
         if(!n)return {LJEQ_OK,true};
         if(!silent_input&&input.size()<n){std::fill_n(output.data(),n,0.f);return {LJEQ_INVALID,true};}
         if(silent_input)std::fill_n(output.data(),n,0.f);

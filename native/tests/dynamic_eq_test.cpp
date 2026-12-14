@@ -14,7 +14,10 @@ int main(){
         ljeq_dynamic_band_v1 band{sizeof(band),1,1000,4,-30,-12,5,50};
         check(effect.configure_dynamic_band(15,band)==LJEQ_OK);
         auto bad=band;bad.q=std::numeric_limits<double>::quiet_NaN();check(effect.configure_dynamic_band(15,bad)==LJEQ_INVALID);
-        check(effect.configure_dynamic_band(16,band)==LJEQ_INVALID);
+        for(const auto slot:{LJEQ_MAX_BANDS,std::numeric_limits<uint32_t>::max()}){
+            check(effect.configure_dynamic_band(slot,band)==LJEQ_INVALID);
+            check(effect.submit_dynamic_band(slot,band)==LJEQ_INVALID);
+        }
         std::array<float,1024> in{},out{};uint64_t clock=0;
         auto measure=[&](double hz,double amp){
             double a=0,b=0;

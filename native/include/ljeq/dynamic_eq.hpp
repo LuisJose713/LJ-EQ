@@ -15,6 +15,7 @@ class DynamicEq {
     struct Filter {
         double b0=1,b1=0,b2=0,a1=0,a2=0;
         std::array<double,2> z1{},z2{};
+        bool operator==(const Filter&) const noexcept = default;
         bool same(const Filter& f)const noexcept{return b0==f.b0&&b1==f.b1&&b2==f.b2&&a1==f.a1&&a2==f.a2;}
         double tick(double x,unsigned ch) noexcept {
             const double y=b0*x+z1[ch];
@@ -26,6 +27,7 @@ class DynamicEq {
         }
     };
     struct Stage {
+        bool operator==(const Stage&) const noexcept = default;
         bool enabled=false;Filter detector,cut;
         double threshold_power=1,attack=1,release=1,envelope=0,mix=0;
         void tick(double detector_l,double detector_r,double& left,double& right) noexcept {
@@ -43,7 +45,10 @@ class DynamicEq {
         }
     };
 public:
-    struct PreparedBand {Stage stage{};unsigned slot=0,fade_frames=0;};
+    struct PreparedBand {
+        Stage stage{};unsigned slot=0,fade_frames=0;
+        bool operator==(const PreparedBand&) const noexcept = default;
+    };
 private:
     struct Slot {
         Stage current{},next{},pending{};

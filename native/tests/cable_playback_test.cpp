@@ -1,0 +1,235 @@
+#include <ljeq/cable_playback.hpp>
+#include <ljeq/stream_bridge.hpp>
+#include <ljeq/stream_watchdog.hpp>
+#include <atomic>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <thread>
+#include <string_view>
+#include <vector>
+using namespace ljeq;
+
+#define REQUIRE(x) do { if(!(x))throw std::runtime_error(#x); } while(false)
+AdvancedProfile flat(){
+    AdvancedProfile p{};
+    REQUIRE(ljeq_defaults(&p.first,sizeof(p.first))==LJEQ_OK);
+    p.second=p.first;
+    return p;
+}
+ljeq_dynamic_band_v1 cut(double db){
+    return {sizeof(ljeq_dynamic_band_v1),1,1000,4,-60,db,2,50};
+}
+void verify_bridge(unsigned rate){
+    CablePlayback player;
+    auto p=flat();
+    REQUIRE(player.start(rate,2,p)&&player.supports_split());
+    const WaveFormat format{SampleType::ieee_float,rate,2,32,32,8};
+    const unsigned block=rate/100,target=rate/50;
+    auto bridge=std::make_unique<StreamBridge<2,true>>(player.get(),format,format,target);
+    REQUIRE(bridge->ready());
+    std::vector<float> pcm(2*block);
+    std::vector<uint8_t> bytes(8*block);
+    REQUIRE(bridge->pull(bytes,block)==LJEQ_OK);
+    REQUIRE(!bridge->playback_stats().missing_frames&&!player.processed());
+    REQUIRE(bridge->push({},target,true));
+    // Each 10 ms block contains exactly ten cycles. Compare both output
+    // channels with the input RMS after settling, including the resampler.
+    auto measure=[&](double left,double right,bool opposite=false){
+        double power[2]{};
+        for(unsigned n=0;n<20;++n){
+            for(unsigned i=0;i<block;++i){
+                pcm[2*i]=float(.1*std::sin(2*std::numbers::pi*1000*i/rate));
+                pcm[2*i+1]=opposite?-pcm[2*i]:pcm[2*i];
+            }
+            REQUIRE(encode_wave_pcm(format,pcm,bytes,block)&&bridge->push(bytes,block));
+            REQUIRE(bridge->pull(bytes,block)==LJEQ_OK&&decode_wave_pcm(format,bytes,pcm,block));
+            for(unsigned i=0;i<pcm.size();++i){
+                REQUIRE(std::isfinite(pcm[i]));
+                if(n>=15)power[i%2]+=double(pcm[i])*pcm[i];
+            }
+        }
+        const auto db=[&](unsigned c){return 10*std::log10(power[c]/(.005*5*block));};
+        REQUIRE(std::abs(db(0)-left)<.05&&std::abs(db(1)-right)<.05);
+        REQUIRE(player.processed()==player.requested()&&!bridge->playback_stats().missing_frames);
+    };
+    measure(0,0);
+    p.domain=LJEQ_EQ_LR;p.first.preamp_db=-3;p.second.preamp_db=-12;
+    REQUIRE(player.update(p));
+    measure(-3,-12);
+    p.second.bypass=1;
+    REQUIRE(player.update(p));
+    measure(-3,0);
+    p.second.bypass=0;p.domain=LJEQ_EQ_MS;
+    REQUIRE(player.update(p));
+    measure(-3,-3);
+    measure(-12,-12,true);
+    p.dynamic.back()=cut(-9);
+    REQUIRE(player.update(p));
+    measure(-12,-12);
+    const auto accepted=player.requested();
+    auto bad=p;bad.first.preamp_db=0;bad.dynamic[0]=cut(-3);bad.dynamic.back().q=0;
+    REQUIRE(!player.update(bad)&&player.edit_rejected()&&player.requested()==accepted);
+    measure(-12,-12);
+    p=flat();p.dynamic.fill(cut(-1));
+    REQUIRE(player.update(p)&&!player.edit_rejected());
+    measure(-16,-16);
+    REQUIRE(player.update(flat()));
+    measure(0,0);
+    for(int i=0;i<4;++i)REQUIRE(bridge->pull(bytes,block)==LJEQ_OK);
+    REQUIRE(bridge->playback_stats().missing_frames>0);
+    REQUIRE(bridge->stats().missing_frames==block+bridge->playback_stats().missing_frames);
+    std::cout<<rate<<" Hz: linked, L/R, M/S, bypass, 16 dynamic slots and removal within 0.05 dB\n";
+}
+void verify_startup(){
+    constexpr unsigned block=480,rate=48000;
+    const WaveFormat format{SampleType::ieee_float,rate,1,32,32,4};
+    CablePlayback player;
+    REQUIRE(player.start(rate,1,flat()));
+    auto bridge=std::make_unique<StreamBridge<1,true>>(player.get(),format,format,2*block);
+    REQUIRE(bridge->ready());
+    std::array<uint8_t,4*block> buffer{};
+    StreamWatchdog watchdog(0,2000,rate/2);
+    auto check_render=[&](unsigned now){
+        REQUIRE(bridge->pull(buffer,block)==LJEQ_OK);
+        watchdog.rendered(now,block);
+        const auto counters=bridge->playback_stats();
+        return watchdog.check(now,counters.missing_frames,counters.dropped_frames);
+    };
+    // Render starts 550 ms before the first packet. The two-second stall
+    // timeout is still in force, but the 500 ms playback loss budget is intact.
+    for(unsigned i=1;i<=55;++i)REQUIRE(check_render(i*10)==StreamFault::none);
+    REQUIRE(!player.processed()&&bridge->stats().missing_frames==55*block);
+    REQUIRE(bridge->push({},3*block,true));
+    watchdog.captured(560,3*block);
+    REQUIRE(check_render(560)==StreamFault::none&&player.processed()==1);
+    REQUIRE(bridge->playback_stats().missing_frames==0);
+    // Refill silence after the first real packet must count. A genuine
+    // outage still trips the original fault threshold.
+    for(unsigned i=1;i<60&&watchdog.status()==StreamFault::none;++i)check_render(560+i*10);
+    REQUIRE(watchdog.status()==StreamFault::excessive_underrun);
+    REQUIRE(bridge->playback_stats().missing_frames>rate/2);
+}
+void verify_control(){
+    CablePlayback player;
+    auto p=flat();p.domain=LJEQ_EQ_LR;
+    REQUIRE(!player.start(48000,1,p));
+    p.domain=0;
+    REQUIRE(player.start(48000,1,p)&&!player.supports_split());
+    p.domain=LJEQ_EQ_MS;
+    REQUIRE(!player.update(p));
+    player.stop();
+    p=flat();p.first.bypass=1;p.dynamic[0]=cut(-6);
+    REQUIRE(player.start(48000,2,p));
+    auto* e=player.get();
+    REQUIRE(ljeq_submit(e,&p.first)==LJEQ_INVALID&&ljeq_enable_latest_control(e)==LJEQ_INVALID);
+    REQUIRE(ljeq_submit_dynamic_band(e,0,&p.dynamic[0])==LJEQ_INVALID);
+    ljeq_playback_v1 v{};v.first=p.first;
+    REQUIRE(ljeq_submit_playback(e,&v,2)==LJEQ_INVALID);
+    v.struct_size=sizeof(v);
+    REQUIRE(ljeq_submit_playback(e,&v,1)==LJEQ_INVALID);
+    v.dynamic_bands[15].enabled=1;
+    REQUIRE(ljeq_submit_playback(e,&v,2)==LJEQ_INVALID);
+    std::array<float,1920> pcm{};
+    REQUIRE(ljeq_process(e,pcm.data(),0)==LJEQ_OK&&!player.processed());
+    REQUIRE(ljeq_process(e,pcm.data(),1)==LJEQ_OK&&player.processed()==1);
+    REQUIRE(player.update(flat()));
+    REQUIRE(ljeq_process(e,pcm.data(),959)==LJEQ_OK&&player.processed()==1);
+    REQUIRE(ljeq_process(e,pcm.data(),1)==LJEQ_OK&&player.processed()==2);
+    pcm.fill(1.5f);
+    REQUIRE(ljeq_process(e,pcm.data(),960)>=0);
+    const double ceiling=std::pow(10.,-1./20);
+    for(float x:pcm)REQUIRE(std::abs(x)<=ceiling+1e-6&&x>.8);
+}
+void stress(){
+    CablePlayback player;
+    REQUIRE(player.start(48000,2,flat()));
+    std::atomic<bool> done{false};
+    std::jthread writer([&]{
+        auto p=flat();
+        for(unsigned n=0;n<10000;++n){
+            p.domain=n%3;p.first.preamp_db=-double(n%20);
+            p.dynamic[n%16]=cut(-double(n%6));
+            REQUIRE(player.update(p));
+        }
+        p=flat();p.domain=LJEQ_EQ_LR;p.second.preamp_db=-6;
+        REQUIRE(player.update(p));
+        done.store(true);
+    });
+    std::array<float,256> pcm{};
+    uint64_t last=0;
+    unsigned tail=0;
+    while(tail<60){
+        if(done.load())++tail;
+        pcm.fill(.1f);
+        REQUIRE(ljeq_process(player.get(),pcm.data(),128)==LJEQ_OK);
+        const auto current=player.processed();
+        REQUIRE(current>=last&&current<=10002);
+        last=current;
+        for(float x:pcm)REQUIRE(std::isfinite(x)&&std::abs(x)<.9);
+    }
+    writer.join();
+    REQUIRE(last==10002&&last==player.requested());
+    REQUIRE(std::abs(pcm[0]-.1)<1e-6&&std::abs(pcm[1]-.05011872)<1e-6);
+}
+// Accelerated 30-minute continuity check. No wall-clock sleeps or hardware.
+// Drain analysis synchronously so worker scheduling cannot mask DSP loss.
+void soak(){
+    constexpr unsigned rate=48000,block=480,target=960,blocks=30*60*100;
+    const WaveFormat format{SampleType::ieee_float,rate,2,32,32,8};
+    CablePlayback player;
+    auto p=flat();
+    p.first.count=16;p.first.preamp_db=-8;
+    for(unsigned i=0;i<16;++i){
+        const double hz=40*std::pow(400.,i/15.);
+        p.first.bands[i]={hz,i%2?5.:-3.,1,.85,LJEQ_BELL,1};
+        p.dynamic[i]=cut(-1);p.dynamic[i].hz=hz;
+    }
+    p.second=p.first;p.domain=LJEQ_EQ_LR;
+    REQUIRE(player.start(rate,2,p));
+    auto bridge=std::make_unique<StreamBridge<2,true>>(player.get(),format,format,target);
+    std::array<float,block*2> pcm{};
+    std::array<uint8_t,block*8> input{},output{};
+    for(unsigned i=0;i<block;++i){
+        pcm[2*i]=float(.2*std::sin(2*std::numbers::pi*i*10/block));
+        pcm[2*i+1]=float(.15*std::sin(2*std::numbers::pi*i*3/block));
+    }
+    REQUIRE(encode_wave_pcm(format,pcm,input,block)&&bridge->push({},target,true));
+    ljeq_spectrum_v1 fft{};ljeq_loudness_v1 loud{};ljeq_meter_v3 meter{};
+    for(unsigned n=0;n<blocks;++n){
+        if(n%100==0){
+            p.domain=(n/100)%3;
+            p.second.bands[(n/100)%16].gain_db=n%200?4:-4;
+            p.dynamic[(n/100)%16].range_db=n%200?-1:-2;
+            REQUIRE(player.update(p));
+        }
+        REQUIRE(bridge->push(input,block)&&bridge->pull(output,block)==LJEQ_OK);
+        REQUIRE(decode_wave_pcm(format,output,pcm,block));
+        double power=0;
+        for(float v:pcm){REQUIRE(std::isfinite(v)&&std::abs(v)<=.891252);power+=double(v)*v;}
+        if(n>=3)REQUIRE(power>.0001);
+        if(n%100==99)REQUIRE(player.requested()==player.processed());
+        for(;;){
+            const auto rc=ljeq_spectrum_poll(player.get(),&fft,sizeof(fft));
+            if(rc==LJEQ_BUSY)break;
+            REQUIRE(rc==LJEQ_OK&&!fft.gaps&&!fft.dropped_frames);
+        }
+        const auto rc=ljeq_loudness_poll(player.get(),&loud,sizeof(loud));
+        REQUIRE(rc==LJEQ_BUSY||(rc==LJEQ_OK&&!loud.gaps&&!loud.dropped_frames));
+        REQUIRE(ljeq_meter_read_v3(player.get(),&meter,sizeof(meter))==LJEQ_OK);
+        REQUIRE(meter.audio.audio.frames==uint64_t(n+1)*block&&!meter.audio.audio.clip_blocks);
+        if(n%30000==29999)std::cout<<(n+1)/6000<<" min PCM, revision "<<player.processed()<<std::endl;
+    }
+    REQUIRE(!bridge->stats().missing_frames&&!bridge->stats().dropped_frames);
+    REQUIRE(fft.end_frame>=(blocks-10)*block&&loud.end_frame>=(blocks-100)*block);
+}
+int main(int argc,char** argv){
+    try{
+        if(argc==2&&std::string_view(argv[1])=="--soak"){soak();return 0;}
+        REQUIRE(argc==1);
+        verify_startup();
+        verify_control();
+        for(unsigned rate:{44100,48000,96000,192000})verify_bridge(rate);
+        stress();
+    }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}
+}

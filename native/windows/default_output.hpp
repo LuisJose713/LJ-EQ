@@ -133,6 +133,17 @@ class DefaultOutput {
         if(FAILED(hr)||!stream.info.mix)return FAILED(hr)?hr:AUDCLNT_E_UNSUPPORTED_FORMAT;
         const auto format=*stream.info.mix;
         info.rate=format.rate;info.channels=format.channels;info.endpoint_ready=true;
+        // Metadata polling belongs to the monitor, never the render callback.
+        // Use a fresh, uninitialized client because a still-running loopback
+        // can describe the previous format after a same-device change.
+        const auto refresh_binding=[&]{
+            Stream fresh;
+            if(FAILED(inspect(enumerator,info.id.c_str(),eRender,fresh))||
+               !ljeq::same_render_binding(stream.info,fresh.info))return false;
+            info.effect=endpoint_effect(info.guid);
+            info.native=native_presence(info.guid);
+            return true;
+        };
         // The endpoint APO handles audible EQ independently of loopback.
         // While minimized, keep device/format/effect metadata current but
         // don't start a capture client, DSP analysis worker, FFT or loudness.
@@ -148,12 +159,7 @@ class DefaultOutput {
                     last_device=now;
                 }
                 if(now-last_effect>=3000){
-                    // Same-ID format and effect checks at a slower idle cadence.
-                    Stream fresh;
-                    const auto inspected=inspect(enumerator,info.id.c_str(),eRender,fresh);
-                    if(FAILED(inspected)||!fresh.format||fresh.format->nSamplesPerSec!=info.rate||
-                       fresh.format->nChannels!=info.channels)return S_FALSE;
-                    info.effect=endpoint_effect(info.guid);info.native=native_presence(info.guid);
+                    if(!refresh_binding())return S_FALSE;
                     publish(info);last_effect=now;
                 }
             }
@@ -183,7 +189,10 @@ class DefaultOutput {
                 if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
                 last_check=now;
             }
-            if(now-last_effect>=3000){info.effect=endpoint_effect(info.guid);info.native=native_presence(info.guid);last_effect=now;}
+            if(now-last_effect>=3000){
+                if(!refresh_binding())return S_FALSE;
+                last_effect=now;
+            }
             if(event==WAIT_OBJECT_0)for(unsigned packet=0;packet<16;++packet){
                 UINT32 available=0;hr=client->GetNextPacketSize(&available);
                 if(FAILED(hr))return hr;
@@ -225,6 +234,8 @@ class DefaultOutput {
             auto hr=default_render_id(enumerator.Get(),current.id);
             if(SUCCEEDED(hr))hr=capture(enumerator.Get(),current,token);
             if(token.stop_requested())break;
+            // Stale device loss is different from a transient meter error.
+            if(hr==AUDCLNT_E_DEVICE_INVALIDATED||hr==AUDCLNT_E_RESOURCES_INVALIDATED)hr=S_FALSE;
             // A failed capture may still describe a usable endpoint, but
             // never publish its inventory after the default device changed.
             if(hr!=S_FALSE&&!current.id.empty()){

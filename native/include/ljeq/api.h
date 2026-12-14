@@ -108,6 +108,9 @@ LJEQ_API int32_t ljeq_defaults(ljeq_settings_v1* settings, uint32_t bytes);
 /* Create/destroy outside the audio callback; quiesce producer and consumer before destroy. */
 LJEQ_API int32_t ljeq_create(uint32_t rate, uint32_t channels, const ljeq_settings_v1* settings, ljeq_engine** out);
 LJEQ_API void ljeq_destroy(ljeq_engine* engine);
+/* Check the immutable interleaved PCM layout before binding a bridge.
+   Returns LJEQ_OK on an exact match, LJEQ_INVALID otherwise. */
+LJEQ_API int32_t ljeq_check_format(const ljeq_engine* engine, uint32_t rate, uint32_t channels);
 /* Optional linked sample-peak limiter. Configure only while audio/control are quiescent.
    enabled=0/1; ceiling -12..0 dBFS, release 10..1000 ms. No lookahead/true-peak. */
 LJEQ_API int32_t ljeq_configure_limiter(ljeq_engine* engine, uint32_t enabled, double ceiling_db, double release_ms);
@@ -143,6 +146,18 @@ LJEQ_API int32_t ljeq_enable_latest_control(ljeq_engine* engine);
    transition. As with create(), output is null on failure. */
 LJEQ_API int32_t ljeq_create_split(uint32_t rate, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, ljeq_engine** out);
 LJEQ_API int32_t ljeq_submit_split(ljeq_engine* engine, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, uint64_t revision);
+/* Desktop playback mode. The complete profile is validated and prepared on
+   the control thread. Mono requires domain=0. A zero dynamic struct_size
+   denotes an empty slot. Bypass affects the static filter bank and preamp.
+   Do not mix single-bank submissions with this mode. One producer, strictly
+   increasing nonzero revisions; only the newest pending profile is retained. */
+typedef struct ljeq_playback_v1 {
+    uint32_t struct_size, domain;
+    ljeq_settings_v1 first, second;
+    ljeq_dynamic_band_v1 dynamic_bands[LJEQ_MAX_BANDS];
+} ljeq_playback_v1;
+LJEQ_API int32_t ljeq_create_playback(uint32_t rate, uint32_t channels, const ljeq_playback_v1* profile, uint64_t revision, ljeq_engine** out);
+LJEQ_API int32_t ljeq_submit_playback(ljeq_engine* engine, const ljeq_playback_v1* profile, uint64_t revision);
 /* Most recent revision whose DSP transition has completed on a nonempty PCM
    block. Zero before processing, or for untagged settings. Does not confirm
    physical playback or compensate for any enabled lookahead delay. */

@@ -172,7 +172,7 @@ inline std::filesystem::path choose_profile(HWND owner,bool save){
         return result==IDOK?state.result:std::filesystem::path{};
     }catch(...){return {};}
 }
-inline bool save_profile(const std::filesystem::path& path,std::string_view raw){
+inline bool save_profile(const std::filesystem::path& path,std::string_view raw,bool replace=true){
     if(path.empty()||raw.empty()||raw.size()>ljeq::AdvancedProfileCodec::max_bytes)return false;
     // Create a unique same-directory file atomically, with no reopen window.
     // Never follow a destination reparse point or replace a directory.
@@ -193,10 +193,10 @@ inline bool save_profile(const std::filesystem::path& path,std::string_view raw)
     DWORD bytes=0;
     bool ok=WriteFile(f,raw.data(),static_cast<DWORD>(raw.size()),&bytes,nullptr)&&bytes==raw.size()&&FlushFileBuffers(f);
     if(!CloseHandle(f))ok=false;
-    if(ok)ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(ok)ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|(replace?MOVEFILE_REPLACE_EXISTING:0))!=0;
     if(!ok)DeleteFileW(temp.c_str());return ok;
 }
-inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw){
+inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw,bool allow_empty=false){
     // Read a bounded regular file through one handle. Do not follow links,
     // named pipes or a writer replacing the file while we read.
     HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
@@ -205,7 +205,7 @@ inline bool read_profile_bytes(const std::filesystem::path& path,std::string& ra
     BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
     if(GetFileType(f)!=FILE_TYPE_DISK||!GetFileInformationByHandle(f,&info)||
        (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
-       !GetFileSizeEx(f,&size)||size.QuadPart<=0||size.QuadPart>ljeq::AdvancedProfileCodec::max_bytes)return false;
+       !GetFileSizeEx(f,&size)||size.QuadPart<0||(!allow_empty&&!size.QuadPart)||size.QuadPart>ljeq::AdvancedProfileCodec::max_bytes)return false;
     std::array<char,ljeq::AdvancedProfileCodec::max_bytes> bytes{};DWORD n=0;
     if(!ReadFile(f,bytes.data(),static_cast<DWORD>(size.QuadPart),&n,nullptr)||n!=size.QuadPart)return false;
     raw.assign(bytes.data(),n);return true;
@@ -238,6 +238,27 @@ inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,
     }
     return result;
 }
+// Called only for an invalid primary or backup. Never overwrite an archive.
+// Repeated retries with the same damaged bytes reuse one exact copy.
+inline bool preserve_invalid_profile(const std::filesystem::path& path){
+    const auto attributes=GetFileAttributesW(path.c_str());
+    if(attributes==INVALID_FILE_ATTRIBUTES){
+        const auto e=GetLastError();return e==ERROR_FILE_NOT_FOUND||e==ERROR_PATH_NOT_FOUND;
+    }
+    if(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return false;
+    std::string bytes;
+    if(!read_profile_bytes(path,bytes,true))return false;
+    if(bytes.empty())return true; // A zero-length file has no bytes to archive.
+    auto archive=path;archive+=L".damaged-recovery";
+    std::string existing;
+    if(read_profile_bytes(archive,existing)&&existing==bytes)return true;
+    if(GetFileAttributesW(archive.c_str())!=INVALID_FILE_ATTRIBUTES){
+        archive+=L"-"+std::to_wstring(ljeq::AdvancedProfileCodec::checksum(bytes));
+        if(read_profile_bytes(archive,existing)&&existing==bytes)return true;
+    }
+    // Even a checksum collision must leave the original and archive intact.
+    return save_profile(archive,bytes,false);
+}
 // All Studio writes go through this validated, single-writer save. The previous
 // good version is atomically copied before replacing the primary. Never promote
 // corrupt data into the recovery copy or silently destroy an unknown format.
@@ -245,51 +266,28 @@ inline bool save_profile_protected(const std::filesystem::path& path,std::string
     ljeq::AdvancedProfile incoming{},previous_profile{};
     if(path.empty()||!ljeq::AdvancedProfileCodec::decode(raw,rate,incoming))return false;
     const auto backup=profile_backup(path);
+    const auto downgrade=[&](const ljeq::AdvancedProfile& previous){
+        return !allow_session_mode_change&&((previous.domain&&!incoming.domain)||
+               (previous.has_dynamic()&&!incoming.has_dynamic()));
+    };
+    const bool backup_valid=load_advanced_profile(backup,rate,previous_profile);
+    if(backup_valid&&downgrade(previous_profile))return false;
     std::string previous;
-    if(!allow_session_mode_change&&!incoming.has_dynamic()&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.has_dynamic())return false;
-    if(!allow_session_mode_change&&!incoming.domain&&load_advanced_profile(backup,rate,previous_profile)&&previous_profile.domain)return false;
     if(read_profile_bytes(path,previous)&&ljeq::AdvancedProfileCodec::decode(previous,rate,previous_profile)){
-        if(!allow_session_mode_change&&((previous_profile.domain&&!incoming.domain)||(previous_profile.has_dynamic()&&!incoming.has_dynamic())))return false; // prevent legacy downgrade
-        // Repeated autosaves of an unchanged primary must not rotate away
-        // the previous distinct recovery point. Repair a missing/invalid
-        // backup using the existing path instead of treating it as healthy.
-        if(previous==raw&&load_advanced_profile(backup,rate,previous_profile))return true;
+        if(downgrade(previous_profile))return false;
+        // Repeated autosaves must keep the previous distinct recovery point.
+        if(previous==raw&&backup_valid)return true;
+        if(!backup_valid&&!preserve_invalid_profile(backup))return false;
         if(!save_profile(backup,previous))return false;
     }else{
-        // Validate recovery destination first: do not create repeated
-        // damaged copies on every autosave when backup is blocked.
-        const bool backup_valid=load_advanced_profile(backup,rate,previous_profile);
-        if(backup_valid){
-            if(!allow_session_mode_change&&((previous_profile.domain&&!incoming.domain)||(previous_profile.has_dynamic()&&!incoming.has_dynamic())))return false;
-        }else{
+        // If neither copy is valid, never replace an existing unknown backup.
+        if(!backup_valid){
             if(GetFileAttributesW(backup.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
             const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
         }
-        const auto attributes=GetFileAttributesW(path.c_str());
-        if(attributes!=INVALID_FILE_ATTRIBUTES){
-            // Preserve unreadable/unsupported bytes verbatim in a distinct file.
-            // Refuse the overwrite if preservation fails.
-            if(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return false;
-            // Refuse unbounded or unreadable files rather than copying an
-            // arbitrary amount of data. Preserve the original in place.
-            std::string damaged_bytes;
-            if(!read_profile_bytes(path,damaged_bytes))return false;
-            // Keep one exact archived copy per damaged payload. Repeated
-            // failures to replace the primary must not consume disk space.
-            auto damaged=path;damaged+=L".damaged-recovery";
-            std::string archived;
-            if(!read_profile_bytes(damaged,archived)||archived!=damaged_bytes){
-                if(GetFileAttributesW(damaged.c_str())!=INVALID_FILE_ATTRIBUTES){
-                    damaged+=L"-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
-                    if(GetFileAttributesW(damaged.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
-                }
-                if(!save_profile(damaged,damaged_bytes))return false;
-            }
-        }else{
-            const auto e=GetLastError();if(e!=ERROR_FILE_NOT_FOUND&&e!=ERROR_PATH_NOT_FOUND)return false;
-        }
-        // Keep an existing valid backup untouched during recovery.
-        if(!backup_valid&&!save_profile(backup,raw))return false;
+        if(!preserve_invalid_profile(path))return false;
+        // A valid backup stays in place throughout recovery.
+        if(!backup_valid&&!save_profile(backup,raw,false))return false;
     }
     return save_profile(path,raw);
 }

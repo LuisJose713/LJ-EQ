@@ -1,0 +1,23 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+namespace ljeq {
+// All dimensions in DIPs. Both drawing paths use the actual USER32 item
+// rectangle, which can be wider than the owner-drawn measurement.
+struct MenuStyle {
+    static constexpr int bar_height=28,popup_height=28;
+    static constexpr int inset=7,icon_size=16,icon_gap=6;
+    static constexpr int bar_left=inset+icon_size+icon_gap,bar_right=inset;
+    static constexpr int popup_left=26,popup_right=24,shortcut_gap=22,text_reserve=2;
+    static constexpr int padding(bool bar){return bar?bar_left+bar_right:popup_left+popup_right;}
+    static constexpr int height(bool bar){return bar?bar_height:popup_height;}
+    static int width(bool bar,float label,float shortcut=0) noexcept {
+        return padding(bar)+text_reserve+static_cast<int>(std::ceil(label+shortcut))+
+            (shortcut>0?shortcut_gap:0);
+    }
+    // Split any extra system spacing on either side of the icon/text group.
+    static float offset(float actual,float measured) noexcept {
+        return std::max(0.f,(actual-measured)*.5f);
+    }
+};
+}

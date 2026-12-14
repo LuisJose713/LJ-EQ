@@ -37,8 +37,14 @@ class StreamBridge {
     ljeq_engine* engine;
     WaveFormat in,out;
     bool valid;
+    bool started=false;
+    std::uint64_t startup_silence=0;
     static bool compatible(ljeq_engine* e,const WaveFormat& in,const WaveFormat& out) noexcept {
-        return e&&in.channels==Channels&&out.channels==Channels&&in.rate==out.rate&&decode_wave_pcm(in,{}, {},0)&&decode_wave_pcm(out,{}, {},0);
+        // ljeq_process consumes frames * engine channels, while the storage
+        // here is sized for Channels. Validate all three participants once.
+        return in.channels==Channels&&out.channels==Channels&&in.rate==out.rate&&
+            ljeq_check_format(e,in.rate,in.channels)==LJEQ_OK&&
+            decode_wave_pcm(in,{}, {},0)&&decode_wave_pcm(out,{}, {},0);
     }
 public:
     StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output) noexcept requires (!Adaptive):engine(e),in(input),out(output),valid(compatible(e,in,out)){}
@@ -56,13 +62,26 @@ public:
     int32_t pull(std::span<std::uint8_t> bytes,std::size_t frames) noexcept {
         if(!valid||frames>LJEQ_MAX_BLOCK_FRAMES||frames>bytes.size()/out.frame_bytes)return LJEQ_INVALID;
         std::size_t received;
-        if constexpr(Adaptive)received=fifo.render(render,frames);
+        if constexpr(Adaptive){
+            received=fifo.render(render,frames);
+            // Initial buffering is expected. Rebuffering after any PCM has
+            // been processed is a real gap, including the refill silence.
+            if(received)started=true;
+            if(!started)startup_silence+=frames;
+        }
         else received=fifo.render(render.data(),frames);
         const auto status=received?ljeq_process(engine,render.data(),static_cast<uint32_t>(received)):LJEQ_OK;
         if(status<0){std::fill_n(render.data(),frames*Channels,0.f);}
         if(!encode_wave_pcm(out,render,bytes,frames))return LJEQ_INVALID;
         return status;
     }
+    // Raw FIFO statistics include the initial silence. Use playback_stats
+    // for both the watchdog and the UI so they agree on genuine underruns.
     auto stats() const noexcept {return fifo.stats();}
+    auto playback_stats() const noexcept requires Adaptive {
+        auto result=fifo.stats();
+        result.missing_frames-=startup_silence;
+        return result;
+    }
 };
 }

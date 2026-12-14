@@ -16,6 +16,7 @@
 #include <chrono>
 #include <utility>
 #include <ljeq/route_policy.hpp>
+#include <ljeq/cable_playback.hpp>
 #include <ljeq/stream_bridge.hpp>
 #include <ljeq/stream_watchdog.hpp>
 #include <ljeq/studio_session.hpp>
@@ -118,8 +119,8 @@ private:
     std::atomic<HRESULT> error{S_OK};
     std::atomic<unsigned> fault{0};
     std::atomic<uint64_t> dropped{0},missing{0},gaps{0};
-    std::mutex control_mutex,reading_mutex;
-    ljeq_settings_v1 requested{};uint64_t revision=0;
+    std::mutex reading_mutex;
+    ljeq::CablePlayback playback;
     ljeq::StudioSession::Reading latest{};
     std::jthread worker;
     void analyze(ljeq_engine* e,std::stop_token stop){
@@ -138,24 +139,18 @@ private:
             if(rc==LJEQ_OK){r.meter_status=rc;r.meter=m;}
             // Discontinuities/underruns mean this is not a contiguous full-output loudness measurement.
             // Show local readings only after a route fault; never invent integrated values.
-            if(gaps.load(std::memory_order_relaxed)||dropped.load(std::memory_order_relaxed))
+            if(gaps.load(std::memory_order_relaxed)||dropped.load(std::memory_order_relaxed)||missing.load(std::memory_order_relaxed))
                 r.analysis.loudness.flags&=~(LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY|LJEQ_LOUD_R_60S);
             {std::lock_guard lock(reading_mutex);latest=r;}
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
 template<std::size_t Channels>
-HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v1 settings){
-    ljeq_engine* raw=nullptr;
-    if(ljeq_create(input.info.mix->rate,Channels,&settings,&raw)!=LJEQ_OK)return E_FAIL;
-    std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> engine(raw,ljeq_destroy);
-    if(ljeq_configure_limiter(engine.get(),1,-1,100)!=LJEQ_OK||
-       ljeq_configure_peak_meter(engine.get(),1)!=LJEQ_OK||
-       ljeq_configure_spectrum(engine.get(),2048)!=LJEQ_OK||
-       ljeq_configure_loudness(engine.get(),1)!=LJEQ_OK)return E_FAIL;
+HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
+    auto* engine=playback.get();
     // Single event worker owns both capture and render; use adaptive mode only for this two-endpoint route.
     const auto target=std::clamp<std::size_t>(input.info.mix->rate/50,128,4096);
-    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine.get(),*input.info.mix,*output.info.mix,target);
+    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target);
     if(!bridge->ready())return E_INVALIDARG;
     HRESULT hr=initialize(input);if(FAILED(hr))return hr;
     hr=initialize(output);if(FAILED(hr))return hr;
@@ -169,15 +164,15 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
     hr=output.start();if(FAILED(hr))return hr;
     const HANDLE events[]={input.ready.value,output.ready.value};
     state.store(State::playing,std::memory_order_release);
-    std::jthread analyzer([this,e=engine.get()](std::stop_token token){analyze(e,token);});
+    std::jthread analyzer([this,e=engine](std::stop_token token){analyze(e,token);});
     struct Priority {DWORD index=0;HANDLE task=AvSetMmThreadCharacteristicsW(L"Audio",&index);~Priority(){if(task)AvRevertMmThreadCharacteristics(task);}} priority;
     const auto started=GetTickCount64();
     ljeq::StreamWatchdog watchdog(started,2000,input.info.mix->rate/2);
     auto last_device_check=started;
-    unsigned discontinuities=0;bool dirty=false;uint64_t seen=0;
+    unsigned discontinuities=0;bool first_packet=true;
     while(!stop.stop_requested()){
         const auto now=GetTickCount64();
-        const auto counters=bridge->stats();
+        const auto counters=bridge->playback_stats();
         if(now-last_device_check>=250){
             DWORD a=0,b=0;
             if(FAILED(input.device->GetState(&a))||FAILED(output.device->GetState(&b))||a!=DEVICE_STATE_ACTIVE||b!=DEVICE_STATE_ACTIVE)watchdog.fail(ljeq::StreamFault::device_lost);
@@ -196,7 +191,8 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
                 hr=capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr);if(FAILED(hr))return hr;
                 if(hr==AUDCLNT_S_BUFFER_EMPTY)break;
                 const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
-                if(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY){++discontinuities;gaps.store(discontinuities,std::memory_order_relaxed);}
+                if(!first_packet&&(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)){++discontinuities;gaps.store(discontinuities,std::memory_order_relaxed);}
+                first_packet=false;
                 bool accepted=false;
                 if(frames<=LJEQ_MAX_BLOCK_FRAMES&&(silent||data)){
                     const auto bytes=silent?std::span<const std::uint8_t>{}:std::span<const std::uint8_t>(data,static_cast<std::size_t>(frames)*input.info.mix->frame_bytes);
@@ -209,16 +205,6 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
         }else if(event==WAIT_OBJECT_0+1){
             UINT32 padding=0;hr=output.client->GetCurrentPadding(&padding);if(FAILED(hr))return hr;
             if(padding>output.capacity)return E_FAIL;const UINT32 n=output.capacity-padding;if(!n)continue;
-            // Pick up edits after the device wakes, immediately before processing this output block.
-            {
-                std::unique_lock lock(control_mutex,std::try_to_lock);
-                if(lock.owns_lock()&&revision!=seen){settings=requested;seen=revision;dirty=true;}
-            }
-            if(dirty){
-                const auto status=ljeq_submit(engine.get(),&settings);
-                if(status==LJEQ_OK)dirty=false;
-                else if(status!=LJEQ_BUSY)return E_FAIL;
-            }
             BYTE* data=nullptr;hr=render->GetBuffer(n,&data);if(FAILED(hr))return hr;
             const auto status=data?bridge->pull(std::span<std::uint8_t>(data,static_cast<std::size_t>(n)*output.info.mix->frame_bytes),n):LJEQ_INVALID;
             hr=render->ReleaseBuffer(n,status<0?AUDCLNT_BUFFERFLAGS_SILENT:0);if(FAILED(hr))return hr;
@@ -229,23 +215,20 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,ljeq_settings_v
     // Stop both streams before reporting; no callback runs after this function.
     const auto render_stop=output.stop(),capture_stop=input.stop();
     if(FAILED(render_stop))return render_stop;if(FAILED(capture_stop))return capture_stop;
-    const auto stats=bridge->stats();dropped.store(stats.dropped_frames);missing.store(stats.missing_frames);
+    const auto stats=bridge->playback_stats();dropped.store(stats.dropped_frames);missing.store(stats.missing_frames);
     if(watchdog.status()!=ljeq::StreamFault::none){fault.store(static_cast<unsigned>(watchdog.status()));return E_FAIL;}
     return S_OK;
 }
-    static bool same_mix(const ljeq::WaveFormat& a,const ljeq::WaveFormat& b) noexcept {
-        return a.type==b.type&&a.rate==b.rate&&a.channels==b.channels&&a.container_bits==b.container_bits&&a.valid_bits==b.valid_bits&&a.frame_bytes==b.frame_bytes;
-    }
-    HRESULT run(std::stop_token stop,const std::wstring& in,const std::wstring& out,ljeq_settings_v1 initial,ljeq::WaveFormat input_mix,ljeq::WaveFormat output_mix){
+    HRESULT run(std::stop_token stop,const std::wstring& in,const std::wstring& out,ljeq::WaveFormat input_mix,ljeq::WaveFormat output_mix){
         Apartment apartment;if(FAILED(apartment.hr))return apartment.hr;
         ComPtr<IMMDeviceEnumerator> en;
         auto hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(en.GetAddressOf()));if(FAILED(hr))return hr;
         Stream a,b;hr=inspect(en.Get(),in.c_str(),eCapture,a);if(SUCCEEDED(hr))hr=inspect(en.Get(),out.c_str(),eRender,b);
         if(FAILED(hr))return hr;
         if(!known_virtual(a.info.name)||known_virtual(b.info.name)||ljeq::validate_route(a.info,b.info,true,true)!=ljeq::RouteError::ok)return E_INVALIDARG;
-        if(!same_mix(*a.info.mix,input_mix)||!same_mix(*b.info.mix,output_mix))return AUDCLNT_E_UNSUPPORTED_FORMAT;
+        if(*a.info.mix!=input_mix||*b.info.mix!=output_mix)return AUDCLNT_E_UNSUPPORTED_FORMAT;
         if(stop.stop_requested())return S_OK;
-        return a.info.mix->channels==2?stream<2>(a,b,stop,initial):stream<1>(a,b,stop,initial);
+        return a.info.mix->channels==2?stream<2>(a,b,stop):stream<1>(a,b,stop);
     }
 public:
     LiveRoute()=default;LiveRoute(const LiveRoute&)=delete;LiveRoute& operator=(const LiveRoute&)=delete;
@@ -257,22 +240,26 @@ public:
     uint64_t missing_frames() const noexcept{return missing.load();}
     uint64_t dropped_frames() const noexcept{return dropped.load();}
     uint64_t discontinuities() const noexcept{return gaps.load();}
-    bool start(const ljeq::Endpoint& in,const ljeq::Endpoint& out,const ljeq_settings_v1& s){
+    bool start(const ljeq::Endpoint& in,const ljeq::Endpoint& out,const ljeq::AdvancedProfile& profile){
         if(active()||ljeq::validate_route(in,out,true,true)!=ljeq::RouteError::ok)return false;
         stop();{std::lock_guard lock(reading_mutex);latest={};}
-        {std::lock_guard lock(control_mutex);requested=s;revision=0;}
+        if(!playback.start(in.mix->rate,in.mix->channels,profile))return false;
         dropped.store(0);missing.store(0);gaps.store(0);fault.store(0);error.store(S_OK);
         state.store(State::starting,std::memory_order_release);
         try{
-            worker=std::jthread([this,in_id=in.id,out_id=out.id,s,input_mix=*in.mix,output_mix=*out.mix](std::stop_token token){
-                HRESULT hr=E_FAIL;try{hr=run(token,in_id,out_id,s,input_mix,output_mix);}catch(...){hr=E_FAIL;}
+            worker=std::jthread([this,in_id=in.id,out_id=out.id,input_mix=*in.mix,output_mix=*out.mix](std::stop_token token){
+                HRESULT hr=E_FAIL;try{hr=run(token,in_id,out_id,input_mix,output_mix);}catch(...){hr=E_FAIL;}
                 error.store(hr);state.store(SUCCEEDED(hr)?State::stopped:State::failed,std::memory_order_release);
             });
-        }catch(...){state.store(State::failed);error.store(E_OUTOFMEMORY);return false;}
+        }catch(...){playback.stop();state.store(State::failed);error.store(E_OUTOFMEMORY);return false;}
         return true;
     }
-    void update(const ljeq_settings_v1& s){std::lock_guard lock(control_mutex);requested=s;++revision;}
+    void update(const ljeq::AdvancedProfile& profile){playback.update(profile);}
+    bool supports_split() const noexcept{return playback.supports_split();}
+    bool edit_rejected() const noexcept{return playback.edit_rejected();}
+    uint64_t requested() const noexcept{return playback.requested();}
+    uint64_t processed() const noexcept{return playback.processed();}
     ljeq::StudioSession::Reading read(){std::lock_guard lock(reading_mutex);auto r=latest;r.running=status()==State::playing;return r;}
-    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}state.store(State::idle,std::memory_order_release);}
+    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}playback.stop();state.store(State::idle,std::memory_order_release);}
 };
 }

@@ -9,7 +9,12 @@
 
 namespace ljeq {
 enum class SampleType { pcm_integer, ieee_float };
-struct WaveFormat { SampleType type; std::uint32_t rate; std::uint16_t channels, container_bits, valid_bits, frame_bytes; };
+struct WaveFormat {
+    SampleType type;
+    std::uint32_t rate;
+    std::uint16_t channels, container_bits, valid_bits, frame_bytes;
+    constexpr bool operator==(const WaveFormat&) const noexcept = default;
+};
 // WAVEFORMATEX / WAVEFORMATEXTENSIBLE byte layout, little endian. Only mono/stereo PCM.
 inline bool parse_wave_format(std::span<const std::uint8_t> b,WaveFormat& out) noexcept {
     if(b.size()<18)return false;

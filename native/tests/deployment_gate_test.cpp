@@ -63,6 +63,26 @@ int main(){
             const auto result=external_profile_action(presence,usable,same);
             check((result==ExternalProfileAction::apply)==(presence==NativePresence::absent_in_inspected_slots&&usable&&same));
         }
+    const auto stereo=output_format(48000,2);
+    check(stereo.supported()&&stereo.channels==2&&stereo.graph_rate==48000);
+    for(auto rate:{0u,32000u,44099u,192001u})for(auto channels:{0u,1u,2u,6u}){
+        const auto lost=output_format(rate,channels);
+        check(!lost.supported()&&lost.channels==0&&lost.graph_rate==48000);
+        // Restoring the same 48 kHz endpoint must trigger a new submission.
+        check(lost.channels!=stereo.channels);
+    }
+    for(auto rate:{44100u,48000u,96000u,192000u})for(auto channels:{0u,1u,2u,3u,6u,8u}){
+        const auto format=output_format(rate,channels);
+        check(format.supported()==(channels==1||channels==2));
+        if(format.supported())check(format.graph_rate==rate&&format.channels==channels);
+    }
+    check(audition_format(48000,2,48000,2,true));
+    check(audition_format(44100,1,44100,1,false));
+    check(!audition_format(44100,1,44100,1,true));
+    check(!audition_format(96000,2,48000,2,false));
+    check(!audition_format(48000,1,48000,2,false));
+    check(!audition_format(48000,0,48000,0,false));
+    check(!audition_format(32000,2,32000,2,false));
     RuntimeEvidence runtime{};
     check(runtime_engine(runtime)==RuntimeEngine::passthrough);
     runtime.external_usable=true;runtime.native_neutral_or_absent=true;

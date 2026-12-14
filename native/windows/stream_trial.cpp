@@ -110,10 +110,10 @@ HRESULT trial(Stream& input,Stream& output){
     const auto started=GetTickCount64(),deadline=started+30000;
     ljeq::StreamWatchdog watchdog(started,2000,input.info.mix->rate/2);
     auto last_device_check=started;
-    unsigned discontinuities=0;bool dirty=false;
+    unsigned discontinuities=0;bool dirty=false,first_packet=true;
     while(GetTickCount64()<deadline){
         const auto now=GetTickCount64();
-        const auto counters=bridge->stats();
+        const auto counters=bridge->playback_stats();
         if(now-last_device_check>=250){
             DWORD a=0,b=0;
             if(FAILED(input.device->GetState(&a))||FAILED(output.device->GetState(&b))||a!=DEVICE_STATE_ACTIVE||b!=DEVICE_STATE_ACTIVE)watchdog.fail(ljeq::StreamFault::device_lost);
@@ -139,7 +139,8 @@ HRESULT trial(Stream& input,Stream& output){
                 hr=capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr);if(FAILED(hr))return hr;
                 if(hr==AUDCLNT_S_BUFFER_EMPTY)break;
                 const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
-                if(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)++discontinuities;
+                if(!first_packet&&(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY))++discontinuities;
+                first_packet=false;
                 bool accepted=false;
                 if(frames<=LJEQ_MAX_BLOCK_FRAMES&&(silent||data)){
                     const auto bytes=silent?std::span<const std::uint8_t>{}:std::span<const std::uint8_t>(data,static_cast<std::size_t>(frames)*input.info.mix->frame_bytes);
@@ -162,7 +163,7 @@ HRESULT trial(Stream& input,Stream& output){
     // Stop both streams before reporting; no callback runs after this function.
     const auto render_stop=output.stop(),capture_stop=input.stop();
     if(FAILED(render_stop))return render_stop;if(FAILED(capture_stop))return capture_stop;
-    const auto stats=bridge->stats();ljeq_meter_v1 meter{};const auto measured=ljeq_meter_read(engine.get(),&meter,sizeof(meter));
+    const auto stats=bridge->playback_stats();ljeq_meter_v1 meter{};const auto measured=ljeq_meter_read(engine.get(),&meter,sizeof(meter));
     std::wcout<<L"Trial stopped. Dropped frames: "<<stats.dropped_frames<<L"; missing frames: "<<stats.missing_frames<<L"; discontinuities: "<<discontinuities<<L"\n";
     std::wcout<<L"Final clock correction: "<<stats.correction_ppm<<L" ppm; queued frames: "<<stats.queued_frames<<L"\n";
     if(measured==LJEQ_OK)std::wcout<<L"DSP frames: "<<meter.frames<<L"; clipped/invalid blocks: "<<meter.clip_blocks<<L"\n";

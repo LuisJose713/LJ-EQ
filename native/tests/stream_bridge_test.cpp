@@ -5,7 +5,28 @@
 #include <numbers>
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("stream bridge regression");}
+void transparency(){
+    // Exact 24-bit roundtrip over all signed values, batched at the converter.
+    const WaveFormat f{SampleType::pcm_integer,192000,1,24,24,3};
+    std::array<uint8_t,4096*3> input{},output{};std::array<float,4096> pcm{};
+    for(uint32_t base=0;base<0x1000000u;base+=4096){
+        for(unsigned i=0;i<4096;++i){const auto v=base+i;for(unsigned b=0;b<3;++b)input[i*3+b]=uint8_t(v>>(8*b));}
+        check(decode_wave_pcm(f,input,pcm,4096)&&encode_wave_pcm(f,pcm,output,4096)&&input==output);
+    }
+    const WaveFormat stereo{SampleType::pcm_integer,48000,2,16,16,4};
+    std::array<float,2048> zero{};std::array<uint8_t,4096> bytes{};
+    PcmDither d;double sum[2]{},power[2]{};unsigned different=0;
+    for(unsigned k=0;k<64;++k){
+        check(encode_wave_pcm(stereo,zero,bytes,1024,&d,1024));
+        for(unsigned i=0;i<1024;++i){int v[2]{};for(unsigned ch=0;ch<2;++ch){const auto j=i*4+ch*2;const int u=bytes[j]|(int(bytes[j+1])<<8);v[ch]=u>=32768?u-65536:u;check(std::abs(v[ch])<=1);sum[ch]+=v[ch];power[ch]+=v[ch]*v[ch];}different+=v[0]!=v[1];}
+    }
+    for(unsigned ch=0;ch<2;++ch){check(std::abs(sum[ch]/65536)<.02);check(power[ch]/65536>.20&&power[ch]/65536<.30);}
+    check(different>1000);
+    check(encode_wave_pcm(stereo,zero,bytes,1024,&d,0));for(auto b:bytes)check(b==0);
+    const WaveFormat floats{SampleType::ieee_float,48000,2,32,32,8};check(!dither_supported(floats));
+}
 int main(){
+    transparency();
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);ljeq_engine* raw=nullptr;
     check(ljeq_create(48000,2,&s,&raw)==LJEQ_OK);std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> e(raw,ljeq_destroy);
     WaveFormat in{SampleType::pcm_integer,48000,2,24,24,6},out{SampleType::ieee_float,48000,2,32,32,8};

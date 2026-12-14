@@ -18,13 +18,13 @@ class CablePlayback {
         return v;
     }
 public:
-    bool start(unsigned rate,unsigned channels,const AdvancedProfile& p) noexcept {
+    bool start(unsigned rate,unsigned channels,const AdvancedProfile& p,bool safety_limiter=true) noexcept {
         if(engine)return false;
         auto v=pack(p);
         ljeq_engine* raw=nullptr;
         if(ljeq_create_playback(rate,channels,&v,1,&raw)!=LJEQ_OK)return false;
         engine.reset(raw);
-        if(ljeq_configure_limiter(raw,1,-1,100)!=LJEQ_OK||
+        if(ljeq_configure_limiter(raw,safety_limiter?1u:0u,-1,100)!=LJEQ_OK||
            ljeq_configure_peak_meter(raw,1)!=LJEQ_OK||
            ljeq_configure_spectrum(raw,2048)!=LJEQ_OK||
            ljeq_configure_loudness(raw,1)!=LJEQ_OK){stop();return false;}

@@ -3,11 +3,68 @@
 #include <cmath>
 #include <stdexcept>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 void check_impl(bool ok,int line){if(!ok)throw std::runtime_error("macOS Studio bridge regression at line "+std::to_string(line));}
 #define check(...) check_impl((__VA_ARGS__),__LINE__)
+static void check_graph_editing(){
+    const double invalid=std::numeric_limits<double>::quiet_NaN();
+    check(ljstudio_dial_drag(500,-36,0)==700&&ljstudio_dial_drag(500,36,0)==300);
+    check(ljstudio_dial_drag(500,-36,1)==536&&ljstudio_dial_drag(500,36,1)==464);
+    check(ljstudio_dial_drag(500,-2.5,0)==514&&ljstudio_dial_drag(500,0,1)==500);
+    check(ljstudio_dial_drag(0,1000,1)==0&&ljstudio_dial_drag(999,-10,0)==1000);
+    check(ljstudio_dial_drag(-1,0,0)==-1&&ljstudio_dial_drag(0,invalid,0)==-1);
+    const auto p=ljstudio_graph_plot(800,388);
+    check(ljstudio_graph_drag_gain(p,1,-30,0)==7);
+    check(ljstudio_graph_drag_gain(p,1,-30,1)==2.2);
+    check(ljstudio_graph_drag_gain(p,1,30,1)==-0.2);
+    check(ljstudio_graph_drag_gain(p,-1.234,0,1)==-1.234);
+    check(std::isnan(ljstudio_graph_drag_gain(p,-1.234,invalid,1)));
+    check(ljstudio_graph_drag_gain(p,23,-200,0)==24&&ljstudio_graph_drag_gain(p,-23,200,0)==-24);
+
+    std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> editor(ljstudio_create(),ljstudio_destroy);
+    auto* s=editor.get();
+    check(s&&ljstudio_preset(s,0,2)&&ljstudio_set_domain(s,1));
+    ljstudio_clear_history(s);
+    std::array<double,4096> db{},phase{},ref{},angle{};
+    const auto compare=[&](uint32_t rate,uint32_t n,bool with_phase){
+        check(ljstudio_render_curve(s,rate,db.data(),with_phase?phase.data():nullptr,n));
+        check(ljstudio_curve_at_rate(s,rate,ref.data(),angle.data(),n));
+        for(unsigned i=0;i<n;++i){
+            check(std::abs(db[i]-ref[i])<1e-10);
+            if(with_phase)check(std::abs(std::remainder(phase[i]-angle[i],360.))<1e-9);
+        }
+    };
+    LJBand b{};
+    check(ljstudio_get(s,4,&b));
+    const double start=b.gain;
+    compare(48000,601,false);
+    for(double dy:{-10.,-20.,-30.}){
+        b.gain=ljstudio_graph_drag_gain(p,start,dy,1);
+        check(ljstudio_set_grouped(s,4,b,dy == -10.0 ? 1 : 0));
+        compare(48000,601,dy!=-20.);
+    }
+    const double end=b.gain;
+    check(end!=start&&ljstudio_undo(s)&&!ljstudio_can_undo(s));
+    check(ljstudio_get(s,4,&b)&&b.gain==start);
+    compare(48000,601,true);
+    check(ljstudio_redo(s)&&ljstudio_get(s,4,&b)&&b.gain==end);
+    compare(48000,601,true);
+    check(ljstudio_select_domain(s,1));
+    compare(48000,601,true);
+    compare(44100,4096,false);
+    compare(192000,4096,true);
+    ljstudio_release_curve_cache(s);
+    compare(192000,4096,true);
+    check(ljstudio_set_bypass(s,1));
+    compare(192000,4096,true);
+    check(!ljstudio_render_curve(s,48000,db.data(),db.data(),601));
+    check(!ljstudio_render_curve(s,48000,db.data(),nullptr,4097));
+    check(!ljstudio_render_curve(nullptr,48000,db.data(),nullptr,601));
+}
 int main(){
+    check_graph_editing();
     std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> a(ljstudio_create(),ljstudio_destroy),b(ljstudio_create(),ljstudio_destroy);
     check(a&&b&&ljstudio_count(a.get())==16);
     LJBand band{};check(ljstudio_get(a.get(),7,&band));band.gain=-7.5;band.hz=1000;band.q=2;

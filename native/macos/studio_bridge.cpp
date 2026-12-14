@@ -7,6 +7,8 @@
 #include <ljeq/spectrum_advisor.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
+#include <algorithm>
+#include <cmath>
 #include <new>
 #include <optional>
 #include <ljeq/music_presets.hpp>
@@ -21,6 +23,7 @@
 struct LJStudio {
     ljeq::AdvancedProfile profile{};
     ljeq::EditorModel model;
+    ljeq::EditorCurveCache curve_cache;
     ljeq::EditHistory<ljeq::AdvancedProfile> history;
     std::optional<ljeq::AdvancedProfile> reference;
     static constexpr unsigned rate=48000;
@@ -144,6 +147,12 @@ double ljstudio_dial_value(uint32_t kind,int32_t tick){
     if(kind>3)return std::numeric_limits<double>::quiet_NaN();
     return ljeq::dial_value(static_cast<ljeq::DialKind>(kind),tick);
 }
+int32_t ljstudio_dial_drag(int32_t start,double dy,uint32_t fine){
+    if(start<0||start>ljeq::dial_ticks||!std::isfinite(dy)||fine>1)return -1;
+    // SwiftUI ya entrega puntos lógicos, incluso en pantallas Retina.
+    const double step=fine?1.:ljeq::dial_ticks/180.;
+    return static_cast<int32_t>(std::lround(std::clamp(start-dy*step,0.,double(ljeq::dial_ticks))));
+}
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
 int ljstudio_get(const LJStudio* p,uint32_t i,LJBand* out){
     if(!p||!out||i>=ljstudio_count(p))return 0;
@@ -209,14 +218,32 @@ double ljstudio_graph_drag_delta(LJGraphPlot p,double dy){
     const ljeq::GraphGeometry g{p.left,p.top,p.right,p.bottom};
     return g.valid()&&std::isfinite(dy)?dy*(2*ljeq::GraphGeometry::range)/(g.bottom-g.top):0;
 }
+double ljstudio_graph_drag_gain(LJGraphPlot p,double start,double dy,uint32_t fine){
+    constexpr double limit=LJEQ_MAX_BAND_GAIN_DB;
+    if(!std::isfinite(start)||!std::isfinite(dy)||std::abs(start)>limit||fine>1)
+        return std::numeric_limits<double>::quiet_NaN();
+    const double delta=ljstudio_graph_drag_delta(p,dy)/(fine?5.:1.);
+    // Al volver al origen se recupera también la precisión de un perfil importado.
+    if(std::abs(delta)<0.05)return start;
+    return std::round(std::clamp(start-delta,-limit,limit)*10.)/10.;
+}
 int ljstudio_curve(const LJStudio* p,double* out,uint32_t n){return p&&out&&n>=2&&n<=4096&&p->model.curve({out,n});}
 int ljstudio_curve_phase(const LJStudio* p,double* db,double* phase,uint32_t n){return p&&db&&phase&&db!=phase&&n>=2&&n<=4096&&p->model.curve({db,n},{phase,n});}
-int ljstudio_curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* phase,uint32_t n){
+static int curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* phase,uint32_t n,ljeq::EditorCurveCache* cache){
     if(!p||!db||db==phase||n<2||n>4096||rate<44100||rate>192000)return 0;
+    const auto angles=phase?std::span<double>{phase,n}:std::span<double>{};
+    if(rate==LJStudio::rate)return p->model.curve({db,n},angles,cache);
     ljeq::EditorModel response;
     if(!response.bind(rate,p->model.draft()))return 0;
-    return response.curve({db,n},phase?std::span<double>{phase,n}:std::span<double>{});
+    return response.curve({db,n},angles,cache);
 }
+int ljstudio_curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* phase,uint32_t n){
+    return curve_at_rate(p,rate,db,phase,n,nullptr);
+}
+int ljstudio_render_curve(LJStudio* p,uint32_t rate,double* db,double* phase,uint32_t n){
+    return p&&curve_at_rate(p,rate,db,phase,n,&p->curve_cache);
+}
+void ljstudio_release_curve_cache(LJStudio* p){if(p)p->curve_cache.release();}
 int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}
 int ljstudio_has_reference(const LJStudio* p){return p&&p->reference.has_value();}
 int ljstudio_spectrum_advice(const float* left,const float* right,uint32_t count,LJSpectrumAdvice* out){

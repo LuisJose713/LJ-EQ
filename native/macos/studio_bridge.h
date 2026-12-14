@@ -51,6 +51,8 @@ uint32_t ljstudio_count(const LJStudio*);
 // UI dial kinds: 0 frequency, 1 gain, 2 Q, 3 shelf slope.
 int32_t ljstudio_dial_position(uint32_t kind,double value);
 double ljstudio_dial_value(uint32_t kind,int32_t tick);
+// Desplazamiento vertical de SwiftUI en puntos, positivo hacia abajo.
+int32_t ljstudio_dial_drag(int32_t start,double dy,uint32_t fine);
 int ljstudio_get(const LJStudio*,uint32_t,LJBand*);
 int ljstudio_set(LJStudio*,uint32_t,LJBand);
 int ljstudio_set_grouped(LJStudio*,uint32_t,LJBand,uint32_t record);
@@ -79,6 +81,9 @@ int ljstudio_curve(const LJStudio*,double*,uint32_t);
 int ljstudio_curve_phase(const LJStudio*,double*,double*,uint32_t);
 // Static response evaluated at the actual route rate; no profile mutations.
 int ljstudio_curve_at_rate(const LJStudio*,uint32_t rate,double* db,double* phase,uint32_t count);
+// Caché por editor. Solo desde el hilo de la interfaz, nunca desde Core Audio.
+int ljstudio_render_curve(LJStudio*,uint32_t rate,double* db,double* phase,uint32_t count);
+void ljstudio_release_curve_cache(LJStudio*);
 // Session-local A/B reference, complete validated profile including dynamics.
 int ljstudio_store_reference(LJStudio*);
 int ljstudio_has_reference(const LJStudio*);
@@ -100,6 +105,7 @@ LJGraphPlot ljstudio_graph_plot(double width,double height);
 double ljstudio_graph_x(LJGraphPlot,double hz);
 double ljstudio_graph_y(LJGraphPlot,double db);
 double ljstudio_graph_drag_delta(LJGraphPlot,double dy);
+double ljstudio_graph_drag_gain(LJGraphPlot,double start,double dy,uint32_t fine);
 int ljstudio_reset(LJStudio*);
 // 0 linked, 1 L/R, 2 M/S. Clone linked curve on entry; preserve both
 // curves across LR/MS; linking retains primary, with UI confirmation.

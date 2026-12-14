@@ -2,7 +2,7 @@
 #include <ljeq/api.h>
 #include <ljeq/engine.hpp>
 #include <complex>
-#include <ljeq/response_precision.hpp>
+#include <ljeq/editor_curve_cache.hpp>
 #include <span>
 namespace ljeq {
 // UI-thread only. OK means queued, not necessarily audible.
@@ -69,9 +69,11 @@ public:
     }
     // Static EQ + preamp response, not measured output or limiter gain.
     // Logarithmic samples from 20 Hz to 20 kHz. UI thread only.
-    bool curve(std::span<double> db,std::span<double> phase={}) const noexcept {
+    bool curve(std::span<double> db,std::span<double> phase={},EditorCurveCache* cache=nullptr) const noexcept {
         if(db.size()<2||db.size()>4096||(!phase.empty()&&phase.size()!=db.size()))return false;
         Prepared p{};if(!rate||!coefficients(desired,rate,p))return false;
+        // Si falta memoria para la caché, la gráfica sigue disponible.
+        if(cache&&cache->render(p,db,phase))return true;
         for(std::size_t i=0;i<db.size();++i){
             const double hz=20*std::pow(1000.,double(i)/(db.size()-1));
             const auto point=ResponsePoint::at(2*std::numbers::pi*hz/rate);

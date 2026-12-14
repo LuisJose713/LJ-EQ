@@ -20,6 +20,8 @@ private enum StudioPalette {
     @Published private(set) var showPhase = false
     @Published private(set) var hasReference = false
     private var curveSampleCount = 601
+    private var graphCompact = false
+    private var graphVisible = true
     @Published private(set) var responseRate: UInt32 = 48000
     @Published private(set) var preamp = 0.0
     @Published private(set) var canUndo = false
@@ -242,37 +244,57 @@ private enum StudioPalette {
             return ljstudio_get(engine, index, &band) != 0 ? band : nil
         }
         if selection >= bands.count { selection = 0 }
-        preamp = ljstudio_preamp(engine); bypass = ljstudio_bypass(engine) != 0
-        canUndo = ljstudio_can_undo(engine) != 0; canRedo = ljstudio_can_redo(engine) != 0
-        domain = ljstudio_domain(engine); activeDomain = ljstudio_active(engine)
+        let gain = ljstudio_preamp(engine), bypassed = ljstudio_bypass(engine) != 0
+        let undo = ljstudio_can_undo(engine) != 0, redo = ljstudio_can_redo(engine) != 0
+        let mode = ljstudio_domain(engine), channel = ljstudio_active(engine)
+        if preamp != gain { preamp = gain }
+        if bypass != bypassed { bypass = bypassed }
+        if canUndo != undo { canUndo = undo }
+        if canRedo != redo { canRedo = redo }
+        if domain != mode { domain = mode }
+        if activeDomain != channel { activeDomain = channel }
         rebuildCurve()
         submitAudioProfile()
     }
     private func rebuildCurve() {
-        guard let engine else { return }
+        guard graphVisible, let engine else { return }
+        let count = UInt32(curveSampleCount)
         var next = [Double](repeating:0,count:curveSampleCount)
-        if showPhase {
-            var phase = next
-            if ljstudio_curve_at_rate(engine,responseRate,&next,&phase,UInt32(next.count)) != 0 { curve = next; phaseCurve = phase }
-            else { phaseCurve = [] }
+        if showPhase && !graphCompact {
+            var phase = [Double](repeating:0,count:curveSampleCount)
+            let ok = ljstudio_render_curve(engine,responseRate,&next,&phase,count) != 0
+            curve = ok ? next : []
+            phaseCurve = ok ? phase : []
         } else {
-            if ljstudio_curve_at_rate(engine,responseRate,&next,nil,UInt32(next.count)) != 0 { curve = next }
-            phaseCurve = []
+            let ok = ljstudio_render_curve(engine,responseRate,&next,nil,count) != 0
+            curve = ok ? next : []
+            if !phaseCurve.isEmpty { phaseCurve = [] }
         }
     }
-    // Presentation only: Retina backing-scale changes never publish a profile.
-    func graphResolution(_ physicalWidth: Double) {
+    // Tanto la visibilidad como la escala Retina afectan solo al dibujo.
+    func setGraphVisible(_ visible: Bool) {
+        guard graphVisible != visible else { return }
+        graphVisible = visible
+        if visible { rebuildCurve() }
+        else if let engine { ljstudio_release_curve_cache(engine) }
+    }
+    func graphResolution(_ physicalWidth: Double,compact: Bool) {
         let count = Int(ljstudio_curve_samples(physicalWidth))
-        guard count != curveSampleCount else { return }
+        guard count != curveSampleCount || compact != graphCompact else { return }
         curveSampleCount = count
+        graphCompact = compact
         rebuildCurve()
     }
     @discardableResult
     func change(_ token: UInt64, record: Bool = true, _ update: (inout LJBand) -> Void) -> Bool {
         guard token == editEpoch, let engine, bands.indices.contains(selection) else { return false }
-        var band = bands[selection]; update(&band)
+        let old = bands[selection]
+        var band = old; update(&band)
+        guard band.hz != old.hz || band.gain != old.gain || band.q != old.q ||
+              band.slope != old.slope || band.kind != old.kind || band.enabled != old.enabled else { return false }
         if ljstudio_set_grouped(engine, UInt32(selection), band, record ? 1 : 0) != 0 {
-            profileTitle = "Personalizado"; refresh(); saveSession(); return true
+            if profileTitle != "Personalizado" { profileTitle = "Personalizado" }
+            refresh(); saveSession(); return true
         } else { status = "Parámetro fuera de rango"; return false }
     }
     func historyStep(_ undo: Bool) {
@@ -850,15 +872,40 @@ private struct StudioPrecisionDial: View {
     let kind: UInt32
     let value: Double
     let valueText: String
+    @Binding var activeDial: UInt32?
     let apply: (Double,Bool) -> Bool
-    @State private var start: Int32? = nil
-    @State private var recorded = false
+    private struct DialDrag {
+        let origin: Int32
+        let originalValue: Double
+        let fine: Bool
+        var last: Int32
+        var recorded = false
+    }
+    @State private var drag: DialDrag? = nil
+    @GestureState private var tracking = false
     @Environment(\.isEnabled) private var enabled
     private var tick: Int32 { max(0,ljstudio_dial_position(kind,value)) }
     private func edit(_ target: Int32,record: Bool) -> Bool {
         guard enabled,target != tick else { return false }
         let next=ljstudio_dial_value(kind,max(0,min(1000,target)))
         return next.isFinite && apply(next,record)
+    }
+    private func moveDial(_ gesture: DragGesture.Value) {
+        guard enabled, var current = drag, activeDial == kind else { return }
+        let dy = Double(gesture.translation.height)
+        guard current.recorded || abs(dy) >= 2 else { return }
+        let target = ljstudio_dial_drag(current.origin,dy,current.fine ? 1 : 0)
+        guard target >= 0, target != current.last else { return }
+        let next = target == current.origin ? current.originalValue : ljstudio_dial_value(kind,target)
+        if next.isFinite && apply(next,!current.recorded) {
+            current.recorded = true
+            current.last = target
+            drag = current
+        }
+    }
+    private func endDial() {
+        if activeDial == kind { activeDial = nil }
+        drag = nil
     }
     var body: some View {
         VStack(spacing:3) {
@@ -889,13 +936,20 @@ private struct StudioPrecisionDial: View {
             }
             .frame(width:54,height:54)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance:2).onChanged { gesture in
-                guard enabled else { return }
-                if start == nil { start=tick;recorded=false }
-                guard let origin=start else { return }
-                let delta=Int32((-Double(gesture.translation.height)*1000/180).rounded())
-                if edit(max(0,min(1000,origin+delta)),record:!recorded) { recorded=true }
-            }.onEnded { _ in start=nil;recorded=false })
+            .gesture(DragGesture(minimumDistance:0)
+                .updating($tracking) { _,state,_ in state = true }
+                .onChanged { gesture in
+                    guard enabled else { return }
+                    if drag == nil && activeDial == nil {
+                        activeDial = kind
+                        drag = DialDrag(origin:tick,originalValue:value,
+                                        fine:NSEvent.modifierFlags.contains(.shift),last:tick)
+                    }
+                    moveDial(gesture)
+                }
+                .onEnded { gesture in moveDial(gesture); endDial() })
+            .onChange(of:tracking) { _,active in if !active { endDial() } }
+            .help("Arrastra verticalmente. Mantén Mayús al empezar para ajustar con precisión.")
             Text(name).font(.system(size:10)).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth:.infinity)
@@ -909,7 +963,7 @@ private struct StudioPrecisionDial: View {
             @unknown default: break
             }
         }
-        .onDisappear { start=nil;recorded=false }
+        .onDisappear { endDial() }
     }
 }
 private struct StudioGainFader: View {
@@ -1109,16 +1163,24 @@ struct StudioView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var graphDrag: GraphDrag? = nil
     @State private var graphGestureActive = false
+    @GestureState private var graphTracking = false
+    @State private var activeDial: UInt32? = nil
+    @State private var sliderToken: UInt64? = nil
+    @State private var sliderRecorded = false
     @State private var consoleDragIndex: Int? = nil
     @State private var consoleDragToken: UInt64 = 0
     @State private var consoleDragRecorded = false
     @State private var gainDragToken: UInt64? = nil
     @State private var gainDragRecorded = false
+    private var editingControl: Bool {
+        graphGestureActive || activeDial != nil || sliderToken != nil || consoleDragIndex != nil || gainDragToken != nil
+    }
     private struct GraphDrag {
         let token: UInt64
         let bandIndex: Int
         let originalGain: Double
         let size: CGSize
+        let fine: Bool
         var moved = false
         var recorded = false
     }
@@ -1163,14 +1225,17 @@ struct StudioView: View {
     }
     private func dragNode(_ value: DragGesture.Value, in size: CGSize) {
         if !graphGestureActive {
+            guard !editingControl else { return }
             graphGestureActive = true
             guard let i = nearestNode(at:value.startLocation,in:size) else { return }
             model.selection = i
-            graphDrag = GraphDrag(token:model.editEpoch,bandIndex:i,originalGain:model.bands[i].gain,size:size)
+            graphDrag = GraphDrag(token:model.editEpoch,bandIndex:i,originalGain:model.bands[i].gain,
+                                  size:size,fine:NSEvent.modifierFlags.contains(.shift))
         }
         guard var drag = graphDrag, drag.size == size, drag.token == model.editEpoch,
               size.height > 28, size.width > 28, model.selection == drag.bandIndex,
-              model.bands.indices.contains(drag.bandIndex) else { return }
+              model.bands.indices.contains(drag.bandIndex), model.bands[drag.bandIndex].enabled != 0,
+              !model.bypass, !model.soloActive, model.domain == 0 || model.routeState == 0 else { return }
         // Ignore click jitter only until the gesture actually begins.
         // Once moving, returning to the starting point restores the exact
         // original gain, even for imported values with fractional precision.
@@ -1179,12 +1244,10 @@ struct StudioView: View {
             drag.moved = true
             graphDrag = drag
         }
-        let delta = ljstudio_graph_drag_delta(plot(size),Double(value.translation.height))
-        let candidate = min(24,max(-24,drag.originalGain - delta))
-        let gain = abs(delta) < 0.05 ? drag.originalGain : (candidate*10).rounded()/10
+        let gain = ljstudio_graph_drag_gain(plot(size),drag.originalGain,Double(value.translation.height),drag.fine ? 1 : 0)
         guard abs(model.bands[drag.bandIndex].gain-gain) > 0.000001 else { return }
         if model.change(drag.token,record:!drag.recorded,{$0.gain = gain}) {
-            drag.recorded = true; graphDrag = drag
+            if !drag.recorded { drag.recorded = true; graphDrag = drag }
         }
     }
     private func copyEngineDiagnostic() {
@@ -1197,6 +1260,25 @@ struct StudioView: View {
         alert.addButton(withTitle:"Entendido"); alert.runModal()
     }
     private func finishGraphGesture() { graphDrag = nil; graphGestureActive = false }
+    private func drawBandReadout(_ context: GraphicsContext, _ size: CGSize) {
+        guard let drag = graphDrag, drag.moved, drag.size == size, drag.token == model.editEpoch,
+              drag.bandIndex == model.selection, model.bands.indices.contains(drag.bandIndex) else { return }
+        let band = model.bands[drag.bandIndex]
+        let point = nodePosition(band,in:size)
+        let value = String(format:"%.1f Hz  %+.1f dB",band.hz,band.gain)
+        let text = context.resolve(Text(value).font(.system(size:12,weight:.medium,design:.monospaced))
+            .foregroundColor(StudioPalette.accent))
+        let measured = text.measure(in:size)
+        let width = measured.width + 16, height = measured.height + 10
+        guard width + 8 <= size.width, height + 8 <= size.height else { return }
+        let x = max(4,min(size.width-width-4,point.x-width/2))
+        let y = point.y >= height+18 ? point.y-height-14 : min(size.height-height-4,point.y+14)
+        let frame = CGRect(x:x,y:y,width:width,height:height)
+        let bubble = Path(roundedRect:frame,cornerRadius:6)
+        context.fill(bubble,with:.color(StudioPalette.panel))
+        context.stroke(bubble,with:.color(StudioPalette.edge),lineWidth:1)
+        context.draw(text,at:CGPoint(x:frame.midX,y:frame.midY))
+    }
     private func drawNode(_ context: GraphicsContext, _ size: CGSize, _ i: Int) {
         let b = model.bands[i], selected = i == model.selection
         let color = b.enabled == 0 ? Color.secondary : (uniformBands ? StudioPalette.accent : bandColors[i % bandColors.count])
@@ -1395,13 +1477,13 @@ struct StudioView: View {
                 let thirdKind: UInt32=b.kind==1 ? 2 : 3
                 let thirdValue=b.kind==1 ? b.q : b.slope
                 HStack(spacing:4) {
-                    StudioPrecisionDial(name:"Frecuencia",kind:0,value:b.hz,valueText:String(format:"%.1f Hz",b.hz)) { value,record in
+                    StudioPrecisionDial(name:"Frecuencia",kind:0,value:b.hz,valueText:String(format:"%.1f Hz",b.hz),activeDial:$activeDial) { value,record in
                         editPrecisionDial(token,index,0,value,record:record)
                     }
-                    StudioPrecisionDial(name:"Ganancia",kind:1,value:b.gain,valueText:String(format:"%+.2f dB",b.gain)) { value,record in
+                    StudioPrecisionDial(name:"Ganancia",kind:1,value:b.gain,valueText:String(format:"%+.2f dB",b.gain),activeDial:$activeDial) { value,record in
                         editPrecisionDial(token,index,1,value,record:record)
                     }
-                    StudioPrecisionDial(name:b.kind==1 ? "Q" : "Pendiente",kind:thirdKind,value:thirdValue,valueText:String(format:"%.3f",thirdValue)) { value,record in
+                    StudioPrecisionDial(name:b.kind==1 ? "Q" : "Pendiente",kind:thirdKind,value:thirdValue,valueText:String(format:"%.3f",thirdValue),activeDial:$activeDial) { value,record in
                         editPrecisionDial(token,index,thirdKind,value,record:record)
                     }
                 }
@@ -1555,28 +1637,34 @@ struct StudioView: View {
                 }
                 for i in model.bands.indices where i != model.selection { drawNode(context,size,i) }
                 if model.bands.indices.contains(model.selection) { drawNode(context,size,model.selection) }
+                drawBandReadout(context,size)
             }.frame(minHeight: compact ? 150 : 290).background(StudioPalette.canvas,in:RoundedRectangle(cornerRadius:6))
                 .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
                 .overlay {
                     GeometryReader { proxy in
                         Color.clear.contentShape(Rectangle())
                             .gesture(DragGesture(minimumDistance:0)
+                                .updating($graphTracking) { _,state,_ in state = true }
                                 .onChanged { value in dragNode(value,in:proxy.size) }
-                                .onEnded { _ in finishGraphGesture() })
-                            .onAppear { model.graphResolution(Double(proxy.size.width * displayScale)) }
+                                .onEnded { value in
+                                    if graphGestureActive { dragNode(value,in:proxy.size) }
+                                    finishGraphGesture()
+                                })
+                            .onChange(of:graphTracking) { _,active in if !active { finishGraphGesture() } }
+                            .onAppear { model.graphResolution(Double(proxy.size.width * displayScale),compact:compact) }
                             .onChange(of:proxy.size) { _,size in
                                 graphDrag = nil
-                                model.graphResolution(Double(size.width * displayScale))
+                                model.graphResolution(Double(size.width * displayScale),compact:compact)
                             }
                             .onChange(of:displayScale) { _,scale in
                                 graphDrag = nil
-                                model.graphResolution(Double(proxy.size.width * scale))
+                                model.graphResolution(Double(proxy.size.width * scale),compact:compact)
                             }
                             .onDisappear { finishGraphGesture() }
                     }
                 }
                 .accessibilityLabel("Respuesta en frecuencia")
-                .accessibilityHint("Selecciona y arrastra verticalmente un punto para ajustar su ganancia")
+                .accessibilityHint("Arrastra un punto verticalmente para ajustar la ganancia. Pulsa Mayús al empezar para un ajuste fino.")
     }
     var body: some View {
         GeometryReader { geometry in
@@ -1629,6 +1717,10 @@ struct StudioView: View {
                     catch { return }
                 }
             }
+            .onChange(of:minimized || applicationHidden,initial:true) { _,hidden in
+                if hidden { finishGraphGesture() }
+                model.setGraphVisible(!hidden)
+            }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
                 if (note.object as? NSWindow)?.title == "LJ-EQ Studio" {
                     minimized = true; model.pollAudio(visual:false); hifi.pollCheck(visual:false); model.flushSession(); hifi.flush()
@@ -1652,7 +1744,7 @@ struct StudioView: View {
                 guard !minimized, !applicationHidden, updates.automatic else { return }
                 await updates.automaticLoop()
             }
-            .onDisappear { model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
+            .onDisappear { model.setGraphVisible(false); model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush() }
             .onReceive(NotificationCenter.default.publisher(for:Notification.Name("LJEQSystemWillSleep"))) { _ in
                 model.stopAudio(); hifi.stopCheck(); model.flushSession(); hifi.flush()
             }
@@ -1681,6 +1773,24 @@ struct StudioView: View {
         }
         .padding(console ? 4 : 8)
         .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:3))
+    }
+    private func bandSlider(_ band: LJBand, _ key: WritableKeyPath<LJBand,Double>,
+                            _ range: ClosedRange<Double>, token: UInt64, logScale: Bool = false) -> some View {
+        Slider(value:Binding(get:{
+            let value = band[keyPath:key]
+            return logScale ? log10(value) : value
+        },set:{ position in
+            guard token == model.editEpoch, sliderToken == nil || sliderToken == token,
+                  position.isFinite, canEditConsoleBand else { return }
+            let value = logScale ? min(20000,max(20,pow(10,position))) : position
+            let changed = model.change(token,record:sliderToken == nil || !sliderRecorded) {
+                $0[keyPath:key] = value
+            }
+            if changed && sliderToken != nil { sliderRecorded = true }
+        }),in:range,onEditingChanged:{ editing in
+            sliderToken = editing ? token : nil
+            sliderRecorded = false
+        })
     }
     private func fullEditor(availableHeight: CGFloat, console: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: console ? 10 : 16) {
@@ -1711,8 +1821,8 @@ struct StudioView: View {
                 Spacer()
                 Button("Estéreo",action:model.editStereo).disabled(model.domain != 0)
                 Menu("Edición") {
-                    Button("Deshacer") { model.historyStep(true) }.disabled(!model.canUndo || model.routeState != 0)
-                    Button("Rehacer") { model.historyStep(false) }.disabled(!model.canRedo || model.routeState != 0)
+                    Button("Deshacer") { model.historyStep(true) }.disabled(editingControl || !model.canUndo || model.routeState != 0)
+                    Button("Rehacer") { model.historyStep(false) }.disabled(editingControl || !model.canRedo || model.routeState != 0)
                     Button("Preamp automático",action:model.autoHeadroom)
                     if advisorVisible {
                         Button("LJ Intelligence · Analizar perfil") {
@@ -1868,18 +1978,26 @@ struct StudioView: View {
                     Button("Dinámica", action: model.editDynamic).disabled(model.routeState != 0)
                 }
                 HStack(spacing: 20) {
-                    VStack(alignment:.leading) { Text(String(format:"Frecuencia · %.0f Hz",band.hz)); Slider(value: Binding(get:{log10(band.hz)},set:{v in _ = model.change(token){$0.hz=pow(10,v)}}),in:log10(20.0)...log10(20000.0)) }
-                    VStack(alignment:.leading) { Text(String(format:"Ganancia · %+.1f dB",band.gain)); Slider(value:Binding(get:{band.gain},set:{v in _ = model.change(token){$0.gain=v}}),in:-24...24) }
+                    VStack(alignment:.leading) {
+                        Text(String(format:"Frecuencia · %.0f Hz",band.hz))
+                        bandSlider(band,\.hz,log10(20.0)...log10(20000.0),token:token,logScale:true)
+                    }
+                    VStack(alignment:.leading) {
+                        Text(String(format:"Ganancia · %+.1f dB",band.gain))
+                        bandSlider(band,\.gain,-24...24,token:token)
+                    }
                     VStack(alignment:.leading) {
                         if band.kind == 1 {
                             Text(String(format:"Q · %.2f",band.q))
-                            Slider(value:Binding(get:{band.q},set:{v in _ = model.change(token){$0.q=v}}),in:0.25...10)
+                            bandSlider(band,\.q,0.25...10,token:token)
                         } else {
                             Text(String(format:"Pendiente · %.2f",band.slope))
-                            Slider(value:Binding(get:{band.slope},set:{v in _ = model.change(token){$0.slope=v}}),in:0.1...1)
+                            bandSlider(band,\.slope,0.1...1,token:token)
                         }
                     }
                 }
+                .disabled(!canEditConsoleBand || band.enabled == 0)
+                .onDisappear { sliderToken = nil; sliderRecorded = false }
             }
             if !console {
                 HStack {

@@ -2,9 +2,70 @@
 #include <iostream>
 #include <stdexcept>
 #include <limits>
+#include <vector>
 using namespace ljeq;
 void check(bool b){if(!b)throw std::runtime_error("editor model regression");}
+
+namespace {
+void check_cached_curve(){
+    EditorCurveCache cache;
+    EditorModel model;
+    std::vector<double> db(4096),phase(4096),reference_db(4096),reference_phase(4096);
+    const auto compare=[&](std::size_t n,bool show_phase){
+        const auto amplitude=std::span(db).first(n);
+        const auto angles=std::span(phase).first(show_phase?n:0);
+        check(model.curve(std::span(reference_db).first(n),std::span(reference_phase).first(n)));
+        check(model.curve(amplitude,angles,&cache));
+        for(std::size_t i=0;i<n;++i){
+            check(std::abs(amplitude[i]-reference_db[i])<1e-10);
+            if(show_phase)check(std::abs(std::remainder(angles[i]-reference_phase[i],360.))<1e-9);
+        }
+    };
+    check(!model.curve(db,phase,&cache));
+    for(unsigned fs:{44100u,48000u,96000u,192000u}){
+        ljeq_settings_v1 s{};
+        check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK&&model.bind(fs,s)&&model.new_flat_layout(16));
+        s=model.draft();
+        for(unsigned i=0;i<s.count;++i){
+            s.bands[i].gain_db=i%2?12:-9;
+            s.bands[i].q=i%2?10:.25;
+        }
+        s.bands[0].hz=20;
+        s.bands[15].hz=20000;
+        check(model.edit(s));
+        compare(601,false);
+        compare(601,true);
+        for(unsigned i=0;i<s.count;++i){
+            s.bands[i].gain_db=i%2?-24:24;
+            check(model.edit(s));
+            compare(601,i%2==0);
+        }
+        compare(601,true);
+        s.preamp_db=-15.3;
+        s.bands[1].enabled=0;
+        s.bands[4].gain_db=0;
+        check(model.edit(s));
+        compare(601,true);
+        compare(4096,false);
+        compare(4096,true);
+        check(model.resize_bands(5));
+        compare(4096,true);
+        s.bypass=1;
+        check(model.edit(s));
+        compare(4096,true);
+        s.bypass=0;
+        check(model.edit(s));
+        compare(4096,false);
+        cache.release();
+        compare(601,true);
+        check(!model.curve(std::span(db).first(1),{},&cache));
+        check(!model.curve(db,std::span(phase).first(1),&cache));
+    }
+    std::cout<<"OK: 16 bandas, cambios de fase, formato, tamaño y bypass con caché\n";
+}
+}
 int main(){
+    check_cached_curve();
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
         EditorModel m;std::array<double,301> db{};check(!m.curve(db)&&m.bind(rate,s));

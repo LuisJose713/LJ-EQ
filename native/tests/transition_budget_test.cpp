@@ -6,6 +6,7 @@
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("incremental transition regression");}
 int main(){
+  try {
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         Settings a{},b{};a.count=b.count=max_bands;a.preamp=b.preamp=-12;
         for(unsigned i=0;i<max_bands;++i){a.bands[i].hz=b.bands[i].hz=40*std::pow(400.,i/double(max_bands-1));a.bands[i].gain=i%2?3:-3;b.bands[i].gain=i%2?-6:6;}
@@ -24,8 +25,9 @@ int main(){
         check(!e->process(y.data()+2*pre,post)&&!e->transitioning());
         for(std::size_t i=0;i<post;){const auto n=std::min<std::size_t>(post-i,1+i%97);check(!split->process(z.data()+2*(pre+i),n));i+=n;}
         check(!old->process(o.data()+2*pre,post)&&!reference->process(r.data()+2*pre,post));
-        for(std::size_t i=0;i<post;++i)for(std::size_t c=0;c<2;++c){const auto k=2*(pre+i)+c;const double mix=i<warm?0:std::min(1.,double(i-warm+1)/fade);check(std::abs(y[k]-(o[k]+mix*(r[k]-o[k])))<1e-6);check(y[k]==z[k]);}
+        for(std::size_t i=0;i<post;++i)for(std::size_t c=0;c<2;++c){const auto k=2*(pre+i)+c;const double t=i<warm?0:std::min(1.,double(i-warm+1)/fade);const double mix=t*t*(3.-2.*t);check(std::abs(y[k]-(o[k]+mix*(r[k]-o[k])))<1e-6);check(y[k]==z[k]);}
         check(!split->transitioning());
     }
-    std::cout<<"OK: incremental history catch-up, wrapped history, reference crossfade and block partition invariance at four sample rates\n";
+    std::cout<<"OK: incremental history catch-up, wrapped history, reference smooth crossfade and block partition invariance at four sample rates\n";
+  } catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

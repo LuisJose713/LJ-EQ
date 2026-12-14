@@ -1,4 +1,31 @@
-# macOS native — phase 1 (2026-12-06)
+# LJ-EQ Studio para macOS
+
+## Actualizar una copia local
+
+Usa un Mac con Apple Silicon y macOS 14.2 o posterior, CMake y Xcode o las Command Line Tools con el SDK de macOS 14.2 o posterior. Cierra Studio con ⌘Q para guardar la sesión. Si tienes una copia anterior en Aplicaciones, puedes duplicarla en otra carpeta antes de reemplazarla.
+
+En Terminal, desde la raíz de tu copia de LJ-EQ, ejecuta
+
+```bash
+git fetch origin development/macos-native &&
+git switch development/macos-native &&
+git pull --ff-only origin development/macos-native &&
+bash Validar-macos.sh &&
+open -R "native-macos-local-build/LJ-EQ Studio.app"
+```
+
+Si todo pasa, Finder seleccionará la app con firma local. Arrástrala a Aplicaciones, elige **Reemplazar** si ya existe y ábrela desde allí. Conserva la carpeta `~/Library/Application Support/LJ-EQ/`, que contiene `LastSession.ljeq` y su respaldo cuando está disponible. Si falla la validación, mantén la copia anterior. Descargar código con Git deja la app instalada tal como estaba.
+
+## Edición de bandas
+
+- Arrastra un punto verticalmente. Verás su frecuencia y ganancia hasta soltarlo, también en la vista compacta. Haz clic sin arrastrar para seleccionar.
+- Para ajustar con mayor precisión, pulsa **Mayús** antes de empezar a arrastrar el punto o una perilla. El modo se mantiene hasta que sueltes el ratón o el trackpad.
+- Con el audio desconectado, usa **Edición → Deshacer** para volver al valor anterior al arrastre. Comprueba también **Rehacer**, los extremos de la gráfica y los deslizadores de la vista mediana.
+- La gráfica reutiliza el cálculo de los filtros que siguen iguales. Prueba a activar la fase, pasar a vista compacta, minimizar y volver a ampliar. Al regresar, la curva debe reflejar el perfil y la frecuencia de muestreo actuales.
+
+La validación local genera una app de prueba con firma ad hoc. La comprobación de audio físico requiere un Mac y una activación explícita en la app. Los apuntes históricos que siguen se refieren a distintas etapas del desarrollo.
+
+## macOS native — phase 1 (2026-12-06)
 Branch development/macos-native; Windows main remains untouched. Initial scope: Core Audio Float32 buffer adapter, shared C++ 16-band DSP, synthetic PCM tests at 44.1/48/96 kHz. No capture, playback, driver installation, default-device mutation or physical audio claim.
 
 ## Route decision

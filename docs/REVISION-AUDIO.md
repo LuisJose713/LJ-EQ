@@ -45,6 +45,12 @@ La prueba de [perfiles musicales](../native/tests/music_presets_test.cpp) compar
 
 La [prueba de reproducción con cable](../native/tests/cable_playback_test.cpp) se ejecuta con `ctest --test-dir build-check -C Release -V -R native_cable_playback`. Usa el puente adaptativo en memoria con un tono de 1 kHz en fase y en contrafase, con tolerancia de 0,05 dB a 44,1, 48, 96 y 192 kHz. Comprueba cambios de modo, bypass, dinámica, perfiles inválidos, vaciado del búfer y una ráfaga de 10 001 ediciones durante el procesamiento. No abre dispositivos.
 
+### Continuidad de la ruta con cable
+
+Desde la raíz del proyecto, tras compilar el destino de pruebas en Windows, ejecutar `build-check\Release\ljeq_cable_playback_test.exe --soak`. La prueba procesa 30 minutos de audio estéreo a 48 kHz en bloques de 480 cuadros. Alterna modos cada segundo, con 16 filtros estáticos por curva y 16 bandas dinámicas. Comprueba las 1.800 ediciones, los 86.400.000 cuadros, las muestras finitas, el techo del limitador, la presencia de señal tras el arranque y las pérdidas en los búferes de audio y análisis. El lector de mediciones se ejecuta de forma síncrona. La prueba es acelerada y queda pendiente medir la latencia y el consumo de Studio en tiempo real.
+
+El monitor automático revisa el dispositivo predeterminado aproximadamente cada 400 ms con la ventana visible o 500 ms al minimizar. En ambos estados vuelve a consultar el formato completo y los efectos cada tres segundos. Si cambia la mezcla, se descarta la lectura anterior y se vuelve a identificar la salida. Una pérdida temporal del medidor por sí sola no prueba que se haya perdido el efecto.
+
 ## Aceptación pendiente en equipos reales
 
 Con VB-CABLE, reproducir una fuente conocida a volumen bajo, desactivar «Escuchar este dispositivo» y verificar la salida elegida. Probar un recorte solo a la izquierda, una fuente mono duplicada con Mid atenuado y una banda dinámica. Comparar A/B, minimizar y restaurar. Desconectar la salida y confirmar que la ruta se detiene, sin enviar audio a otra salida. Restaurar manualmente la salida de Windows al terminar.

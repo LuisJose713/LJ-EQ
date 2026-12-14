@@ -5,6 +5,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <thread>
+#include <string_view>
 #include <vector>
 using namespace ljeq;
 
@@ -141,8 +142,61 @@ void stress(){
     REQUIRE(last==10002&&last==player.requested());
     REQUIRE(std::abs(pcm[0]-.1)<1e-6&&std::abs(pcm[1]-.05011872)<1e-6);
 }
-int main(){
+// Accelerated 30-minute continuity check. No wall-clock sleeps or hardware.
+// Drain analysis synchronously so worker scheduling cannot mask DSP loss.
+void soak(){
+    constexpr unsigned rate=48000,block=480,target=960,blocks=30*60*100;
+    const WaveFormat format{SampleType::ieee_float,rate,2,32,32,8};
+    CablePlayback player;
+    auto p=flat();
+    p.first.count=16;p.first.preamp_db=-8;
+    for(unsigned i=0;i<16;++i){
+        const double hz=40*std::pow(400.,i/15.);
+        p.first.bands[i]={hz,i%2?5.:-3.,1,.85,LJEQ_BELL,1};
+        p.dynamic[i]=cut(-1);p.dynamic[i].hz=hz;
+    }
+    p.second=p.first;p.domain=LJEQ_EQ_LR;
+    REQUIRE(player.start(rate,2,p));
+    auto bridge=std::make_unique<StreamBridge<2,true>>(player.get(),format,format,target);
+    std::array<float,block*2> pcm{};
+    std::array<uint8_t,block*8> input{},output{};
+    for(unsigned i=0;i<block;++i){
+        pcm[2*i]=float(.2*std::sin(2*std::numbers::pi*i*10/block));
+        pcm[2*i+1]=float(.15*std::sin(2*std::numbers::pi*i*3/block));
+    }
+    REQUIRE(encode_wave_pcm(format,pcm,input,block)&&bridge->push({},target,true));
+    ljeq_spectrum_v1 fft{};ljeq_loudness_v1 loud{};ljeq_meter_v3 meter{};
+    for(unsigned n=0;n<blocks;++n){
+        if(n%100==0){
+            p.domain=(n/100)%3;
+            p.second.bands[(n/100)%16].gain_db=n%200?4:-4;
+            p.dynamic[(n/100)%16].range_db=n%200?-1:-2;
+            REQUIRE(player.update(p));
+        }
+        REQUIRE(bridge->push(input,block)&&bridge->pull(output,block)==LJEQ_OK);
+        REQUIRE(decode_wave_pcm(format,output,pcm,block));
+        double power=0;
+        for(float v:pcm){REQUIRE(std::isfinite(v)&&std::abs(v)<=.891252);power+=double(v)*v;}
+        if(n>=3)REQUIRE(power>.0001);
+        if(n%100==99)REQUIRE(player.requested()==player.processed());
+        for(;;){
+            const auto rc=ljeq_spectrum_poll(player.get(),&fft,sizeof(fft));
+            if(rc==LJEQ_BUSY)break;
+            REQUIRE(rc==LJEQ_OK&&!fft.gaps&&!fft.dropped_frames);
+        }
+        const auto rc=ljeq_loudness_poll(player.get(),&loud,sizeof(loud));
+        REQUIRE(rc==LJEQ_BUSY||(rc==LJEQ_OK&&!loud.gaps&&!loud.dropped_frames));
+        REQUIRE(ljeq_meter_read_v3(player.get(),&meter,sizeof(meter))==LJEQ_OK);
+        REQUIRE(meter.audio.audio.frames==uint64_t(n+1)*block&&!meter.audio.audio.clip_blocks);
+        if(n%30000==29999)std::cout<<(n+1)/6000<<" min PCM, revision "<<player.processed()<<std::endl;
+    }
+    REQUIRE(!bridge->stats().missing_frames&&!bridge->stats().dropped_frames);
+    REQUIRE(fft.end_frame>=(blocks-10)*block&&loud.end_frame>=(blocks-100)*block);
+}
+int main(int argc,char** argv){
     try{
+        if(argc==2&&std::string_view(argv[1])=="--soak"){soak();return 0;}
+        REQUIRE(argc==1);
         verify_control();
         for(unsigned rate:{44100,48000,96000,192000})verify_bridge(rate);
         stress();

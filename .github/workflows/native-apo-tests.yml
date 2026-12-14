@@ -93,6 +93,11 @@ jobs:
         run: |
           python native/windows/test_plan_oem_apo.py
           if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
+      - name: Exercise 30 minutes of synthetic WASAPI bridge PCM offline
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_cable_playback_test.exe --soak
+          if ($LASTEXITCODE -ne 0) { throw 'Cable PCM continuity regression' }
       - name: Confirm no distributable EXE or package
         if: always()
         shell: pwsh

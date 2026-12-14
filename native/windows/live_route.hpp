@@ -219,9 +219,6 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
     if(watchdog.status()!=ljeq::StreamFault::none){fault.store(static_cast<unsigned>(watchdog.status()));return E_FAIL;}
     return S_OK;
 }
-    static bool same_mix(const ljeq::WaveFormat& a,const ljeq::WaveFormat& b) noexcept {
-        return a.type==b.type&&a.rate==b.rate&&a.channels==b.channels&&a.container_bits==b.container_bits&&a.valid_bits==b.valid_bits&&a.frame_bytes==b.frame_bytes;
-    }
     HRESULT run(std::stop_token stop,const std::wstring& in,const std::wstring& out,ljeq::WaveFormat input_mix,ljeq::WaveFormat output_mix){
         Apartment apartment;if(FAILED(apartment.hr))return apartment.hr;
         ComPtr<IMMDeviceEnumerator> en;
@@ -229,7 +226,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
         Stream a,b;hr=inspect(en.Get(),in.c_str(),eCapture,a);if(SUCCEEDED(hr))hr=inspect(en.Get(),out.c_str(),eRender,b);
         if(FAILED(hr))return hr;
         if(!known_virtual(a.info.name)||known_virtual(b.info.name)||ljeq::validate_route(a.info,b.info,true,true)!=ljeq::RouteError::ok)return E_INVALIDARG;
-        if(!same_mix(*a.info.mix,input_mix)||!same_mix(*b.info.mix,output_mix))return AUDCLNT_E_UNSUPPORTED_FORMAT;
+        if(*a.info.mix!=input_mix||*b.info.mix!=output_mix)return AUDCLNT_E_UNSUPPORTED_FORMAT;
         if(stop.stop_requested())return S_OK;
         return a.info.mix->channels==2?stream<2>(a,b,stop):stream<1>(a,b,stop);
     }

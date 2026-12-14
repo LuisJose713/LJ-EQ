@@ -10,6 +10,13 @@ struct Endpoint {
     std::optional<WaveFormat> mix;
     bool active;
 };
+// Reopening the default endpoint with the same ID can yield a different
+// shared mix. Never keep decoding against stale PCM geometry or device data.
+inline bool same_render_binding(const Endpoint& bound,const Endpoint& current) noexcept {
+    return bound.active&&current.active&&bound.flow==Flow::render&&current.flow==Flow::render&&
+        !bound.id.empty()&&bound.id==current.id&&!bound.name.empty()&&bound.name==current.name&&
+        bound.mix&&current.mix&&*bound.mix==*current.mix;
+}
 enum class RouteError { ok, missing_id, inactive, wrong_direction, same_endpoint, unconfirmed, unsupported_format, rate_mismatch, channel_mismatch };
 // User must explicitly confirm the virtual source and physical destination.
 // Names and default-device aliases are not trusted as proof of topology.

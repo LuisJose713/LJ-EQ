@@ -27,5 +27,17 @@ int main(){
     a=in;b=out;a.mix->rate=b.mix->rate=8000;check(validate_route(a,b,true,true)==RouteError::unsupported_format);
     a=in;b=out;a.mix->channels=b.mix->channels=0;check(validate_route(a,b,true,true)==RouteError::unsupported_format);
     a=in;b=out;a.mix=WaveFormat{SampleType::pcm_integer,192000,1,32,24,4};b.mix=a.mix;check(validate_route(a,b,true,true)==RouteError::ok);
-    std::cout<<"OK: 20 route policy cases, including 8 PCM layout regressions\n";
+    check(same_render_binding(out,out));
+    b=out;b.mix->rate=96000;check(!same_render_binding(out,b));
+    b=out;b.mix->channels=6;check(!same_render_binding(out,b));
+    b=out;b.mix->type=SampleType::pcm_integer;check(!same_render_binding(out,b));
+    b=out;b.mix->valid_bits=24;check(!same_render_binding(out,b));
+    b=out;b.mix->container_bits=24;check(!same_render_binding(out,b));
+    b=out;b.mix->frame_bytes=6;check(!same_render_binding(out,b));
+    b=out;b.name=L"CABLE Input";check(!same_render_binding(out,b));
+    b=out;b.id=L"new";check(!same_render_binding(out,b));
+    b=out;b.mix.reset();check(!same_render_binding(out,b)&&!same_render_binding(b,b));
+    b=out;b.active=false;check(!same_render_binding(out,b));
+    check(!same_render_binding(in,in)&&same_render_binding(out,out));
+    std::cout<<"OK: route validation and same-ID mix changes\n";
 }

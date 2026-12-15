@@ -516,6 +516,16 @@ if(BUILD_TESTING)
   add_test(NAME native_hifi_multichannel COMMAND ljeq_hifi_multichannel_test)
 endif()
 
+if(BUILD_TESTING)
+  add_executable(ljeq_direct_pcm_test tests/direct_pcm_test.cpp)
+  target_link_libraries(ljeq_direct_pcm_test PRIVATE ljeq_dsp)
+  if(WIN32)
+    target_compile_definitions(ljeq_direct_pcm_test PRIVATE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_link_libraries(ljeq_direct_pcm_test PRIVATE ole32 uuid)
+  endif()
+  add_test(NAME native_direct_pcm COMMAND ljeq_direct_pcm_test)
+endif()
+
 # Compilar todas las pruebas registradas por convención, sin crear ni empaquetar Studio.
 if(BUILD_TESTING)
   get_property(ljeq_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)

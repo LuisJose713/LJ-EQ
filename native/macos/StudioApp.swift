@@ -5,17 +5,10 @@ import Combine
 import ServiceManagement
 import Carbon
 
-private enum StudioPalette {
-    static let canvas = Color(red:16/255.0,green:18/255.0,blue:22/255.0)
-    static let panel = Color(red:25/255.0,green:28/255.0,blue:33/255.0)
-    static let edge = Color(red:48/255.0,green:53/255.0,blue:59/255.0)
-    static let accent = Color(red:128/255.0,green:203/255.0,blue:183/255.0)
-    static let spectrum = Color(red:111/255.0,green:138/255.0,blue:164/255.0)
-}
-
 @MainActor final class StudioModel: ObservableObject {
     @Published private(set) var bands: [LJBand] = []
     @Published private(set) var curve: [Double] = []
+    @Published private(set) var bandCurve: [Double] = []
     private(set) var curveReadout = LJCurveReadout()
     @Published private(set) var phaseCurve: [Double] = []
     @Published private(set) var showPhase = false
@@ -39,6 +32,7 @@ private enum StudioPalette {
                     saveSession()
                 }
                 editEpoch &+= 1
+                rebuildBandCurve()
                 if soloActive, let route { ljroute_stop(route) }
             }
         }
@@ -47,7 +41,7 @@ private enum StudioPalette {
     @Published private(set) var profileTitle = "Personalizado"
     static let musicNames = ["Plano","Rock","Metal","Salsa","Hip-Hop","Jazz","Clásica","Electrónica","Reguetón","Blues","Voces / acústica","Contorno suave","Detalle de guitarra"]
     static let equipmentNames = ["Portátil","Altavoces de escritorio","Audífonos Hi-Fi","Sistema 2.1 · solo EQ","Exterior / PA","Referencia Hi-Fi"]
-    @Published var status = "Editor · sin reproducción conectada"
+    @Published var status = "Editor paramétrico"
     @Published private(set) var routeState: UInt32 = 0
     @Published private(set) var routeStatus = "Audio del sistema · desconectado"
     @Published private(set) var routeTelemetry = ""
@@ -278,6 +272,17 @@ private enum StudioPalette {
         }
         curveReadout = ok ? ljstudio_curve_readout(engine,next,count) : LJCurveReadout()
         curve = ok ? next : []
+        rebuildBandCurve()
+    }
+    private func rebuildBandCurve() {
+        guard graphVisible, !graphCompact, let engine, !curve.isEmpty,
+              bands.indices.contains(selection), !bypass, bands[selection].enabled != 0 else {
+            if !bandCurve.isEmpty { bandCurve = [] }
+            return
+        }
+        var next = [Double](repeating:0,count:curveSampleCount)
+        let ok = ljstudio_band_curve(engine,responseRate,UInt32(selection),&next,UInt32(curveSampleCount)) != 0
+        bandCurve = ok ? next : []
     }
     // Tanto la visibilidad como la escala Retina afectan solo al dibujo.
     func setGraphVisible(_ visible: Bool) {
@@ -382,33 +387,28 @@ private enum StudioPalette {
             status = String(format:"Preamp %@ · %+.1f dB · margen estimado",action,result.preamp_db)
         }
     }
-    func editStereo() {
-        guard let engine, domain == 0 else { return }
-        var mode: UInt32 = 0, width: UInt32 = 100
-        var balance: Int32 = 0
-        guard ljstudio_stereo_get(engine,&mode,&balance,&width) != 0 else { return }
-        let alert = NSAlert()
-        alert.messageText = "Estéreo"
-        alert.informativeText = "Balance: −100 a 100 · Ancho: 0 a 150 %"
-        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
-        let menu = NSPopUpButton(frame:.zero,pullsDown:false)
-        menu.addItems(withTitles:["Estéreo","Mono","Solo izquierda","Solo derecha","Intercambiar L/R"])
-        menu.selectItem(at:Int(mode))
-        let balanceInput = NSTextField(string:String(balance)), widthInput = NSTextField(string:String(width))
-        for (name,control) in [("Modo",menu as NSView),("Balance",balanceInput as NSView),("Ancho (%)",widthInput as NSView)] {
-            let row = NSStackView(); row.orientation = .horizontal; row.spacing = 10
-            let label = NSTextField(labelWithString:name); label.widthAnchor.constraint(equalToConstant:100).isActive = true
-            control.widthAnchor.constraint(equalToConstant:160).isActive = true
-            row.addArrangedSubview(label); row.addArrangedSubview(control); stack.addArrangedSubview(row)
-        }
-        stack.frame = NSRect(x:0,y:0,width:290,height:95); alert.accessoryView = stack
-        alert.addButton(withTitle:"Guardar"); alert.addButton(withTitle:"Cancelar")
-        let token = editEpoch
-        guard alert.runModal() == .alertFirstButtonReturn, token == editEpoch,
-              let b = Int32(balanceInput.stringValue), let w = UInt32(widthInput.stringValue),
-              menu.indexOfSelectedItem >= 0,
-              ljstudio_stereo_set(engine,UInt32(menu.indexOfSelectedItem),b,w) != 0 else { return }
-        profileTitle = "Personalizado"; refresh(); saveSession()
+    func resizeBands(_ count: Int) {
+        guard route == nil, let engine, (5...16).contains(count), count != bands.count,
+              ljstudio_resize_bands(engine,UInt32(count)) != 0 else { return }
+        editEpoch &+= 1
+        profileTitle = "Personalizado"
+        refresh()
+        saveSession()
+        status = "Curva de \(count) bandas · Deshacer recupera el ajuste anterior"
+    }
+    func stereoDraft() -> StereoDraft? {
+        var draft = StereoDraft(epoch:editEpoch)
+        guard let engine, domain == 0,
+              ljstudio_stereo_get(engine,&draft.mode,&draft.balance,&draft.width) != 0 else { return nil }
+        return draft
+    }
+    func saveStereo(_ draft: StereoDraft) -> Bool {
+        guard let engine, domain == 0, draft.epoch == editEpoch,
+              ljstudio_stereo_set(engine,draft.mode,draft.balance,draft.width) != 0 else { return false }
+        profileTitle = "Personalizado"
+        refresh()
+        saveSession()
+        return true
     }
     func editPreamp(_ token: UInt64, _ gain: Double) {
         guard token == editEpoch else { return }
@@ -490,40 +490,19 @@ private enum StudioPalette {
         guard let engine, ljstudio_reset(engine) != 0 else { return }
         editEpoch &+= 1; profileTitle = "Plano"; refresh(); saveSession()
     }
-    func editDynamic() {
-        guard route == nil, let engine else { status = "Detén la prueba para modificar el banco dinámico"; return }
+    func dynamicDraft() -> DynamicDraft? {
         var band = LJDynamicBand()
-        guard ljstudio_dynamic_get(engine, UInt32(selection), &band) != 0 else { return }
-        let alert = NSAlert()
-        alert.messageText = "Ecualización dinámica · estéreo enlazado"
-        alert.informativeText = "Atenuación dependiente del nivel. Los ajustes se aplican al iniciar una nueva ruta."
-        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
-        let active = NSButton(checkboxWithTitle: "Filtro dinámico activo", target: nil, action: nil)
-        active.state = band.enabled != 0 ? .on : .off
-        stack.addArrangedSubview(active)
-        let fields = [("Frecuencia (Hz)",band.hz),("Q",band.q),("Umbral (dBFS)",band.threshold),("Rango (dB)",band.range),("Ataque (ms)",band.attack),("Liberación (ms)",band.release)]
-        var inputs: [NSTextField] = []
-        for (name,value) in fields {
-            let row = NSStackView(); row.orientation = .horizontal; row.spacing = 10
-            let label = NSTextField(labelWithString: name)
-            label.widthAnchor.constraint(equalToConstant: 145).isActive = true
-            let input = NSTextField(string: String(value))
-            input.widthAnchor.constraint(equalToConstant: 110).isActive = true
-            row.addArrangedSubview(label); row.addArrangedSubview(input)
-            stack.addArrangedSubview(row); inputs.append(input)
-        }
-        stack.frame = NSRect(x:0,y:0,width:280,height:210)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Guardar"); alert.addButton(withTitle: "Cancelar")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let values = inputs.compactMap { Double($0.stringValue.replacingOccurrences(of: ",", with: ".")) }
-        guard values.count == 6, values.allSatisfy({ $0.isFinite }) else { status = "Valores dinámicos no válidos"; return }
-        band.hz = values[0]; band.q = values[1]; band.threshold = values[2]; band.range = values[3]
-        band.attack = values[4]; band.release = values[5]; band.enabled = active.state == .on ? 1 : 0
-        guard ljstudio_dynamic_set(engine, UInt32(selection), band) != 0 else {
-            status = "Dinámica fuera de rango · ajustes anteriores conservados"; return
-        }
-        refresh(); saveSession(); status = "Filtro dinámico guardado · se aplicará en la próxima ruta"
+        guard route == nil, let engine, bands.indices.contains(selection),
+              ljstudio_dynamic_get(engine,UInt32(selection),&band) != 0 else { return nil }
+        return DynamicDraft(epoch:editEpoch,index:selection,band:band)
+    }
+    func saveDynamic(_ draft: DynamicDraft) -> Bool {
+        guard route == nil, let engine, draft.epoch == editEpoch, draft.index == selection,
+              ljstudio_dynamic_set(engine,UInt32(draft.index),draft.band) != 0 else { return false }
+        refresh()
+        saveSession()
+        status = "Filtro dinámico guardado · se aplicará en la próxima ruta"
+        return true
     }
     private func encoded() throws -> Data {
         guard let engine else { throw CocoaError(.fileWriteUnknown) }
@@ -648,6 +627,29 @@ private enum StudioPalette {
 
 @MainActor final class HiFiWorkspaceModel: ObservableObject {
     private let handle = ljhifi_create()
+    @Published private(set) var response: [Double] = []
+    private var displaySamples = 0
+    private var displayVisible = true
+    func setDisplayVisible(_ visible: Bool) {
+        guard visible != displayVisible else { return }
+        displayVisible = visible
+        refreshDisplay()
+    }
+    func setDisplaySamples(_ count: Int) {
+        guard count != displaySamples else { return }
+        displaySamples = count
+        refreshDisplay()
+    }
+    private func refreshDisplay() {
+        guard displayVisible, displaySamples >= 2, displaySamples <= 4096, let handle else {
+            if let handle { ljhifi_release_curve_cache(handle) }
+            if !response.isEmpty { response = [] }
+            return
+        }
+        var db = [Double](repeating:0,count:displaySamples)
+        let ok = ljhifi_render_curve(handle,&db,UInt32(displaySamples)) != 0
+        response = ok ? db : []
+    }
     @Published private(set) var mode: UInt32 = 0
     @Published private(set) var role: UInt32 = 6
     @Published private(set) var roles: UInt32 = 3
@@ -836,6 +838,7 @@ private enum StudioPalette {
         mode = ljhifi_mode(handle); role = ljhifi_role(handle); roles = ljhifi_roles(handle); band = ljhifi_band(handle)
         epoch = ljhifi_epoch(handle); preamp = ljhifi_preamp(handle); bypass = ljhifi_bypass(handle) != 0
         bands = (0..<16).compactMap { i in var b = LJBand(); return ljhifi_get(handle, UInt32(i), &b) != 0 ? b : nil }
+        refreshDisplay()
     }
     func selectMode(_ i: UInt32) { guard !checking else { return }; if let handle, ljhifi_select_mode(handle,i) != 0 { refresh(); resetMap() } }
     func selectRole(_ i: UInt32) { if let handle, ljhifi_select_role(handle,i) != 0 { refresh() } }
@@ -886,10 +889,7 @@ private enum StudioPalette {
         } catch { status = "Almacenamiento no disponible" }
     }
 }
-// Same labeled fader in main, compact and Hi-Fi. Native Slider retains
-// accessibility, keyboard input and normal interaction; only style is shared.
-// A flat studio dial, not a separate DSP parameter. Numeric fields
-// below it remain available for values finer than the 1000-position scale.
+// The adjacent numeric fields retain finer values than the 1000 dial positions.
 private struct StudioPrecisionDial: View {
     let name: String
     let kind: UInt32
@@ -950,14 +950,14 @@ private struct StudioPrecisionDial: View {
                 if fraction>0 { context.stroke(arc(fraction),with:.color(accent),lineWidth:2) }
                 let inner=max(1,radius-5)
                 let circle=Path(ellipseIn:CGRect(x:center.x-inner,y:center.y-inner,width:2*inner,height:2*inner))
-                context.fill(circle,with:.color(Color(red:39/255,green:43/255,blue:48/255)))
+                context.fill(circle,with:.color(StudioPalette.panel))
                 context.stroke(circle,with:.color(StudioPalette.edge),lineWidth:1)
                 var pointer=Path()
                 pointer.move(to:point(fraction,inner/3))
                 pointer.addLine(to:point(fraction,max(1,inner-3)))
-                context.stroke(pointer,with:.color(accent),lineWidth:2)
+                context.stroke(pointer,with:.color(StudioPalette.ink),lineWidth:1.5)
             }
-            .frame(width:54,height:54)
+            .frame(width:60,height:60)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0)
                 .updating($tracking) { _,state,_ in state = true }
@@ -973,9 +973,8 @@ private struct StudioPrecisionDial: View {
                 .onEnded { gesture in moveDial(gesture); endDial() })
             .onChange(of:tracking) { _,active in if !active { endDial() } }
             .help("Arrastra verticalmente. Mantén Mayús al empezar para ajustar con precisión.")
-            Text(name).font(.system(size:10)).foregroundStyle(.secondary).lineLimit(1)
         }
-        .frame(maxWidth:.infinity)
+        .frame(width:60)
         .accessibilityElement(children:.ignore)
         .accessibilityLabel(Text(name))
         .accessibilityValue(Text(valueText))
@@ -989,7 +988,9 @@ private struct StudioPrecisionDial: View {
         .onDisappear { endDial() }
     }
 }
-private struct StudioGainFader: View {
+
+// The main, compact and Hi-Fi views share the same accessible native slider.
+struct StudioGainFader: View {
     let scope: String
     @Binding var value: Double
     var onEditingChanged: (Bool) -> Void = { _ in }
@@ -1012,173 +1013,23 @@ private struct StudioGainFader: View {
         .frame(maxWidth:compact ? 210 : .infinity)
     }
 }
-struct HiFiWorkspaceView: View {
-    @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = true
-    @ObservedObject var model: HiFiWorkspaceModel
-    @Environment(\.dismiss) private var dismiss
-    private let accent = StudioPalette.accent
-    private let names = ["Frontal L","Frontal R","Trasero L","Trasero R","Sub 1","Sub 2","Master"]
-    // Match Windows' established band palette. Labels are reserved for editing.
-    private let bandColors: [Color] = [
-        Color(red:242/255.0,green:151/255.0,blue:112/255.0),
-        Color(red:235/255.0,green:184/255.0,blue:104/255.0),
-        Color(red:190/255.0,green:209/255.0,blue:112/255.0),
-        Color(red:111/255.0,green:209/255.0,blue:155/255.0),
-        Color(red:68/255.0,green:222/255.0,blue:194/255.0),
-        Color(red:83/255.0,green:196/255.0,blue:230/255.0),
-        Color(red:110/255.0,green:162/255.0,blue:247/255.0),
-        Color(red:157/255.0,green:145/255.0,blue:248/255.0),
-        Color(red:204/255.0,green:145/255.0,blue:240/255.0),
-        Color(red:241/255.0,green:144/255.0,blue:191/255.0),
-        Color(red:239/255.0,green:139/255.0,blue:143/255.0),
-        Color(red:219/255.0,green:192/255.0,blue:131/255.0),
-        Color(red:255/255.0,green:127/255.0,blue:181/255.0),
-        Color(red:139/255.0,green:218/255.0,blue:243/255.0),
-        Color(red:160/255.0,green:225/255.0,blue:113/255.0),
-        Color(red:184/255.0,green:163/255.0,blue:255/255.0)
-    ]
-    var body: some View {
-        VStack(alignment:.leading,spacing:16) {
-            HStack { VStack(alignment:.leading,spacing:4) {
-                Text("Hi-Fi Multichannel").font(.system(size:25,weight:.semibold))
-                Text(model.continuousHiFi ? "Hi-Fi continuo · validación" : model.audibleTrial ? "Validación física · perfil fijo" : "Perfiles independientes · audio físico desconectado").foregroundStyle(.secondary)
-            }; Spacer(); Button("Cerrar") { if model.flush() { if !model.continuousHiFi { model.stopCheck() }; dismiss() } } }
-            Picker("Sistema",selection:Binding(get:{model.mode},set:model.selectMode)) {
-                ForEach(0..<6,id:\.self) { i in Text(["2.0","2.1","2.2","4.0","4.1","4.2"][i]).tag(UInt32(i)) }
-            }.pickerStyle(.segmented).disabled(model.checking)
-            HStack(spacing:8) { ForEach(0..<7,id:\.self) { i in
-                Button(names[i]) { model.selectRole(UInt32(i)) }
-                    .buttonStyle(.plain).padding(8)
-                    .background(model.role == UInt32(i) ? accent.opacity(0.15) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:7))
-                    .disabled(i<6 && (model.roles & (UInt32(1) << UInt32(i))) == 0)
-            }}
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:8) {
-                ForEach(model.bands.indices,id:\.self) { i in
-                    let b = model.bands[i]
-                    let color = b.enabled != 0 ? (uniformBands ? StudioPalette.accent : bandColors[i]) : Color.secondary
-                    let selected = model.band == UInt32(i)
-                    let label = String(format:"%.0f Hz, %+.1f dB",b.hz,b.gain)
-                    Button { model.selectBand(UInt32(i)) } label: {
-                        ZStack(alignment:.leading) {
-                            Capsule().fill(color).frame(width:3,height:12)
-                            HStack {
-                                Spacer()
-                                if abs(b.gain) >= 0.05 {
-                                    Text(String(format:"%+.1f dB",b.gain))
-                                        .font(.system(.caption,design:.monospaced))
-                                        .foregroundStyle(color)
-                                } else {
-                                    Capsule().fill(color).frame(width:22,height:2)
-                                }
-                                Spacer()
-                            }.padding(.leading,10)
-                        }.padding(.horizontal,12).frame(maxWidth:.infinity,minHeight:34)
-                        .background(selected ? accent.opacity(0.15) : Color.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
-                        .overlay(alignment:.bottom) {
-                            if selected {
-                                Capsule().fill(color).frame(height:2).padding(.horizontal,6)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityLabel(Text(label))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .help(label)
-                }
-            }
-            if model.bands.indices.contains(Int(model.band)) {
-                let token = model.epoch, b = model.bands[Int(model.band)]
-                HStack(spacing: 16) {
-                    VStack(alignment:.leading) {
-                        Text(String(format:"Ganancia · %+.1f dB",b.gain))
-                        Slider(value:Binding(get:{b.gain},set:{model.edit(token,0,$0)}),in:-24...24,step:0.5)
-                    }
-                    VStack(alignment:.leading) {
-                        Text(String(format:"Frecuencia · %.0f Hz",b.hz))
-                        Slider(value:Binding(get:{log10(b.hz)},set:{model.edit(token,1,min(20000,max(20,pow(10,$0))))}),in:log10(20.0)...log10(20000.0))
-                    }
-                    VStack(alignment:.leading) {
-                        Text(String(format:"Q · %.2f",b.q))
-                        Slider(value:Binding(get:{b.q},set:{model.edit(token,2,$0)}),in:0.25...10)
-                    }
-                    VStack(alignment:.leading) {
-                        Text("Ganancia · Preamp")
-                        StudioGainFader(scope:names[Int(model.role)],value:Binding(get:{model.preamp},set:{ value in
-                            guard !model.bypass, model.epoch == token, value != model.preamp else { return }
-                            model.edit(token,5,value)
-                        })).disabled(model.bypass || (model.checking && !model.liveEditing))
-                        .id(token)
-                    }
-                }
-                HStack {
-                    Picker("Filtro",selection:Binding(get:{b.kind},set:{model.edit(token,3,Double($0))})) {
-                        Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
-                    }.frame(maxWidth:220)
-                    Toggle("Banda activa",isOn:Binding(get:{b.enabled != 0},set:{model.edit(token,4,$0 ? 1 : 0)}))
-                    Spacer()
-                    Toggle("Bypass",isOn:Binding(get:{model.bypass},set:{model.edit(token,6,$0 ? 1 : 0)}))
-                }.id(token)
-            }
-            HStack { Button("Plano · canal",action:model.reset); Spacer(); Button("Recuperar"){model.file(false)}; Button("Guardar perfil"){model.file(true)} }
-            DisclosureGroup("Asignación de salidas · comprobación interna") {
-                VStack(alignment:.leading,spacing:6) {
-                    Text("Selecciona el canal candidato de cada altavoz. No confirma el cableado físico.").font(.caption).foregroundStyle(.secondary)
-                    ForEach(0..<6,id:\.self) { role in
-                        if model.channelMap[role] != 255 {
-                            HStack {
-                                Text(names[role]).frame(width:100,alignment:.leading)
-                                Picker("",selection:Binding(get:{model.channelMap[role]},set:{model.assignChannel(role,$0)})) {
-                                    ForEach(0..<model.outputCount,id:\.self) { slot in
-                                        Text("Canal \(slot+1)").tag(UInt32(slot))
-                                    }
-                                }.labelsHidden().frame(width:110).disabled(model.checking)
-                                Button("Probar") { model.playChannel(role) }.disabled(model.checking)
-                                if model.pendingListeningRole == role {
-                                    Button("Sí") { model.confirmListening(role,true) }
-                                    Button("No") { model.confirmListening(role,false) }
-                                } else if model.confirmedRoles.contains(role) {
-                                    Label("Confirmado",systemImage:"checkmark.circle").font(.caption).foregroundStyle(accent)
-                                }
-                                let slot = Int(model.channelMap[role])
-                                if model.checkPeaks.indices.contains(slot) {
-                                    ProgressView(value:Double(min(1,max(0,model.checkPeaks[slot])))).tint(accent)
-                                    Text("DSP").font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }.padding(.top,8)
-            }
-            HStack {
-                Button("Activar Hi-Fi continuo") { model.startAudibleTrial(continuous:true) }.disabled(!model.canPlayAudible)
-                Button("Probar Hi-Fi audible") { model.startAudibleTrial() }.disabled(!model.canPlayAudible)
-                Button(model.checking ? "Detener" : "Comprobar salida") {
-                    if model.checking { model.stopCheck() } else { model.startCheck() }
-                }
-                Text(model.checkStatus).font(.caption).foregroundStyle(.secondary)
-            }
-            Text(model.status).font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(minWidth:650).preferredColorScheme(.dark)
-            .onAppear { model.restore() }
-            .onDisappear { if !model.continuousHiFi { model.stopCheck() }; model.flush() }
-            .interactiveDismissDisabled(true)
-    }
-}
+
+// MARK: - Main console
 struct StudioView: View {
     @AppStorage("LJEQ.UniformBandColors.v1") private var uniformBands = true
     @AppStorage("LJEQ.ShowSpectrum.v1") private var showSpectrum = true
     @AppStorage("LJEQ.ShowMeters.v1") private var showMeters = true
-    @AppStorage("LJEQ.ShowFrequencyScale.v1") private var showFrequencyScale = false
-    @AppStorage("LJEQ.ShowGainScale.v1") private var showGainScale = false
+    @AppStorage("LJEQ.ShowFrequencyScale.v1") private var showFrequencyScale = true
+    @AppStorage("LJEQ.ShowGainScale.v1") private var showGainScale = true
     @AppStorage("LJEQ.ShowAdvisor.v1") private var advisorVisible = true
     @AppStorage("LJEQ.SavedWorkspace.v1") private var savedWorkspace = -1
     @StateObject private var model = StudioModel()
     @StateObject private var hifi = HiFiWorkspaceModel()
     @State private var showHiFi = false
-    @State private var showAdvisor = false
-    @State private var showABLevel = false
-    @State private var abLevelText = ""
-    @State private var advisorReport = ""
+    @AppStorage("LJEQ.ShowFaders.v1") private var showFaders = false
+    @State private var compactWorkspace = false
+    @State private var panel: StudioPanel? = nil
+    @State private var report = ""
     @StateObject private var startup = StudioStartup.shared
     @StateObject private var updates = StudioUpdates()
     @State private var minimized = false
@@ -1188,15 +1039,13 @@ struct StudioView: View {
     @State private var graphGestureActive = false
     @GestureState private var graphTracking = false
     @State private var activeDial: UInt32? = nil
-    @State private var sliderToken: UInt64? = nil
-    @State private var sliderRecorded = false
     @State private var consoleDragIndex: Int? = nil
     @State private var consoleDragToken: UInt64 = 0
     @State private var consoleDragRecorded = false
     @State private var gainDragToken: UInt64? = nil
     @State private var gainDragRecorded = false
     private var editingControl: Bool {
-        graphGestureActive || activeDial != nil || sliderToken != nil || consoleDragIndex != nil || gainDragToken != nil
+        graphGestureActive || activeDial != nil || consoleDragIndex != nil || gainDragToken != nil
     }
     private struct GraphDrag {
         let token: UInt64
@@ -1208,29 +1057,11 @@ struct StudioView: View {
         var recorded = false
     }
     private let accent = StudioPalette.accent
-    private let bandColors: [Color] = [
-        Color(red:242/255.0,green:151/255.0,blue:112/255.0),
-        Color(red:235/255.0,green:184/255.0,blue:104/255.0),
-        Color(red:190/255.0,green:209/255.0,blue:112/255.0),
-        Color(red:111/255.0,green:209/255.0,blue:155/255.0),
-        Color(red:68/255.0,green:222/255.0,blue:194/255.0),
-        Color(red:83/255.0,green:196/255.0,blue:230/255.0),
-        Color(red:110/255.0,green:162/255.0,blue:247/255.0),
-        Color(red:157/255.0,green:145/255.0,blue:248/255.0),
-        Color(red:204/255.0,green:145/255.0,blue:240/255.0),
-        Color(red:241/255.0,green:144/255.0,blue:191/255.0),
-        Color(red:239/255.0,green:139/255.0,blue:143/255.0),
-        Color(red:219/255.0,green:192/255.0,blue:131/255.0),
-        Color(red:255/255.0,green:127/255.0,blue:181/255.0),
-        Color(red:139/255.0,green:218/255.0,blue:243/255.0),
-        Color(red:160/255.0,green:225/255.0,blue:113/255.0),
-        Color(red:184/255.0,green:163/255.0,blue:255/255.0)
-    ]
     private func plot(_ size: CGSize, compact: Bool) -> LJGraphPlot {
         var p = ljstudio_graph_plot(Double(size.width),Double(size.height))
         // La curva, la selección y los gestos comparten el espacio libre entre ejes.
         if !compact && size.width >= 300 && size.height >= 100 {
-            if showGainScale { p.left = 42 }
+            if showGainScale { p.left = 42; if showSpectrum { p.right -= 23 } }
             if showFrequencyScale { p.bottom -= 12; p.right -= 6 }
         }
         return p
@@ -1296,7 +1127,7 @@ struct StudioView: View {
         let point = nodePosition(band,plot:plot)
         let value = String(format:"%.1f Hz  %+.1f dB",band.hz,band.gain)
         let text = context.resolve(Text(value).font(.system(size:12,weight:.medium,design:.monospaced))
-            .foregroundColor(StudioPalette.accent))
+            .foregroundColor(StudioPalette.amber))
         let measured = text.measure(in:size)
         let width = measured.width + 16, height = measured.height + 10
         guard width + 8 <= size.width, height + 8 <= size.height else { return }
@@ -1305,12 +1136,13 @@ struct StudioView: View {
         let frame = CGRect(x:x,y:y,width:width,height:height)
         let bubble = Path(roundedRect:frame,cornerRadius:6)
         context.fill(bubble,with:.color(StudioPalette.panel))
-        context.stroke(bubble,with:.color(StudioPalette.edge),lineWidth:1)
+        context.stroke(bubble,with:.color(StudioPalette.amber),lineWidth:1)
         context.draw(text,at:CGPoint(x:frame.midX,y:frame.midY))
     }
     private func bandColor(_ i: Int) -> Color {
         guard !model.bypass, model.bands.indices.contains(i), model.bands[i].enabled != 0 else { return .secondary }
-        return uniformBands ? accent : bandColors[i % bandColors.count]
+        if uniformBands { return i == model.selection ? StudioPalette.amber : accent }
+        return StudioPalette.bandColors[i % StudioPalette.bandColors.count]
     }
     private func drawNode(_ context: GraphicsContext, _ plot: LJGraphPlot, _ i: Int) {
         let selected = i == model.selection
@@ -1318,7 +1150,7 @@ struct StudioView: View {
         let p = nodePosition(model.bands[i],plot:plot)
         let radius: CGFloat = selected ? 6.5 : 4
         if selected {
-            context.fill(Path(ellipseIn:CGRect(x:p.x-9.5,y:p.y-9.5,width:19,height:19)),with:.color(color.opacity(0.10)))
+            context.fill(Path(ellipseIn:CGRect(x:p.x-9.5,y:p.y-9.5,width:19,height:19)),with:.color(color.opacity(0.20)))
         }
         let circle = Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:radius*2,height:radius*2))
         context.fill(circle,with:.color(StudioPalette.canvas))
@@ -1331,155 +1163,152 @@ struct StudioView: View {
     private func endConsoleDrag() {
         consoleDragIndex = nil; consoleDragToken = 0; consoleDragRecorded = false
     }
-    private func consoleBandBank() -> some View {
-        HStack(spacing:4) {
+    // MARK: - Band bank and navigation
+    private func bandFader(_ i:Int, _ b:LJBand, travel:CGFloat) -> some View {
+        Slider(value:Binding(get:{
+            model.bands.indices.contains(i) ? model.bands[i].gain : 0
+        },set:{ value in
+            guard canEditConsoleBand, model.bands.indices.contains(i),
+                  model.bands[i].enabled != 0, value.isFinite,
+                  (-24.0...24.0).contains(value) else { return }
+            if let index = consoleDragIndex {
+                guard index == i, consoleDragToken == model.editEpoch,
+                      model.selection == i else { return }
+            } else {
+                model.selection = i
+            }
+            guard value != model.bands[i].gain else { return }
+            let recorded = model.change(model.editEpoch,record:consoleDragIndex == nil || !consoleDragRecorded) { $0.gain=value }
+            if recorded && consoleDragIndex != nil { consoleDragRecorded = true }
+        }),in:-24...24,step:0.1,onEditingChanged:{ editing in
+            if editing {
+                guard canEditConsoleBand, model.bands.indices.contains(i) else { return }
+                model.selection=i; consoleDragIndex=i
+                consoleDragToken=model.editEpoch; consoleDragRecorded=false
+            } else { endConsoleDrag() }
+        })
+        .controlSize(.small)
+        .tint(bandColor(i))
+        .frame(width:travel,height:24)
+        .rotationEffect(.degrees(-90))
+        .frame(width:28,height:travel)
+        .accessibilityLabel(Text(String(format:"Ganancia del filtro %.0f Hz",b.hz)))
+        .disabled(!canEditConsoleBand || b.enabled == 0 || (consoleDragIndex != nil && consoleDragIndex != i))
+    }
+    private func bandLabel(_ i:Int, _ b:LJBand) -> some View {
+        let selected = i == model.selection
+        return Button { model.selection = i } label: {
+            VStack(spacing:4) {
+                Text(showFrequencyScale ? studioFrequency(b.hz) : String(format:"%02d",i+1))
+                    .foregroundStyle(selected || b.enabled == 0 ? bandColor(i) : StudioPalette.ink)
+                if !showFaders {
+                    if showGainScale { Text(String(format:"%+.1f",b.gain)) }
+                    Canvas { ctx,size in
+                        let half = size.width / 2
+                        let delta = half * CGFloat(b.gain/24)
+                        ctx.fill(Path(CGRect(x:0,y:2,width:size.width,height:1)),with:.color(StudioPalette.outline))
+                        ctx.fill(Path(CGRect(x:half+min(0,delta),y:1,width:max(1,abs(delta)),height:3)),with:.color(bandColor(i)))
+                        ctx.fill(Path(CGRect(x:half-0.5,y:0,width:1,height:5)),with:.color(bandColor(i)))
+                    }.frame(height:5).padding(.horizontal,4)
+                }
+            }
+            .frame(maxWidth:.infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(String(format:"Banda %02d · %.1f Hz · %+.2f dB",i+1,b.hz,b.gain))
+        .accessibilityLabel(Text(String(format:"Banda %02d, %.1f Hz, %+.2f dB",i+1,b.hz,b.gain)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(editingControl)
+    }
+    private func consoleBandBank(small: Bool) -> some View {
+        let travel: CGFloat = small ? 76 : 100
+        return HStack(spacing:1) {
             ForEach(model.bands.indices,id:\.self) { i in
                 let b = model.bands[i]
                 let selected = model.selection == i
                 VStack(spacing:4) {
-                    Slider(value:Binding(get:{
-                        model.bands.indices.contains(i) ? model.bands[i].gain : 0
-                    },set:{ value in
-                        guard canEditConsoleBand, model.bands.indices.contains(i),
-                              model.bands[i].enabled != 0, value.isFinite,
-                              (-24.0...24.0).contains(value) else { return }
-                        if let index = consoleDragIndex {
-                            guard index == i, consoleDragToken == model.editEpoch,
-                                  model.selection == i else { return }
-                        } else {
-                            model.selection = i
-                        }
-                        guard value != model.bands[i].gain else { return }
-                        let recorded = model.change(model.editEpoch,record:consoleDragIndex == nil || !consoleDragRecorded) { $0.gain=value }
-                        if recorded && consoleDragIndex != nil { consoleDragRecorded = true }
-                    }),in:-24...24,step:0.1,onEditingChanged:{ editing in
-                        if editing {
-                            guard canEditConsoleBand, model.bands.indices.contains(i) else { return }
-                            model.selection=i; consoleDragIndex=i
-                            consoleDragToken=model.editEpoch; consoleDragRecorded=false
-                        } else { endConsoleDrag() }
-                    })
-                    .controlSize(.small)
-                    .tint(bandColor(i))
-                    .frame(width:78,height:24)
-                    .rotationEffect(.degrees(-90))
-                    .frame(width:28,height:78)
-                    .accessibilityLabel(Text(String(format:"Ganancia del filtro %.0f Hz",b.hz)))
-                    .disabled(!canEditConsoleBand || b.enabled == 0 || (consoleDragIndex != nil && consoleDragIndex != i))
-                    if showGainScale {
-                        Text(String(format:"%+.1f",b.gain))
-                            .font(.system(size:10,design:.monospaced))
-                            .foregroundStyle(selected ? bandColor(i) : .secondary)
-                            .lineLimit(1)
+                    bandLabel(i,b)
+                    if showFaders {
+                        bandFader(i,b,travel:travel)
+                        if showGainScale { Text(String(format:"%+.1f",b.gain)) }
                     }
                 }
-                .frame(maxWidth:.infinity)
-                .padding(.vertical,4)
-                .background(selected ? bandColor(i).opacity(0.08) : Color.clear,in:RoundedRectangle(cornerRadius:3))
+                .font(.system(size:small ? 10 : 11,design:.monospaced)).minimumScaleFactor(0.74).lineLimit(1)
+                .foregroundStyle(selected ? bandColor(i) : StudioPalette.muted)
+                .frame(maxWidth:.infinity).padding(.vertical,8)
+                .background(selected ? StudioPalette.selection : StudioPalette.panel)
                 .overlay(alignment:.top) {
-                    Capsule().fill(bandColor(i).opacity(selected ? 1 : 0.65))
-                        .frame(maxWidth:selected ? .infinity : 14).frame(height:selected ? 3 : 2)
-                        .allowsHitTesting(false)
+                    if selected { Rectangle().fill(bandColor(i)).frame(height:2) }
                 }
             }
         }
-        .padding(6)
-        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
-        .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
+        .padding(.horizontal,5).background(StudioPalette.edge)
+        .onChange(of:showFaders) { _,_ in endConsoleDrag() }
         .onDisappear { endConsoleDrag() }
     }
-    private func consoleNavigation() -> some View {
-        ScrollView(.horizontal,showsIndicators:false) {
-        HStack(spacing:14) {
-            Label("Ecualizador",systemImage:"waveform")
-                .foregroundStyle(StudioPalette.accent)
-                .padding(.horizontal,9).padding(.vertical,6)
-                .background(StudioPalette.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:3))
-                .overlay(alignment:.bottom) {
-                    Rectangle().fill(StudioPalette.accent).frame(height:1.5).padding(.horizontal,6)
-                }
-            Button { showHiFi=true } label: { Label("Hi-Fi",systemImage:"speaker.2") }
-            Button(action:model.editDynamic) { Label("Dinámica",systemImage:"waveform.path") }.disabled(model.routeState != 0)
-            Button(action:model.togglePhase) { Label("Fase",systemImage:"waveform.path.ecg") }
-                .foregroundStyle(model.showPhase ? Color.purple : Color.primary)
+    private func railButton(_ label:String,_ symbol:String,selected:Bool = false,action:@escaping ()->Void) -> some View {
+        Button(action:action) {
+            VStack(spacing:5) {
+                Image(systemName:symbol).font(.system(size:17,weight:.medium)).frame(height:20)
+                Text(label).font(.system(size:11,weight:.medium))
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).contentShape(Rectangle())
+        }.buttonStyle(StudioKey(style:selected ? .selectedRail : .rail))
+            .accessibilityLabel(label).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    private var consoleNavigation: some View {
+        VStack(spacing:5) {
+            StudioMark().frame(height:60)
+            railButton("EQ","slider.horizontal.3",selected:true) { showFaders.toggle() }
+                .help(showFaders ? "Mostrar curva ampliada" : "Mostrar faders")
+            railButton(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi","hifispeaker.2") { showHiFi = true }
+                .help("Hi-Fi multicanal")
+            railButton("Dinámica","waveform.path") { panel = .dynamics }.disabled(model.routeState != 0)
+            railButton("Fase","waveform.path.ecg",selected:model.showPhase,action:model.togglePhase)
                 .accessibilityValue(model.showPhase ? "Visible" : "Oculta")
-            Divider().frame(height:18)
-            Button(action:model.compareReference) { Label("Comparar A/B",systemImage:"square.on.square") }
-                .disabled(!model.hasReference || model.routeState != 0)
-            Button(action:model.openProfile) { Label("Perfiles",systemImage:"folder") }.disabled(model.routeState != 0)
-            Divider().frame(height:18)
-            Menu {
-                Toggle("Prueba 5 min",isOn:$model.extendedTest).disabled(model.routeState != 0)
-                if model.routeState == 0 {
-                    Button("Activar EQ continuo",action:model.startContinuousAudio)
-                    Button("Probar audio del sistema",action:model.startAudioLab)
-                } else {
-                    Button("Detener audio",action:model.stopAudio).disabled(model.routeState == 4)
-                }
-            } label: {
-                Label("Audio",systemImage:"speaker.wave.2")
-            }
-            if model.routeState != 0 {
-                Button("Detener audio",action:model.stopAudio).disabled(model.routeState == 4)
-            }
-            if advisorVisible {
-                Button {
-                    advisorReport=model.spectrumAdviceReport(); showAdvisor=true
-                } label: { Label("Análisis",systemImage:"chart.bar.xaxis") }
-            }
+            Divider().padding(.horizontal,8)
+            railButton("A/B","square.on.square") { panel = .comparison }
+            railButton("Perfiles","folder") { panel = .profiles }
+            railButton("Audio","speaker.wave.2",selected:model.routeState != 0) { panel = .audio }
+            railButton("Análisis","chart.bar.xaxis") { panel = .analysis }
         }
-        .font(.system(size:13))
-        .buttonStyle(.plain)
-        .fixedSize(horizontal:true,vertical:false)
-        .padding(.horizontal,8)
-        }.frame(height:34)
-        .frame(maxWidth:.infinity,alignment:.leading)
-        .background(StudioPalette.panel)
-        .overlay(alignment:.bottom) { Rectangle().fill(StudioPalette.edge).frame(height:1) }
-        .disabled(graphGestureActive || consoleDragIndex != nil)
+        .padding(.horizontal,6).padding(.bottom,8)
+        .frame(width:84).background(StudioPalette.rail)
+        .disabled(editingControl)
     }
-    private func consoleStereoMeter() -> some View {
-        let peaks = model.routeState == 3 ? model.sessionStereoPeaks : []
-        return VStack(spacing:5) {
-            Text("PICO dBTP").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-            Text(model.metricSegment ? "Tramo · est." : "Sesión · est.").font(.caption2).foregroundStyle(.secondary)
-            HStack(spacing:6) {
-                Text("L").frame(width:23)
-                Text("R").frame(width:23)
-                Spacer(minLength:0)
-            }.font(.caption)
-            Canvas { context,size in
-                let top: CGFloat = 8, bottom = max(top+1,size.height-8), height = bottom-top
-                for channel in 0..<2 {
-                    let x = CGFloat(channel)*29
-                    let lit = peaks.count == 2 ? Int(ceil(min(1,max(0,(peaks[channel]+60)/60))*40)) : 0
-                    for segment in 0..<40 {
-                        let lo = bottom-height*CGFloat(segment+1)/40
-                        let hi = bottom-height*CGFloat(segment)/40
-                        let color: Color = segment >= lit ? StudioPalette.edge : segment >= 38 ? Color(red:0.86,green:0.41,blue:0.39) : segment >= 34 ? Color(red:0.83,green:0.72,blue:0.37) : StudioPalette.accent
-                        context.fill(Path(CGRect(x:x,y:lo,width:23,height:max(0.5,hi-lo-1))),with:.color(color))
-                    }
-                }
-                for db in [0,-6,-12,-24,-36,-48,-60] {
-                    context.draw(Text(String(db)).font(.system(size:9,design:.monospaced)).foregroundColor(.secondary),
-                                 at:CGPoint(x:64,y:top+height*CGFloat(-db)/60),anchor:.leading)
-                }
-            }.frame(minHeight:200,maxHeight:.infinity)
-            HStack(spacing:5) {
-                ForEach(0..<2,id:\.self) { i in
-                    let value = peaks.count == 2 ? (peaks[i].isFinite ? String(format:"%.1f",peaks[i]) : "−∞") : "—"
-                    Text(value).font(.system(size:10,design:.monospaced))
-                        .foregroundStyle(peaks.count == 2 && peaks[i] >= 0 ? .red : .secondary)
-                        .frame(maxWidth:.infinity)
-                }
-            }
-            Text(peaks.count == 2 ? "Máx. de sesión" : "Sin datos").font(.caption2).foregroundStyle(.secondary)
+    private var domainName: String {
+        switch model.domain {
+        case 1: return model.activeDomain == 0 ? "L / R · L" : "L / R · R"
+        case 2: return model.activeDomain == 0 ? "M / S · Mid" : "M / S · Side"
+        default: return "Estéreo"
         }
-        .padding(8).frame(width:104)
-        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
-        .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
-        .accessibilityLabel("Picos máximos reconstruidos de sesión izquierda y derecha")
     }
+    private var header: some View {
+        HStack(spacing:8) {
+            VStack(alignment:.leading,spacing:4) {
+                Text("LJ-EQ Studio").font(.system(size:21,weight:.semibold))
+                Text(domainName + String(format:" · %.1f kHz",Double(model.responseRate)/1000))
+                    .font(.caption.monospacedDigit()).foregroundStyle(StudioPalette.muted)
+                    .help("Frecuencia de cálculo de la curva. Sin ruta activa se usan 48 kHz de referencia.")
+            }.fixedSize().padding(.trailing,8)
+            Spacer(minLength:0)
+            profileMenu().frame(minWidth:114,maxWidth:270)
+            Menu("\(model.bands.count) bandas") {
+                ForEach(5...16,id:\.self) { n in
+                    Button("\(n) bandas") { model.resizeBands(n) }
+                        .disabled(model.bands.count == n)
+                }
+            }.fixedSize().disabled(model.routeState != 0)
+                .help("Cambia solo la curva seleccionada. Deshacer recupera las bandas retiradas.")
+            Button("Guardar",action:model.saveProfile).buttonStyle(StudioKey(style:.primary)).keyboardShortcut("s")
+            Button("Guardar A",action:model.storeReference).buttonStyle(StudioKey())
+            Button("Estéreo") { panel = .stereo }.buttonStyle(StudioKey()).disabled(model.domain != 0)
+            Button(model.bypass ? "Bypass ON" : "Bypass OFF") { model.setBypass(!model.bypass) }
+                .buttonStyle(StudioKey(style:model.bypass ? .active : .normal))
+            configurationMenu
+        }.lineLimit(1).padding(.horizontal,14).frame(height:64)
+            .background(StudioPalette.panel).disabled(editingControl)
+    }
+    // MARK: - Inspector
     private func editPrecisionDial(_ token: UInt64,_ index: Int,_ kind: UInt32,_ value: Double,record: Bool) -> Bool {
         guard token==model.editEpoch, model.selection==index,model.bands.indices.contains(index),
               canEditConsoleBand,consoleDragIndex==nil,model.bands[index].enabled != 0,value.isFinite else { return false }
@@ -1500,66 +1329,93 @@ struct StudioView: View {
         default:return false
         }
     }
-    private func consoleInspector() -> some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("FILTRO SELECCIONADO").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            if model.bands.indices.contains(model.selection) {
-                let b=model.bands[model.selection], token=model.editEpoch
-                // Preserve explicit selection even when filters overlap or are disabled.
-                Picker("Editar",selection:$model.selection) {
-                    ForEach(model.bands.indices,id:\.self) { index in
-                        Text(String(format:"%.0f Hz",model.bands[index].hz)).tag(index)
-                    }
-                }
-                Text(String(format:"%.0f Hz",b.hz)).font(.system(size:20,weight:.medium,design:.monospaced))
-                    .foregroundStyle(bandColor(model.selection))
-                Picker("Filtro",selection:Binding(get:{b.kind},set:{v in _=model.change(token){$0.kind=v}})) {
-                    Text("Graves").tag(UInt32(0)); Text("Campana").tag(UInt32(1)); Text("Agudos").tag(UInt32(2))
-                }
-                let index=model.selection
-                let thirdKind: UInt32=b.kind==1 ? 2 : 3
-                let thirdValue=b.kind==1 ? b.q : b.slope
-                HStack(spacing:4) {
-                    StudioPrecisionDial(name:"Frecuencia",kind:0,value:b.hz,valueText:String(format:"%.1f Hz",b.hz),activeDial:$activeDial) { value,record in
-                        editPrecisionDial(token,index,0,value,record:record)
-                    }
-                    StudioPrecisionDial(name:"Ganancia",kind:1,value:b.gain,valueText:String(format:"%+.2f dB",b.gain),activeDial:$activeDial) { value,record in
-                        editPrecisionDial(token,index,1,value,record:record)
-                    }
-                    StudioPrecisionDial(name:b.kind==1 ? "Q" : "Pendiente",kind:thirdKind,value:thirdValue,valueText:String(format:"%.3f",thirdValue),activeDial:$activeDial) { value,record in
-                        editPrecisionDial(token,index,thirdKind,value,record:record)
-                    }
-                }
-                .id("\(token)-\(index)-\(b.kind)")
-                .disabled(!canEditConsoleBand || b.enabled==0)
-                VStack(spacing:6) {
-                    HStack {
-                        Text("Hz").font(.caption).foregroundStyle(.secondary)
-                        TextField("Frecuencia",value:Binding(get:{b.hz},set:{v in _=editPrecisionDial(token,index,0,v,record:true)}),format:.number.precision(.fractionLength(0...3)))
-                    }
-                    HStack {
-                        Text("dB").font(.caption).foregroundStyle(.secondary)
-                        TextField("Ganancia",value:Binding(get:{b.gain},set:{v in _=editPrecisionDial(token,index,1,v,record:true)}),format:.number.precision(.fractionLength(0...3)))
-                    }
-                    HStack {
-                        Text(b.kind==1 ? "Q" : "Pendiente").font(.caption).foregroundStyle(.secondary)
-                        TextField("Forma",value:Binding(get:{thirdValue},set:{v in _=editPrecisionDial(token,index,thirdKind,v,record:true)}),format:.number.precision(.fractionLength(0...4)))
-                    }
-                }
-                .font(.system(.caption,design:.monospaced))
-                .textFieldStyle(.roundedBorder)
-                .id("numeric-\(token)-\(index)-\(b.kind)")
-                .disabled(!canEditConsoleBand || b.enabled==0)
-                Toggle("Banda activa",isOn:Binding(get:{b.enabled != 0},set:{v in _=model.change(token){$0.enabled=v ? 1 : 0}}))
-                Button(model.soloActive ? "Salir de Solo" : "Solo") {
-                    if model.soloActive { model.stopAudio() } else { model.startSolo() }
-                }.disabled(model.soloActive ? model.routeState == 4 : (model.routeState != 0 || model.domain != 0))
+    private func controlRow(_ label:String,kind:UInt32,value:Double,token:UInt64,index:Int) -> some View {
+        let number = Binding<Double>(get:{value},set:{ v in
+            _ = editPrecisionDial(token,index,kind,v,record:true)
+        })
+        return HStack(spacing:14) {
+            StudioPrecisionDial(name:label,kind:kind,value:value,valueText:String(format:"%.4g",value),activeDial:$activeDial) { next,record in
+                editPrecisionDial(token,index,kind,next,record:record)
             }
-            Spacer(minLength:0)
+            VStack(alignment:.leading,spacing:6) {
+                Text(label).font(.system(size:11)).foregroundStyle(StudioPalette.muted)
+                TextField(label,value:number,format:.number.grouping(.never).precision(.fractionLength(0...4)))
+                    .textFieldStyle(.plain).font(.system(size:15,design:.monospaced))
+                    .padding(.bottom,4)
+                    .overlay(alignment:.bottom) { Rectangle().fill(StudioPalette.outline).frame(height:1) }
+            }
         }
-        .padding(12).frame(width:220,alignment:.leading)
-        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:5))
-        .disabled(graphGestureActive || consoleDragIndex != nil)
+    }
+    private var domainControls: some View {
+        VStack(spacing:10) {
+            Picker("Dominio",selection:Binding(get:{model.domain},set:model.setDomain)) {
+                Text("Estéreo").tag(UInt32(0)); Text("L / R").tag(UInt32(1)); Text("M / S").tag(UInt32(2))
+            }.pickerStyle(.segmented).labelsHidden()
+            if model.domain != 0 {
+                Picker("Editar",selection:Binding(get:{model.activeDomain},set:model.selectDomain)) {
+                    Text(model.domain == 1 ? "Izquierda" : "Mid").tag(UInt32(0))
+                    Text(model.domain == 1 ? "Derecha" : "Side").tag(UInt32(1))
+                }.pickerStyle(.segmented)
+            }
+        }.disabled(editingControl || model.routeState != 0)
+    }
+    private func inspectorKeys(_ b:LJBand,token:UInt64) -> some View {
+        HStack {
+            Button { _ = model.change(token) { $0.enabled = b.enabled == 0 ? 1 : 0 } } label: {
+                Text(b.enabled == 0 ? "Inactiva" : "Activa").frame(maxWidth:.infinity)
+            }.buttonStyle(StudioKey(style:b.enabled == 0 ? .normal : .active))
+                .accessibilityLabel("Banda activa").accessibilityValue(b.enabled == 0 ? "No" : "Sí")
+                .disabled(!canEditConsoleBand)
+            Button {
+                if model.soloActive { model.stopAudio() } else { model.startSolo() }
+            } label: {
+                Text(model.soloActive ? "Salir de Solo" : "Solo").frame(maxWidth:.infinity)
+            }.buttonStyle(StudioKey(style:model.soloActive ? .stop : .normal))
+                .disabled(model.soloActive ? model.routeState == 4 : (model.routeState != 0 || model.domain != 0 || hifi.checking))
+        }
+    }
+    private func inspector(_ b:LJBand,index:Int,token:UInt64,small:Bool) -> some View {
+        let range = b.hz < 60 ? "Subgraves" : b.hz < 250 ? "Graves" : b.hz < 2000 ? "Medios" : b.hz < 6000 ? "Presencia" : "Agudos"
+        return VStack(alignment:.leading,spacing:small ? 9 : 14) {
+            VStack(alignment:.leading,spacing:4) {
+                Text(String(format:"BANDA %02d  /  ",index+1) + range)
+                    .font(.system(size:11,weight:.medium)).foregroundStyle(StudioPalette.amber)
+                Text(String(format:"%.1f Hz",b.hz)).font(.system(size:25,weight:.medium)).monospacedDigit()
+            }
+            Picker("Filtro",selection:Binding(get:{b.kind},set:{v in _ = model.change(token){$0.kind = v}})) {
+                Text("Graves · Low shelf").tag(UInt32(0))
+                Text("Campana").tag(UInt32(1))
+                Text("Agudos · High shelf").tag(UInt32(2))
+            }.labelsHidden().disabled(!canEditConsoleBand)
+            VStack(spacing:small ? 6 : 13) {
+                controlRow("Frecuencia (Hz)",kind:0,value:b.hz,token:token,index:index)
+                Divider()
+                controlRow("Ganancia (dB)",kind:1,value:b.gain,token:token,index:index)
+                Divider()
+                controlRow(b.kind == 1 ? "Q" : "Pendiente",kind:b.kind == 1 ? 2 : 3,
+                           value:b.kind == 1 ? b.q : b.slope,token:token,index:index)
+            }
+            .id("\(token)-\(index)-\(b.kind)").disabled(!canEditConsoleBand || b.enabled == 0)
+            inspectorKeys(b,token:token)
+            Divider()
+            domainControls
+            HStack {
+                Button("Auto Preamp",action:model.autoHeadroom)
+                    .disabled(editingControl || !canEditConsoleBand)
+                    .help("Reduce el preamp de esta curva para buscar 1 dB de margen estimado.")
+                Button("Restablecer",action:model.reset)
+                    .disabled(editingControl || model.routeState != 0)
+                    .help("Restablece el perfil completo. Puedes deshacer este cambio.")
+            }.buttonStyle(StudioKey())
+        }.padding(14).disabled(graphGestureActive || consoleDragIndex != nil)
+    }
+    private func consoleInspector(small:Bool) -> some View {
+        ScrollView {
+            if model.bands.indices.contains(model.selection) {
+                inspector(model.bands[model.selection],index:model.selection,token:model.editEpoch,small:small)
+            }
+        }
+        .frame(width:small ? 244 : 264).background(StudioPalette.panel)
     }
     private func masterGainSlider(compact: Bool = false) -> some View {
         let scope = model.domain == 2 ? (model.activeDomain == 0 ? "Mid" : "Side") : model.domain == 1 ? (model.activeDomain == 0 ? "L" : "R") : "Master"
@@ -1572,55 +1428,63 @@ struct StudioView: View {
             gainDragToken = editing ? model.editEpoch : nil
             gainDragRecorded = false
         },compact:compact)
-        .disabled((model.domain != 0 && model.routeState != 0) || model.bypass || model.soloActive || graphGestureActive || consoleDragIndex != nil)
+        .disabled(hifi.continuousHiFi || (model.domain != 0 && model.routeState != 0) || model.bypass || model.soloActive || graphGestureActive || consoleDragIndex != nil)
         .onDisappear { gainDragToken = nil; gainDragRecorded = false }
     }
     private func profileMenu(compact: Bool = false) -> some View {
         Menu("Perfil: " + model.profileTitle) {
-                    Menu("Música") {
-                        ForEach(StudioModel.musicNames.indices,id:\.self) { index in
-                            Button(StudioModel.musicNames[index]) { model.applyPreset(0, UInt32(index)) }
-                        }
+            Menu("Música") {
+                ForEach(StudioModel.musicNames.indices,id:\.self) { index in
+                    Button(StudioModel.musicNames[index]) { model.applyPreset(0, UInt32(index)) }
+                }
+            }
+            Menu("Voz · Mid/Side") {
+                Button("Atenuar voz") { model.applyVocalPreset(0) }
+                Button("Enfocar voz") { model.applyVocalPreset(1) }
+                Divider()
+                Menu("Atenuar voz · natural") {
+                    ForEach([25,50,75,100],id:\.self) { percent in
+                        Button("\(percent) %") { model.applyVocalPreset(2,intensity:UInt32(percent)) }
                     }
-                    Menu("Voz · Mid/Side") {
-                        Button("Atenuar voz") { model.applyVocalPreset(0) }
-                        Button("Enfocar voz") { model.applyVocalPreset(1) }
-                        Divider()
-                        Menu("Atenuar voz · natural") {
-                            ForEach([25,50,75,100],id:\.self) { percent in
-                                Button("\(percent) %") { model.applyVocalPreset(2,intensity:UInt32(percent)) }
-                            }
-                        }
-                        Menu("Enfocar voz · natural") {
-                            ForEach([25,50,75,100],id:\.self) { percent in
-                                Button("\(percent) %") { model.applyVocalPreset(3,intensity:UInt32(percent)) }
-                            }
-                        }
-                    }.disabled(model.routeState != 0)
-                    Menu("Crossfeed · Audífonos") {
-                        Button("Suave") { model.applyCrossfeed(1) }
-                        Button("Moderado") { model.applyCrossfeed(2) }
-                        Button("Intenso") { model.applyCrossfeed(3) }
-                    }.disabled(model.routeState != 0 || model.domain != 0 || model.bypass || graphGestureActive)
-                    Menu("Equipos") {
-                        ForEach(StudioModel.equipmentNames.indices,id:\.self) { index in
-                            Button(StudioModel.equipmentNames[index]) { model.applyPreset(1, UInt32(index)) }
-                        }
+                }
+                Menu("Enfocar voz · natural") {
+                    ForEach([25,50,75,100],id:\.self) { percent in
+                        Button("\(percent) %") { model.applyVocalPreset(3,intensity:UInt32(percent)) }
                     }
-                    Divider()
-                    Button("Abrir perfil guardado…", action:model.openProfile).disabled(model.routeState != 0)
-                    if compact {
-                        Divider()
-                        if model.routeState == 0 {
-                            Button("Activar EQ continuo",action:model.startContinuousAudio)
-                            Button("Probar audio del sistema",action:model.startAudioLab)
-                        } else {
-                            Button("Detener prueba de audio",action:model.stopAudio).disabled(model.routeState == 4)
-                        }
-                        Text(model.routeStatus)
-                        if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
+                }
+            }.disabled(model.routeState != 0)
+            Menu("Crossfeed · Audífonos") {
+                Button("Suave") { model.applyCrossfeed(1) }
+                Button("Moderado") { model.applyCrossfeed(2) }
+                Button("Intenso") { model.applyCrossfeed(3) }
+            }.disabled(model.routeState != 0 || model.domain != 0 || model.bypass || graphGestureActive)
+            Menu("Equipos") {
+                ForEach(StudioModel.equipmentNames.indices,id:\.self) { index in
+                    Button(StudioModel.equipmentNames[index]) { model.applyPreset(1, UInt32(index)) }
+                }
+            }
+            Divider()
+            Button("Abrir perfil guardado…", action:model.openProfile).disabled(model.routeState != 0)
+            if compact {
+                Divider()
+                if compactWorkspace { Button("Volver a la consola") { compactWorkspace = false } }
+                Picker("Banda",selection:$model.selection) {
+                    ForEach(model.bands.indices,id:\.self) { i in
+                        Text(String(format:"%02d · %.1f Hz",i+1,model.bands[i].hz)).tag(i)
                     }
-                }.disabled(model.routeState == 4)
+                }
+                Button("Guardar perfil",action:model.saveProfile)
+                Divider()
+                if model.routeState == 0 {
+                    Button("Activar EQ continuo",action:model.startContinuousAudio).disabled(hifi.checking)
+                    Button("Probar audio del sistema",action:model.startAudioLab).disabled(hifi.checking)
+                } else {
+                    Button("Detener prueba de audio",action:model.stopAudio).disabled(model.routeState == 4)
+                }
+                Text(model.routeStatus)
+                if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
+            }
+        }.disabled(model.routeState == 4)
     }
     // Visual state only; no audio or route model mutations.
     private var workspaceMask: Int {
@@ -1634,25 +1498,139 @@ struct StudioView: View {
         showFrequencyScale = (mask & 4) != 0
         showGainScale = (mask & 8) != 0
     }
-    private var responseHeader: some View {
-        let r = model.curveReadout
-        let color: Color = r.valid == 0 ? .secondary : r.limited != 0 ? .red : r.boost != 0 ? .orange : accent
-        return HStack(spacing:10) {
-            Text("Respuesta en frecuencia").font(.system(size:13,weight:.medium))
-            if model.showPhase {
-                Label("Fase ±180°",systemImage:"waveform.path.ecg").foregroundStyle(.purple)
+    private var configurationMenu: some View {
+        Menu {
+            Picker("Color de las bandas", selection: $uniformBands) {
+                Text("Multicolor").tag(false)
+                Text("Color uniforme").tag(true)
             }
-            Spacer(minLength:8)
-            Text(responseText(r)).foregroundStyle(color).monospacedDigit()
-                .help("Máximo estimado de la curva visible con preamp entre 20 Hz y 20 kHz. Los medidores indican el nivel de la señal.")
-            Button("Auto Preamp",action:model.autoHeadroom)
-                .controlSize(.small)
-                .disabled(editingControl || model.bypass || model.soloActive || (model.domain != 0 && model.routeState != 0))
-                .help("Reduce el preamp de esta curva para buscar 1 dB de margen estimado. Nunca sube la ganancia.")
+            Button("Modo compacto") { compactWorkspace = true }
+            Menu("Personalizar espacio de trabajo") {
+                Toggle("Mostrar espectro", isOn: $showSpectrum)
+                Toggle("Mostrar medidores", isOn: $showMeters)
+                Toggle("Mostrar escala de frecuencias", isOn: $showFrequencyScale)
+                Toggle("Mostrar escala de ganancia (dB)", isOn: $showGainScale)
+                Toggle("Mostrar LJ Intelligence", isOn: $advisorVisible)
+                Divider()
+                Button { applyWorkspace(0) } label: {
+                    if workspaceMask == 0 { Label("Minimalista", systemImage: "checkmark") }
+                    else { Text("Minimalista") }
+                }
+                Button { applyWorkspace(1) } label: {
+                    if workspaceMask == 1 { Label("Equilibrado", systemImage: "checkmark") }
+                    else { Text("Equilibrado") }
+                }
+                Button { applyWorkspace(15) } label: {
+                    if workspaceMask == 15 { Label("Profesional", systemImage: "checkmark") }
+                    else { Text("Profesional") }
+                }
+                Button("Guardar mi espacio") { if !graphGestureActive { savedWorkspace = workspaceMask } }
+                Button("Restaurar mi espacio") { applyWorkspace(savedWorkspace) }
+                    .disabled(!(0...15).contains(savedWorkspace))
+            }
+            Divider()
+            Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }
+            if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
+            Text(startup.status)
+            Divider()
+            Toggle("Buscar actualizaciones automáticamente",isOn:$updates.automatic)
+            Button(updates.available == nil ? "Buscar actualizaciones" : "Descargar nueva versión") {
+                if let release = updates.available {
+                    let alert = NSAlert(); alert.messageText = "LJ-EQ Studio " + release.version
+                    alert.informativeText = release.notes + "\n\nSe abrirá la descarga del ZIP para Mac. Después verifica el archivo desde este menú y confirma la firma de distribución de Apple. Tus perfiles permanecen en Application Support."
+                    alert.addButton(withTitle:"Abrir descarga"); alert.addButton(withTitle:"Cancelar")
+                    if alert.runModal() == .alertFirstButtonReturn { model.flushSession(); if hifi.flush() { updates.openDownload() } }
+                } else { updates.start() }
+            }.disabled(updates.checking)
+            if updates.available != nil {
+                Button("Verificar ZIP descargado") { updates.verifyDownloadedArchive() }.disabled(updates.checking)
+            }
+            Text(updates.status)
+            Divider()
+            Button("Copiar diagnóstico del motor") { copyEngineDiagnostic() }
+        } label: {
+            Label("Configuración",systemImage:"gearshape").labelStyle(.iconOnly)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Configuración")
+    }
+    // MARK: - Response plot
+    private func legend(_ name:String,_ color:Color) -> some View {
+        HStack(spacing:5) {
+            Capsule().fill(color).frame(width:15,height:2)
+            Text(name).font(.system(size:11)).foregroundStyle(StudioPalette.muted)
         }
-        .font(.caption).lineLimit(1)
-        .padding(.horizontal,12).frame(height:32)
-        .background(StudioPalette.panel)
+    }
+    private var responseHeader: some View {
+        HStack(spacing:10) {
+            Picker("Vista",selection:$showFaders) {
+                Text("Curva").tag(false)
+                Text("Faders").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().frame(width:147)
+            Spacer(minLength:0)
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:14) {
+                    legend("EQ + preamp",accent)
+                    if !model.bandCurve.isEmpty { legend("Banda",bandColor(model.selection)) }
+                    if showSpectrum { legend("Espectro",StudioPalette.spectrum) }
+                    if model.showPhase { legend("Fase ±180°",StudioPalette.phase) }
+                }.fixedSize()
+                legend(model.showPhase ? "Fase ±180°" : "EQ + preamp",model.showPhase ? StudioPalette.phase : accent)
+            }
+            Spacer(minLength:0)
+            Button { model.historyStep(true) } label: { Image(systemName:"arrow.uturn.backward") }
+                .help("Deshacer").accessibilityLabel("Deshacer").disabled(!model.canUndo || model.routeState != 0)
+            Button { model.historyStep(false) } label: { Image(systemName:"arrow.uturn.forward") }
+                .help("Rehacer").accessibilityLabel("Rehacer").disabled(!model.canRedo || model.routeState != 0)
+        }.buttonStyle(StudioKey()).frame(height:47).padding(.horizontal,14)
+            .background(StudioPalette.canvas).disabled(editingControl)
+    }
+    private var responseLegend: some View {
+        let r = model.curveReadout
+        let color = r.valid == 0 ? StudioPalette.muted : r.limited != 0 ? StudioPalette.warning : r.boost != 0 ? StudioPalette.amber : accent
+        return HStack {
+            if showSpectrum {
+                Text(model.spectrumStatus).foregroundStyle(StudioPalette.muted).help(model.spectrumStatus)
+            }
+            Spacer(minLength:4)
+            Text(responseText(r)).monospacedDigit().foregroundStyle(color)
+                .help("Máximo calculado entre 20 Hz y 20 kHz con preamp. El nivel de salida se mide por separado.")
+                .layoutPriority(1)
+        }.font(.caption).lineLimit(1).padding(.horizontal,14).frame(height:26)
+    }
+    private func drawSpectrum(_ context:GraphicsContext,_ p:LJGraphPlot) {
+        guard showSpectrum, model.routeState == 3,
+              model.spectrumLeft.count == 96, model.spectrumRight.count == 96 else { return }
+        let left = CGFloat(p.left), width = CGFloat(p.right-p.left), height = CGFloat(p.bottom-p.top)
+        for channel in 0..<2 {
+            let bins = channel == 0 ? model.spectrumLeft : model.spectrumRight
+            var path = Path()
+            for (i,db) in bins.enumerated() {
+                let x = left + width * (CGFloat(i)+0.5)/96
+                let y = CGFloat(p.top) + height * CGFloat(-max(-100,min(0,db)))/100
+                if i == 0 { path.move(to:CGPoint(x:x,y:y)) } else { path.addLine(to:CGPoint(x:x,y:y)) }
+            }
+            let color = channel == 0 ? StudioPalette.spectrum : StudioPalette.spectrum.opacity(0.65)
+            context.stroke(path,with:.color(color),lineWidth:1)
+            path.addLine(to:CGPoint(x:left+width,y:CGFloat(p.bottom)))
+            path.addLine(to:CGPoint(x:left,y:CGFloat(p.bottom)))
+            path.closeSubpath()
+            context.fill(path,with:.color(color.opacity(0.13)))
+        }
+        if showGainScale {
+            for db in [0,-50,-100] {
+                context.draw(Text(String(db)).font(.system(size:9)).foregroundColor(StudioPalette.spectrum),
+                             at:CGPoint(x:CGFloat(p.right)+4,y:CGFloat(p.top)+height*CGFloat(-db)/100),anchor:.leading)
+            }
+        }
+    }
+    private func drawSelectedCurve(_ context:GraphicsContext,_ p:LJGraphPlot) {
+        guard model.bandCurve.count > 1 else { return }
+        var path = Path()
+        for (i,db) in model.bandCurve.enumerated() {
+            let x = p.left + (p.right-p.left)*Double(i)/Double(model.bandCurve.count-1)
+            let point = CGPoint(x:CGFloat(x),y:CGFloat(ljstudio_graph_y(p,db)))
+            if i == 0 { path.move(to:point) } else { path.addLine(to:point) }
+        }
+        context.stroke(path,with:.color(bandColor(model.selection).opacity(0.9)),lineWidth:1.2)
     }
     private func responseText(_ r: LJCurveReadout) -> String {
         if model.bypass { return "BYPASS · EQ omitido" }
@@ -1666,8 +1644,9 @@ struct StudioView: View {
         VStack(spacing:0) {
             if !compact { responseHeader }
             responsePlot(compact:compact)
+            if !compact { responseLegend }
         }
-        .background(Color(red:13/255,green:16/255,blue:20/255),in:RoundedRectangle(cornerRadius:6))
+        .background(StudioPalette.inset,in:RoundedRectangle(cornerRadius:6))
         .clipShape(RoundedRectangle(cornerRadius:6))
         .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(StudioPalette.edge,lineWidth:1).allowsHitTesting(false))
     }
@@ -1680,9 +1659,9 @@ struct StudioView: View {
                 for db in stride(from: -36, through: 36, by: 6) {
                     var line = Path(); line.move(to: CGPoint(x:left,y:y(Double(db)))); line.addLine(to: CGPoint(x:right,y:y(Double(db))))
                     context.stroke(line, with: .color(.white.opacity(db == 0 ? 0.28 : 0.09)), lineWidth: 1)
-                    if !compact && showGainScale && db % 12 == 0 {
+                    if !compact && showGainScale && (size.height > 295 || db % 12 == 0) {
                         let label = String(format:"%+d",db)
-                        context.draw(Text(label).font(.system(size:10)).foregroundColor(.secondary),
+                        context.draw(Text(label).font(.system(size:10)).foregroundColor(StudioPalette.muted),
                             at:CGPoint(x:max(16,left-18),y:max(7,min(size.height-7,y(Double(db))))))
                     }
                 }
@@ -1692,9 +1671,13 @@ struct StudioView: View {
                     context.stroke(line,with:.color(.white.opacity(0.09)),lineWidth:1)
                     if !compact && showFrequencyScale {
                         let label = hz >= 1000 ? String(format:"%.0fk",hz/1000) : String(format:"%.0f",hz)
-                        context.draw(Text(label).font(.system(size:10)).foregroundColor(.secondary),
+                        context.draw(Text(label).font(.system(size:10)).foregroundColor(StudioPalette.muted),
                             at:CGPoint(x:max(16,min(size.width-16,x)),y:min(size.height-8,bottom+10)))
                     }
+                }
+                if !compact {
+                    drawSpectrum(context,p)
+                    drawSelectedCurve(context,p)
                 }
                 if model.curve.count > 1 {
                     var line = Path()
@@ -1721,7 +1704,7 @@ struct StudioView: View {
                         if i == 0 || abs(angle-model.phaseCurve[i-1]) > 180 { phase.move(to:point) }
                         else { phase.addLine(to:point) }
                     }
-                    context.stroke(phase,with:.color(.purple.opacity(0.9)),style:StrokeStyle(lineWidth:1.5,dash:[5,3]))
+                    context.stroke(phase,with:.color(StudioPalette.phase.opacity(0.9)),style:StrokeStyle(lineWidth:1.5,dash:[5,3]))
                 }
                 if model.bands.indices.contains(model.selection) {
                     let x = nodePosition(model.bands[model.selection],plot:p).x
@@ -1733,7 +1716,7 @@ struct StudioView: View {
                 for i in model.bands.indices where i != model.selection { drawNode(context,p,i) }
                 if model.bands.indices.contains(model.selection) { drawNode(context,p,model.selection) }
                 drawBandReadout(context,size,p)
-            }.frame(minHeight:compact ? 150 : 250)
+            }.frame(minHeight:compact ? 150 : 166)
                 .overlay {
                     GeometryReader { proxy in
                         Color.clear.contentShape(Rectangle())
@@ -1760,9 +1743,199 @@ struct StudioView: View {
                 .accessibilityLabel("Respuesta en frecuencia")
                 .accessibilityHint("Arrastra un punto verticalmente para ajustar la ganancia. Pulsa Mayús al empezar para un ajuste fino.")
     }
+    // MARK: - Sheets
+    private var analysisPanel: some View {
+        VStack(alignment:.leading,spacing:14) {
+            metrics
+            Text(model.spectrumStatus).font(.caption).foregroundStyle(StudioPalette.muted)
+            Text(statusText).font(.caption)
+            if advisorVisible {
+                HStack {
+                    Button("Analizar perfil") { report = model.audioAdviceReport() }
+                    Button("Analizar espectro") { report = model.spectrumAdviceReport() }
+                }
+            }
+            Button("Copiar diagnóstico del motor") { copyEngineDiagnostic() }
+        }
+    }
+    private var audioPanel: some View {
+        VStack(alignment:.leading,spacing:14) {
+            StudioCaption("CORE AUDIO")
+            if hifi.continuousHiFi {
+                Text("Hi-Fi multicanal")
+                Text(hifi.checkStatus)
+                Button("Detener Hi-Fi",action:hifi.stopCheck).buttonStyle(StudioKey(style:.stop))
+            } else {
+                Text(model.routeStatus)
+                if !model.routeTelemetry.isEmpty { Text(model.routeTelemetry).monospacedDigit() }
+                if model.routeState == 0 {
+                    Toggle("Extender la prueba a 5 minutos",isOn:$model.extendedTest)
+                    HStack {
+                        Button("Activar EQ continuo",action:model.startContinuousAudio).buttonStyle(StudioKey(style:.active))
+                        Button("Probar audio del sistema",action:model.startAudioLab)
+                    }.disabled(hifi.checking)
+                } else {
+                    Button("Detener audio",action:model.stopAudio)
+                        .buttonStyle(StudioKey(style:.stop)).disabled(model.routeState == 4)
+                }
+            }
+            Divider()
+            Text(statusText).font(.caption).foregroundStyle(StudioPalette.muted)
+        }
+    }
+    private var comparisonPanel: some View {
+        VStack(alignment:.leading,spacing:14) {
+            StudioCaption("REFERENCIA A  /  PERFIL ACTUAL B")
+            Text(model.hasReference ? "Referencia guardada en esta sesión" : "Guarda una referencia antes de ajustar el perfil B.")
+            HStack {
+                Button("Guardar A",action:model.storeReference)
+                Button("Intercambiar A/B") {
+                    model.compareReference()
+                    panel = nil
+                }.disabled(!model.hasReference || model.routeState != 0)
+                Button("Estimar nivel") { report = model.abLevelReport() }.disabled(!model.hasReference)
+            }
+            if model.routeState != 0 { Text("Detén la ruta para intercambiar perfiles completos.").font(.caption) }
+        }
+    }
+    @ViewBuilder private func panelContent(_ page: StudioPanel) -> some View {
+        switch page {
+        case .stereo:
+            if let draft = model.stereoDraft() {
+                StudioParameters(model:model,stereo:draft,parameters:nil)
+            } else { Text("Selecciona la curva estéreo enlazada.") }
+        case .dynamics:
+            if let draft = model.dynamicDraft() {
+                StudioParameters(model:model,stereo:nil,parameters:draft)
+            } else { Text("Detén la ruta para editar la dinámica.") }
+        case .audio: audioPanel
+        case .analysis: analysisPanel
+        case .comparison: comparisonPanel
+        case .profiles:
+            VStack(alignment:.leading,spacing:16) {
+                StudioCaption("MÚSICA  /  VOZ  /  CROSSFEED  /  EQUIPOS")
+                profileMenu()
+                HStack {
+                    Button("Abrir perfil…",action:model.openProfile).disabled(model.routeState != 0)
+                    Button("Guardar perfil…",action:model.saveProfile).buttonStyle(StudioKey(style:.primary))
+                }
+                Text(model.status).font(.caption).foregroundStyle(StudioPalette.muted)
+            }
+        }
+    }
+    private func panelView(_ page:StudioPanel) -> some View {
+        VStack(alignment:.leading,spacing:0) {
+            HStack {
+                Rectangle().fill(accent).frame(width:4,height:22)
+                Text(page.rawValue).font(.system(size:21,weight:.semibold))
+                Spacer()
+                Button { panel = nil } label: { Image(systemName:"xmark") }
+                    .accessibilityLabel("Cerrar").buttonStyle(.plain)
+            }.padding(20).background(StudioPalette.panel)
+            panelContent(page).padding(20)
+            if !report.isEmpty {
+                ScrollView {
+                    Text(report).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(16)
+                }.frame(height:170).background(StudioPalette.inset)
+            }
+        }
+        .buttonStyle(StudioKey()).frame(width:540,alignment:.leading)
+        .background(StudioPalette.canvas).foregroundStyle(StudioPalette.ink)
+        .tint(accent).preferredColorScheme(.dark)
+    }
+    // MARK: - Output and workspace
+    private var metrics: some View {
+        HStack(spacing:0) {
+            ForEach(0..<4,id:\.self) { i in
+                if i > 0 { Divider().frame(height:27) }
+                VStack(spacing:2) {
+                    StudioCaption(["LUFS M","LUFS S","LUFS I","PICO 4× · dBTP est."][i])
+                    Text(i == 3 && model.sessionStereoPeaks.isEmpty ? "—" : model.metricLabels[i])
+                        .font(.system(size:15,weight:.medium,design:.monospaced))
+                        .foregroundStyle(i == 3 && overloaded ? StudioPalette.warning : StudioPalette.ink)
+                }.frame(maxWidth:.infinity)
+            }
+        }.frame(height:50).background(StudioPalette.rail)
+    }
+    private var overloaded: Bool {
+        model.routeState == 3 && model.sessionStereoPeaks.contains { $0 >= 0 }
+    }
+    private var routeControls: some View {
+        HStack(spacing:8) {
+            if hifi.continuousHiFi {
+                Button("Hi-Fi activo") { showHiFi = true }.buttonStyle(StudioKey(style:.active))
+                Button("Detener Hi-Fi",action:hifi.stopCheck).buttonStyle(StudioKey(style:.stop))
+            } else {
+                Button { panel = .audio } label: { Label("Audio",systemImage:"speaker.wave.2") }
+                    .buttonStyle(StudioKey())
+                if model.routeState == 0 {
+                    Button("Activar EQ continuo",action:model.startContinuousAudio)
+                        .buttonStyle(StudioKey(style:.active)).disabled(hifi.checking || editingControl)
+                } else {
+                    Button("Detener audio",action:model.stopAudio).buttonStyle(StudioKey(style:.stop))
+                        .disabled(model.routeState == 4)
+                }
+            }
+        }.fixedSize()
+    }
+    private var statusText: String {
+        if hifi.continuousHiFi { return hifi.checkStatus }
+        if model.metricLoss { return "Medición incompleta · pérdidas de análisis" }
+        if model.metricOverflow { return "LUFS integrado al límite de historial" }
+        if model.metricSegment { return "LUFS I y pico desde la última reanudación" }
+        return model.status
+    }
+    private var masterStrip: some View {
+        VStack(spacing:0) {
+            HStack(spacing:16) {
+                routeControls
+                if (showMeters || overloaded) && !hifi.continuousHiFi {
+                    Divider().frame(height:40)
+                    StudioMeter(peaks:model.routeState == 3 ? model.sessionStereoPeaks : [],segment:model.metricSegment)
+                } else { Spacer() }
+                Divider().frame(height:40)
+                VStack(alignment:.leading,spacing:0) {
+                    StudioCaption(hifi.continuousHiFi ? "PREAMP · EDITOR ESTÉREO" : "PREAMP / GANANCIA DE SALIDA")
+                    masterGainSlider()
+                }.frame(width:282)
+            }.padding(.horizontal,14).frame(height:65).background(StudioPalette.panel)
+            HStack(spacing:12) {
+                let route = hifi.continuousHiFi ? "Hi-Fi multicanal" : model.routeStatus
+                Circle().fill(model.routeState == 3 || hifi.continuousHiFi ? accent : StudioPalette.muted).frame(width:6,height:6)
+                Text(route).help(route)
+                if !model.routeTelemetry.isEmpty {
+                    Text(model.routeTelemetry).help(model.routeTelemetry)
+                }
+                Spacer(minLength:0)
+                Text(statusText).help(statusText).foregroundStyle(model.metricLoss || model.metricOverflow ? StudioPalette.amber : StudioPalette.muted)
+            }.padding(.horizontal,14).frame(height:26).font(.caption).lineLimit(1)
+                .foregroundStyle(StudioPalette.muted).background(StudioPalette.rail)
+        }
+    }
+    private func console(_ size:CGSize) -> some View {
+        let small = size.width < 1160 || size.height < 730
+        return HStack(spacing:1) {
+            consoleNavigation
+            VStack(spacing:1) {
+                header
+                HStack(spacing:1) {
+                    VStack(spacing:0) {
+                        responseGraph(compact:false)
+                        consoleBandBank(small:small)
+                        if showMeters { metrics }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity).background(StudioPalette.canvas)
+                    consoleInspector(small:small)
+                }
+                masterStrip
+            }
+        }
+        .background(StudioPalette.edge)
+        .foregroundStyle(StudioPalette.ink)
+    }
     var body: some View {
         GeometryReader { geometry in
-            let compact = geometry.size.width < 940 || geometry.size.height < 700
+            let compact = compactWorkspace || geometry.size.width < 940 || geometry.size.height < 620
             if compact {
                 VStack(alignment:.leading,spacing:8) {
                     HStack(spacing:8) {
@@ -1772,34 +1945,12 @@ struct StudioView: View {
                     }
                     responseGraph(compact:true)
                 }.padding(12)
-            } else if geometry.size.width >= 1360 && geometry.size.height >= 760 {
-                VStack(spacing:0) {
-                    consoleNavigation()
-                    ScrollView {
-                        fullEditor(availableHeight:geometry.size.height-82,console:true)
-                    }
-                    Divider()
-                    masterStrip(console:true).padding(.horizontal,8).padding(.vertical,3)
-                }
             } else {
-                // Keep every existing control reachable at smaller sizes.
-                ScrollView {
-                    fullEditor(availableHeight:geometry.size.height)
-                        .frame(minHeight:geometry.size.height,alignment:.top)
-                }
+                console(geometry.size)
             }
         }.frame(minWidth:420,minHeight:240).background(StudioPalette.canvas).tint(StudioPalette.accent).preferredColorScheme(.dark)
-            .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi) }
-            .alert("A/B · Nivel estimado", isPresented:$showABLevel) {
-                Button("Cerrar",role:.cancel) {}
-            } message: {
-                Text(abLevelText)
-            }
-            .alert("LJ Intelligence", isPresented:$showAdvisor) {
-                Button("Cerrar",role:.cancel) {}
-            } message: {
-                Text(advisorReport)
-            }
+            .sheet(isPresented:$showHiFi) { HiFiWorkspaceView(model:hifi,stereoBusy:model.routeState != 0) }
+            .sheet(item:$panel,onDismiss:{ report = "" }) { page in panelView(page) }
             .task(id: model.routeState != 0 || hifi.checking) {
                 // No periodic wakeups at all when no route is active.
                 guard model.routeState != 0 || hifi.checking else { return }
@@ -1814,6 +1965,7 @@ struct StudioView: View {
             .onChange(of:minimized || applicationHidden,initial:true) { _,hidden in
                 if hidden { finishGraphGesture() }
                 model.setGraphVisible(!hidden)
+                hifi.setDisplayVisible(!hidden)
             }
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.didMiniaturizeNotification)) { note in
                 if (note.object as? NSWindow)?.title == "LJ-EQ Studio" {
@@ -1845,269 +1997,6 @@ struct StudioView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 model.stopAudio(); model.flushSession(); hifi.flush()
             }
-    }
-    private func masterStrip(console: Bool = false) -> some View {
-        HStack(spacing:16) {
-            Text("GANANCIA DE SALIDA").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            masterGainSlider().frame(maxWidth:360)
-            if console {
-                Divider().frame(height:34)
-                VStack(alignment:.leading,spacing:3) {
-                    Label(model.routeStatus,systemImage:model.routeState == 3 ? "waveform" : "speaker.wave.2")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).help(model.routeStatus)
-                    if !model.routeTelemetry.isEmpty {
-                        Text(model.routeTelemetry).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            .lineLimit(1).help(model.routeTelemetry)
-                    }
-                    Text(model.status).font(.caption2).foregroundStyle(.secondary)
-                        .lineLimit(1).help(model.status)
-                }.frame(maxWidth:.infinity,alignment:.leading)
-            } else { Spacer(minLength:8) }
-        }
-        .padding(console ? 4 : 8)
-        .background(StudioPalette.panel,in:RoundedRectangle(cornerRadius:3))
-    }
-    private func bandSlider(_ band: LJBand, _ key: WritableKeyPath<LJBand,Double>,
-                            _ range: ClosedRange<Double>, token: UInt64, logScale: Bool = false) -> some View {
-        Slider(value:Binding(get:{
-            let value = band[keyPath:key]
-            return logScale ? log10(value) : value
-        },set:{ position in
-            guard token == model.editEpoch, sliderToken == nil || sliderToken == token,
-                  position.isFinite, canEditConsoleBand else { return }
-            let value = logScale ? min(20000,max(20,pow(10,position))) : position
-            let changed = model.change(token,record:sliderToken == nil || !sliderRecorded) {
-                $0[keyPath:key] = value
-            }
-            if changed && sliderToken != nil { sliderRecorded = true }
-        }),in:range,onEditingChanged:{ editing in
-            sliderToken = editing ? token : nil
-            sliderRecorded = false
-        })
-    }
-    private func fullEditor(availableHeight: CGFloat, console: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: console ? 10 : 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("LJ-EQ Studio").font(.system(size: 23, weight: .semibold))
-                    Text("Editor paramétrico · DSP nativo").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Abrir perfil", action: model.openProfile).disabled(model.routeState != 0)
-                Button("Guardar", action: model.saveProfile)
-                profileMenu()
-                Button("Plano", action: model.reset).disabled(model.routeState != 0)
-                Toggle("Bypass", isOn: Binding(get: {model.bypass}, set: model.setBypass)).toggleStyle(.switch)
-            }
-            HStack {
-                Picker("Dominio", selection: Binding(get: { model.domain }, set: model.setDomain)) {
-                    Text("Estéreo").tag(UInt32(0))
-                    Text("L / R").tag(UInt32(1))
-                    Text("M / S").tag(UInt32(2))
-                }.pickerStyle(.segmented).frame(maxWidth:300)
-                if model.domain != 0 {
-                    Picker("Editar", selection: Binding(get: { model.activeDomain }, set: model.selectDomain)) {
-                        Text(model.domain == 1 ? "Izquierdo" : "Mid").tag(UInt32(0))
-                        Text(model.domain == 1 ? "Derecho" : "Side").tag(UInt32(1))
-                    }.pickerStyle(.segmented).frame(maxWidth:240)
-                }
-                Spacer()
-                Button("Estéreo",action:model.editStereo).disabled(model.domain != 0)
-                Menu("Edición") {
-                    Button("Deshacer") { model.historyStep(true) }.disabled(editingControl || !model.canUndo || model.routeState != 0)
-                    Button("Rehacer") { model.historyStep(false) }.disabled(editingControl || !model.canRedo || model.routeState != 0)
-                    Button("Preamp automático",action:model.autoHeadroom)
-                    if advisorVisible {
-                        Button("LJ Intelligence · Analizar perfil") {
-                            guard !graphGestureActive else { return }
-                            advisorReport = model.audioAdviceReport()
-                            showAdvisor = true
-                        }
-                        Button("LJ Intelligence · Analizar espectro") {
-                            guard !graphGestureActive else { return }
-                            advisorReport = model.spectrumAdviceReport()
-                            showAdvisor = true
-                        }
-                    }
-                    Divider()
-                    Button("Guardar referencia A",action:model.storeReference)
-                    Button("Comparar A/B",action:model.compareReference).disabled(!model.hasReference || model.routeState != 0)
-                    Button("A/B · Estimar compensación de nivel") {
-                        guard !graphGestureActive else { return }
-                        abLevelText = model.abLevelReport()
-                        showABLevel = true
-                    }.disabled(!model.hasReference)
-                    Button(model.showPhase ? "Ocultar fase" : "Mostrar fase",action:model.togglePhase)
-                }
-                Menu("Configuración") {
-                    Picker("Color de las bandas", selection: $uniformBands) {
-                        Text("Multicolor").tag(false)
-                        Text("Color uniforme").tag(true)
-                    }
-                    Menu("Personalizar espacio de trabajo") {
-                        Toggle("Mostrar espectro", isOn: $showSpectrum)
-                        Toggle("Mostrar medidores", isOn: $showMeters)
-                        Toggle("Mostrar escala de frecuencias", isOn: $showFrequencyScale)
-                        Toggle("Mostrar escala de ganancia (dB)", isOn: $showGainScale)
-                        Toggle("Mostrar LJ Intelligence", isOn: $advisorVisible)
-                        Divider()
-                        Button { applyWorkspace(0) } label: {
-                            if workspaceMask == 0 { Label("Minimalista", systemImage: "checkmark") }
-                            else { Text("Minimalista") }
-                        }
-                        Button { applyWorkspace(1) } label: {
-                            if workspaceMask == 1 { Label("Equilibrado", systemImage: "checkmark") }
-                            else { Text("Equilibrado") }
-                        }
-                        Button { applyWorkspace(15) } label: {
-                            if workspaceMask == 15 { Label("Profesional", systemImage: "checkmark") }
-                            else { Text("Profesional") }
-                        }
-                        Button("Guardar mi espacio") { if !graphGestureActive { savedWorkspace = workspaceMask } }
-                        Button("Restaurar mi espacio") { applyWorkspace(savedWorkspace) }
-                            .disabled(!(0...15).contains(savedWorkspace))
-                    }
-                    Divider()
-                    Button(startup.enabled ? "Desactivar inicio con macOS" : "Iniciar con macOS · minimizado") { startup.setEnabled(!startup.enabled) }
-                    if startup.approvalRequired { Button("Autorizar en Ajustes del Sistema") { SMAppService.openSystemSettingsLoginItems() } }
-                    Text(startup.status)
-                    Divider()
-                    Toggle("Buscar actualizaciones automáticamente",isOn:$updates.automatic)
-                    Button(updates.available == nil ? "Buscar actualizaciones" : "Descargar nueva versión") {
-                        if let release = updates.available {
-                            let alert = NSAlert(); alert.messageText = "LJ-EQ Studio " + release.version
-                            alert.informativeText = release.notes + "\n\nSe abrirá la descarga del ZIP para Mac. Después verifica el archivo desde este menú y confirma la firma de distribución de Apple. Tus perfiles permanecen en Application Support."
-                            alert.addButton(withTitle:"Abrir descarga"); alert.addButton(withTitle:"Cancelar")
-                            if alert.runModal() == .alertFirstButtonReturn { model.flushSession(); if hifi.flush() { updates.openDownload() } }
-                        } else { updates.start() }
-                    }.disabled(updates.checking)
-                    if updates.available != nil {
-                        Button("Verificar ZIP descargado") { updates.verifyDownloadedArchive() }.disabled(updates.checking)
-                    }
-                    Text(updates.status)
-                    Divider()
-                    Button("Copiar diagnóstico del motor") { copyEngineDiagnostic() }
-                }
-                if !console { Button(hifi.continuousHiFi ? "Hi-Fi activo" : "Hi-Fi") { showHiFi = true } }
-                if hifi.continuousHiFi { Button("Detener Hi-Fi",action:hifi.stopCheck) }
-                Text(String(format:"Respuesta calculada · %.1f kHz",Double(model.responseRate)/1000)).font(.caption).foregroundStyle(.secondary)
-            }
-            if !console { masterStrip() }
-            if console {
-                HStack(alignment:.top,spacing:6) {
-                    VStack(spacing:6) {
-                        responseGraph(compact:false)
-                            .frame(height:max(290,availableHeight-570))
-                        consoleBandBank()
-                    }
-                    consoleInspector()
-                    if showMeters || model.sessionStereoPeaks.contains(where:{$0 >= 0}) {
-                        consoleStereoMeter().frame(height:max(395,availableHeight-465))
-                    }
-                }
-            } else {
-                responseGraph(compact:false)
-                    .frame(height:max(290,availableHeight-490))
-            }
-            if showSpectrum {
-                HStack {
-                    Text(model.spectrumStatus).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("−100 a 0 dBFS").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                Canvas { context, size in
-                    guard model.spectrumLeft.count == 96, model.spectrumRight.count == 96 else { return }
-                    let width = size.width / 96
-                    for i in 0..<96 {
-                        let l = size.height * CGFloat((min(0,max(-100,model.spectrumLeft[i]))+100)/100)
-                        let r = size.height * CGFloat((min(0,max(-100,model.spectrumRight[i]))+100)/100)
-                        context.fill(Path(CGRect(x:CGFloat(i)*width,y:size.height-l,width:width*0.43,height:l)),with:.color(accent.opacity(0.85)))
-                        context.fill(Path(CGRect(x:CGFloat(i)*width+width*0.45,y:size.height-r,width:width*0.43,height:r)),with:.color(StudioPalette.spectrum.opacity(0.75)))
-                    }
-                }.frame(height:64).background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
-            }
-            if showMeters {
-                HStack(spacing:12) {
-                    ForEach(0..<4, id: \.self) { i in
-                        VStack(alignment:.leading,spacing:3) {
-                            Text(["LUFS M","LUFS S","LUFS I","Pico 4× · dBTP est."][i])
-                                .font(.caption2).foregroundStyle(.secondary)
-                            Text(model.metricLabels[i]).font(.system(.headline,design:.monospaced))
-                        }.frame(maxWidth:.infinity,alignment:.leading)
-                            .padding(8).background(.white.opacity(0.04),in:RoundedRectangle(cornerRadius:8))
-                    }
-                }
-            }
-            if model.metricLoss {
-                Text("Medición incompleta · pérdidas de análisis").font(.caption).foregroundStyle(.orange)
-            } else if model.metricSegment {
-                Text("LUFS integrado y pico estimados desde la última reanudación del análisis").font(.caption).foregroundStyle(.secondary)
-            }
-            if model.metricOverflow {
-                Text("LUFS integrado alcanzó su límite de historial; el pico sigue disponible si no hubo pérdidas").font(.caption).foregroundStyle(.orange)
-            }
-            if !console && model.bands.indices.contains(model.selection) {
-                let band = model.bands[model.selection], token = model.editEpoch
-                HStack {
-                    // A single compact selector preserves keyboard/VoiceOver access
-                    // to all filters, including overlapping graph points.
-                    Picker("Editar",selection:$model.selection) {
-                        ForEach(model.bands.indices,id:\.self) { i in
-                            let hz = model.bands[i].hz
-                            Text(hz >= 1000 ? String(format:"%.2f kHz",hz/1000) : String(format:"%.0f Hz",hz)).tag(i)
-                        }
-                    }.frame(maxWidth:180)
-                    Picker("Filtro", selection: Binding(get:{band.kind},set:{v in _ = model.change(token){$0.kind=v}})) {
-                        Text("Low shelf").tag(UInt32(0)); Text("Bell").tag(UInt32(1)); Text("High shelf").tag(UInt32(2))
-                    }.frame(maxWidth:240)
-                    Toggle("Banda activa", isOn: Binding(get:{band.enabled != 0},set:{v in _ = model.change(token){$0.enabled=v ? 1 : 0}}))
-                    Spacer()
-                    Button(model.soloActive ? "Salir de Solo" : "Solo") {
-                        if model.soloActive { model.stopAudio() } else { model.startSolo() }
-                    }.disabled(model.soloActive ? model.routeState == 4 : (model.routeState != 0 || model.domain != 0))
-                    Button("Dinámica", action: model.editDynamic).disabled(model.routeState != 0)
-                }
-                HStack(spacing: 20) {
-                    VStack(alignment:.leading) {
-                        Text(String(format:"Frecuencia · %.0f Hz",band.hz))
-                        bandSlider(band,\.hz,log10(20.0)...log10(20000.0),token:token,logScale:true)
-                    }
-                    VStack(alignment:.leading) {
-                        Text(String(format:"Ganancia · %+.1f dB",band.gain))
-                        bandSlider(band,\.gain,-24...24,token:token)
-                    }
-                    VStack(alignment:.leading) {
-                        if band.kind == 1 {
-                            Text(String(format:"Q · %.2f",band.q))
-                            bandSlider(band,\.q,0.25...10,token:token)
-                        } else {
-                            Text(String(format:"Pendiente · %.2f",band.slope))
-                            bandSlider(band,\.slope,0.1...1,token:token)
-                        }
-                    }
-                }
-                .disabled(!canEditConsoleBand || band.enabled == 0)
-                .onDisappear { sliderToken = nil; sliderRecorded = false }
-            }
-            if !console {
-                HStack {
-                    Label(model.routeStatus, systemImage: model.routeState == 3 ? "waveform" : "speaker.wave.2")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Toggle("Prueba 5 min", isOn: $model.extendedTest).toggleStyle(.checkbox)
-                        .disabled(model.routeState != 0)
-                    if model.routeState == 0 { Button("Activar EQ continuo",action:model.startContinuousAudio) }
-                    Button(model.routeState == 0 ? "Probar audio del sistema" : "Detener audio") {
-                        if model.routeState == 0 { model.startAudioLab() } else { model.stopAudio() }
-                    }.disabled(model.routeState == 4)
-                }
-                if !model.routeTelemetry.isEmpty {
-                    Text(model.routeTelemetry).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                Text(model.status).font(.caption).foregroundStyle(.secondary)
-            }
-        }.padding(20)
     }
 }
 @MainActor final class StudioStartup: ObservableObject {
@@ -2205,7 +2094,7 @@ struct StudioView: View {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var delegate
     var body: some Scene {
         Window("LJ-EQ Studio", id: "studio") { StudioView() }
-            .defaultSize(width:1100,height:820)
+            .defaultSize(width:1280,height:780)
             .windowResizability(.contentMinSize)
     }
 }

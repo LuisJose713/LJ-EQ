@@ -31,6 +31,9 @@ uint32_t ljhifi_export(const LJHiFiWorkspace*,char* bytes,uint32_t capacity);
 int ljhifi_flush(LJHiFiWorkspace*,const char*);
 typedef struct LJBand { double hz,gain,q,slope; uint32_t kind,enabled; } LJBand;
 int ljhifi_get(const LJHiFiWorkspace*,uint32_t,LJBand*);
+// Selected output EQ only. Static reference at 48 kHz, independent of the HAL.
+int ljhifi_render_curve(LJHiFiWorkspace*,double* db,uint32_t count);
+void ljhifi_release_curve_cache(LJHiFiWorkspace*);
 typedef struct LJDynamicBand { double hz,q,threshold,range,attack,release; uint32_t enabled; } LJDynamicBand;
 // Dynamic settings are linked stereo and must be edited before a live route.
 int ljstudio_dynamic_get(const LJStudio*,uint32_t,LJDynamicBand*);
@@ -48,6 +51,7 @@ int ljstudio_vocal_intensity(LJStudio*,uint32_t mode,uint32_t selected,uint32_t 
 // Prepare a reversible crossfeed profile from linked stereo; never starts audio.
 int ljstudio_crossfeed(LJStudio*,uint32_t level,uint32_t selected,uint32_t* side_selected);
 uint32_t ljstudio_count(const LJStudio*);
+int ljstudio_resize_bands(LJStudio*,uint32_t count);
 uint32_t ljstudio_selected(const LJStudio*);
 int ljstudio_select_band(LJStudio*,uint32_t index);
 // UI dial kinds: 0 frequency, 1 gain, 2 Q, 3 shelf slope.
@@ -95,6 +99,8 @@ int ljstudio_curve_phase(const LJStudio*,double*,double*,uint32_t);
 int ljstudio_curve_at_rate(const LJStudio*,uint32_t rate,double* db,double* phase,uint32_t count);
 // Caché por editor. Solo desde el hilo de la interfaz, nunca desde Core Audio.
 int ljstudio_render_curve(LJStudio*,uint32_t rate,double* db,double* phase,uint32_t count);
+// Individual enabled filter, without preamp. Same grid as ljstudio_render_curve.
+int ljstudio_band_curve(const LJStudio*,uint32_t rate,uint32_t index,double* db,uint32_t count);
 void ljstudio_release_curve_cache(LJStudio*);
 // Session-local A/B reference, complete validated profile including dynamics.
 int ljstudio_store_reference(LJStudio*);

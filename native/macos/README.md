@@ -1,26 +1,34 @@
 # LJ-EQ Studio para macOS
 
-## Actualizar una copia local
+## Probar el rediseño en una copia local
 
 Usa un Mac con Apple Silicon y macOS 14.2 o posterior, CMake y Xcode o las Command Line Tools con el SDK de macOS 14.2 o posterior. Cierra Studio con ⌘Q para guardar la sesión. Si tienes una copia anterior en Aplicaciones, puedes duplicarla en otra carpeta antes de reemplazarla.
 
 En Terminal, desde la raíz de tu copia de LJ-EQ, ejecuta
 
 ```bash
-git fetch origin development/macos-native &&
-git switch development/macos-native &&
-git pull --ff-only origin development/macos-native &&
+git fetch origin design/macos-studio-workspace &&
+git switch design/macos-studio-workspace &&
+git pull --ff-only origin design/macos-studio-workspace &&
 bash Validar-macos.sh &&
 open -R "native-macos-local-build/LJ-EQ Studio.app"
 ```
 
 Si todo pasa, Finder seleccionará la app con firma local. Arrástrala a Aplicaciones, elige **Reemplazar** si ya existe y ábrela desde allí. Conserva la carpeta `~/Library/Application Support/LJ-EQ/`, que contiene `LastSession.ljeq` y su respaldo cuando está disponible. Si falla la validación, mantén la copia anterior. Descargar código con Git deja la app instalada tal como estaba.
 
+## Consola y comprobación visual
+
+- Comprueba la ventana a 1280 × 780 y 940 × 620 puntos. Alterna **Curva** y **Faders** y verifica que se mantengan el filtro seleccionado, la ganancia y la curva. La escala horizontal va de 20 Hz a 20 kHz. La línea turquesa incluye el preamp. En el modo de color uniforme, la línea ámbar muestra el filtro seleccionado sin preamp.
+- En **Configuración**, comprueba las escalas, el color y el modo compacto. La vista compacta también aparece automáticamente por debajo de 940 puntos de ancho o 620 de alto. Si la elegiste manualmente, usa **Perfil → Volver a la consola** y amplía la ventana.
+- En **Hi-Fi**, cambia entre Master y un altavoz. Cada curva representa el EQ de esa salida a 48 kHz de referencia. **Salidas** reúne el mapa y las confirmaciones por altavoz.
+- Con la ruta detenida, comprueba que los medidores indiquen ausencia de datos. Los picos L/R son máximos reconstruidos de sesión o tramo en dBTP estimados. El espectro de salida usa dBFS.
+- Abre **Dinámica** y **Estéreo**, prueba valores límite y pulsa **Cancelar**. Al volver a abrirlos deben conservarse los valores guardados.
+
 ## Edición de bandas
 
 - Arrastra un punto verticalmente. Verás su frecuencia y ganancia hasta soltarlo, también en la vista compacta. Haz clic sin arrastrar para seleccionar.
 - Para ajustar con mayor precisión, pulsa **Mayús** antes de empezar a arrastrar el punto o una perilla. El modo se mantiene hasta que sueltes el ratón o el trackpad.
-- Con el audio desconectado, usa **Edición → Deshacer** para volver al valor anterior al arrastre. Comprueba también **Rehacer**, los extremos de la gráfica y los deslizadores de la vista mediana.
+- Con el audio desconectado, usa las flechas **Deshacer** y **Rehacer** sobre la gráfica. Reduce de 16 a 5 bandas y deshaz el cambio. Verifica que vuelvan la selección y los ajustes anteriores, también al editar L/R o M/S.
 - La gráfica reutiliza el cálculo de los filtros que siguen iguales. Prueba a activar la fase, pasar a vista compacta, minimizar y volver a ampliar. Al regresar, la curva debe reflejar el perfil y la frecuencia de muestreo actuales.
 
 La validación local genera una app de prueba con firma ad hoc. La comprobación de audio físico requiere un Mac y una activación explícita en la app. Los apuntes históricos que siguen se refieren a distintas etapas del desarrollo.

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <numbers>
 #include <optional>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
@@ -45,7 +46,10 @@ struct LJStudio {
         profile=next;return true;
     }
 };
-struct LJHiFiWorkspace {ljeq::hifi::Workspace model;};
+struct LJHiFiWorkspace {
+    ljeq::hifi::Workspace model;
+    ljeq::EditorCurveCache curve_cache;
+};
 extern "C" {
 LJHiFiWorkspace* ljhifi_create(){try{return new LJHiFiWorkspace;}catch(...){return nullptr;}}
 void ljhifi_destroy(LJHiFiWorkspace* p){delete p;}
@@ -60,6 +64,13 @@ int ljhifi_get(const LJHiFiWorkspace* p,uint32_t i,LJBand* out){
     if(!p||!out||i>=16)return 0;auto s=p->model.inspect();const auto& b=s.bands[i];
     *out={b.hz,b.gain,b.q,b.slope,static_cast<uint32_t>(b.kind),unsigned(b.enabled)};return 1;
 }
+int ljhifi_render_curve(LJHiFiWorkspace* p,double* db,uint32_t n){
+    if(!p||!db||n<2||n>4096)return 0;
+    ljeq::Prepared response{};
+    if(!ljeq::prepare(p->model.inspect(),LJStudio::rate,response))return 0;
+    return p->curve_cache.render(response,{db,n},{});
+}
+void ljhifi_release_curve_cache(LJHiFiWorkspace* p){if(p)p->curve_cache.release();}
 int ljhifi_gain(LJHiFiWorkspace* p,uint32_t m,uint32_t r,uint32_t i,double db){return p&&p->model.set_gain(m,r,i,db);}
 uint64_t ljhifi_epoch(const LJHiFiWorkspace* p){return p?p->model.selection_epoch():0;}
 double ljhifi_preamp(const LJHiFiWorkspace* p){return p?p->model.inspect().preamp:0;}
@@ -155,6 +166,15 @@ int32_t ljstudio_dial_drag(int32_t start,double dy,uint32_t fine){
     return static_cast<int32_t>(std::lround(std::clamp(start-dy*step,0.,double(ljeq::dial_ticks))));
 }
 uint32_t ljstudio_count(const LJStudio* p){return p?p->model.draft().count:0;}
+int ljstudio_resize_bands(LJStudio* p,uint32_t count){
+    if(!p)return 0;
+    if(count==ljstudio_count(p))return 1;
+    auto resized=p->model;
+    if(!resized.resize_bands(count)||!p->change(resized.draft()))return 0;
+    auto& selected=p->profile.active?p->profile.second_selected:p->profile.first_selected;
+    if(selected>=count)selected=count-1;
+    return 1;
+}
 uint32_t ljstudio_selected(const LJStudio* p){
     if(!p)return 0;
     return p->profile.active?p->profile.second_selected:p->profile.first_selected;
@@ -270,6 +290,25 @@ int ljstudio_curve_at_rate(const LJStudio* p,uint32_t rate,double* db,double* ph
 }
 int ljstudio_render_curve(LJStudio* p,uint32_t rate,double* db,double* phase,uint32_t n){
     return p&&curve_at_rate(p,rate,db,phase,n,&p->curve_cache);
+}
+int ljstudio_band_curve(const LJStudio* p,uint32_t rate,uint32_t index,double* db,uint32_t n){
+    if(!p||!db||n<2||n>4096||rate<44100||rate>192000||index>=ljstudio_count(p))return 0;
+    const auto& draft=p->model.draft();
+    ljeq::Prepared response{};
+    if(draft.bypass||!draft.bands[index].enabled||
+       !ljeq::EditorModel::coefficients(draft,rate,response))return 0;
+    if(response.stages[index]==ljeq::Coeff{}){
+        std::fill_n(db,n,0.);
+        return 1;
+    }
+    for(uint32_t i=0;i<n;++i){
+        const double hz=20*std::pow(1000.,double(i)/(n-1));
+        const auto point=ljeq::ResponsePoint::at(2*std::numbers::pi*hz/rate);
+        ljeq::ResponseValue value{};
+        if(!ljeq::evaluate_biquad(response.stages[index],point,false,value))return 0;
+        db[i]=value.db;
+    }
+    return 1;
 }
 void ljstudio_release_curve_cache(LJStudio* p){if(p)p->curve_cache.release();}
 int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}

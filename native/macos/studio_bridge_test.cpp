@@ -97,7 +97,77 @@ static void check_session_and_preamp(){
     check(ljstudio_reset(s)&&ljstudio_auto_preamp(s,48000,&result)&&!result.limited&&result.preamp_db==-1);
     check(!ljstudio_auto_preamp(s,48000,nullptr)&&!ljstudio_auto_preamp(s,384000,&result));
 }
+static void check_workspace(){
+    std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> editor(ljstudio_create(),ljstudio_destroy);
+    auto* s=editor.get();
+    std::array<double,513> part{},sum{},total{};
+    const auto n=part.size();
+    check(s&&ljstudio_select_band(s,15)&&ljstudio_set_preamp(s,-5.25));
+    for(unsigned i:{0u,6u,15u}){
+        LJBand b{};check(ljstudio_get(s,i,&b));
+        b.gain=i==6?-2.75:3.5;check(ljstudio_set(s,i,b));
+    }
+    ljstudio_clear_history(s);
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        check(ljstudio_render_curve(s,rate,total.data(),nullptr,n));
+        sum.fill(ljstudio_preamp(s));
+        for(unsigned j=0;j<16;++j){
+            check(ljstudio_band_curve(s,rate,j,part.data(),n));
+            for(unsigned i=0;i<n;++i)sum[i]+=part[i];
+        }
+        for(unsigned i=0;i<n;++i)check(std::abs(sum[i]-total[i])<1e-9);
+    }
+    check(!ljstudio_band_curve(nullptr,48000,0,part.data(),n));
+    check(!ljstudio_band_curve(s,48000,0,nullptr,n));
+    check(!ljstudio_band_curve(s,48000,16,part.data(),n));
+    check(!ljstudio_band_curve(s,384000,1,part.data(),n));
+    for(unsigned size:{0u,1u,4097u})check(!ljstudio_band_curve(s,48000,0,part.data(),size));
+    check(!ljstudio_resize_bands(s,4)&&!ljstudio_resize_bands(s,17)&&ljstudio_resize_bands(s,16));
+    check(!ljstudio_can_undo(s)&&ljstudio_selected(s)==15);
+    check(ljstudio_set_bypass(s,1)&&!ljstudio_band_curve(s,48000,0,part.data(),n)&&ljstudio_undo(s));
+    LJBand b{};check(ljstudio_get(s,0,&b));b.enabled=0;
+    check(ljstudio_set(s,0,b)&&!ljstudio_band_curve(s,48000,0,part.data(),n)&&ljstudio_undo(s));
+    for(unsigned domain:{1u,2u}){
+        check(ljstudio_set_domain(s,domain)&&ljstudio_select_domain(s,1));
+        check(ljstudio_resize_bands(s,5)&&ljstudio_selected(s)==4&&ljstudio_count(s)==5);
+        check(ljstudio_preamp(s)==-5.25&&ljstudio_get(s,0,&b)&&b.gain==3.5);
+        std::array<char,65536> data{};
+        check(ljstudio_export(s,data.data(),data.size())>0);
+        check(ljstudio_undo(s)&&ljstudio_count(s)==16&&ljstudio_selected(s)==15);
+        check(ljstudio_redo(s)&&ljstudio_count(s)==5&&ljstudio_selected(s)==4);
+        check(ljstudio_resize_bands(s,16)&&ljstudio_get(s,15,&b)&&b.gain==0);
+        check(ljstudio_select_domain(s,0)&&ljstudio_selected(s)==15&&ljstudio_get(s,15,&b)&&b.gain==3.5);
+        check(ljstudio_set_domain(s,0));
+    }
+    std::unique_ptr<LJHiFiWorkspace,decltype(&ljhifi_destroy)> workspace(ljhifi_create(),ljhifi_destroy);
+    auto* h=workspace.get();
+    check(h&&!ljhifi_render_curve(nullptr,total.data(),n)&&!ljhifi_render_curve(h,nullptr,n));
+    for(unsigned size:{0u,1u,4097u})check(!ljhifi_render_curve(h,total.data(),size));
+    check(ljhifi_select_mode(h,5)&&ljhifi_select_role(h,0)&&ljhifi_select_band(h,5));
+    const auto token=ljhifi_epoch(h);
+    check(ljhifi_render_curve(h,total.data(),n)&&ljhifi_epoch(h)==token&&!ljhifi_dirty(h));
+    check(ljhifi_edit(h,token,5,-4)&&ljhifi_render_curve(h,part.data(),n));
+    for(unsigned i=0;i<n;++i)check(std::abs(part[i]-total[i]+4)<1e-9);
+    check(ljhifi_edit(h,token,0,6)&&ljhifi_render_curve(h,part.data(),n));
+    check(ljhifi_epoch(h)==token&&ljhifi_dirty(h));
+    check(ljhifi_edit(h,token,6,1)&&ljhifi_render_curve(h,sum.data(),n));
+    for(double db:sum)check(std::abs(db)<1e-10);
+    check(ljhifi_edit(h,token,6,0));
+    for(unsigned role=1;role<=6;++role){
+        check(ljhifi_select_role(h,role)&&ljhifi_render_curve(h,sum.data(),n));
+        check(ljhifi_preamp(h)==0&&sum!=part);
+    }
+    check(ljhifi_select_role(h,0)&&ljhifi_render_curve(h,sum.data(),n)&&sum==part);
+    ljhifi_release_curve_cache(h);
+    std::array<double,4096> retina{};
+    check(ljhifi_render_curve(h,retina.data(),retina.size()));
+    check(std::abs(retina.front()-part.front())<1e-9&&std::abs(retina.back()-part.back())<1e-9);
+    check(ljhifi_render_curve(h,sum.data(),n)&&sum==part);
+    check(ljstudio_band_curve(s,192000,15,retina.data(),retina.size()));
+    for(double db:retina)check(std::isfinite(db));
+}
 int main(){
+    check_workspace();
     check_session_and_preamp();
     check_graph_editing();
     std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> a(ljstudio_create(),ljstudio_destroy),b(ljstudio_create(),ljstudio_destroy);

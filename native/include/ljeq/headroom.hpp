@@ -12,8 +12,12 @@ inline bool estimate_headroom(const ljeq_settings_v1& settings,unsigned rate,Hea
     if(!EditorModel::coefficients(settings,rate,p)||settings.bypass)return false;
     auto neutral=settings;neutral.preamp_db=0;
     double peak=0;
-    // Include the current rate and common alternate system-effect rates.
-    for(unsigned fs:std::array<unsigned,5>{rate,44100,48000,96000,192000}){
+    // Cover all six standard music rates, plus a nonstandard current rate.
+    // Do not evaluate the same response twice when the current rate is standard.
+    const std::array<unsigned,7> rates{rate,44100,48000,88200,96000,176400,192000};
+    for(std::size_t i=0;i<rates.size();++i){
+        const auto fs=rates[i];
+        if(i&&fs==rate)continue;
         if(!EditorModel::coefficients(neutral,fs,p))return false;
         auto sample=[&](double hz){
             const auto point=ResponsePoint::at(2*std::numbers::pi*hz/fs);

@@ -21,31 +21,31 @@ void group(ConsoleRect bounds,const std::vector<ConsoleRect>& controls){
     }
 }
 void verify(ConsoleLayout c){
-    check(c.enabled()==(c.width>=1100&&c.height>=650));
+    check(c.enabled()==(c.width>=900&&c.height>=610));
     if(!c.enabled())return;
     const ConsoleRect client{0,0,c.width,c.height};
     const auto n=c.navigation(),p=c.panel(),i=c.inspector(),b=c.bank(),f=c.footer();
-    group(client,{n,p,i,f});
-    check(p.y==n.y+n.h&&p.x==0&&b.w==p.w&&b.x==p.x&&contains(p,b));
-    check(b.y+b.h==p.y+p.h&&b.h>=196&&b.y-p.y>=206);
-    check(i.x==0&&i.w==c.width&&i.y==p.y+p.h+studio_panel_gap);
-    check(f.y+f.h==c.height&&f.y==i.y+i.h+studio_panel_gap);
-    check(c.meters()==(c.show_meters&&c.width>=1200));
-    if(c.meters()){
-        const auto m=c.meter();group(client,{n,p,i,f,m});
-        check(m.x==p.x+p.w+studio_panel_gap&&m.y==p.y&&m.h==p.h&&m.x+m.w==c.width);
-    }else check(c.meter().w==0&&p.w==c.width);
-    group(f,{c.gain(),c.preamp(),c.status()});
-    check(c.gain().w>=214&&c.status().w>=680);
-    std::vector<ConsoleRect> nav{c.bypass()};
+    group(client,{n,c.header(),p,i,f});
+    check(p.y==c.content_top()&&p.x==c.rail()+1&&b.w==p.w&&contains(p,b));
+    check(b.y+b.h+c.metric_height()==p.y+p.h&&b.y-p.y>=240);
+    check(f.y+f.h==c.height&&f.x==c.rail()&&f.w+f.x==c.width);
+    check(c.meters()==c.show_meters);
+    std::vector<ConsoleRect> foot{c.route(),c.test(),c.gain(),c.status(),c.preamp()};
+    if(c.meters()){foot.push_back(c.meter());check(c.meter().w>=240);}
+    group(f,foot);
+    check(c.gain().w>=130&&c.status().w>=570);
+    std::vector<ConsoleRect> nav;
     for(unsigned k=0;k<8;++k)nav.push_back(c.navigation_item(k));
-    for(unsigned k=0;k<4;++k)if(c.history(k).w)nav.push_back(c.history(k));
     group(n,nav);
-    check(!c.navigation_item(8).w&&!c.history(2).w&&c.history(3).w);
+    std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass()};
+    if(c.history(3).w)head.push_back(c.history(3));
+    group(c.header(),head);check(c.profile().w>=155);
+    group(p,{c.view(0),c.view(1),c.history(0),c.history(1),b});
+    check(!c.navigation_item(8).w&&!c.view(2).w&&!c.history(2).w);
     std::vector<ConsoleRect> controls{c.filter()};
     for(unsigned k=0;k<3;++k){
         const auto r=c.field(k),d=c.dial(k);
-        check(contains(c.parameter(k),r)&&contains(c.parameter(k),d)&&r.w>=90&&d.w>=60);
+        check(contains(c.parameter(k),r)&&contains(c.parameter(k),d)&&r.w>=96&&d.w>=62);
         controls.push_back(d);controls.push_back(r);controls.push_back({r.x,r.y-23,r.w,18});
     }
     for(unsigned k=0;k<6;++k)controls.push_back(c.command(k));
@@ -54,18 +54,25 @@ void verify(ConsoleLayout c){
     for(unsigned count=5;count<=16;++count){
         for(unsigned k=0;k<count;++k){
             const auto lane=c.lane(k,count),slider=c.fader(k,count);
-            check(contains(b,lane)&&slider.w>=58&&slider.h>=134);
-            group(lane,{slider,c.frequency(k,count),c.value(k,count)});
+            check(contains(b,lane)&&lane.w>=36);
+            check(c.band_at(lane.x+lane.w/2,lane.y+lane.h/2,count)==k);
+            check(c.band_at(lane.x,f.y,count)==count);
+            if(c.graphic){
+                check(slider.h>=80);
+                group(lane,{slider,c.frequency(k,count),c.value(k,count)});
+            }else{
+                check(!slider.w);
+                group(lane,{c.frequency(k,count),c.value(k,count)});
+            }
             if(k)check(lane.x==c.lane(k-1,count).x+c.lane(k-1,count).w);
-            if(k+1==count)check(lane.x+lane.w==b.x+b.w-12);
         }
     }
 }
-}
+} // namespace
 int main(){
-    for(int w:{420,899,900,1099,1100,1199,1200,1264,1279,1280,1366,1440,1600,1920,2560,3840,7680})
-        for(int h:{240,609,610,649,650,672,700,759,760,820,849,850,1080,2160,4320})
-            for(bool meters:{false,true})verify({w,h,meters});
-    for(int w=1100;w<1800;++w)verify({w,650,true});
+    for(int w:{420,899,900,991,992,1099,1100,1199,1200,1264,1279,1280,1366,1440,1600,1920,2560,3840,7680})
+        for(int h:{240,609,610,649,650,672,697,698,700,759,760,820,849,850,1080,2160,4320})
+            for(bool meters:{false,true})for(bool graphic:{false,true})verify({w,h,meters,graphic});
+    for(int w=900;w<1800;++w)for(bool graphic:{false,true})verify({w,610,true,graphic});
     std::cout<<"PASS: "<<checks<<" console geometry checks\n";
 }

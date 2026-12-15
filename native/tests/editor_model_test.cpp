@@ -1,3 +1,4 @@
+#include <ljeq/band_preview.hpp>
 #include <ljeq/editor_model.hpp>
 #include <iostream>
 #include <stdexcept>
@@ -7,6 +8,33 @@ using namespace ljeq;
 void check(bool b){if(!b)throw std::runtime_error("editor model regression");}
 
 namespace {
+void check_band_preview(){
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        ljeq_settings_v1 settings{};
+        check(ljeq_defaults(&settings,sizeof(settings))==LJEQ_OK);
+        settings.preamp_db=-7;
+        for(unsigned i=0;i<settings.count;++i){
+            settings.bands[i].enabled=1;settings.bands[i].gain_db=i%2?3.5:-1.8;
+        }
+        EditorModel source;
+        check(source.bind(rate,settings));
+        std::array<double,321> combined{},one{},sum{};
+        check(source.curve(combined));
+        sum.fill(settings.preamp_db);
+        for(unsigned i=0;i<settings.count;++i){
+            check(band_preview(source,i,one));
+            for(unsigned k=0;k<one.size();++k)sum[k]+=one[k];
+        }
+        for(unsigned k=0;k<sum.size();++k)check(std::abs(sum[k]-combined[k])<1e-9);
+        check(!source.dirty()&&source.draft().preamp_db==settings.preamp_db);
+        check(!band_preview(source,settings.count,one));
+        settings.bands[1].enabled=0;
+        check(source.edit(settings)&&!band_preview(source,1,one)&&band_preview(source,0,one));
+        check(source.dirty()&&source.queued().bands[1].enabled&&!source.draft().bands[1].enabled);
+        settings.bypass=1;
+        check(source.edit(settings)&&!band_preview(source,0,one));
+    }
+}
 void check_cached_curve(){
     EditorCurveCache cache;
     EditorModel model;
@@ -65,6 +93,7 @@ void check_cached_curve(){
 }
 }
 int main(){
+    check_band_preview();
     check_cached_curve();
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);

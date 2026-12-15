@@ -8,38 +8,23 @@ void check(bool b){if(!b)throw std::runtime_error("layout regression");}
 bool intersects(StudioRect a,StudioRect b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
 unsigned validate(int w,int h){
     unsigned cases=0;
-    for(unsigned count=5;count<=16;++count){
-        StudioLayout l{w,h};auto g=l.graph_panel(),p=l.inspector();
-        check(g.w>=574&&g.h>=308&&(l.console().enabled()?p.w==w:p.w==270)&&!intersects(g,p)&&l.graph().valid());
-        const auto title=l.graph_title(),route=l.graph_action(false),test=l.graph_action(true),source=l.graph_source();
-        check(!intersects(title,route)&&!intersects(route,test)&&title.w>0);
-        check(route.y==test.y&&route.h==test.h&&route.y+route.h+5<=l.graph_header_rule());
-        check(title.y+title.h+5<=l.graph_header_rule());
-        if(source.w>0)check(!intersects(source,title)&&!intersects(source,route)&&!intersects(source,test));
-        for(unsigned i=0;i<6;++i){
+    for(unsigned count=5;count<=16;++count)for(bool graphic:{false,true})for(bool meters:{false,true}){
+        StudioLayout l{w,h,meters,graphic};const auto g=l.graph_panel(),p=l.inspector();
+        const auto c=l.console();const auto plot=l.graph();
+        check(c.enabled()&&g.w>=600&&g.h>=442&&!intersects(g,p)&&plot.valid());
+        check(plot.top>=g.y+55&&plot.bottom-plot.top>=130&&plot.bottom+45<c.bank().y);
+        check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w==w);
+        const auto title=l.graph_title();
+        check(title.x>=c.view(1).x+c.view(1).w&&title.x+title.w<=c.history(0).x);
+        if(meters)for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
-            check(m.w>=75&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y+m.h<=l.graph().top);
-            check(!intersects(m,route)&&!intersects(m,test)&&!intersects(m,title));
-            if(l.console().enabled())check(m.y+m.h<=l.graph_header_rule());
-            else check(m.y>=l.graph_header_rule()+6);
+            check(m.w>=90&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y>=c.bank().y+c.bank().h);
+            check(m.y+m.h<=c.footer().y);
             if(i)check(!intersects(m,l.metric(i-1)));
         }
-        const StudioRect toolbar{20,l.band_toolbar_y(),w-40,25};
-        check(p.x+p.w<=w-studio_margin);
-        // The old filter toolbar is hidden in console mode.
-        if(l.console().enabled()){
-            check(g.y==l.console().content_top()&&g.h==l.console().panel_height()&&g.x==studio_margin);
-            check(g.y+g.h<p.y&&p.y+p.h<l.console().footer().y);
-            check(l.graph().bottom-l.graph().top>=100);
-            check(source.x+source.w<=w-640&&source.y+source.h<=studio_workspace_top);
-            const auto expanded=StudioLayout{w,h,false}.graph();
-            check(expanded.right>=l.graph().right&&expanded.top==l.graph().top);
-        }else{
-            check(p.y==g.y&&p.h==g.h&&!intersects(toolbar,g)&&!intersects(toolbar,p));
-            check(g.y==studio_workspace_top&&g.y+g.h<toolbar.y&&toolbar.y+toolbar.h<=h-43);
-            check(g.x==studio_margin&&p.x+p.w==w-studio_margin&&p.x-(g.x+g.w)==studio_panel_gap&&g.y+g.h==h-92);
-        }
-        if(l.console().enabled())check(l.graph().bottom+40<=l.console().bank().y);
+        check(c.lane(count-1,count).x+c.lane(count-1,count).w<=g.x+g.w);
+        check(StudioLayout{w,h,false,graphic}.graph().bottom>=plot.bottom);
+        check(StudioLayout{w,h,meters,false}.graph().bottom>=plot.bottom);
         ++cases;
     }
     return cases;

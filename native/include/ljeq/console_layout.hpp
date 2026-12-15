@@ -1,101 +1,115 @@
 #pragma once
 #include <algorithm>
-#include <array>
-
 namespace ljeq {
 struct ConsoleRect {int x,y,w,h;};
-inline constexpr int studio_margin=0,studio_panel_gap=2,studio_workspace_top=56,studio_header_inset=8,studio_footer_height=52;
+inline constexpr int studio_margin=0,studio_panel_gap=1,studio_workspace_top=68,studio_header_inset=10,studio_footer_height=100;
 
-// Logical pixels. The analyser and the faders share a single working width.
-// The inspector spans the window below them, even when L/R meters are visible.
+// All control geometry is in DIPs. Both views share the same band selection,
+// parametric model and channel strip. Switching views only changes geometry.
 struct ConsoleLayout {
     int width,height;
-    bool show_meters=true;
-    constexpr bool enabled()const noexcept{return width>=1100&&height>=650;}
-    constexpr int toolbar_height()const noexcept{return 38;}
-    constexpr int content_top()const noexcept{return studio_workspace_top+toolbar_height();}
-    constexpr ConsoleRect navigation()const noexcept{return {0,studio_workspace_top,width,toolbar_height()};}
+    bool show_meters=true,graphic=false;
+    constexpr bool enabled()const noexcept{return width>=900&&height>=610;}
+    constexpr int rail()const noexcept{return width<1100?78:width<1440?88:98;}
+    constexpr int strip()const noexcept{return std::clamp(width/5,218,290);}
+    constexpr int content_top()const noexcept{return studio_workspace_top;}
+    constexpr int panel_height()const noexcept{return height-studio_footer_height-content_top();}
+    constexpr ConsoleRect navigation()const noexcept{return {0,0,rail(),height};}
     constexpr ConsoleRect navigation_item(unsigned index)const noexcept{
-        constexpr std::array<int,8> widths{122,76,104,76,134,96,82,98};
-        if(index>=widths.size())return {};
-        int x=8;
-        for(unsigned i=0;i<index;++i)x+=widths[i]+((i==3||i==5)?16:4);
-        return {x,studio_workspace_top+3,widths[index],32};
+        if(index>=8)return {};
+        const int pitch=std::min(82,(height-content_top()-32)/8);
+        return {5,content_top()+6+int(index)*pitch+(index>=4?10:0),rail()-10,pitch-5};
     }
-    constexpr ConsoleRect bypass()const noexcept{return {width-132,studio_workspace_top+4,116,30};}
-    constexpr ConsoleRect history(unsigned index)const noexcept{
-        // Compare already has its own navigation command. Keep Save A nearby.
-        if(index==3)return {bypass().x-102,studio_workspace_top+4,94,30};
-        if(width<1280||index>1)return {};
-        return {bypass().x-102-(2-int(index))*88,studio_workspace_top+4,82,30};
+    constexpr ConsoleRect header()const noexcept{return {rail(),0,width-rail(),content_top()};}
+    constexpr ConsoleRect panel()const noexcept{return {rail()+1,content_top(),width-rail()-strip()-2,panel_height()};}
+    constexpr ConsoleRect inspector()const noexcept{return {width-strip(),content_top(),strip(),panel_height()};}
+    constexpr ConsoleRect footer()const noexcept{return {rail(),height-studio_footer_height,width-rail(),studio_footer_height};}
+    constexpr ConsoleRect bypass()const noexcept{return {width-138,17,120,34};}
+    constexpr ConsoleRect stereo()const noexcept{return {width-230,17,84,34};}
+    constexpr ConsoleRect save()const noexcept{return {width-(width<992?318:418),17,80,34};}
+    constexpr ConsoleRect count()const noexcept{return {save().x-124,17,114,34};}
+    constexpr ConsoleRect profile()const noexcept{
+        const int x=std::max(rail()+197,count().x-330);
+        return {x,17,count().x-10-x,34};
     }
-    constexpr ConsoleRect footer()const noexcept{return {0,height-studio_footer_height,width,studio_footer_height};}
-    constexpr ConsoleRect gain()const noexcept{return {16,footer().y+18,std::clamp(width/5,214,350),28};}
-    constexpr ConsoleRect preamp()const noexcept{return {gain().x+gain().w+12,footer().y+15,94,26};}
-    constexpr ConsoleRect status()const noexcept{
-        const int x=preamp().x+preamp().w+36;
-        return {x,footer().y+19,width-x-16,26};
+    constexpr ConsoleRect history(unsigned i)const noexcept{
+        if(i==3&&width>=992)return {width-330,17,92,34};
+        if(i>1)return {};
+        const auto p=panel();
+        return {p.x+p.w-179+int(i)*84,p.y+12,80,30};
     }
-    constexpr ConsoleRect inspector()const noexcept{
-        const int h=height>=850?106:94;
-        return {0,footer().y-studio_panel_gap-h,width,h};
+    constexpr ConsoleRect view(unsigned i)const noexcept{
+        return i<2?ConsoleRect{panel().x+16+int(i)*86,content_top()+10,86,34}:ConsoleRect{};
     }
-    constexpr int panel_height()const noexcept{return inspector().y-studio_panel_gap-content_top();}
-    constexpr bool meters()const noexcept{return enabled()&&show_meters&&width>=1200;}
-    constexpr ConsoleRect meter()const noexcept{
-        return meters()?ConsoleRect{width-122,content_top(),122,panel_height()}:ConsoleRect{};
-    }
-    constexpr ConsoleRect panel()const noexcept{
-        return {0,content_top(),width-(meters()?meter().w+studio_panel_gap:0),panel_height()};
-    }
+    constexpr int metric_height()const noexcept{return show_meters?54:0;}
     constexpr ConsoleRect bank()const noexcept{
         const auto p=panel();
-        const int h=std::min(p.h*49/100,520);
-        return {0,p.y+p.h-h,p.w,h};
+        const int h=graphic?std::min(480,(p.h-metric_height()-112)*52/100):74;
+        return {p.x,p.y+p.h-metric_height()-h,p.w,h};
     }
     constexpr ConsoleRect lane(unsigned index,unsigned count)const noexcept{
         if(count<5||count>16||index>=count)return {};
         const auto b=bank();
-        const int span=b.w-56;
-        const int x=44+span*int(index)/int(count),next=44+span*int(index+1)/int(count);
-        return {x,b.y,next-x,b.h};
+        const int inset=b.w<760?4:43,span=b.w-inset-(b.w<760?4:13);
+        const int x=b.x+inset+span*int(index)/int(count);
+        return {x,b.y+5,b.x+inset+span*int(index+1)/int(count)-x,b.h-10};
+    }
+    constexpr unsigned band_at(double x,double y,unsigned count)const noexcept{
+        if(enabled()&&y>=bank().y&&y<bank().y+bank().h&&count>=5&&count<=16){
+            for(unsigned i=0;i<count;++i){
+                const auto r=lane(i,count);
+                if(x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)return i;
+            }
+        }
+        return count;
     }
     constexpr ConsoleRect frequency(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
-        return r.w?ConsoleRect{r.x+2,r.y+3,r.w-4,28}:ConsoleRect{};
+        return r.w?ConsoleRect{r.x+1,r.y+3,r.w-2,graphic?24:29}:ConsoleRect{};
     }
     constexpr ConsoleRect fader(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
-        return r.w?ConsoleRect{r.x+2,r.y+32,r.w-4,r.h-62}:ConsoleRect{};
+        return r.w&&graphic?ConsoleRect{r.x+1,r.y+28,r.w-2,r.h-52}:ConsoleRect{};
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
-        return r.w?ConsoleRect{r.x+2,r.y+r.h-29,r.w-4,26}:ConsoleRect{};
+        return r.w?ConsoleRect{r.x+1,r.y+r.h-(graphic?24:31),r.w-2,22}:ConsoleRect{};
     }
-    // Filter identity, then three dial + numeric pairs, then three command pairs.
-    constexpr int commands_x()const noexcept{return width-16-3*std::clamp(width/10,110,152)-16;}
-    constexpr int filter_width()const noexcept{return std::clamp(width/7,156,236);}
-    constexpr ConsoleRect filter()const noexcept{return {16,inspector().y+inspector().h/2-1,filter_width(),30};}
+    constexpr ConsoleRect filter()const noexcept{
+        const auto r=inspector();return {r.x+16,r.y+(r.h>=530?74:48),r.w-32,32};
+    }
     constexpr ConsoleRect parameter(unsigned i)const noexcept{
         if(i>2)return {};
-        const int left=filter().x+filter_width()+16,span=commands_x()-left-12;
-        const int x=left+span*int(i)/3;
-        return {x,inspector().y,left+span*int(i+1)/3-x,inspector().h};
+        const auto r=inspector();const int start=filter().y+40;
+        const int h=std::min(128,(command(0).y-6-start)/3);
+        return {r.x+12,start+int(i)*h,r.w-24,h};
     }
     constexpr ConsoleRect dial(unsigned i)const noexcept{
-        const auto p=parameter(i);
-        const int size=std::min(p.h-14,64);
-        return p.w?ConsoleRect{p.x+6,p.y+(p.h-size)/2,size,size}:ConsoleRect{};
+        const auto p=parameter(i);const int d=std::min({p.h-6,strip()/3,94});
+        return p.w?ConsoleRect{p.x+1,p.y+(p.h-d)/2,d,d}:ConsoleRect{};
     }
     constexpr ConsoleRect field(unsigned i)const noexcept{
-        const auto p=parameter(i);
-        const int x=dial(i).x+dial(i).w+5;
-        return p.w?ConsoleRect{x,p.y+p.h/2,std::min(p.x+p.w-x-12,174),26}:ConsoleRect{};
+        const auto p=parameter(i);const int x=dial(i).x+dial(i).w+11;
+        return p.w?ConsoleRect{x,p.y+p.h/2-3,p.x+p.w-x-9,26}:ConsoleRect{};
     }
     constexpr ConsoleRect command(unsigned i)const noexcept{
         if(i>=6)return {};
-        const int w=std::clamp(width/10,110,152);
-        return {commands_x()+int(i%3)*(w+8),inspector().y+inspector().h/2-34+int(i/3)*38,w,30};
+        const auto r=inspector();const int w=(r.w-36)/2;
+        const int gap=std::clamp((r.h-438)/12,0,14);
+        return {r.x+14+int(i%2)*(w+8),r.y+r.h-120-gap*2+int(i/2)*(37+gap),w,31};
     }
+    constexpr ConsoleRect route()const noexcept{return {rail()+14,footer().y+35,117,29};}
+    constexpr ConsoleRect test()const noexcept{return {rail()+138,footer().y+35,126,29};}
+    constexpr bool meters()const noexcept{return enabled()&&show_meters;}
+    constexpr ConsoleRect meter()const noexcept{
+        const int x=rail()+287;
+        return meters()?ConsoleRect{x,footer().y+6,width-x-std::clamp(width/4,276,430),60}:ConsoleRect{};
+    }
+    constexpr ConsoleRect preamp()const noexcept{return {width-105,footer().y+33,68,26};}
+    constexpr ConsoleRect gain()const noexcept{
+        const int x=meters()?meter().x+meter().w+22:rail()+302;
+        return {x,footer().y+32,preamp().x-x-12,28};
+    }
+    constexpr ConsoleRect status()const noexcept{return {rail()+16,height-25,width-rail()-228,22};}
 };
 }

@@ -5,7 +5,7 @@
 #include "studio_resources.h"
 namespace studio_ui {
 namespace message_detail {
-inline constexpr COLORREF bg=carbon::canvas,panel=carbon::panel,edge=carbon::rule,fg=carbon::silver,muted=carbon::muted,accent=carbon::bronze,warning=carbon::warning;
+inline constexpr COLORREF bg=palette::canvas,panel=palette::panel,edge=palette::rule,fg=palette::silver,muted=palette::muted,accent=palette::aqua,warning=palette::warning;
 struct State{
     const wchar_t* title;const wchar_t* body;const wchar_t* primary;const wchar_t* secondary;bool cautious;
     HBRUSH background=CreateSolidBrush(bg);HFONT heading=nullptr;
@@ -16,6 +16,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
+        studio_heading(dlg,IDC_MESSAGE_TITLE,s->cautious);
         install_studio_scroll(GetDlgItem(dlg,IDC_MESSAGE_BODY));
         const auto dpi=GetDpiForWindow(dlg);
         s->heading=CreateFontW(-MulDiv(22,dpi?dpi:96,96),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");

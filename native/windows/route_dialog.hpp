@@ -12,8 +12,8 @@ struct RouteDialog {
     ljeq::Endpoint input, output;
     std::wstring default_name,apo_selector;
     bool apo_installed=false,apo_linked=false;
-    HBRUSH background=CreateSolidBrush(carbon::canvas);
-    HBRUSH field=CreateSolidBrush(carbon::panel);
+    HBRUSH background=CreateSolidBrush(palette::canvas);
+    HBRUSH field=CreateSolidBrush(palette::panel);
     ~RouteDialog(){if(background)DeleteObject(background);if(field)DeleteObject(field);}
     RouteDialog()=default;
     RouteDialog(const RouteDialog&)=delete;
@@ -104,9 +104,9 @@ inline bool draw_route_control(const DRAWITEMSTRUCT& d,const RouteDialog& route)
             lstrcpynW(label,value.c_str(),512);
         }
     }
-    chrome::fill(dc,r,selected?carbon::hover:carbon::panel);
-    if(selected)chrome::fill(dc,{r.left,r.top,r.left+chrome::px(d.hwndItem,3),r.bottom},carbon::bronze);
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?carbon::disabled:carbon::silver);
+    chrome::fill(dc,r,selected?palette::hover:palette::panel);
+    if(selected)chrome::fill(dc,{r.left,r.top,r.left+chrome::px(d.hwndItem,3),r.bottom},palette::aqua);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,disabled?palette::disabled:palette::silver);
     auto f=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));auto prev=f?SelectObject(dc,f):nullptr;
     InflateRect(&r,-chrome::px(d.hwndItem,6),0);
     DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|DT_LEFT);
@@ -124,9 +124,9 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN||msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLOREDIT){
             auto dc=reinterpret_cast<HDC>(wp);const bool field=msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLOREDIT;
             const auto id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
-            SetBkColor(dc,field?carbon::panel:carbon::canvas);
-            SetTextColor(dc,id==IDC_SECTION_HEADING||id==IDC_ROUTE_ALTERNATIVE?carbon::bronze:
-                            id==IDC_ROUTE_STATUS?carbon::muted:carbon::silver);
+            SetBkColor(dc,field?palette::panel:palette::canvas);
+            SetTextColor(dc,id==IDC_SECTION_HEADING||id==IDC_ROUTE_ALTERNATIVE?palette::aqua:
+                            id==IDC_ROUTE_STATUS?palette::muted:palette::silver);
             return reinterpret_cast<INT_PTR>(field?route->field:route->background);
         }
         if(msg==WM_DRAWITEM&&lp&&draw_route_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*route))return TRUE;
@@ -134,6 +134,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(msg==WM_INITDIALOG){
                 BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
                 studio_ui::install_studio_chrome(dlg);
+                studio_heading(dlg,IDC_STUDIO_HEADING);
 #ifndef LJEQ_NATIVE_PREFLIGHT
                 ShowWindow(GetDlgItem(dlg,IDC_NATIVE_STATUS),SW_HIDE);
 #endif

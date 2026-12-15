@@ -21,6 +21,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
+        studio_heading(dlg,IDC_STUDIO_HEADING);
         for(int id:{IDC_NATIVE_CEILING,IDC_NATIVE_RELEASE}){
             const int pad=px(dlg,7);
             SendDlgItemMessageW(dlg,id,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(pad,pad));
@@ -40,7 +41,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
     if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORBTN){
         const auto dc=reinterpret_cast<HDC>(wp);const bool edit=msg==WM_CTLCOLOREDIT;
-        SetBkColor(dc,edit?panel:bg);SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_SECTION_HEADING?accent:GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_NATIVE_ERROR?carbon::warning:fg);
+        SetBkColor(dc,edit?panel:bg);SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_SECTION_HEADING?accent:GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_NATIVE_ERROR?palette::warning:fg);
         return reinterpret_cast<INT_PTR>(edit?s->field:s->background);
     }
     if(msg==WM_DRAWITEM&&lp){

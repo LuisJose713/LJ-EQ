@@ -8,6 +8,7 @@
 #include <string>
 #include <filesystem>
 #include <ljeq/hifi_workspace.hpp>
+#include <ljeq/response_precision.hpp>
 namespace studio_ui {
 // Dedicated dark owned window. Never connects to APO or the stereo model.
 class HiFiWorkspaceWindow {
@@ -18,13 +19,21 @@ class HiFiWorkspaceWindow {
     bool uniform_bands=true;
     std::filesystem::path directory;
     std::wstring status=L"Selecciona una banda para editar la curva de esta salida.";
-    static constexpr COLORREF bg=carbon::canvas,panel=carbon::panel,fg=carbon::silver,muted=carbon::muted,accent=carbon::bronze;
+    static constexpr COLORREF bg=palette::canvas,panel=palette::panel,fg=palette::silver,muted=palette::muted,accent=palette::aqua;
     static constexpr std::array<COLORREF,16> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
     static constexpr const wchar_t* modes[]={L"2.0",L"2.1",L"2.2",L"4.0",L"4.1",L"4.2"};
     static constexpr const wchar_t* roles[]={L"Frontal L",L"Frontal R",L"Trasero L",L"Trasero R",L"Sub 1",L"Sub 2",L"Master"};
     static constexpr unsigned mode_base=100,role_base=120,band_base=140,minus_id=160,plus_id=161,reset_id=162,save_id=163,load_id=164,param_base=170,type_id=174,enabled_id=175,bypass_id=176;
     unsigned parameter=0;
-    int px(int n)const noexcept{auto dpi=GetDpiForWindow(window);return MulDiv(n,dpi?dpi:96,96);}
+    static constexpr int design_w=882,design_h=560;
+    int scale=96;
+    int px(int n)const noexcept{return MulDiv(n,scale,96);}
+    static int fit(HWND owner,int dpi)noexcept{
+        MONITORINFO mi{};mi.cbSize=sizeof(mi);
+        if(!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))return dpi;
+        const int w=mi.rcWork.right-mi.rcWork.left,h=mi.rcWork.bottom-mi.rcWork.top;
+        return std::max(48,std::min({dpi,(w-24)*96/design_w,(h-MulDiv(56,dpi,96))*96/design_h}));
+    }
     void button(unsigned id,const wchar_t* label,int x,int y,int w,int h){
         if(auto existing=GetDlgItem(window,id)){
             MoveWindow(existing,px(x),px(y),px(x+w)-px(x),px(y+h)-px(y),TRUE);return;
@@ -61,18 +70,22 @@ class HiFiWorkspaceWindow {
         InvalidateRect(window,nullptr,FALSE);
     }
     void arrange(){
-        for(unsigned i=0;i<6;++i)button(mode_base+i,modes[i],24+int(i)*102,81,96,30);
-        for(unsigned i=0;i<7;++i)button(role_base+i,roles[i],24+int(i)*87,138,81,30);
-        for(unsigned i=0;i<16;++i)button(band_base+i,L"",24+int(i%8)*76,200+int(i/8)*66,72,62);
-        for(unsigned i=0;i<4;++i)button(param_base+i,L"",24+int(i)*153,359,147,32);
-        button(minus_id,L"−",24,397,49,32);button(plus_id,L"+",79,397,49,32);
-        button(type_id,L"Campana",134,397,146,32);button(enabled_id,L"Banda activa",286,397,154,32);
-        button(bypass_id,L"Bypass inactivo",446,397,184,32);
-        button(reset_id,L"Restablecer canal",24,492,152,34);
-        button(load_id,L"Recuperar",320,492,145,34);button(save_id,L"Guardar perfil",473,492,157,34);
-        if(gain_slider)MoveWindow(gain_slider,px(24),px(452),px(420),px(30),TRUE);
+        for(unsigned i=0;i<6;++i)button(mode_base+i,modes[i],18+int(i%3)*72,108+int(i/3)*38,66,32);
+        // Keep both front speakers, the subwoofers and the rear pair in
+        // stable positions when moving between configurations.
+        constexpr int rows[]={238,238,380,380,309,309};
+        for(unsigned i=0;i<6;++i)button(role_base+i,roles[i],18+int(i%2)*124,rows[i],86,38);
+        button(role_base+6,roles[6],18,443,210,37);
+        for(unsigned i=0;i<16;++i)button(band_base+i,L"",264+int(i%8)*75,247+int(i/8)*57,71,53);
+        for(unsigned i=0;i<4;++i)button(param_base+i,L"",264+int(i)*150,393,146,32);
+        button(minus_id,L"−",264,431,45,32);button(plus_id,L"+",315,431,45,32);
+        button(type_id,L"Campana",366,431,154,32);button(enabled_id,L"Banda activa",526,431,162,32);
+        button(bypass_id,L"Bypass inactivo",694,431,166,32);
+        button(reset_id,L"Restablecer canal",18,489,210,32);
+        button(load_id,L"Recuperar",589,17,124,34);button(save_id,L"Guardar perfil",721,17,139,34);
+        if(gain_slider)MoveWindow(gain_slider,px(264),px(492),px(416),px(29),TRUE);
         if(gain_caption){
-            MoveWindow(gain_caption,px(454),px(452),px(176),px(30),TRUE);
+            MoveWindow(gain_caption,px(686),px(492),px(174),px(29),TRUE);
             const auto font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
             if(font){
                 SendMessageW(gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -135,6 +148,69 @@ class HiFiWorkspaceWindow {
         refresh();
     }
     static void fill(HDC dc,RECT r,COLORREF color){auto b=CreateSolidBrush(color);if(b){FillRect(dc,&r,b);DeleteObject(b);}}
+    // Offline preview of the selected EQ only. Use the same 48 kHz
+    // reference as Workspace::edit, never a fabricated device reading.
+    void draw_response(HDC dc){
+        const auto s=model.inspect();
+        ljeq::Prepared p{};
+        if(!ljeq::prepare(s,48000,p))return;
+        constexpr int left=294,right=843,top=108,bottom=215;
+        const auto x=[&](double hz){return px(left+int(std::lround((right-left)*std::log10(std::clamp(hz,20.,20000.)/20.)/3.)));};
+        const auto y=[&](double db){return px(top+int(std::lround((bottom-top)*(24.-std::clamp(db,-24.,24.))/48.)));};
+        auto text=[&](const wchar_t* v,int xx,int yy,int w){
+            RECT area{xx-px(w),yy-px(9),xx+px(w),yy+px(9)};
+            SetTextColor(dc,muted);DrawTextW(dc,v,-1,&area,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+        };
+        fill(dc,{px(left),px(top),px(right),px(bottom)},palette::inset);
+        for(int db:{-24,-12,0,12,24}){
+            fill(dc,{px(left),y(db),px(right),y(db)+1},db?palette::rule:palette::steel);
+            if(db%24==0)text(db==0?L"0":db>0?L"+24":L"−24",px(275),y(db),16);
+        }
+        for(int hz:{20,50,100,200,500,1000,2000,5000,10000,20000}){
+            fill(dc,{x(hz),px(top),x(hz)+1,px(bottom)},palette::rule);
+            wchar_t t[12]{};swprintf_s(t,hz<1000?L"%d":L"%dk",hz<1000?hz:hz/1000);
+            text(t,x(hz),px(228),18);
+        }
+        std::array<POINT,321> points{};
+        std::array<D2D1_POINT_2F,323> path{};
+        for(unsigned i=0;i<points.size();++i){
+            const double hz=20*std::pow(1000.,double(i)/(points.size()-1));
+            const auto point=ljeq::ResponsePoint::at(2*std::numbers::pi*hz/48000.);
+            double db=20*std::log10(p.gain);
+            for(unsigned k=0;k<p.count;++k){
+                ljeq::ResponseValue response{};
+                if(!ljeq::evaluate_biquad(p.stages[k],point,false,response))return;
+                db+=response.db;
+            }
+            points[i]={x(hz),y(db)};
+            path[i]=D2D1::Point2F(float(right-left)*i/(points.size()-1),
+                float((bottom-top)*(24.-std::clamp(db,-24.,24.))/48.));
+        }
+        const int marker=x(s.bands[model.band()].hz);
+        static thread_local Canvas chart;
+        const RECT bounds{px(left),px(top),px(right),px(bottom)};
+        if(chart.begin(dc,bounds,scale)){
+            const float w=right-left,h=bottom-top;
+            chart.clear(palette::inset);
+            for(int i=0;i<=4;++i)chart.line(0,i*h/4,w,i*h/4,i==2?palette::steel:palette::rule);
+            for(int hz:{20,50,100,200,500,1000,2000,5000,10000,20000}){
+                const auto xx=float(std::log10(hz/20.)/3.)*w;
+                chart.line(xx,0,xx,h,palette::rule);
+            }
+            const auto color=s.bypass?muted:accent;
+            path[321]={w,h*.5f};path[322]={0,h*.5f};
+            chart.path(path,color,true,1.f,.14f);
+            chart.path(std::span<const D2D1_POINT_2F>(path.data(),321),color,false,2.f);
+            const float xx=float(marker-bounds.left)*96.f/scale;
+            chart.line(xx,0,xx,h,palette::selection,1.2f);
+            if(chart.end())return;
+        }
+        fill(dc,{marker,px(top),marker+1,px(bottom)},palette::selection);
+        if(auto pen=CreatePen(PS_SOLID,std::max(1,px(2)),s.bypass?muted:accent)){
+            auto prev=SelectObject(dc,pen);Polyline(dc,points.data(),int(points.size()));
+            SelectObject(dc,prev);DeleteObject(pen);
+        }
+    }
     void paint(){
         PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);RECT r{};GetClientRect(window,&r);fill(dc,r,bg);
         SetBkMode(dc,TRANSPARENT);
@@ -144,38 +220,47 @@ class HiFiWorkspaceWindow {
             RECT area{px(x),px(y),px(x+w),px(y+h)};SetTextColor(dc,ink);
             DrawTextW(dc,text,-1,&area,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|align);
         };
-        label(L"Hi-Fi multicanal",24,10,400,32,fg);
+        fill(dc,{0,0,r.right,px(66)},panel);
+        fill(dc,{0,px(66),px(246),px(532)},palette::rail);
+        fill(dc,{0,px(65),r.right,px(66)},palette::rule);
+        fill(dc,{px(18),px(21),px(22),px(48)},accent);
+        label(L"Hi-Fi multicanal",34,15,240,36,fg);
         SelectObject(dc,old);DeleteObject(f);
         f=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         old=SelectObject(dc,f);
-        label(L"Editor de perfiles · sin salida física",319,14,311,24,carbon::warning,DT_RIGHT);
-        fill(dc,{px(24),px(51),px(630),px(52)},carbon::rule);
-        label(L"CONFIGURACIÓN",24,57,606,20,muted);
-        label(L"SALIDA",24,115,606,20,muted);
-        label(L"ECUALIZADOR",24,175,280,20,muted);
+        label(L"Editor de perfiles · sin salida física",256,17,301,34,palette::warning,DT_RIGHT);
+        label(L"CONFIGURACIÓN",18,77,211,22,muted);
+        label(L"SALIDA",18,200,210,22,muted);
+        fill(dc,{px(18),px(190),px(228),px(191)},palette::rule);
+        fill(dc,{px(122),px(246),px(124),px(407)},palette::rule);
+        for(int y:{257,328,399})fill(dc,{px(104),px(y),px(142),px(y+1)},palette::rule);
+        fill(dc,{px(118),px(323),px(128),px(333)},accent);
         wchar_t context[96]{};
-        swprintf_s(context,L"%ls   ·   %ls   ·   Banda %02u",modes[model.mode()],roles[model.target()],model.band()+1);
-        label(context,287,175,343,20,accent,DT_RIGHT);
-        label(L"AJUSTE DE BANDA",24,334,255,20,muted);
-        label(L"Selecciona un parámetro y usa − o +",281,334,349,20,muted,DT_RIGHT);
-        label(L"PREAMP DE LA SALIDA",24,433,606,18,muted);
-        fill(dc,{0,px(538),r.right,r.bottom},panel);
-        label(status.c_str(),24,541,606,30,fg);
+        swprintf_s(context,L"%ls   /   %ls   /   Banda %02u",modes[model.mode()],roles[model.target()],model.band()+1);
+        label(context,264,76,324,23,accent);
+        label(L"EQ + preamp   ·   48 kHz de referencia",556,76,304,23,muted,DT_RIGHT);
+        draw_response(dc);
+        label(L"AJUSTE DE BANDA",264,363,214,22,muted);
+        label(L"Selecciona un parámetro y usa − o +",480,363,380,22,muted,DT_RIGHT);
+        label(L"PREAMP DE LA SALIDA",264,470,400,20,muted);
+        fill(dc,{0,px(532),r.right,r.bottom},panel);
+        label(status.c_str(),18,534,840,24,fg);
         SelectObject(dc,old);DeleteObject(f);EndPaint(window,&ps);
     }
     bool draw(const DRAWITEMSTRUCT& d){
         const unsigned id=d.CtlID;const bool disabled=(d.itemState&ODS_DISABLED)!=0;
         bool active=id==mode_base+model.mode()||id==role_base+model.target()||id==band_base+model.band()||id==param_base+parameter;
         const bool primary=id==save_id;
+        const bool band=id>=band_base&&id<band_base+16;
         const bool hot=hovered(d.hwndItem)||(d.itemState&ODS_SELECTED);
-        const auto face=disabled?panel:primary?(hot?carbon::light:accent):hot?carbon::hover:active?carbon::active:carbon::raised;
+        const auto face=disabled?panel:primary?(hot?palette::light:accent):hot?palette::hover:active?(band?palette::selected:palette::active):palette::raised;
         fill(d.hDC,d.rcItem,face);SetBkMode(d.hDC,TRANSPARENT);
-        SetTextColor(d.hDC,disabled?carbon::disabled:primary?bg:active?carbon::light:fg);
+        SetTextColor(d.hDC,disabled?palette::disabled:primary?bg:active?palette::light:fg);
         auto f=CreateFontW(-px(13),0,0,0,active?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         auto old=SelectObject(d.hDC,f);RECT r=d.rcItem;
         if(id>=band_base&&id<band_base+16){
             const unsigned i=id-band_base;const auto s=model.inspect();const auto& b=s.bands[i];
-            const COLORREF color=b.enabled&&!s.bypass?(uniform_bands?accent:colors[i]):carbon::disabled;
+            const COLORREF color=b.enabled&&!s.bypass?(uniform_bands?(active?palette::selection:muted):colors[i]):palette::disabled;
             const int mid=(r.top+r.bottom)/2;
             wchar_t hz[24]{},gain[24]{};
             if(b.hz>=1000.)swprintf_s(hz,L"%.3gk",b.hz/1000.);
@@ -191,7 +276,7 @@ class HiFiWorkspaceWindow {
             wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);
             DrawTextW(d.hDC,label,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
         }
-        if(active)fill(d.hDC,{r.left,r.bottom-px(2),r.right,r.bottom},accent);
+        if(active)fill(d.hDC,{r.left,r.bottom-px(2),r.right,r.bottom},band?palette::selection:accent);
         if(d.itemState&ODS_FOCUS){InflateRect(&r,-px(3),-px(3));DrawFocusRect(d.hDC,&r);}
         SelectObject(d.hDC,old);DeleteObject(f);return true;
     }
@@ -212,12 +297,26 @@ class HiFiWorkspaceWindow {
         }
         case WM_DPICHANGED:{
             const auto r=*reinterpret_cast<const RECT*>(lp);
-            SetWindowPos(h,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_NOZORDER);
+            self->scale=fit(h,LOWORD(wp));
+            RECT size{0,0,self->px(design_w),self->px(design_h)};
+            AdjustWindowRectExForDpi(&size,WS_CAPTION|WS_SYSMENU,FALSE,WS_EX_CONTROLPARENT,LOWORD(wp));
+            SetWindowPos(h,nullptr,r.left,r.top,size.right-size.left,size.bottom-size.top,SWP_NOACTIVATE|SWP_NOZORDER);
             self->arrange();InvalidateRect(h,nullptr,FALSE);return 0;
         }
         case WM_ERASEBKGND:return 1;
         case WM_CTLCOLORSTATIC:if(reinterpret_cast<HWND>(lp)==self->gain_caption){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,accent);SetBkColor(dc,bg);SetDCBrushColor(dc,bg);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}break;
         case WM_PAINT:self->paint();return 0;
+        case WM_LBUTTONDOWN:{
+            const int x=GET_X_LPARAM(lp),y=GET_Y_LPARAM(lp);
+            if(x<self->px(294)||x>self->px(843)||y<self->px(108)||y>self->px(215))break;
+            const auto s=self->model.inspect();unsigned nearest=0;double distance=1e9;
+            const double position=3.*(x-self->px(294))/(self->px(843)-self->px(294));
+            for(unsigned i=0;i<16;++i){
+                const double delta=std::abs(std::log10(s.bands[i].hz/20.)-position);
+                if(delta<distance){distance=delta;nearest=i;}
+            }
+            self->command(band_base+nearest);return 0;
+        }
         case WM_DRAWITEM:if(lp)return self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));break;
         case WM_NOTIFY:{
             const auto* n=reinterpret_cast<const NMHDR*>(lp);
@@ -265,7 +364,8 @@ public:
         try{if(!model.restore_initial(directory))status=L"Revisa el almacenamiento · perfiles válidos recuperados";}catch(...){status=L"No se pudo recuperar el almacenamiento";}
         WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"LJEQHiFiWorkspace";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-        const auto dpi=GetDpiForWindow(owner);RECT r{0,0,MulDiv(652,dpi?dpi:96,96),MulDiv(577,dpi?dpi:96,96)};
+        const auto dpi=GetDpiForWindow(owner);scale=fit(owner,dpi?dpi:96);
+        RECT r{0,0,px(design_w),px(design_h)};
         constexpr DWORD style=WS_CAPTION|WS_SYSMENU;
         AdjustWindowRectExForDpi(&r,style,FALSE,WS_EX_CONTROLPARENT,dpi?dpi:96);
         auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi multicanal",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);

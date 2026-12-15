@@ -26,7 +26,7 @@ inline LRESULT CALLBACK fader_hit(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR i
     return DefSubclassProc(h,msg,wp,lp);
 }
 inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
-                               COLORREF ink=carbon::bronze,bool selected=false) noexcept {
+                               COLORREF ink=palette::aqua,bool selected=false) noexcept {
     if(d.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
     const auto h=d.hdr.hwndFrom;
     RECT client{},thumb{},channel{};
@@ -41,7 +41,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
     };
     fill(client,background);
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF track=carbon::inset,accent=enabled?ink:carbon::disabled;
+    const COLORREF track=palette::inset,accent=enabled?ink:palette::disabled;
     const int cy=(thumb.top+thumb.bottom)/2;
     const int cx=(thumb.left+thumb.right)/2;
     if(GetWindowLongPtrW(h,GWL_STYLE)&TBS_VERT){
@@ -62,25 +62,25 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                 const bool focus=GetFocus()==h;
                 for(int i=0;i<=16;++i){
                     const float yy0=t+(b-t)*i/16.f;
-                    const float outer=i==8?22.f:i%4==0?17.f:12.f;
-                    const auto tick=i==8?carbon::muted:i%4==0?carbon::steel:carbon::outline;
+                    const float outer=std::min(xx-1.f,i==8?20.f:i%4==0?15.f:10.f);
+                    const auto tick=i==8?palette::muted:i%4==0?palette::steel:palette::outline;
                     canvas.line(xx-outer,yy0,xx-7,yy0,tick,1.f);
                     canvas.line(xx+7,yy0,xx+outer,yy0,tick,1.f);
                 }
                 canvas.menu_fill(xx-3,t-1,6,b-t+2,track,3);
                 canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.5f);
-                const auto face=!enabled?carbon::rule:selected?accent:carbon::steel;
-                const auto rim=!enabled?carbon::outline:focus?carbon::silver:selected?carbon::light:carbon::disabled;
-                canvas.menu_fill(xx-15,yy-5,30,15,carbon::inset,2);
-                canvas.surface(xx-15,yy-7,30,14,face,rim,2);
-                canvas.line(xx-12,yy,xx+12,yy,selected?carbon::inset:enabled?carbon::silver:carbon::steel,1.6f);
+                const auto face=!enabled?palette::rule:selected?accent:palette::silver;
+                const auto rim=!enabled?palette::outline:focus?accent:selected?palette::selection:palette::muted;
+                canvas.menu_fill(xx-13,yy-3,26,13,palette::inset,4);
+                canvas.surface(xx-13,yy-6,26,12,face,rim,4);
+                canvas.line(xx-8,yy,xx+8,yy,palette::inset,1.4f);
                 painted=canvas.end()&&BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY);
             }
             if(!painted){
                 fill(RECT{x-px(2),top,x+px(2),bottom},track);
                 fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
-                fill(RECT{x-px(15),y-px(7),x+px(15),y+px(7)},selected?accent:carbon::steel);
-                fill(RECT{x-px(12),y,x+px(12),y+px(1)},selected?track:carbon::silver);
+                fill(RECT{x-px(15),y-px(7),x+px(15),y+px(7)},selected?accent:palette::steel);
+                fill(RECT{x-px(12),y,x+px(12),y+px(1)},selected?track:palette::silver);
             }
         }
         if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}

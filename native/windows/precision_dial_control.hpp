@@ -69,8 +69,8 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     auto dc=buffer.acquire(d.hdc,pw,ph);
     if(!dc||!canvas.begin(dc,r,dpi))return false;
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?carbon::bronze:carbon::disabled;
-    const COLORREF edge=carbon::outline,body=carbon::raised;
+    const COLORREF accent=enabled?palette::aqua:palette::disabled;
+    const COLORREF edge=palette::outline,body=palette::raised;
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,float rad){
         const double a=(135.+270.*t)*std::numbers::pi/180.;
@@ -86,13 +86,14 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     };
     for(unsigned j=0;j<=8;++j){
         const auto a=at(j/8.,radius+2.f),b=at(j/8.,radius+4.f);
-        canvas.line(a.x,a.y,b.x,b.y,j==4?carbon::muted:carbon::steel);
+        canvas.line(a.x,a.y,b.x,b.y,j==4?palette::muted:palette::steel);
     }
-    arc(1.,edge,2.f);arc(u,accent,2.4f);
+    arc(1.,edge,3.f);arc(u,accent,3.2f);
     const float inner=radius-5.f;
     canvas.circle(cx,cy,inner,body,edge,.9f);
+    canvas.circle(cx,cy,inner-3.f,palette::panel,body,.8f);
     const std::array<D2D1_POINT_2F,2> pointer{{at(u,inner*.38f),at(u,std::max(1.f,inner-3.f))}};
-    canvas.menu_path(pointer,accent,1.8f);
+    canvas.menu_path(pointer,palette::silver,2.1f);
 
     if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
     if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
@@ -104,7 +105,7 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background) no
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const auto dpi=GetDpiForWindow(h);const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?carbon::bronze:carbon::disabled,edge=carbon::outline;
+    const COLORREF accent=enabled?palette::aqua:palette::disabled,edge=palette::outline;
     auto fill=CreateSolidBrush(background);if(fill){FillRect(d.hdc,&r,fill);DeleteObject(fill);}
     const int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
     const int radius=std::min(int(r.right-r.left)/2-px(5),cy-px(5));
@@ -118,7 +119,7 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background) no
     };
     arc(1,edge);if(u>0)arc(u,accent);
     const int inner=radius-px(5);
-    auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(carbon::raised);
+    auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(palette::raised);
     if(pen&&body){
         auto oldpen=SelectObject(d.hdc,pen),oldbrush=SelectObject(d.hdc,body);
         Ellipse(d.hdc,cx-inner,cy-inner,cx+inner,cy+inner);

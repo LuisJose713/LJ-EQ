@@ -91,7 +91,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;
             check(GetMenuInfo(menu,&info)&&info.hbrBack,"main menu has custom background");
             LOGBRUSH brush{};
-            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==studio_ui::carbon::canvas,"main menu uses unified Studio canvas");
+            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==studio_ui::palette::canvas,"main menu uses unified Studio canvas");
             MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
             check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
             MEASUREITEMSTRUCT bar_measure{};bar_measure.CtlType=ODT_MENU;bar_measure.itemData=mi.dwItemData;
@@ -110,7 +110,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             const auto painted=SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&sample));
             const auto fill_color=GetPixel(memory,static_cast<int>(bar_measure.itemWidth)-MulDiv(6,GetDpiForWindow(window),96),static_cast<int>(bar_measure.itemHeight)/2);
             SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
-            check(painted==TRUE&&fill_color==studio_ui::carbon::hover,"selected menu item uses the Studio highlight");
+            check(painted==TRUE&&fill_color==studio_ui::palette::hover,"selected menu item uses the Studio highlight");
             const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));
             check(HIWORD(mnemonic)==MNC_EXECUTE&&LOWORD(mnemonic)==3,"configuration mnemonic selects correct menu");
         }
@@ -326,7 +326,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         };
         check(within(104,console.inspector())&&within(6441,console.inspector()),"gain and dial share precision strip");
         check(within(108,console.footer())&&within(126,console.footer()),"numeric and slider preamp share footer");
-        check(within(6420,console.bank())&&within(6450,console.bank()),"first band selector and fader in bank");
+        check(!IsWindowVisible(GetDlgItem(window,6420))&&within(6450,console.bank()),"parametric view keeps the band selectors");
+        SendMessageW(GetDlgItem(window,6471),BM_CLICK,0,0);
+        auto graphic=console;graphic.graphic=true;
+        check(within(6420,graphic.bank())&&within(6450,graphic.bank()),"faders view expands the bank");
+        check(value(hz)==prior_hz&&value(gain)==prior_gain,"view switch preserves selection and gain");
         const auto dial=GetDlgItem(window,6441);
         check(dial!=nullptr,"crear perilla de ganancia");
         check(IsWindowVisible(dial),"perilla de ganancia visible");
@@ -359,9 +363,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(hz)==prior_hz&&value(gain)==prior_gain,"frequency selection preserves gain");
         check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"frequency selection preserves profile");
         SendMessageW(window,WM_COMMAND,6322,0);
-        check(!IsWindowVisible(GetDlgItem(window,6450))&&IsWindowVisible(GetDlgItem(window,6420)),"hidden labels keep fader");
+        check(value(GetDlgItem(window,6450))==L"01"&&IsWindowVisible(GetDlgItem(window,6420)),"hidden frequencies keep numbered band controls");
         SendMessageW(window,WM_COMMAND,6322,0);
-        check(IsWindowVisible(GetDlgItem(window,6450)),"frequency preference restored");
+        check(value(GetDlgItem(window,6450))!=L"01","frequency preference restored");
+        SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
+        check(!IsWindowVisible(GetDlgItem(window,6420))&&value(hz)==prior_hz&&value(gain)==prior_gain,"return to parametric view");
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);

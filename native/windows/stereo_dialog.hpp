@@ -11,7 +11,7 @@
 
 namespace studio_ui {
 namespace stereo_detail {
-inline constexpr COLORREF bg=carbon::canvas,panel=carbon::panel,edge=carbon::rule,fg=carbon::silver,muted=carbon::muted,accent=carbon::bronze;
+inline constexpr COLORREF bg=palette::canvas,panel=palette::panel,edge=palette::rule,fg=palette::silver,muted=palette::muted,accent=palette::aqua;
 inline constexpr const wchar_t* channel_names[]={L"Estéreo",L"Mono (L+R)",L"Solo izquierda",L"Solo derecha",L"Intercambiar L/R"};
 struct State {
     ljeq_settings_v1* output;
@@ -87,6 +87,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
+        studio_heading(dlg,IDC_STEREO_TITLE);
         s->title=CreateFontW(-px(dlg,23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         if(s->title)SendDlgItemMessageW(dlg,IDC_STEREO_TITLE,WM_SETFONT,reinterpret_cast<WPARAM>(s->title),TRUE);
         SendDlgItemMessageW(dlg,IDC_BALANCE,TBM_SETRANGE,TRUE,MAKELONG(static_cast<WORD>(-100),100));
@@ -103,7 +104,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(s->background);
     case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:{
         const auto dc=reinterpret_cast<HDC>(wp);const int id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
-        SetBkColor(dc,bg);SetBkMode(dc,OPAQUE);SetTextColor(dc,id==IDC_BALANCE_VALUE||id==IDC_WIDTH_VALUE?accent:id==IDC_STEREO_TITLE?fg:muted);
+        SetBkColor(dc,bg);SetBkMode(dc,OPAQUE);SetTextColor(dc,id==IDC_BALANCE_VALUE||id==IDC_WIDTH_VALUE||id==IDC_STEREO_SUBTITLE||id==IDC_SECTION_HEADING?accent:id==IDC_STEREO_TITLE?fg:muted);
         return reinterpret_cast<INT_PTR>(s->background);
     }
     case WM_DRAWITEM:if(lp&&draw_button(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*s))return TRUE;break;

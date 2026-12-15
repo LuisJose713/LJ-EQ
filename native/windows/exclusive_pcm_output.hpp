@@ -17,7 +17,7 @@ class ExclusivePcmOutput {
     using Client=Microsoft::WRL::ComPtr<IAudioClient>;
     Microsoft::WRL::ComPtr<IAudioRenderClient> render;
     Client client;
-    HANDLE ready=nullptr;
+    HANDLE ready=nullptr,cancel=nullptr;
     ljeq::WaveFormat format{};
     UINT32 capacity=0;
     bool primed=false,running=false;
@@ -25,6 +25,7 @@ class ExclusivePcmOutput {
         if(running&&client)client->Stop();
         running=primed=false;capacity=0;render.Reset();client.Reset();
         if(ready){CloseHandle(ready);ready=nullptr;}
+        if(cancel){CloseHandle(cancel);cancel=nullptr;}
     }
     HRESULT fail(HRESULT hr) noexcept {close();return hr;}
 public:
@@ -71,6 +72,8 @@ public:
         if(!capacity||capacity>source.rate)return fail(E_INVALIDARG);
         ready=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!ready)return fail(HRESULT_FROM_WIN32(GetLastError()));
+        cancel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        if(!cancel)return fail(HRESULT_FROM_WIN32(GetLastError()));
         hr=client->SetEventHandle(ready);if(FAILED(hr))return fail(hr);
         hr=client->GetService(IID_PPV_ARGS(render.GetAddressOf()));if(FAILED(hr))return fail(hr);
         format=source;return S_OK;
@@ -84,10 +87,8 @@ public:
         if(!render||source!=format||pcm.size()!=std::size_t(capacity)*format.frame_bytes||(!running&&primed))return E_INVALIDARG;
         if(stop.stop_requested())return HRESULT_FROM_WIN32(ERROR_CANCELLED);
         if(running){
-            HANDLE cancel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-            if(!cancel)return HRESULT_FROM_WIN32(GetLastError());
-            struct Handle {HANDLE h;~Handle(){CloseHandle(h);}} owned{cancel};
-            std::stop_callback callback(stop,[cancel]() noexcept {SetEvent(cancel);});
+            if(!ResetEvent(cancel))return HRESULT_FROM_WIN32(GetLastError());
+            std::stop_callback callback(stop,[h=cancel]() noexcept {SetEvent(h);});
             const HANDLE events[]{cancel,ready};
             const DWORD event=WaitForMultipleObjects(2,events,FALSE,2000);
             if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());

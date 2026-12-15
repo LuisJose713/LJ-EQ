@@ -17,7 +17,7 @@ class PcmDither {
         return double(x)/4294967296.;
     }
 public:
-    double next(unsigned ch) noexcept {return uniform(ch)-uniform(ch);}
+    double next(unsigned ch) noexcept {const double a=uniform(ch);return a-uniform(ch);}
 };
 inline bool dither_supported(const WaveFormat& f) noexcept {
     return f.type==SampleType::pcm_integer&&(f.valid_bits==16||f.valid_bits==24);

@@ -25,8 +25,34 @@ void transparency(){
     check(encode_wave_pcm(stereo,zero,bytes,1024,&d,0));for(auto b:bytes)check(b==0);
     const WaveFormat floats{SampleType::ieee_float,48000,2,32,32,8};check(!dither_supported(floats));
 }
+// Neutral, single-clock PCM path. No adaptive SRC or dither; byte identity
+// here is a synthetic regression, not proof of OS/DAC bit-perfect playback.
+void neutral_pcm(){
+    constexpr unsigned n=1024;
+    std::array<uint8_t,n*6> input{},output{};
+    uint32_t rng=0x12345678u;
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
+        for(unsigned channels:{1u,2u}){
+            ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
+            s.bypass=1;s.mode=LJEQ_STEREO;s.balance=0;s.width=100;
+            ljeq_engine* raw=nullptr;
+            check(ljeq_create(rate,channels,&s,&raw)==LJEQ_OK);
+            std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> e(raw,ljeq_destroy);
+            check(ljeq_configure_limiter(raw,0,-1,100)==LJEQ_OK);
+            const WaveFormat fmt{SampleType::pcm_integer,rate,static_cast<uint16_t>(channels),24,24,static_cast<uint16_t>(channels*3)};
+            const auto verify=[&](auto& bridge){
+                const auto count=n*fmt.frame_bytes;
+                for(unsigned i=0;i<count;++i){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;input[i]=uint8_t(rng);}
+                check(bridge.ready()&&bridge.push(std::span(input).first(count),n)&&bridge.pull(std::span(output).first(count),n)==LJEQ_OK);
+                check(std::equal(input.begin(),input.begin()+count,output.begin()));
+            };
+            if(channels==1){auto b=std::make_unique<StreamBridge<1>>(raw,fmt,fmt);verify(*b);}
+            else {auto b=std::make_unique<StreamBridge<2>>(raw,fmt,fmt);verify(*b);}
+        }
+    }
+}
 int main(){
-    transparency();
+    transparency();neutral_pcm();
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);ljeq_engine* raw=nullptr;
     check(ljeq_create(48000,2,&s,&raw)==LJEQ_OK);std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> e(raw,ljeq_destroy);
     WaveFormat in{SampleType::pcm_integer,48000,2,24,24,6},out{SampleType::ieee_float,48000,2,32,32,8};

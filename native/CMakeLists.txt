@@ -526,7 +526,7 @@ if(LJEQ_MACOS_STUDIO)
     # A real application target, not a shell-only aggregate scheme.
     enable_language(Swift)
     add_executable(LJEQStudio MACOSX_BUNDLE
-      macos/StudioApp.swift macos/StudioConsole.swift macos/StudioUpdates.swift macos/MacRelease.swift)
+      macos/StudioApp.swift macos/StudioConsole.swift macos/StudioInstruments.swift macos/StudioUpdates.swift macos/MacRelease.swift)
     target_link_libraries(LJEQStudio PRIVATE ljeq_studio_bridge ljeq_studio_route ljeq_native
       "-framework CoreAudio" "-framework Foundation" "-framework ServiceManagement" "-framework Carbon" "-framework CryptoKit" "-lc++")
     set_target_properties(LJEQStudio PROPERTIES
@@ -554,7 +554,8 @@ if(LJEQ_MACOS_STUDIO)
     COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
       -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift"
-      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioConsole.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioUpdates.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/MacRelease.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
+      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioConsole.swift"
+      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioInstruments.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioUpdates.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/MacRelease.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
       -framework CoreAudio -framework Foundation -framework ServiceManagement -framework Carbon
       -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++
       -Xlinker -rpath -Xlinker @executable_path/../Frameworks

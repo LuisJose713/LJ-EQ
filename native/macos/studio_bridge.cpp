@@ -1,6 +1,7 @@
 #include "studio_bridge.h"
 #include <ljeq/hifi_workspace.hpp>
 #include <ljeq/advanced_profile.hpp>
+#include <ljeq/direct_effect.hpp>
 #include <ljeq/edit_history.hpp>
 #include <ljeq/headroom.hpp>
 #include <ljeq/curve_readout.hpp>
@@ -97,6 +98,65 @@ int ljhifi_load(LJHiFiWorkspace* p,const char* directory){try{
     return s==ljeq::hifi::RecoveryState::primary?1:s==ljeq::hifi::RecoveryState::backup?2:0;
 }catch(...){return 0;}}
 
+// Match the Windows studio PCM test. The input is a private profile snapshot,
+// never the UI-owned engine or a device. Poll synchronously between blocks on
+// a background task, so no output stream, timer or analysis thread is needed.
+int ljstudio_reference_pcm(const char* bytes,uint32_t length,LJReferenceMeters* out,float* db,uint32_t count){
+    if(!bytes||!length||length>ljeq::AdvancedProfileCodec::max_bytes||!out||!db||count<2||count>4096)return 0;
+    try {
+        constexpr unsigned rate=48000,frames=2400,blocks=88;
+        ljeq::AdvancedProfile profile{};
+        if(!ljeq::AdvancedProfileCodec::decode({bytes,length},rate,profile))return 0;
+        ljeq::DirectEffect effect;
+        const auto lock=profile.domain?effect.lock_split(rate,frames,profile.domain,profile.first,profile.second)
+                                      :effect.lock(rate,2,frames,profile.first);
+        if(lock!=LJEQ_OK)return 0;
+        for(unsigned i=0;i<profile.dynamic.size();++i){
+            const auto& band=profile.dynamic[i];
+            if(band.struct_size&&effect.configure_dynamic_band(i,band)!=LJEQ_OK)return 0;
+        }
+        if(effect.configure_spectrum(2048)!=LJEQ_OK||effect.configure_loudness(1)!=LJEQ_OK)return 0;
+        std::array<float,frames*2> input{},output{};
+        ljeq_spectrum_v1 fft{};
+        ljeq_loudness_v1 loud{};
+        for(unsigned block=0;block<blocks;++block){
+            for(unsigned i=0;i<frames;++i){
+                const double t=double((block*frames+i)%rate)/rate;
+                const auto tone=[t](double hz){return std::sin(2*std::numbers::pi*hz*t);};
+                const float sample=static_cast<float>(.03*tone(80)+.06*tone(997)+.02*tone(6000));
+                input[2*i]=sample;input[2*i+1]=.8f*sample;
+            }
+            const auto rc=effect.process(input,output,frames).status;
+            if(rc!=LJEQ_OK&&rc!=LJEQ_CLIPPED)return 0;
+            ljeq_spectrum_v1 next{};
+            for(;;){
+                const auto status=effect.spectrum_poll(next);
+                if(status==LJEQ_BUSY)break;
+                if(status!=LJEQ_OK)return 0;
+                fft=next;
+            }
+            ljeq_loudness_v1 reading{};
+            const auto status=effect.loudness_poll(reading);
+            if(status==LJEQ_OK)loud=reading;
+            else if(status!=LJEQ_BUSY)return 0;
+        }
+        ljeq_meter_v1 meter{};
+        if(effect.meter(meter)!=LJEQ_OK||!meter.frames||fft.rate!=rate||fft.fft_size!=2048||
+           fft.bins!=1025||fft.dropped_frames||fft.gaps||(loud.flags&LJEQ_LOUD_LOSS))return 0;
+        const auto level=[](double v){return v>0?20*std::log10(v):-std::numeric_limits<double>::infinity();};
+        for(unsigned i=0;i<count;++i){
+            const double hz=20*std::pow(1000.,double(i)/(count-1));
+            const double bin=hz*fft.fft_size/rate;
+            const auto j=static_cast<unsigned>(bin);
+            const double a=std::max(fft.left[j],fft.right[j]);
+            const double b=std::max(fft.left[j+1],fft.right[j+1]);
+            db[i]=static_cast<float>(std::clamp(level(a+(b-a)*(bin-j)),-100.,0.));
+        }
+        *out={level(meter.peak_l),level(meter.peak_r),level(std::max(meter.rms_l,meter.rms_r)),
+              loud.momentary,loud.short_term,loud.integrated,loud.range,loud.flags};
+        return 1;
+    }catch(...){return 0;}
+}
 LJStudio* ljstudio_create(){try{auto p=std::make_unique<LJStudio>();if(!p->reset())return nullptr;return p.release();}catch(...){return nullptr;}}
 void ljstudio_destroy(LJStudio* p){delete p;}
 int ljstudio_dynamic_get(const LJStudio* p,uint32_t i,LJDynamicBand* out){
@@ -202,6 +262,16 @@ int ljstudio_stereo_get(const LJStudio* p,uint32_t* mode,int32_t* balance,uint32
 int ljstudio_stereo_set(LJStudio* p,uint32_t mode,int32_t balance,uint32_t width){
     if(!p||p->profile.domain)return 0;
     auto s=p->model.draft();s.mode=mode;s.balance=balance;s.width=width;return p->change(s);
+}
+int ljstudio_stereo_matrix(uint32_t mode,int32_t balance,uint32_t width,double* gains,uint32_t capacity){
+    if(!gains||capacity<4||mode>LJEQ_SWAP||width>150)return 0;
+    const ljeq::Stereo stereo{static_cast<ljeq::Channels>(mode),balance,static_cast<int>(width)};
+    if(!stereo.valid())return 0;
+    for(unsigned output=0;output<2;++output){
+        gains[output*2]=stereo.route(output,2,1,0);
+        gains[output*2+1]=stereo.route(output,2,0,1);
+    }
+    return 1;
 }
 int ljstudio_headroom(LJStudio* p){return ljstudio_headroom_at_rate(p,LJStudio::rate);}
 int ljstudio_headroom_at_rate(LJStudio* p,uint32_t rate){
@@ -313,6 +383,16 @@ int ljstudio_band_curve(const LJStudio* p,uint32_t rate,uint32_t index,double* d
 void ljstudio_release_curve_cache(LJStudio* p){if(p)p->curve_cache.release();}
 int ljstudio_store_reference(LJStudio* p){if(!p)return 0;p->reference=p->profile;return 1;}
 int ljstudio_has_reference(const LJStudio* p){return p&&p->reference.has_value();}
+int ljstudio_reference_curve(const LJStudio* p,uint32_t rate,double* db,uint32_t count,
+                             uint32_t* domain,uint32_t* active){
+    if(!p||!p->reference||!db||!domain||!active||count<2||count>4096||rate<44100||rate>192000)return 0;
+    const auto& a=*p->reference;
+    ljeq::EditorModel view;
+    if(!view.bind(rate,a.domain&&a.active?a.second:a.first)||!view.curve({db,count}))return 0;
+    *domain=a.domain;
+    *active=a.active;
+    return 1;
+}
 int ljstudio_spectrum_advice(const float* left,const float* right,uint32_t count,LJSpectrumAdvice* out){
     if(!left||!right||!out||count!=ljeq::advisor_bins)return 0;
     ljeq::SpectrumAdvice report{};

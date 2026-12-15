@@ -166,7 +166,76 @@ static void check_workspace(){
     check(ljstudio_band_curve(s,192000,15,retina.data(),retina.size()));
     for(double db:retina)check(std::isfinite(db));
 }
+static void check_reference_display(){
+    std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> editor(ljstudio_create(),ljstudio_destroy);
+    auto* s=editor.get();
+    std::array<double,601> a{},b{},saved{};
+    uint32_t domain=0,active=0;
+    const auto read=[&](){return ljstudio_reference_curve(s,96000,a.data(),a.size(),&domain,&active);};
+    check(s&&!read()&&ljstudio_set_domain(s,2)&&ljstudio_select_domain(s,1));
+    check(ljstudio_preset(s,0,4)&&ljstudio_curve_at_rate(s,96000,saved.data(),nullptr,saved.size()));
+    check(ljstudio_store_reference(s)&&ljstudio_select_domain(s,0));
+    check(ljstudio_curve_at_rate(s,96000,b.data(),nullptr,b.size())&&b!=saved);
+    ljstudio_clear_history(s);
+    check(read()&&domain==2&&active==1&&a==saved&&!ljstudio_can_undo(s)&&ljstudio_active(s)==0);
+    check(!ljstudio_reference_curve(s,8000,a.data(),a.size(),&domain,&active));
+    check(!ljstudio_reference_curve(s,96000,nullptr,a.size(),&domain,&active));
+    check(ljstudio_compare_reference(s)&&read()&&domain==2&&active==0&&a==b);
+}
+static void check_stereo_diagram(){
+    std::array<double,4> g{};
+    const auto matrix=[&](unsigned mode,int balance,unsigned width){
+        return ljstudio_stereo_matrix(mode,balance,width,g.data(),g.size());
+    };
+    check(!matrix(5,0,100)&&!matrix(0,-101,100)&&!matrix(0,0,151));
+    check(!ljstudio_stereo_matrix(0,0,100,nullptr,4)&&!ljstudio_stereo_matrix(0,0,100,g.data(),3));
+    check(matrix(0,0,100)&&g==std::array<double,4>{1,0,0,1});
+    check(matrix(0,0,0)&&g==std::array<double,4>{.5,.5,.5,.5});
+    check(matrix(1,0,100)&&g==std::array<double,4>{.5,.5,.5,.5});
+    check(matrix(2,-50,100)&&g==std::array<double,4>{1,0,.5,0});
+    check(matrix(3,100,100)&&g==std::array<double,4>{0,0,0,1});
+    check(matrix(4,0,100)&&g==std::array<double,4>{0,1,1,0});
+    check(matrix(0,0,150)&&g[1]<0&&g[1]==g[2]&&std::abs(g[0]-g[1]-1)<1e-12);
+}
+static void check_reference_pcm(){
+    std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> editor(ljstudio_create(),ljstudio_destroy);
+    auto* s=editor.get();
+    check(s);
+    std::array<char,16384> bytes{},after{};
+    std::array<float,301> fft{},flat{};
+    LJReferenceMeters result{};
+    const auto size=ljstudio_export(s,bytes.data(),bytes.size());
+    check(size&&!ljstudio_reference_pcm(nullptr,size,&result,fft.data(),fft.size()));
+    check(!ljstudio_reference_pcm(bytes.data(),3,&result,fft.data(),fft.size()));
+    check(!ljstudio_reference_pcm(bytes.data(),size,nullptr,fft.data(),fft.size()));
+    check(!ljstudio_reference_pcm(bytes.data(),size,&result,nullptr,fft.size()));
+    for(unsigned n:{0u,1u,4097u})check(!ljstudio_reference_pcm(bytes.data(),size,&result,fft.data(),n));
+    check(ljstudio_reference_pcm(bytes.data(),size,&result,flat.data(),flat.size()));
+    check(!ljstudio_can_undo(s)&&ljstudio_export(s,after.data(),after.size())==size&&after==bytes);
+    check((result.flags&15)==15&&result.rms<result.peak_l&&result.peak_l<0);
+    check(std::abs(result.peak_r-result.peak_l-20*std::log10(.8))<.002);
+    for(float db:flat)check(std::isfinite(db)&&db>=-100&&db<=0);
+    const auto index=[](double hz){return static_cast<unsigned>(std::round(100*std::log10(hz/20)));};
+    check(flat[index(80)]>-40&&flat[index(997)]>-34&&flat[index(6000)]>-65);
+    const auto initial=result;
+    const auto run=[&](){
+        const auto n=ljstudio_export(s,bytes.data(),bytes.size());
+        check(n&&ljstudio_reference_pcm(bytes.data(),n,&result,fft.data(),fft.size()));
+    };
+    check(ljstudio_set_preamp(s,-6));run();
+    check(std::abs(result.peak_l-initial.peak_l+6)<.01&&std::abs(result.integrated-initial.integrated+6)<.01);
+    check(std::abs(fft[index(997)]-flat[index(997)]+6)<.01);
+    check(ljstudio_set_bypass(s,1));run();check(fft==flat);
+    check(ljstudio_set_bypass(s,0)&&ljstudio_set_domain(s,1)&&ljstudio_select_domain(s,1)&&ljstudio_set_preamp(s,-12));
+    run();check(std::abs(result.peak_r-initial.peak_r+12)<.01&&std::abs(result.peak_l-initial.peak_l+6)<.01);
+    check(ljstudio_set_domain(s,2)&&ljstudio_select_domain(s,0));run();
+    check(ljstudio_dynamic_set(s,0,{997,1,-60,-9,10,100,1}));
+    auto before=fft;run();check(fft[index(997)]<before[index(997)]-4);
+}
 int main(){
+    check_reference_display();
+    check_stereo_diagram();
+    check_reference_pcm();
     check_workspace();
     check_session_and_preamp();
     check_graph_editing();

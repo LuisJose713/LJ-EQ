@@ -6,6 +6,13 @@
 extern "C" {
 #endif
 typedef struct LJStudio LJStudio;
+// A single offline 4.4 s measurement. Peaks and RMS in dBFS, M/S/I in LUFS,
+// provisional range in LU. Readiness bits 1/2/4/8 correspond to M/S/I/range.
+typedef struct LJReferenceMeters {
+    double peak_l,peak_r,rms,momentary,short_term,integrated,range;
+    uint32_t flags;
+} LJReferenceMeters;
+int ljstudio_reference_pcm(const char* profile,uint32_t length,LJReferenceMeters*,float* spectrum_db,uint32_t count);
 typedef struct LJHiFiWorkspace LJHiFiWorkspace;
 LJHiFiWorkspace* ljhifi_create(void);
 void ljhifi_destroy(LJHiFiWorkspace*);
@@ -64,6 +71,8 @@ int ljstudio_set(LJStudio*,uint32_t,LJBand);
 int ljstudio_set_grouped(LJStudio*,uint32_t,LJBand,uint32_t record);
 int ljstudio_stereo_get(const LJStudio*,uint32_t* mode,int32_t* balance,uint32_t* width);
 int ljstudio_stereo_set(LJStudio*,uint32_t mode,int32_t balance,uint32_t width);
+// Read-only routing diagram. Row-major output x input coefficients: LL, LR, RL, RR.
+int ljstudio_stereo_matrix(uint32_t mode,int32_t balance,uint32_t width,double* gains,uint32_t capacity);
 int ljstudio_headroom(LJStudio*);
 int ljstudio_headroom_at_rate(LJStudio*,uint32_t rate);
 typedef struct LJPreampResult {
@@ -105,6 +114,9 @@ void ljstudio_release_curve_cache(LJStudio*);
 // Session-local A/B reference, complete validated profile including dynamics.
 int ljstudio_store_reference(LJStudio*);
 int ljstudio_has_reference(const LJStudio*);
+// Static response of the component selected when A was saved, at B's display rate.
+int ljstudio_reference_curve(const LJStudio*,uint32_t rate,double* db,uint32_t count,
+                             uint32_t* domain,uint32_t* active);
 int ljstudio_compare_reference(LJStudio*);
 typedef struct LJABLevel {
     double difference_db,reference_preamp,current_preamp;

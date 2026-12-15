@@ -21,8 +21,16 @@ Si todo pasa, Finder seleccionará la app con firma local. Arrástrala a Aplicac
 - Comprueba la ventana a 1280 × 780 y 940 × 620 puntos. Alterna **Curva** y **Faders** y verifica que se mantengan el filtro seleccionado, la ganancia y la curva. La escala horizontal va de 20 Hz a 20 kHz. La línea turquesa incluye el preamp. En el modo de color uniforme, la línea ámbar muestra el filtro seleccionado sin preamp.
 - En **Configuración**, comprueba las escalas, el color y el modo compacto. La vista compacta también aparece automáticamente por debajo de 940 puntos de ancho o 620 de alto. Si la elegiste manualmente, usa **Perfil → Volver a la consola** y amplía la ventana.
 - En **Hi-Fi**, cambia entre Master y un altavoz. Cada curva representa el EQ de esa salida a 48 kHz de referencia. **Salidas** reúne el mapa y las confirmaciones por altavoz.
-- Con la ruta detenida, comprueba que los medidores indiquen ausencia de datos. Los picos L/R son máximos reconstruidos de sesión o tramo en dBTP estimados. El espectro de salida usa dBFS.
-- Abre **Dinámica** y **Estéreo**, prueba valores límite y pulsa **Cancelar**. Al volver a abrirlos deben conservarse los valores guardados.
+- **Faders** es la vista inicial si no hay una preferencia guardada. La escala por banda va de −24 a +24 dB y la del preamp de −24 a 0 dB. Usa las flechas para ajustar el valor con el control enfocado. Mantén **Mayús** al iniciar el arrastre para afinar. Verifica que un arrastre se deshaga en un solo paso.
+- En **A/B**, guarda A, modifica B y comprueba las dos respuestas a la misma frecuencia de muestreo. La línea ámbar discontinua identifica el componente guardado en A. La turquesa muestra el componente actual de B. Son curvas estáticas de EQ y preamp. El intercambio de perfiles completos requiere detener la ruta.
+- Abre **Dinámica** y **Estéreo**, prueba valores límite y pulsa **Cancelar**. Al volver a abrirlos deben conservarse los valores guardados. La gráfica de Dinámica muestra la atenuación teórica en la frecuencia central con nivel estable. El diagrama de Estéreo muestra la contribución de cada entrada L/R a las dos salidas.
+- En **Perfiles**, comprueba los grupos Música y Equipos. El menú del perfil actual también incluye Voz y Crossfeed.
+
+### Señal interna y audio del sistema
+
+1. Con la ruta detenida y sin prueba, los medidores deben aparecer sin datos. **Probar señal** mide en memoria una copia del perfil a 48 kHz durante 4,4 s de señal sintética de 80, 997 y 6000 Hz. La prueba no pide permisos, no captura ni reproduce sonido y no cambia los ajustes. Tras editar una banda se recalculan las lecturas. El pico y el RMS se expresan en dBFS, M/S/I en LUFS y LRA* en LU. El rango es provisional por la duración de la señal.
+2. En **Análisis**, con el espectro visible, recorre la gráfica con el cursor o con VoiceOver. En la prueba verás una interpolación del máximo de ambos canales. En una ruta activa verás máximos L/R por intervalo de frecuencia. Las lecturas de la prueba no se mezclan con las del dispositivo.
+3. Pulsa **Cerrar prueba** para volver al editor. La opción **Audio → Activar EQ continuo** abre la confirmación de la ruta de Core Audio. Al iniciarla se cierra la medición interna. Los picos L/R en esta ruta son máximos reconstruidos de sesión o tramo en dBTP estimados. El espectro de salida usa dBFS.
 
 ## Edición de bandas
 

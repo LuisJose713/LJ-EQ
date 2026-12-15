@@ -198,7 +198,7 @@ bool save_advisor_visibility(const std::filesystem::path& session,bool visible){
 }
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
-constexpr COLORREF bg=RGB(16,18,22), panel=RGB(25,28,33), grid=RGB(48,53,59), fg=RGB(228,231,235), muted=RGB(160,168,176), accent=RGB(128,203,183);
+constexpr COLORREF bg=RGB(20,22,25), panel=RGB(27,29,33), grid=RGB(48,51,56), fg=RGB(227,228,229), muted=RGB(160,164,170), accent=RGB(200,169,127);
 constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
 HFONT font(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");}
 COLORREF tint(COLORREF c,COLORREF base,int percent){
@@ -794,7 +794,13 @@ void sync_console_bank(App& a){
         if(SendMessageW(h,TBM_GETPOS,0,0)!=pos)SendMessageW(h,TBM_SETPOS,TRUE,pos);
         EnableWindow(h,b.enabled&&!s.bypass&&!a.solo&&!a.audio_probe);
         wchar_t value[32]{};
-        if(a.workspace_view.gain_labels)swprintf_s(value,L"%+.1f",b.gain_db);
+        if(a.workspace_view.frequencies&&a.workspace_view.gain_labels){
+            if(b.hz>=1000.)swprintf_s(value,L"%.3gk\n%+.1f",b.hz/1000.,b.gain_db);
+            else swprintf_s(value,L"%.0f\n%+.1f",b.hz,b.gain_db);
+        }else if(a.workspace_view.frequencies){
+            if(b.hz>=1000.)swprintf_s(value,L"%.3gk",b.hz/1000.);
+            else swprintf_s(value,L"%.0f",b.hz);
+        }else if(a.workspace_view.gain_labels)swprintf_s(value,L"%+.1f",b.gain_db);
         set_text_if_changed(label,value);
     }
     if(has_precision_dials(a)&&a.selected<s.count){
@@ -1046,7 +1052,7 @@ bool create(HWND hwnd,App& a){
         auto name=L"Ganancia del filtro "+std::to_wstring(i+1);
         auto h=control(hwnd,TRACKBAR_CLASSW,name.c_str(),TBS_VERT|TBS_NOTICKS|WS_TABSTOP,console_band_base+i);
         if(!h)continue;
-        auto label=control(hwnd,L"STATIC",L"",SS_CENTER|SS_CENTERIMAGE);
+        auto label=control(hwnd,L"STATIC",L"",SS_CENTER);
         if(!label){DestroyWindow(h);continue;}
         a.band_faders[i]=h;a.band_values[i]=label;
         SendMessageW(h,TBM_SETRANGE,TRUE,MAKELPARAM(0,480));
@@ -1914,15 +1920,15 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             const unsigned index=d.CtlID-console_nav_base;
             // Other entries open tools; only the equalizer is the persistent workspace.
             const bool current=index==0;
-            const auto fill=highlighted?RGB(37,48,52):current?RGB(29,40,43):panel;
+            const auto fill=highlighted?RGB(52,46,39):current?RGB(39,35,30):panel;
             const auto ink=current||highlighted?accent:muted;
             if(current||highlighted)c.menu_fill(1.f,1.f,w-2.f,height-2.f,fill,3.f);
             if(current)c.menu_fill(8.f,height-2.f,w-16.f,1.5f,accent,.75f);
             paint_console_nav_icon(c,index,9.f,(height-14.f)*.5f,ink,fill);
             c.menu_text(label,static_cast<UINT32>(std::wcslen(label)),29.f,0,w-33.f,height,(d.itemState&ODS_DISABLED)?muted:current?fg:RGB(200,207,214));
         }else{
-            const auto fill=highlighted?RGB(35,55,56):toggle&&on?RGB(25,49,46):RGB(28,31,36);
-            if(button)c.surface(0,0,w,height,fill,toggle&&on?RGB(91,158,144):grid,3);
+            const auto fill=highlighted?RGB(57,48,38):toggle&&on?RGB(48,42,34):RGB(28,31,36);
+            if(button)c.surface(0,0,w,height,fill,toggle&&on?RGB(121,101,76):grid,3);
             else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
             c.label(label,button?3.f:8.f,0,w-(button?6.f:10.f),height,(d.itemState&ODS_DISABLED)?muted:fg,F::body,button);
         }

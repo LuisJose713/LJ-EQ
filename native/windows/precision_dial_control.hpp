@@ -68,7 +68,7 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     auto dc=buffer.acquire(d.hdc,pw,ph);
     if(!dc||!canvas.begin(dc,r,dpi))return false;
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?RGB(128,203,183):RGB(104,111,118);
+    const COLORREF accent=enabled?RGB(200,169,127):RGB(104,111,118);
     const COLORREF edge=RGB(58,64,70),body=RGB(34,39,44);
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,float rad){
@@ -99,7 +99,7 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,con
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const auto dpi=GetDpiForWindow(h);const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?RGB(128,203,183):RGB(104,111,118),edge=RGB(58,64,70);
+    const COLORREF accent=enabled?RGB(200,169,127):RGB(104,111,118),edge=RGB(58,64,70);
     auto fill=CreateSolidBrush(background);if(fill){FillRect(d.hdc,&r,fill);DeleteObject(fill);}
     const int cx=(r.left+r.right)/2,cy=(r.top+r.bottom-px(15))/2;
     const int radius=std::min(int(r.right-r.left)/2-px(7),cy-px(5));

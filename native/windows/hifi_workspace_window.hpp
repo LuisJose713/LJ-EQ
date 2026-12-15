@@ -17,7 +17,7 @@ class HiFiWorkspaceWindow {
     bool uniform_bands=true;
     std::filesystem::path directory;
     std::wstring status=L"Editor de perfiles · audio físico desconectado";
-    static constexpr COLORREF bg=RGB(16,18,22),panel=RGB(25,28,33),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183);
+    static constexpr COLORREF bg=RGB(20,22,25),panel=RGB(27,29,33),fg=RGB(227,228,229),muted=RGB(160,164,170),accent=RGB(200,169,127);
     static constexpr std::array<COLORREF,16> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
     static constexpr const wchar_t* modes[]={L"2.0",L"2.1",L"2.2",L"4.0",L"4.1",L"4.2"};
     static constexpr const wchar_t* roles[]={L"Frontal L",L"Frontal R",L"Trasero L",L"Trasero R",L"Sub 1",L"Sub 2",L"Master"};

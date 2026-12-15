@@ -23,7 +23,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background) noexce
     };
     fill(client,background);
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF track=RGB(48,53,59),accent=enabled?RGB(128,203,183):RGB(100,113,128);
+    const COLORREF track=RGB(13,15,17),accent=enabled?RGB(184,155,119):RGB(81,85,91);
     const int cy=(thumb.top+thumb.bottom)/2;
     const int cx=(thumb.left+thumb.right)/2;
     if(GetWindowLongPtrW(h,GWL_STYLE)&TBS_VERT){
@@ -45,14 +45,18 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background) noexce
                 canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.5f);
                 canvas.line(xx-9.f,zz,xx-4.f,zz,RGB(93,102,112),1.f);
                 canvas.line(xx+4.f,zz,xx+9.f,zz,RGB(93,102,112),1.f);
-                canvas.surface(xx-8.f,yy-4.f,16.f,8.f,enabled?RGB(177,209,201):RGB(110,120,129),enabled?accent:track,2.f);
-                canvas.line(xx-4.f,yy,xx+4.f,yy,RGB(48,70,68),1.f);
+                const bool focused=enabled&&GetFocus()==h;
+                const auto cap=focused?RGB(200,169,127):enabled?RGB(91,96,104):RGB(48,51,57);
+                const auto edge=focused?RGB(225,196,158):enabled?RGB(133,138,145):RGB(65,69,74);
+                for(int i=0;i<=12;++i){const float tick=t+(b-t)*i/12.f;canvas.line(xx-12.f,tick,xx-(i%3==0?6.f:9.f),tick,RGB(69,73,78),.7f);}
+                canvas.surface(xx-12.f,yy-6.f,24.f,12.f,cap,edge,2.f);
+                canvas.line(xx-8.f,yy,xx+8.f,yy,focused?RGB(82,67,47):RGB(184,187,192),1.f);
                 painted=canvas.end()&&BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY);
             }
             if(!painted){
                 fill(RECT{x-px(2),top,x+px(2),bottom},track);
                 fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
-                fill(RECT{x-px(7),y-px(3),x+px(7),y+px(3)},accent);
+                fill(RECT{x-px(12),y-px(6),x+px(12),y+px(6)},enabled?(GetFocus()==h?RGB(200,169,127):RGB(91,96,104)):RGB(48,51,57));
             }
         }
         if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}

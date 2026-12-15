@@ -32,7 +32,7 @@ BEGIN
     CONTROL "Aplicar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 238, 234, 74, 19
 END
 
-IDD_AUDIO_ROUTE DIALOGEX 0, 0, 372, 310
+IDD_AUDIO_ROUTE DIALOGEX 0, 0, 372, 347
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "LJ-EQ Studio | Audio"
 FONT 9, "Segoe UI", 400, 0, 1
@@ -48,14 +48,18 @@ BEGIN
     LTEXT "Salida a auriculares, altavoces o DAC", -1, 15, 147, 316, 10
     COMBOBOX IDC_ROUTE_OUTPUT, 15, 159, 320, 76, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
     LTEXT "Solo para la ruta alternativa: selecciona CABLE Input en Windows o TIDAL en modo compartido.", -1, 15, 182, 318, 20
-    LTEXT "", IDC_ROUTE_STATUS, 15, 204, 318, 28
-    CONTROL "Sonido de Windows", IDC_ROUTE_SETTINGS, "Button", BS_OWNERDRAW | WS_TABSTOP, 15, 235, 91, 19
-    CONTROL "Actualizar lista", IDC_ROUTE_REFRESH, "Button", BS_OWNERDRAW | WS_TABSTOP, 113, 235, 79, 19
-    CONTROL "Sitio de VB-CABLE", IDC_ROUTE_DRIVER, "Button", BS_OWNERDRAW | WS_TABSTOP, 198, 235, 89, 19
-    LTEXT "APO propio: laboratorio; sin activación del controlador.", -1, 15, 263, 342, 13
-    CONTROL "APO propio · Diagnóstico", IDC_NATIVE_STATUS, "Button", BS_OWNERDRAW | WS_TABSTOP, 15, 282, 148, 21
-    CONTROL "Cerrar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 176, 282, 76, 21
-    CONTROL "Iniciar con cable", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 260, 282, 97, 21
+    LTEXT "Cable: mezcla compartida y SRC adaptativo; no bit-perfect ni MQA passthrough.", -1, 15, 203, 342, 13
+    CONTROL "Limitador de seguridad (-1 dBFS)", IDC_ROUTE_LIMITER, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 15, 220, 172, 13
+    CONTROL "Dither TPDF (PCM 16/24 bits)", IDC_ROUTE_DITHER, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 190, 220, 167, 13
+    LTEXT "Sin limitador: ajusta el preamplificador para evitar clipping.", -1, 15, 237, 342, 12
+    LTEXT "", IDC_ROUTE_STATUS, 15, 251, 342, 27
+    CONTROL "Sonido de Windows", IDC_ROUTE_SETTINGS, "Button", BS_OWNERDRAW | WS_TABSTOP, 15, 280, 91, 19
+    CONTROL "Actualizar lista", IDC_ROUTE_REFRESH, "Button", BS_OWNERDRAW | WS_TABSTOP, 113, 280, 79, 19
+    CONTROL "Sitio de VB-CABLE", IDC_ROUTE_DRIVER, "Button", BS_OWNERDRAW | WS_TABSTOP, 198, 280, 89, 19
+    LTEXT "APO propio: laboratorio; sin activación del controlador.", -1, 15, 306, 342, 13
+    CONTROL "APO propio · Diagnóstico", IDC_NATIVE_STATUS, "Button", BS_OWNERDRAW | WS_TABSTOP, 15, 320, 148, 21
+    CONTROL "Cerrar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 176, 320, 76, 21
+    CONTROL "Iniciar con cable", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 260, 320, 97, 21
 END
 
 IDD_STUDIO_MESSAGE DIALOGEX 0, 0, 354, 196

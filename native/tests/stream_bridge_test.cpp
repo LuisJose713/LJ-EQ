@@ -5,7 +5,54 @@
 #include <numbers>
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("stream bridge regression");}
+void transparency(){
+    // Exact 24-bit roundtrip over all signed values, batched at the converter.
+    const WaveFormat f{SampleType::pcm_integer,192000,1,24,24,3};
+    std::array<uint8_t,4096*3> input{},output{};std::array<float,4096> pcm{};
+    for(uint32_t base=0;base<0x1000000u;base+=4096){
+        for(unsigned i=0;i<4096;++i){const auto v=base+i;for(unsigned b=0;b<3;++b)input[i*3+b]=uint8_t(v>>(8*b));}
+        check(decode_wave_pcm(f,input,pcm,4096)&&encode_wave_pcm(f,pcm,output,4096)&&input==output);
+    }
+    const WaveFormat stereo{SampleType::pcm_integer,48000,2,16,16,4};
+    std::array<float,2048> zero{};std::array<uint8_t,4096> bytes{};
+    PcmDither d;double sum[2]{},power[2]{};unsigned different=0;
+    for(unsigned k=0;k<64;++k){
+        check(encode_wave_pcm(stereo,zero,bytes,1024,&d,1024));
+        for(unsigned i=0;i<1024;++i){int v[2]{};for(unsigned ch=0;ch<2;++ch){const auto j=i*4+ch*2;const int u=bytes[j]|(int(bytes[j+1])<<8);v[ch]=u>=32768?u-65536:u;check(std::abs(v[ch])<=1);sum[ch]+=v[ch];power[ch]+=v[ch]*v[ch];}different+=v[0]!=v[1];}
+    }
+    for(unsigned ch=0;ch<2;++ch){check(std::abs(sum[ch]/65536)<.02);check(power[ch]/65536>.20&&power[ch]/65536<.30);}
+    check(different>1000);
+    check(encode_wave_pcm(stereo,zero,bytes,1024,&d,0));for(auto b:bytes)check(b==0);
+    const WaveFormat floats{SampleType::ieee_float,48000,2,32,32,8};check(!dither_supported(floats));
+}
+// Neutral, single-clock PCM path. No adaptive SRC or dither; byte identity
+// here is a synthetic regression, not proof of OS/DAC bit-perfect playback.
+void neutral_pcm(){
+    constexpr unsigned n=1024;
+    std::array<uint8_t,n*6> input{},output{};
+    uint32_t rng=0x12345678u;
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
+        for(unsigned channels:{1u,2u}){
+            ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
+            s.bypass=1;s.mode=LJEQ_STEREO;s.balance=0;s.width=100;
+            ljeq_engine* raw=nullptr;
+            check(ljeq_create(rate,channels,&s,&raw)==LJEQ_OK);
+            std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> e(raw,ljeq_destroy);
+            check(ljeq_configure_limiter(raw,0,-1,100)==LJEQ_OK);
+            const WaveFormat fmt{SampleType::pcm_integer,rate,static_cast<uint16_t>(channels),24,24,static_cast<uint16_t>(channels*3)};
+            const auto verify=[&](auto& bridge){
+                const auto count=n*fmt.frame_bytes;
+                for(unsigned i=0;i<count;++i){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;input[i]=uint8_t(rng);}
+                check(bridge.ready()&&bridge.push(std::span(input).first(count),n)&&bridge.pull(std::span(output).first(count),n)==LJEQ_OK);
+                check(std::equal(input.begin(),input.begin()+count,output.begin()));
+            };
+            if(channels==1){auto b=std::make_unique<StreamBridge<1>>(raw,fmt,fmt);verify(*b);}
+            else {auto b=std::make_unique<StreamBridge<2>>(raw,fmt,fmt);verify(*b);}
+        }
+    }
+}
 int main(){
+    transparency();neutral_pcm();
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);ljeq_engine* raw=nullptr;
     check(ljeq_create(48000,2,&s,&raw)==LJEQ_OK);std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> e(raw,ljeq_destroy);
     WaveFormat in{SampleType::pcm_integer,48000,2,24,24,6},out{SampleType::ieee_float,48000,2,32,32,8};

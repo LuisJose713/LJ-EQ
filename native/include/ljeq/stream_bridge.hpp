@@ -7,9 +7,24 @@
 #include <ljeq/drift_resampler.hpp>
 
 namespace ljeq {
+// Optional triangular PDF dither in units of the destination LSB.
+// Independent deterministic per-channel generators, owned by render only.
+// No allocation, locks or noise shaping. Enable only on final 16/24-bit PCM.
+class PcmDither {
+    std::array<uint32_t,2> state{0x9e3779b9u,0x243f6a88u};
+    double uniform(unsigned ch) noexcept {
+        auto& x=state[ch];x^=x<<13;x^=x>>17;x^=x<<5;
+        return double(x)/4294967296.;
+    }
+public:
+    double next(unsigned ch) noexcept {const double a=uniform(ch);return a-uniform(ch);}
+};
+inline bool dither_supported(const WaveFormat& f) noexcept {
+    return f.type==SampleType::pcm_integer&&(f.valid_bits==16||f.valid_bits==24);
+}
 // Render converter: saturate to the destination format, valid bits left aligned.
-// No dither yet. Call with a format returned by parse_wave_format.
-inline bool encode_wave_pcm(const WaveFormat& f,std::span<const float> input,std::span<std::uint8_t> output,std::size_t frames) noexcept {
+// Dither only actual processed samples, never a transport underrun.
+inline bool encode_wave_pcm(const WaveFormat& f,std::span<const float> input,std::span<std::uint8_t> output,std::size_t frames,PcmDither* dither=nullptr,std::size_t dither_frames=0) noexcept {
     if(!decode_wave_pcm(f,{}, {},0)||frames>input.size()/f.channels||frames>output.size()/f.frame_bytes)return false;
     const unsigned bytes=f.container_bits/8;
     for(std::size_t i=0;i<frames*f.channels;++i){
@@ -18,7 +33,8 @@ inline bool encode_wave_pcm(const WaveFormat& f,std::span<const float> input,std
         if(f.type==SampleType::ieee_float)u=std::bit_cast<std::uint32_t>(static_cast<float>(x));
         else {
             const auto scale=std::int64_t{1}<<(f.valid_bits-1);
-            const auto v=std::clamp<std::int64_t>(std::llround(x*scale),-scale,scale-1);
+            const double noise=dither&&dither_supported(f)&&i/f.channels<dither_frames&&std::isfinite(input[i])?dither->next(static_cast<unsigned>(i%f.channels)):0.;
+            const auto v=std::clamp<std::int64_t>(std::llround(x*scale+noise),-scale,scale-1);
             u=static_cast<std::uint32_t>(v)<<(f.container_bits-f.valid_bits);
         }
         for(unsigned j=0;j<bytes;++j)output[i*bytes+j]=static_cast<std::uint8_t>(u>>(8*j));
@@ -37,6 +53,8 @@ class StreamBridge {
     ljeq_engine* engine;
     WaveFormat in,out;
     bool valid;
+    bool apply_dither=false;
+    PcmDither dither;
     bool started=false;
     std::uint64_t startup_silence=0;
     static bool compatible(ljeq_engine* e,const WaveFormat& in,const WaveFormat& out) noexcept {
@@ -48,7 +66,7 @@ class StreamBridge {
     }
 public:
     StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output) noexcept requires (!Adaptive):engine(e),in(input),out(output),valid(compatible(e,in,out)){}
-    StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output,std::size_t target) requires Adaptive:fifo(target),engine(e),in(input),out(output),valid(compatible(e,in,out)){}
+    StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output,std::size_t target,bool enable_dither=false) requires Adaptive:fifo(target),engine(e),in(input),out(output),valid(compatible(e,in,out)&&(!enable_dither||dither_supported(out))),apply_dither(enable_dither){}
     bool ready() const noexcept {return valid;}
     // Silent WASAPI packets may have a null data pointer; do not read it.
     bool push(std::span<const std::uint8_t> bytes,std::size_t frames,bool silent=false) noexcept {
@@ -72,7 +90,7 @@ public:
         else received=fifo.render(render.data(),frames);
         const auto status=received?ljeq_process(engine,render.data(),static_cast<uint32_t>(received)):LJEQ_OK;
         if(status<0){std::fill_n(render.data(),frames*Channels,0.f);}
-        if(!encode_wave_pcm(out,render,bytes,frames))return LJEQ_INVALID;
+        if(!encode_wave_pcm(out,render,bytes,frames,apply_dither?&dither:nullptr,status<0?0:received))return LJEQ_INVALID;
         return status;
     }
     // Raw FIFO statistics include the initial silence. Use playback_stats

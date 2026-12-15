@@ -134,6 +134,7 @@ private:
     std::atomic<uint64_t> dropped{0},missing{0},gaps{0};
     std::mutex reading_mutex;
     ljeq::CablePlayback playback;
+    bool output_dither=false; // set before worker start, immutable until join
     ljeq::StudioSession::Reading latest{};
     std::jthread worker;
     void analyze(ljeq_engine* e,std::stop_token stop){
@@ -166,7 +167,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop){
     auto* engine=playback.get();
     // Single event worker owns both capture and render; use adaptive mode only for this two-endpoint route.
     const auto target=std::clamp<std::size_t>(input.info.mix->rate/50,128,4096);
-    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target);
+    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target,output_dither);
     if(!bridge->ready())return E_INVALIDARG;
     HRESULT hr=initialize(input);if(FAILED(hr))return hr;
     hr=initialize(output);if(FAILED(hr))return hr;
@@ -264,10 +265,12 @@ public:
     uint64_t missing_frames() const noexcept{return missing.load();}
     uint64_t dropped_frames() const noexcept{return dropped.load();}
     uint64_t discontinuities() const noexcept{return gaps.load();}
-    bool start(const ljeq::Endpoint& in,const ljeq::Endpoint& out,const ljeq::AdvancedProfile& profile){
+    bool start(const ljeq::Endpoint& in,const ljeq::Endpoint& out,const ljeq::AdvancedProfile& profile,bool safety_limiter=true,bool enable_dither=false){
         if(active()||ljeq::validate_route(in,out,true,true)!=ljeq::RouteError::ok)return false;
         stop();{std::lock_guard lock(reading_mutex);latest={};}
-        if(!playback.start(in.mix->rate,in.mix->channels,profile))return false;
+        if(enable_dither&&!ljeq::dither_supported(*out.mix))return false;
+        if(!playback.start(in.mix->rate,in.mix->channels,profile,safety_limiter))return false;
+        output_dither=enable_dither;
         dropped.store(0);missing.store(0);gaps.store(0);fault.store(0);error.store(S_OK);
         state.store(State::starting,std::memory_order_release);
         try{

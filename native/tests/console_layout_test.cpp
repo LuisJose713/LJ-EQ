@@ -1,22 +1,71 @@
 #include <ljeq/console_layout.hpp>
+#include <ljeq/dpi_geometry.hpp>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
+
 using namespace ljeq;
-bool contains(ConsoleRect a,ConsoleRect b){return b.w>0&&b.h>0&&b.x>=a.x&&b.y>=a.y&&b.x+b.w<=a.x+a.w&&b.y+b.h<=a.y+a.h;}
-bool overlaps(ConsoleRect a,ConsoleRect b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
-int main(){static_assert(studio_margin==0&&studio_panel_gap==2&&studio_workspace_top==56&&studio_footer_height==48);unsigned checks=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("console geometry");++checks;};
-for(int w:{420,899,900,1199,1200,1280,1440,1920,2560,3840,7680})for(int h:{240,609,610,759,760,820,1080,2160,4320}){
-ConsoleLayout l{w,h};check(l.enabled()==(w>=1200&&h>=760));if(!l.enabled())continue;
-const ConsoleRect client{0,0,w,h};auto n=l.navigation(),p=l.panel(),i=l.inspector(),b=l.bank(),g=l.gain();
-for(auto r:{n,p,i,g}){check(contains(client,r));}check(!overlaps(n,p)&&!overlaps(p,i)&&!overlaps(p,g)&&!overlaps(i,g));check(contains(p,b));check(l.meters()==(w>=1440));if(l.meters()){auto m=l.meter();check(contains(client,m)&&!overlaps(p,m)&&!overlaps(i,m)&&!overlaps(n,m)&&!overlaps(g,m));}else check(l.meter().w==0);check(b.y>p.y+97+120);
-const auto footer=l.footer(),status=l.status();check(contains(client,footer));check(footer.h==48&&g.y==footer.y+17&&status.y==g.y&&g.h==26&&status.h==26);
-check(n.x==studio_margin&&footer.x==studio_margin&&footer.x+footer.w==w-studio_margin&&footer.y+footer.h==h-studio_margin);
-check(n.y==studio_workspace_top&&n.w==w&&n.h==34&&p.y==n.y+n.h&&i.y==p.y&&i.h==p.h);
-check(p.x==studio_margin&&i.x-(p.x+p.w)==studio_panel_gap&&footer.y-(p.y+p.h)==studio_panel_gap);
-if(l.meters()){const auto m=l.meter();check(m.x-(i.x+i.w)==studio_panel_gap&&m.x+m.w==w-studio_margin&&m.y==p.y&&m.h==p.h);}else check(i.x+i.w==w-studio_margin);check(contains(footer,g)&&contains(footer,status));check(!overlaps(g,status));check(!overlaps(footer,n)&&!overlaps(footer,p)&&!overlaps(footer,i));if(l.meters())check(!overlaps(footer,l.meter()));
-for(int editorY:{i.y+64,i.y+154}){const ConsoleRect solo{i.x+14,editorY+250,115,30},domain{i.x+139,editorY+250,115,30},channel{i.x+14,editorY+286,240,30};check(contains(i,solo)&&contains(i,domain)&&contains(i,channel));check(!overlaps(solo,domain)&&!overlaps(solo,channel)&&!overlaps(domain,channel));}
-for(unsigned nav=0;nav<8;++nav){const auto item=l.navigation_item(nav);check(contains(n,item)&&item.y>=n.y+2);if(nav){const auto prior=l.navigation_item(nav-1);check(!overlaps(item,prior));check(item.x-prior.x-prior.w==((nav==4||nav==6)?16:4));}}
-check(l.navigation_item(8).w==0);
-for(unsigned count=5;count<=16;++count)for(unsigned k=0;k<count;++k){auto f=l.fader(k,count),v=l.value(k,count);check(contains(b,f)&&contains(b,v));check(!overlaps(f,v));if(k)check(!overlaps(f,l.fader(k-1,count)));}
-check(l.fader(0,0).w==0&&l.fader(16,16).w==0);
-}std::cout<<"PASS: "<<checks<<" console geometry checks\n";}
+namespace {
+unsigned checks=0;
+void check(bool ok){if(!ok)throw std::runtime_error("console geometry");++checks;}
+bool contains(ConsoleRect a,ConsoleRect b){
+    return b.w>0&&b.h>0&&b.x>=a.x&&b.y>=a.y&&b.x+b.w<=a.x+a.w&&b.y+b.h<=a.y+a.h;
+}
+bool overlaps(ConsoleRect a,ConsoleRect b){
+    return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+}
+void group(ConsoleRect bounds,const std::vector<ConsoleRect>& controls){
+    for(unsigned i=0;i<controls.size();++i){
+        check(contains(bounds,controls[i]));
+        for(unsigned j=0;j<i;++j)check(!overlaps(controls[i],controls[j]));
+    }
+}
+void verify(ConsoleLayout c){
+    check(c.enabled()==(c.width>=1100&&c.height>=650));
+    if(!c.enabled())return;
+    const ConsoleRect client{0,0,c.width,c.height};
+    const auto n=c.navigation(),p=c.panel(),i=c.inspector(),b=c.bank(),f=c.footer();
+    group(client,{n,p,i,f});
+    check(p.y==n.y+n.h&&p.x==0&&b.w==p.w&&b.x==p.x&&contains(p,b));
+    check(b.y+b.h==p.y+p.h&&b.h>=196&&b.y-p.y>=206);
+    check(i.x==0&&i.w==c.width&&i.y==p.y+p.h+studio_panel_gap);
+    check(f.y+f.h==c.height&&f.y==i.y+i.h+studio_panel_gap);
+    check(c.meters()==(c.show_meters&&c.width>=1200));
+    if(c.meters()){
+        const auto m=c.meter();group(client,{n,p,i,f,m});
+        check(m.x==p.x+p.w+studio_panel_gap&&m.y==p.y&&m.h==p.h&&m.x+m.w==c.width);
+    }else check(c.meter().w==0&&p.w==c.width);
+    group(f,{c.gain(),c.preamp(),c.status()});
+    check(c.gain().w>=214&&c.status().w>=680);
+    std::vector<ConsoleRect> nav{c.bypass()};
+    for(unsigned k=0;k<8;++k)nav.push_back(c.navigation_item(k));
+    for(unsigned k=0;k<4;++k)if(c.history(k).w)nav.push_back(c.history(k));
+    group(n,nav);
+    check(!c.navigation_item(8).w&&!c.history(2).w&&c.history(3).w);
+    std::vector<ConsoleRect> controls{c.filter()};
+    for(unsigned k=0;k<3;++k){
+        const auto r=c.field(k),d=c.dial(k);
+        check(contains(c.parameter(k),r)&&contains(c.parameter(k),d)&&r.w>=90&&d.w>=60);
+        controls.push_back(d);controls.push_back(r);controls.push_back({r.x,r.y-23,r.w,18});
+    }
+    for(unsigned k=0;k<6;++k)controls.push_back(c.command(k));
+    group(i,controls);
+    check(!c.lane(0,0).w&&!c.lane(16,16).w&&!c.lane(4,4).w&&!c.field(3).w&&!c.command(6).w);
+    for(unsigned count=5;count<=16;++count){
+        for(unsigned k=0;k<count;++k){
+            const auto lane=c.lane(k,count),slider=c.fader(k,count);
+            check(contains(b,lane)&&slider.w>=58&&slider.h>=134);
+            group(lane,{slider,c.frequency(k,count),c.value(k,count)});
+            if(k)check(lane.x==c.lane(k-1,count).x+c.lane(k-1,count).w);
+            if(k+1==count)check(lane.x+lane.w==b.x+b.w-12);
+        }
+    }
+}
+}
+int main(){
+    for(int w:{420,899,900,1099,1100,1199,1200,1264,1279,1280,1366,1440,1600,1920,2560,3840,7680})
+        for(int h:{240,609,610,649,650,672,700,759,760,820,849,850,1080,2160,4320})
+            for(bool meters:{false,true})verify({w,h,meters});
+    for(int w=1100;w<1800;++w)verify({w,650,true});
+    std::cout<<"PASS: "<<checks<<" console geometry checks\n";
+}

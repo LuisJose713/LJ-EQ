@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_theme.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -9,7 +10,7 @@
 
 namespace studio_ui {
 namespace chrome {
-inline constexpr COLORREF canvas=RGB(13,16,22),ink=RGB(240,244,249),muted=RGB(161,175,193),hover=RGB(36,57,65),line=RGB(23,28,37);
+inline constexpr COLORREF canvas=carbon::inset,ink=carbon::silver,muted=carbon::muted,hover=carbon::hover,line=carbon::panel;
 struct State {int hot=HTNOWHERE,pressed=HTNOWHERE;};
 struct Geometry {
     RECT caption{},outer{},client{};std::array<RECT,3> buttons{};
@@ -71,7 +72,7 @@ inline void draw(HWND h,const State& state) noexcept {
     // Replace USER32's bright bottom hairline with Studio's dark rule.
     // The last physical row belongs to the non-client region, never content.
     if(GetMenu(h)&&g.client.top>g.caption.bottom){
-        fill(dc,RECT{g.client.left,g.client.top-1,g.client.right,g.client.top},RGB(38,47,58));
+        fill(dc,RECT{g.client.left,g.client.top-1,g.client.right,g.client.top},carbon::rule);
     }
     IntersectClipRect(dc,g.caption.left,g.caption.top,g.caption.right,g.caption.bottom);
     fill(dc,g.caption,canvas);
@@ -164,7 +165,7 @@ inline void paint_studio_scroll(HWND h) noexcept {
     const LONG thumb_top=std::clamp(rail.top+static_cast<LONG>(info.xyThumbTop),rail.top,rail.bottom);
     const LONG thumb_bottom=std::clamp(rail.top+static_cast<LONG>(info.xyThumbBottom),thumb_top,rail.bottom);
     RECT thumb{rail.left+inset,thumb_top,rail.right-inset,thumb_bottom};
-    if(thumb.right>thumb.left&&thumb.bottom>thumb.top)chrome::fill(dc,thumb,RGB(77,94,110));
+    if(thumb.right>thumb.left&&thumb.bottom>thumb.top)chrome::fill(dc,thumb,carbon::steel);
     const int button=std::min<int>(info.dxyLineButton,(rail.bottom-rail.top)/2);
     if(button>0){
         const int x=(rail.left+rail.right)/2,d=chrome::px(h,3);
@@ -198,6 +199,71 @@ inline void install_combo_scroll(HWND h) noexcept {
     COMBOBOXINFO info{};info.cbSize=sizeof(info);
     if(GetComboBoxInfo(h,&info)&&info.hwndList)install_studio_scroll(info.hwndList);
 }
+// Keep owner-drawn buttons native. Track just the transition across a
+// boundary rather than redrawing the entire editor on pointer movement.
+inline LRESULT CALLBACK studio_hover(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR hot){
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,studio_hover,id);
+    if(msg==WM_MOUSEMOVE&&!hot){
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};
+        if(TrackMouseEvent(&track)){
+            SetWindowSubclass(h,studio_hover,id,1);
+            InvalidateRect(h,nullptr,FALSE);
+        }
+    }else if((msg==WM_MOUSELEAVE||msg==WM_ENABLE)&&hot){
+        SetWindowSubclass(h,studio_hover,id,0);
+        InvalidateRect(h,nullptr,FALSE);
+    }
+    return DefSubclassProc(h,msg,wp,lp);
+}
+inline bool hovered(HWND h) noexcept {
+    DWORD_PTR hot=0;
+    return GetWindowSubclass(h,studio_hover,42,&hot)&&hot&&IsWindowEnabled(h);
+}
+inline BOOL CALLBACK install_hover(HWND h,LPARAM){
+    wchar_t name[16]{};
+    if(GetClassNameW(h,name,16)&&lstrcmpiW(name,L"Button")==0&&
+       (GetWindowLongPtrW(h,GWL_STYLE)&BS_TYPEMASK)==BS_OWNERDRAW)
+        SetWindowSubclass(h,studio_hover,42,0);
+    return TRUE;
+}
+// Draw existing dialog buttons in their native device coordinates. The
+// text, enabled state, default action and keyboard focus stay with USER32.
+inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false,
+                          COLORREF accent=carbon::bronze,COLORREF backdrop=carbon::canvas){
+    if(d.CtlType!=ODT_BUTTON)return false;
+    auto r=d.rcItem;const auto dc=d.hDC;
+    const bool disabled=(d.itemState&ODS_DISABLED)!=0;
+    const bool pressed=(d.itemState&ODS_SELECTED)!=0;
+    const bool hot=hovered(d.hwndItem);
+    const auto face=disabled?carbon::panel:primary?(pressed?carbon::pressed:hot?carbon::light:accent):
+                    pressed||hot?carbon::hover:chosen?carbon::active:carbon::raised;
+    const auto edge=disabled?carbon::rule:primary||chosen?accent:hot?carbon::pressed:carbon::outline;
+    const auto ink=disabled?carbon::disabled:primary?carbon::inset:chosen?accent:carbon::silver;
+    chrome::fill(dc,r,backdrop);
+    const int radius=chrome::px(d.hwndItem,6);
+    const auto brush=CreateSolidBrush(face);const auto pen=CreatePen(PS_SOLID,1,edge);
+    if(brush&&pen){
+        const auto oldBrush=SelectObject(dc,brush),oldPen=SelectObject(dc,pen);
+        RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);
+        SelectObject(dc,oldPen);SelectObject(dc,oldBrush);
+    }
+    if(pen)DeleteObject(pen);
+    if(brush)DeleteObject(brush);
+    if(chosen){
+        const int pad=chrome::px(d.hwndItem,8);
+        chrome::fill(dc,{r.left+pad,r.bottom-chrome::px(d.hwndItem,3),r.right-pad,r.bottom-1},ink);
+    }
+    const auto font=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));
+    auto old=font?SelectObject(dc,font):nullptr;
+    wchar_t text[256]{};GetWindowTextW(d.hwndItem,text,256);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
+    DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+    if(old)SelectObject(dc,old);
+    if(d.itemState&ODS_FOCUS){
+        const auto pad=chrome::px(d.hwndItem,3);InflateRect(&r,-pad,-pad);DrawFocusRect(dc,&r);
+    }
+    return true;
+}
 // Preserve native keyboard, selection and accessibility behavior while
 // drawing the closed dropdown and check indicator with the Studio palette.
 inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR type){
@@ -206,7 +272,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
         const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
-        const auto border=focus?RGB(68,222,194):RGB(43,52,65);
+        const auto border=focus?carbon::bronze:carbon::outline;
         chrome::fill(dc,r,combo?chrome::line:chrome::canvas);
         wchar_t label[1024]{};
         RECT text=r;
@@ -222,7 +288,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
             const int d=chrome::px(h,14),y=(r.top+r.bottom-d)/2;
             RECT box{r.left+2,y,r.left+2+d,y+d};
             const bool checked=SendMessageW(h,BM_GETCHECK,0,0)==BST_CHECKED;
-            chrome::fill(dc,box,checked?RGB(68,222,194):chrome::line);
+            chrome::fill(dc,box,checked?carbon::bronze:chrome::line);
             auto b=CreateSolidBrush(border);if(b){FrameRect(dc,&box,b);DeleteObject(b);}
             if(checked){if(auto p=CreatePen(PS_SOLID,2,chrome::canvas)){auto old=SelectObject(dc,p);MoveToEx(dc,box.left+d/5,box.top+d/2,nullptr);LineTo(dc,box.left+d*2/5,box.top+d*3/4);LineTo(dc,box.left+d*4/5,box.top+d/4);SelectObject(dc,old);DeleteObject(p);}}
             text.left=box.right+chrome::px(h,7);
@@ -249,6 +315,7 @@ inline bool install_studio_field(HWND h,bool combo) noexcept {
 inline bool install_studio_chrome(HWND h) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
     if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))return false;
+    EnumChildWindows(h,install_hover,0);
     auto* state=new(std::nothrow) chrome::State;
     if(!state)return false;
     if(!SetWindowSubclass(h,chrome::proc,1,reinterpret_cast<DWORD_PTR>(state))){delete state;return false;}

@@ -10,7 +10,7 @@ unsigned validate(int w,int h){
     unsigned cases=0;
     for(unsigned count=5;count<=16;++count){
         StudioLayout l{w,h};auto g=l.graph_panel(),p=l.inspector();
-        check(g.w>=574&&g.h>=308&&p.w==270&&!intersects(g,p)&&l.graph().valid());
+        check(g.w>=574&&g.h>=308&&(l.console().enabled()?p.w==w:p.w==270)&&!intersects(g,p)&&l.graph().valid());
         const auto title=l.graph_title(),route=l.graph_action(false),test=l.graph_action(true),source=l.graph_source();
         check(!intersects(title,route)&&!intersects(route,test)&&title.w>0);
         check(route.y==test.y&&route.h==test.h&&route.y+route.h+5<=l.graph_header_rule());
@@ -19,17 +19,23 @@ unsigned validate(int w,int h){
         for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
             check(m.w>=75&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y+m.h<=l.graph().top);
-            check(m.y>=l.graph_header_rule()+6&&!intersects(m,route)&&!intersects(m,test));
+            check(!intersects(m,route)&&!intersects(m,test)&&!intersects(m,title));
+            if(l.console().enabled())check(m.y+m.h<=l.graph_header_rule());
+            else check(m.y>=l.graph_header_rule()+6);
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         const StudioRect toolbar{20,l.band_toolbar_y(),w-40,25};
-        check(p.x+p.w<=w-studio_margin&&p.y==g.y&&p.h==g.h);
+        check(p.x+p.w<=w-studio_margin);
         // The old filter toolbar is hidden in console mode.
         if(l.console().enabled()){
             check(g.y==l.console().content_top()&&g.h==l.console().panel_height()&&g.x==studio_margin);
-            check(g.y+g.h<=l.console().footer().y);
+            check(g.y+g.h<p.y&&p.y+p.h<l.console().footer().y);
+            check(l.graph().bottom-l.graph().top>=100);
+            check(source.x+source.w<=w-640&&source.y+source.h<=studio_workspace_top);
+            const auto expanded=StudioLayout{w,h,false}.graph();
+            check(expanded.right>=l.graph().right&&expanded.top==l.graph().top);
         }else{
-            check(!intersects(toolbar,g)&&!intersects(toolbar,p));
+            check(p.y==g.y&&p.h==g.h&&!intersects(toolbar,g)&&!intersects(toolbar,p));
             check(g.y==studio_workspace_top&&g.y+g.h<toolbar.y&&toolbar.y+toolbar.h<=h-43);
             check(g.x==studio_margin&&p.x+p.w==w-studio_margin&&p.x-(g.x+g.w)==studio_panel_gap&&g.y+g.h==h-92);
         }
@@ -55,7 +61,7 @@ int main(){
             check(MenuStyle::width(false,label,40)==MenuStyle::width(false,label)+40+MenuStyle::shortcut_gap);
         }
     }
-    for(const auto l:{StudioLayout{420,240},StudioLayout{900,610},StudioLayout{1920,1080},StudioLayout{3840,2160}}){
+    for(const auto l:{StudioLayout{420,240},StudioLayout{900,610},StudioLayout{1100,650},StudioLayout{1920,1080},StudioLayout{3840,2160}}){
         const auto g=l.graph();
         for(double hz:{20.,25.,630.,16000.,20000.})for(double db:{-24.,-6.,0.,14.,24.}){
             const auto r=l.band_readout(hz,db);
@@ -64,7 +70,7 @@ int main(){
         }
     }
     check(StudioLayout{100,80}.band_readout(630,0).w==0);
-    for(int w:{900,1100,1440,1919,1920,2560,3840})for(int h:{610,760,900,1440,2160})cases+=validate(w,h);
+    for(int w:{900,1099,1100,1199,1200,1440,1919,1920,2560,3840})for(int h:{610,649,650,760,900,1440,2160})cases+=validate(w,h);
     for(int width:{1920,2560,3840})for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u}){
         const int height=width==1920?1080:width==2560?1440:2160;
         const DpiGeometry d{dpi};

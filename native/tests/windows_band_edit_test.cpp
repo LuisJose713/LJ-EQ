@@ -1,4 +1,5 @@
 #include "../windows/editor_window.hpp"
+#include "../windows/studio_theme.hpp"
 #include "../windows/profile_dialog.hpp"
 #ifdef LJEQ_NATIVE_PREFLIGHT
 #include "../windows/native_advanced_dialog.hpp"
@@ -90,7 +91,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;
             check(GetMenuInfo(menu,&info)&&info.hbrBack,"main menu has custom background");
             LOGBRUSH brush{};
-            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==RGB(16,18,22),"main menu uses unified Studio canvas");
+            check(GetObjectW(info.hbrBack,sizeof(brush),&brush)==sizeof(brush)&&brush.lbColor==studio_ui::carbon::canvas,"main menu uses unified Studio canvas");
             MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
             check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
             MEASUREITEMSTRUCT bar_measure{};bar_measure.CtlType=ODT_MENU;bar_measure.itemData=mi.dwItemData;
@@ -109,7 +110,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             const auto painted=SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&sample));
             const auto fill_color=GetPixel(memory,static_cast<int>(bar_measure.itemWidth)-MulDiv(6,GetDpiForWindow(window),96),static_cast<int>(bar_measure.itemHeight)/2);
             SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
-            check(painted==TRUE&&(fill_color==RGB(29,38,44)||fill_color==RGB(30,39,45)),"selected menu item uses the Studio highlight");
+            check(painted==TRUE&&fill_color==studio_ui::carbon::hover,"selected menu item uses the Studio highlight");
             const auto mnemonic=SendMessageW(window,WM_MENUCHAR,MAKEWPARAM(L'C',0),reinterpret_cast<LPARAM>(menu));
             check(HIWORD(mnemonic)==MNC_EXECUTE&&LOWORD(mnemonic)==3,"configuration mnemonic selects correct menu");
         }
@@ -197,7 +198,9 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SetFocus(preamp);SetWindowTextW(preamp,original_preamp.c_str());SetFocus(hz);
         select(window,102,LJEQ_HIGH);
         check(!IsWindowEnabled(GetDlgItem(window,105))&&IsWindowEnabled(GetDlgItem(window,106)),"shelf uses slope");
+        if(layout.console().enabled())check(!IsWindowVisible(GetDlgItem(window,105))&&IsWindowVisible(GetDlgItem(window,106)),"only shelf slope is visible");
         select(window,102,LJEQ_BELL);
+        if(layout.console().enabled())check(IsWindowVisible(GetDlgItem(window,105))&&!IsWindowVisible(GetDlgItem(window,106)),"only bell Q is visible");
         check(IsWindowEnabled(GetDlgItem(window,105))&&!IsWindowEnabled(GetDlgItem(window,106)),"bell uses Q");
         SetWindowTextW(GetDlgItem(window,105),L"1,75");
 
@@ -260,7 +263,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto domain=GetDlgItem(window,122),channel=GetDlgItem(window,123);
         check(domain&&channel&&!IsWindowEnabled(channel),"linked editor controls");
         SendMessageW(domain,BM_CLICK,0,0);
-        check(value(domain)==L"EQ: L/R"&&IsWindowEnabled(channel),"select independent LR");
+        check(value(domain)==L"EQ L/R"&&IsWindowEnabled(channel),"select independent LR");
         const auto left=value(gain);
         SendMessageW(channel,BM_CLICK,0,0);
         check(value(channel)==L"Derecha"&&value(gain)==left,"clone original on entering LR");
@@ -270,11 +273,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(channel,BM_CLICK,0,0);
         check(value(gain)==L"-8","right edit survives selection");
         SendMessageW(domain,BM_CLICK,0,0);
-        check(value(domain)==L"EQ: M/S"&&value(channel)==L"Mid","select MS");
+        check(value(domain)==L"EQ M/S"&&value(channel)==L"Mid","select MS");
         SendMessageW(channel,BM_CLICK,0,0);
         check(value(channel)==L"Side"&&value(gain)==L"-8","second domain retained");
         SendMessageW(domain,BM_CLICK,0,0);
-        check(value(domain)==L"EQ: Stereo"&&value(gain)==left,"return to linked primary");
+        check(value(domain)==L"EQ estéreo"&&value(gain)==left,"return to linked primary");
         const auto prior_hz=value(hz),prior_gain=value(gain);
         const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         RECT normal{};GetWindowRect(window,&normal);
@@ -314,6 +317,16 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const ljeq::ConsoleLayout console{dpi.extent(wide_client.right),dpi.extent(wide_client.bottom)};
         if(!console.enabled())std::cerr<<"Cliente en DIP: "<<console.width<<" x "<<console.height<<'\n';
         check(console.enabled(),"activar consola amplia");
+        const auto within=[&](int id,ljeq::ConsoleRect r){
+            RECT bounds{};auto control=GetDlgItem(window,id);
+            if(!control||!IsWindowVisible(control)||!GetWindowRect(control,&bounds))return false;
+            MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&bounds),2);
+            return bounds.left>=dpi.px(r.x)&&bounds.top>=dpi.px(r.y)&&
+                   bounds.right<=dpi.px(r.x+r.w)&&bounds.bottom<=dpi.px(r.y+r.h);
+        };
+        check(within(104,console.inspector())&&within(6441,console.inspector()),"gain and dial share precision strip");
+        check(within(108,console.footer())&&within(126,console.footer()),"numeric and slider preamp share footer");
+        check(within(6420,console.bank())&&within(6450,console.bank()),"first band selector and fader in bank");
         const auto dial=GetDlgItem(window,6441);
         check(dial!=nullptr,"crear perilla de ganancia");
         check(IsWindowVisible(dial),"perilla de ganancia visible");
@@ -338,6 +351,17 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(std::stod(value(gain))>target_gain,"recorrido normal de la perilla");
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(gain)==prior_gain&&value(hz)==prior_hz,"un solo paso por arrastre");
+        // Click a frequency without moving the fader, then return to the
+        // original band. The selected profile and values must be unchanged.
+        SendMessageW(GetDlgItem(window,6450),BM_CLICK,0,0);
+        check(value(hz)!=prior_hz,"frequency button selects first band");
+        SendMessageW(GetDlgItem(window,6453),BM_CLICK,0,0);
+        check(value(hz)==prior_hz&&value(gain)==prior_gain,"frequency selection preserves gain");
+        check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"frequency selection preserves profile");
+        SendMessageW(window,WM_COMMAND,6322,0);
+        check(!IsWindowVisible(GetDlgItem(window,6450))&&IsWindowVisible(GetDlgItem(window,6420)),"hidden labels keep fader");
+        SendMessageW(window,WM_COMMAND,6322,0);
+        check(IsWindowVisible(GetDlgItem(window,6450)),"frequency preference restored");
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);
@@ -348,7 +372,18 @@ int main(){
     wchar_t dir[MAX_PATH]{},file[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,dir)||!GetTempFileNameW(dir,L"LEQ",0,file))return 1;
     DeleteFileW(file);
-    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);DeleteFileW(studio_ui::profile_backup(file).c_str());auto keys=std::filesystem::path(file);keys+=L".shortcuts";DeleteFileW(keys.c_str());auto prefs=std::filesystem::path(file);prefs+=L".preferences";DeleteFileW(prefs.c_str());}} cleanup{file};
+    struct Cleanup {
+        const wchar_t* file;
+        ~Cleanup(){
+            DeleteFileW(file);
+            DeleteFileW(studio_ui::profile_backup(file).c_str());
+            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view"}){
+                auto path=std::filesystem::path(file);
+                path+=suffix;
+                DeleteFileW(path.c_str());
+            }
+        }
+    } cleanup{file};
 #ifdef LJEQ_NATIVE_PREFLIGHT
     check_native_draft(file);
 #endif

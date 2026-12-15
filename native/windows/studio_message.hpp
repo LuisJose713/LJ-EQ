@@ -5,7 +5,7 @@
 #include "studio_resources.h"
 namespace studio_ui {
 namespace message_detail {
-inline constexpr COLORREF bg=RGB(16,18,22),panel=RGB(25,28,33),edge=RGB(48,53,59),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183),warning=RGB(245,184,104);
+inline constexpr COLORREF bg=carbon::canvas,panel=carbon::panel,edge=carbon::rule,fg=carbon::silver,muted=carbon::muted,accent=carbon::bronze,warning=carbon::warning;
 struct State{
     const wchar_t* title;const wchar_t* body;const wchar_t* primary;const wchar_t* secondary;bool cautious;
     HBRUSH background=CreateSolidBrush(bg);HFONT heading=nullptr;
@@ -38,19 +38,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_DRAWITEM&&lp){
         const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
         if(d.CtlID!=IDOK&&d.CtlID!=IDCANCEL)return FALSE;
-        RECT r=d.rcItem;FillRect(d.hDC,&r,s->background);
-        const bool primary=d.CtlID==IDOK,pressed=(d.itemState&ODS_SELECTED)!=0;
-        const auto color=primary?(pressed?RGB(99,166,150):s->cautious?warning:accent):pressed?edge:panel;
-        auto brush=CreateSolidBrush(color);auto pen=CreatePen(PS_SOLID,1,primary?color:edge);
-        if(brush&&pen){auto b=SelectObject(d.hDC,brush),p=SelectObject(d.hDC,pen);RoundRect(d.hDC,r.left,r.top,r.right,r.bottom,10,10);SelectObject(d.hDC,p);SelectObject(d.hDC,b);}
-        if(brush)DeleteObject(brush);if(pen)DeleteObject(pen);
-        wchar_t label[128]{};GetWindowTextW(d.hwndItem,label,128);
-        SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,primary?bg:fg);
-        auto f=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));auto old=f?SelectObject(d.hDC,f):nullptr;
-        DrawTextW(d.hDC,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-        if(old)SelectObject(d.hDC,old);
-        if(d.itemState&ODS_FOCUS){InflateRect(&r,-4,-4);DrawFocusRect(d.hDC,&r);}
-        return TRUE;
+        return dialog_action(d,d.CtlID==IDOK,false,s->cautious?warning:accent)?TRUE:FALSE;
     }
     if(msg==WM_CLOSE){EndDialog(dlg,IDCANCEL);return TRUE;}
     if(msg==WM_COMMAND&&(LOWORD(wp)==IDOK||LOWORD(wp)==IDCANCEL)){EndDialog(dlg,LOWORD(wp)==IDOK?IDYES:IDCANCEL);return TRUE;}

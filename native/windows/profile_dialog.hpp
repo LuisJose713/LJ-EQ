@@ -107,8 +107,13 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     try{
         if(msg==WM_INITDIALOG){
             install_studio_chrome(dlg);
+            SetWindowTextW(dlg,s->save?L"LJ-EQ Studio · Guardar perfil":L"LJ-EQ Studio · Abrir perfil");
+            for(int id:{IDC_PROFILE_FOLDER,IDC_PROFILE_NAME}){
+                const int pad=chrome::px(dlg,7);
+                SendDlgItemMessageW(dlg,id,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(pad,pad));
+            }
             auto list=GetDlgItem(dlg,IDC_PROFILE_LIST);RECT r{};GetClientRect(list,&r);
-            const int height=std::max(1,chrome::px(dlg,26));
+            const int height=std::max(1,chrome::px(dlg,32));
             SendMessageW(list,LB_SETITEMHEIGHT,0,height);
             s->page_size=std::max(1,static_cast<int>(r.bottom)/height);
             SendDlgItemMessageW(dlg,IDC_PROFILE_FOLDER,EM_SETLIMITTEXT,32767,0);
@@ -121,26 +126,27 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
         if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX){
             const bool edit=msg!=WM_CTLCOLORSTATIC;auto dc=reinterpret_cast<HDC>(wp);
-            SetTextColor(dc,chrome::ink);SetBkColor(dc,edit?chrome::line:chrome::canvas);
+            SetTextColor(dc,edit?chrome::ink:carbon::muted);SetBkColor(dc,edit?chrome::line:chrome::canvas);
             return reinterpret_cast<INT_PTR>(edit?s->field:s->background);
         }
         if(msg==WM_DRAWITEM&&lp){
             const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);RECT r=d.rcItem;
-            const bool focus=(d.itemState&ODS_FOCUS)!=0,sel=(d.itemState&ODS_SELECTED)!=0,disabled=(d.itemState&ODS_DISABLED)!=0;
-            const bool primary=d.CtlID==IDOK;
-            chrome::fill(d.hDC,r,primary?RGB(128,203,183):sel?chrome::hover:chrome::line);
-            wchar_t label[1024]{};
-            if(d.CtlType==ODT_LISTBOX){
-                if(d.itemID==UINT(-1))return TRUE;
-                if(d.itemData<s->entries.size()){
-                    const auto& e=s->entries[d.itemData];auto v=e.folder?L"[Carpeta] "+e.path.filename().wstring():e.path.filename().wstring();
-                    lstrcpynW(label,v.c_str(),1024);
-                }
-                r.left+=chrome::px(dlg,10);
-            }else GetWindowTextW(d.hwndItem,label,1024);
-            SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,primary?chrome::canvas:disabled?chrome::muted:chrome::ink);
-            DrawTextW(d.hDC,label,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS|(d.CtlType==ODT_LISTBOX?DT_LEFT:DT_CENTER));
-            if(focus)DrawFocusRect(d.hDC,&r);return TRUE;
+            if(d.CtlType==ODT_BUTTON)return dialog_action(d,d.CtlID==IDOK,false,carbon::bronze,chrome::canvas)?TRUE:FALSE;
+            if(d.CtlType!=ODT_LISTBOX)return FALSE;
+            const bool selected=(d.itemState&ODS_SELECTED)!=0;
+            chrome::fill(d.hDC,r,selected?carbon::active:chrome::line);
+            if(d.itemID==UINT(-1)||d.itemData>=s->entries.size())return TRUE;
+            const auto& entry=s->entries[d.itemData];
+            if(selected)chrome::fill(d.hDC,{r.left,r.top,r.left+chrome::px(dlg,3),r.bottom},carbon::bronze);
+            RECT type=r;type.left+=chrome::px(dlg,12);type.right=type.left+chrome::px(dlg,72);
+            SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,selected?carbon::light:chrome::muted);
+            const auto flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS|DT_LEFT;
+            DrawTextW(d.hDC,entry.folder?L"Carpeta":L"Perfil",-1,&type,flags);
+            r.left=type.right+chrome::px(dlg,8);r.right-=chrome::px(dlg,8);
+            SetTextColor(d.hDC,chrome::ink);
+            DrawTextW(d.hDC,entry.path.filename().c_str(),-1,&r,flags);
+            if(d.itemState&ODS_FOCUS)DrawFocusRect(d.hDC,&r);
+            return TRUE;
         }
         if(msg==WM_CLOSE){EndDialog(dlg,IDCANCEL);return TRUE;}
         if(msg==WM_COMMAND){

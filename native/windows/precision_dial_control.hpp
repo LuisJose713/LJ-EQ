@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_theme.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -54,22 +55,22 @@ inline bool install_dial_drag(HWND h) noexcept {
 }
 // Draw the same logical arc geometry as the native fallback, but in
 // floating-point DIPs with antialiased curves, round strokes and DirectWrite.
-inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF background,const wchar_t* name) {
+inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF background) {
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const unsigned dpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;
     const int pw=r.right-r.left,ph=r.bottom-r.top;
     if(pw<=0||ph<=0)return false;
     const float w=pw*96.f/dpi,height=ph*96.f/dpi;
-    const float cx=w*.5f,cy=(height-19.f)*.5f;
-    const float radius=std::min(w*.5f-9.f,cy-5.f);
+    const float cx=w*.5f,cy=height*.5f;
+    const float radius=std::min(w*.5f-5.f,cy-5.f);
     if(radius<6.f)return false;
     static thread_local Canvas canvas;
     static thread_local BackBuffer buffer;
     auto dc=buffer.acquire(d.hdc,pw,ph);
     if(!dc||!canvas.begin(dc,r,dpi))return false;
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?RGB(128,203,183):RGB(104,111,118);
-    const COLORREF edge=RGB(58,64,70),body=RGB(34,39,44);
+    const COLORREF accent=enabled?carbon::bronze:carbon::disabled;
+    const COLORREF edge=carbon::outline,body=carbon::raised;
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,float rad){
         const double a=(135.+270.*t)*std::numbers::pi/180.;
@@ -83,26 +84,30 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
         for(unsigned i=0;i<=segments;++i)points[i]=at(end*i/segments,radius);
         canvas.menu_path(std::span<const D2D1_POINT_2F>(points.data(),segments+1),color,stroke);
     };
-    arc(1.,edge,2.f);arc(u,accent,2.1f);
+    for(unsigned j=0;j<=8;++j){
+        const auto a=at(j/8.,radius+2.f),b=at(j/8.,radius+4.f);
+        canvas.line(a.x,a.y,b.x,b.y,j==4?carbon::muted:carbon::steel);
+    }
+    arc(1.,edge,2.f);arc(u,accent,2.4f);
     const float inner=radius-5.f;
     canvas.circle(cx,cy,inner,body,edge,.9f);
     const std::array<D2D1_POINT_2F,2> pointer{{at(u,inner*.38f),at(u,std::max(1.f,inner-3.f))}};
     canvas.menu_path(pointer,accent,1.8f);
-    canvas.label(name,0,height-19.f,w,18.f,enabled?RGB(228,231,235):RGB(160,168,176),Canvas::caption,true);
+
     if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
     if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
     return true;
 }
-inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,const wchar_t* name) noexcept {
+inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background) noexcept {
     if(d.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
-    try{if(paint_precision_dial_vector(d,background,name))return CDRF_SKIPDEFAULT;}catch(...){}
+    try{if(paint_precision_dial_vector(d,background))return CDRF_SKIPDEFAULT;}catch(...){}
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const auto dpi=GetDpiForWindow(h);const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?RGB(128,203,183):RGB(104,111,118),edge=RGB(58,64,70);
+    const COLORREF accent=enabled?carbon::bronze:carbon::disabled,edge=carbon::outline;
     auto fill=CreateSolidBrush(background);if(fill){FillRect(d.hdc,&r,fill);DeleteObject(fill);}
-    const int cx=(r.left+r.right)/2,cy=(r.top+r.bottom-px(15))/2;
-    const int radius=std::min(int(r.right-r.left)/2-px(7),cy-px(5));
+    const int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+    const int radius=std::min(int(r.right-r.left)/2-px(5),cy-px(5));
     if(radius<px(6))return CDRF_SKIPDEFAULT;
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,int rad){const double a=(135.+270.*t)*std::numbers::pi/180.;return POINT{cx+LONG(std::lround(rad*std::cos(a))),cy+LONG(std::lround(rad*std::sin(a)))};};
@@ -113,7 +118,7 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,con
     };
     arc(1,edge);if(u>0)arc(u,accent);
     const int inner=radius-px(5);
-    auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(RGB(39,43,48));
+    auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(carbon::raised);
     if(pen&&body){
         auto oldpen=SelectObject(d.hdc,pen),oldbrush=SelectObject(d.hdc,body);
         Ellipse(d.hdc,cx-inner,cy-inner,cx+inner,cy+inner);
@@ -122,12 +127,6 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,con
     if(pen)DeleteObject(pen);if(body)DeleteObject(body);
     auto pointer=CreatePen(PS_SOLID,px(2),accent);
     if(pointer){auto old=SelectObject(d.hdc,pointer);auto a=at(u,inner/3),b=at(u,std::max(1,inner-px(3)));MoveToEx(d.hdc,a.x,a.y,nullptr);LineTo(d.hdc,b.x,b.y);SelectObject(d.hdc,old);DeleteObject(pointer);}
-    RECT label{r.left,r.bottom-px(17),r.right,r.bottom};
-    const auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));
-    auto oldfont=font?SelectObject(d.hdc,font):nullptr;
-    SetBkMode(d.hdc,TRANSPARENT);SetTextColor(d.hdc,enabled?RGB(228,231,235):RGB(160,168,176));
-    DrawTextW(d.hdc,name,-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-    if(oldfont)SelectObject(d.hdc,oldfont);
     if(GetFocus()==h){InflateRect(&r,-px(1),-px(1));DrawFocusRect(d.hdc,&r);}
     return CDRF_SKIPDEFAULT;
 }

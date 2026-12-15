@@ -11,7 +11,7 @@
 
 namespace studio_ui {
 namespace stereo_detail {
-inline constexpr COLORREF bg=RGB(16,18,22),panel=RGB(25,28,33),edge=RGB(48,53,59),fg=RGB(228,231,235),muted=RGB(160,168,176),accent=RGB(128,203,183);
+inline constexpr COLORREF bg=carbon::canvas,panel=carbon::panel,edge=carbon::rule,fg=carbon::silver,muted=carbon::muted,accent=carbon::bronze;
 inline constexpr const wchar_t* channel_names[]={L"Estéreo",L"Mono (L+R)",L"Solo izquierda",L"Solo derecha",L"Intercambiar L/R"};
 struct State {
     ljeq_settings_v1* output;
@@ -55,16 +55,7 @@ inline bool draw_button(const DRAWITEMSTRUCT& d,const State& s){
     const bool mode=d.CtlID>=IDC_MODE_STEREO&&d.CtlID<=IDC_MODE_SWAP;
     if(!mode&&d.CtlID!=IDOK&&d.CtlID!=IDCANCEL&&d.CtlID!=IDC_STEREO_RESET)return false;
     const bool chosen=mode&&s.mode==d.CtlID-IDC_MODE_STEREO;
-    const bool primary=d.CtlID==IDOK,pressed=(d.itemState&ODS_SELECTED)!=0;
-    const auto r=d.rcItem;const auto dc=d.hDC;fill(dc,r,bg);
-    const COLORREF color=primary?(pressed?RGB(99,166,150):accent):chosen?RGB(29,45,48):pressed?RGB(33,43,52):panel;
-    rounded(dc,r,color,primary||chosen?accent:edge,px(d.hwndItem,9));
-    wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);
-    auto font=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));auto previous=font?SelectObject(dc,font):nullptr;
-    text(dc,r,label,primary?bg:chosen?accent:fg,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-    if(previous)SelectObject(dc,previous);
-    if(d.itemState&ODS_FOCUS){RECT f=r;InflateRect(&f,-px(d.hwndItem,4),-px(d.hwndItem,4));DrawFocusRect(dc,&f);}
-    return true;
+    return dialog_action(d,d.CtlID==IDOK,chosen);
 }
 inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d,const State&){
     const HWND h=d.hdr.hwndFrom;

@@ -25,10 +25,41 @@ final class SignalReadingTests: XCTestCase {
         let mailbox = SignalMailbox()
         mailbox.ingest(buffer)
         let reading = try XCTUnwrap(mailbox.consume())
+        XCTAssertTrue(reading.hasSamples)
+        XCTAssertFalse(SignalReading().hasSamples)
         XCTAssertEqual(reading.peakL, 0, accuracy: 0.01)
         XCTAssertEqual(reading.rmsL, -6.02, accuracy: 0.05)
         XCTAssertEqual(reading.peakR, -90, accuracy: 0.01)
         XCTAssertTrue(reading.clipped)
         XCTAssertNil(mailbox.consume())
+    }
+    // A known window at the meter input. This exercises the visual reading,
+    // independently of playback, the hardware route and the filter coefficients.
+    func testConsoleMeterWindow() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096))
+        buffer.frameLength = 4096
+        let data = try XCTUnwrap(buffer.floatChannelData)
+        let levels: [Double] = [-46,-38,-27,-29,-35,-51,-56,-45,-36,-51,-44,-55,-42,-54,-67,-73]
+        for i in 0..<4096 {
+            var sample = 0.0
+            for j in levels.indices {
+                let hz = Double(EQSettings.frequencies[j])
+                let phase = 2 * Double.pi * Double(i) * hz / 48000 + 0.7 * Double(j)
+                sample += pow(10.0, levels[j] / 20) * sin(phase)
+            }
+            data[0][i] = Float(sample)
+            data[1][i] = data[0][i] * 0.78
+        }
+        let mailbox = SignalMailbox()
+        mailbox.ingest(buffer)
+        let frame = try XCTUnwrap(mailbox.consume())
+        XCTAssertTrue(frame.hasSamples)
+        XCTAssertFalse(frame.clipped)
+        XCTAssertEqual(frame.peakL, -17.59, accuracy: 0.02)
+        XCTAssertEqual(frame.peakR, -19.75, accuracy: 0.02)
+        XCTAssertEqual(frame.rmsL, -26.86, accuracy: 0.02)
+        XCTAssertEqual(frame.rmsR, -29.02, accuracy: 0.02)
+        XCTAssertEqual(frame.bands[3], -29.0, accuracy: 0.1)
     }
 }

@@ -17,6 +17,7 @@ final class StudioAudio: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var progress: Double = 0
     var eqSampleRate: Double? { file?.processingFormat.sampleRate }
+    var sourceChannels: Int? { file.map { Int($0.processingFormat.channelCount) } }
     private var file: AVAudioFile?
     private var scopedURL: URL?
     private var engine: AVAudioEngine?
@@ -55,7 +56,7 @@ final class StudioAudio: ObservableObject {
             progress = 0
             title = url.lastPathComponent
             let fmt = candidate.fileFormat
-            format = "\(Int(fmt.sampleRate)) Hz · \(fmt.channelCount) canal(es)"
+            format = "\(Int(fmt.sampleRate)) Hz · " + (fmt.channelCount == 1 ? "Mono" : "Estéreo")
             error = nil
         } catch {
             if scoped { url.stopAccessingSecurityScopedResource() }
@@ -360,7 +361,13 @@ final class StudioAudio: ObservableObject {
     func setBypass(_ value: Bool) { settings.bypass = value; changed() }
     func preset(_ name: String) {
         guard let values = EQSettings.presets.first(where: { $0.0 == name })?.1 else { return }
-        settings.gains = values
+        applyGains(values)
+    }
+    func applyGains(_ values: [Float]) {
+        var next = settings
+        next.gains = values
+        guard next.isValid, next.gains != settings.gains else { return }
+        settings = next
         changed()
     }
     func flushSettings() { pendingSave?.cancel(); settings.save() }

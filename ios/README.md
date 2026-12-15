@@ -2,6 +2,23 @@
 
 Implementación independiente de Windows. SwiftUI + AVAudioEngine + AVAudioUnitEQ, con 16 bandas paramétricas de frecuencia fija y ganancia ajustable en tiempo real. No reutiliza todavía el DSP C++.
 
+## Consola táctil de Studio
+
+La aplicación usa las 16 frecuencias fijas de la unidad de audio de iOS. La curva turquesa une las ganancias configuradas en dB sobre una escala de frecuencia logarítmica. La línea discontinua gris indica bypass. El preamp se muestra aparte. La curva de controles no representa la respuesta acústica medida ni la suma de los filtros.
+
+- **EQ**. Toca una frecuencia para seleccionarla y arrastra verticalmente para cambiar su ganancia. Los botones − y + ajustan 0,5 dB. La flecha circular devuelve solo la banda seleccionada a 0 dB. El control de escala permite elegir entre ±24 dB y la escala automática de ±12 o ±24 dB. El botón de ampliar oculta los faders.
+- **Faders**. Cada columna recibe al menos 44 puntos en los anchos habituales. Se muestran 16 columnas desde 704 puntos, ocho desde 352 y cuatro por debajo. El banco sigue a la banda seleccionada. En horizontal compacto, la gráfica y los faders aparecen lado a lado. En iPad ancho se añade un inspector con ganancia, balance y fuente.
+- **Análisis**. La envolvente azul interpola 16 estimaciones de amplitud del canal izquierdo o mono. La escala derecha corresponde a esa envolvente. En Análisis puedes tocar una barra, recorrer los centros con las flechas o fijar una lectura. La pausa o el cierre de la pista descartan la lectura fijada. Una raya indica ausencia de medición. Una señal por debajo del piso de visualización se indica como ≤−90 dBFS.
+- **Perfiles**. Guarda las 16 ganancias en A durante la sesión. Edita B o elige uno de los siete perfiles y pulsa Intercambiar. Esto conserva la posición, el balance, el bypass y la política de margen. La ganancia efectiva puede cambiar si el margen automático está activo. La línea ámbar discontinua muestra A y la turquesa muestra B. Se comparan los controles guardados, incluso los que no están disponibles en la pista actual.
+- **Audio**. Abre un archivo y pulsa reproducir. Aquí se conservan el control de posición, pausa, parada, cierre, balance y margen automático. La carpeta superior da acceso al selector de archivos. La barra inferior distingue el preamp solicitado de la ganancia efectiva del EQ, que pasa a 0 dB en bypass.
+
+### Validación visual pendiente en Xcode
+
+1. Prueba en iPhone vertical y horizontal, iPad y ventana dividida. Alterna bancos, gira con la banda de 16 kHz seleccionada, amplía la gráfica y ajusta usando VoiceOver y los botones de medio decibelio.
+2. Abre una pista a 22.050 Hz, comprueba que la selección se desplaza a una banda disponible y que se conservan las tres bandas inactivas. Vuelve a una fuente a 48 kHz.
+3. Guarda A, cambia de perfil e intercambia dos veces. Comprueba el retorno de las ganancias, el balance y el preamp solicitado. Fija la lectura de Análisis y pausa para confirmar que vuelve a indicar ausencia de datos.
+4. Verifica la pausa remota, la continuidad en segundo plano y la desconexión de auriculares. El banco de pruebas incluye una ventana sintética de 4096 muestras a 48 kHz para comprobar picos, RMS y espectro a la entrada del analizador. Es independiente de las pruebas de renderizado PCM.
+
 ## Compilar
 En macOS con Xcode y XcodeGen instalados:
 ```sh
@@ -51,7 +68,7 @@ El script Validar-iOS.sh puede ejecutarse sin argumentos: selecciona un simulado
 Las primeras dos ejecuciones se detuvieron en checkout con `fatal: couldn't find remote ref` al solicitar identificadores de 64 caracteres. Se alinea la inicialización Git con el formato SHA-256 empleado por el flujo Windows y se comprueba la revisión exacta del evento antes de compilar. Esta corrección requiere una ejecución nueva para confirmar el diagnóstico; no se han ejecutado XCTest ni la compilación de Swift en las ejecuciones fallidas. En pull_request, GITHUB_SHA corresponde al commit de integración de prueba; en push corresponde a la revisión de la rama.
 
 ## Alcance móvil ligero
-Priorizar estabilidad y las funciones existentes: 16 bandas, perfiles, preamplificación, balance, análisis de señal, reproducción local y de fondo, controles remotos y persistencia. Posponer AUv3, EQ independiente L/R y Mid/Side. El panel de EQ usa una fila de 16 bandas cuando hay ancho suficiente o dos filas de ocho en espacios compactos, con desplazamiento de respaldo. El nombre del perfil se calcula según las ganancias reales. Pendiente validar visualmente iPhone e iPad en ambas orientaciones y con tamaños de texto de accesibilidad. Dos pruebas de nombre de perfil añadidas; pendientes de CI.
+Priorizar estabilidad y las funciones existentes: 16 bandas, perfiles, preamplificación, balance, análisis de señal, reproducción local y de fondo, controles remotos y persistencia. Posponer AUv3, EQ independiente L/R y Mid/Side. El panel de EQ usa una fila de 16 bandas cuando hay ancho suficiente y bancos de ocho o cuatro en ventanas más estrechas. El nombre del perfil se calcula según las ganancias reales. Pendiente validar visualmente iPhone e iPad en ambas orientaciones y con tamaños de texto de accesibilidad. Dos pruebas de nombre de perfil añadidas; pendientes de CI.
 
 ## Bandas disponibles por pista
 

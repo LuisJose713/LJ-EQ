@@ -25,7 +25,7 @@ struct TrackPositionView: View {
                 Text(time(draft ?? audio.progress))
                 Spacer()
                 Text(time(audio.duration))
-            }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }.font(.caption2.monospacedDigit()).foregroundStyle(StudioInk.muted)
         }
         .task(id: active && audio.playing) {
             guard active, audio.playing else { return }

@@ -7,6 +7,7 @@ struct SignalReading: Equatable {
     var rmsL: Float = -90
     var rmsR: Float = -90
     var clipped = false
+    var hasSamples = false
     var bands = Array(repeating: Float(-90), count: EQSettings.frequencies.count)
 
     static func decibels(_ value: Double) -> Float {
@@ -102,7 +103,7 @@ final class SignalMailbox: @unchecked Sendable {
                                     peakR: SignalReading.decibels(peakR),
                                     rmsL: SignalReading.decibels(sqrt(sumL / Double(frames))),
                                     rmsR: SignalReading.decibels(sqrt(sumR / Double(frames))),
-                                    clipped: clipped)
+                                    clipped: clipped, hasSamples: true)
         let sampleRate = rate
         frames = 0; sumL = 0; sumR = 0
         peakL = 0; peakR = 0; clipped = false

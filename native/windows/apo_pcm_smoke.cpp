@@ -715,6 +715,43 @@ bool format_matrix(GetFactory get){
         a.u32Signature=b.u32Signature=APO_CONNECTION_DESCRIPTOR_SIGNATURE;
         APO_CONNECTION_DESCRIPTOR* ins[]={&a};APO_CONNECTION_DESCRIPTOR* outs[]={&b};
         if(cfg->LockForProcess(1,ins,1,outs)!=S_OK)return false;
+        // A neutral APO must preserve every representable 24-bit PCM value
+        // delivered in the host's Float32 buffers, even near the noise floor
+        // and full scale. No assertion about the upstream mixer or DAC.
+        {
+            HNSTIME latency=-1;
+            if(apo->GetLatency(&latency)!=S_OK||latency!=0)return false;
+            std::array<float,total*2> original{},result{};
+            uint32_t rng=0x7137a991u;
+            constexpr int32_t edge[]={-8388608,-8388607,-2,-1,0,1,2,8388606,8388607};
+            for(unsigned i=0;i<total*channels;++i){
+                rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
+                const int32_t value=i<sizeof(edge)/sizeof(edge[0])?edge[i]:
+                    static_cast<int32_t>(rng&0xffffffu)-8388608;
+                original[i]=static_cast<float>(value)/8388608.f;
+            }
+            APO_CONNECTION_PROPERTY in{},out{};
+            in.u32Signature=out.u32Signature=APO_CONNECTION_PROPERTY_SIGNATURE;
+            APO_CONNECTION_PROPERTY* inputs[]={&in};APO_CONNECTION_PROPERTY* outputs[]={&out};
+            auto verify=[&](float* src,float* dst,unsigned frames,unsigned offset){
+                in.pBuffer=reinterpret_cast<UINT_PTR>(src);out.pBuffer=reinterpret_cast<UINT_PTR>(dst);
+                in.u32ValidFrameCount=frames;in.u32BufferFlags=BUFFER_VALID;
+                rt->APOProcess(1,inputs,1,outputs);
+                if(out.u32ValidFrameCount!=frames||out.u32BufferFlags!=BUFFER_VALID)return false;
+                for(unsigned i=0;i<frames*channels;++i)if(dst[i]!=original[offset*channels+i]){
+                    std::cerr<<"Neutral APO changed 24-bit PCM at "<<rate<<" Hz, "<<channels<<" ch, sample "<<offset*channels+i<<"\n";return false;
+                }
+                return true;
+            };
+            if(!verify(original.data(),result.data(),total,0))return false;
+            result=original;
+            for(unsigned start=0;start<total;){
+                const auto frames=std::min(127u,total-start);
+                auto* data=result.data()+start*channels;
+                if(!verify(data,data,frames,start))return false;
+                start+=frames;
+            }
+        }
         ljeq_settings_v1 s{};if(ljeq_defaults(&s,sizeof(s))!=LJEQ_OK)return false;
         s.count=16;s.preamp_db=-3;
         for(unsigned i=0;i<16;++i){

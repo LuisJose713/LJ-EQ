@@ -71,6 +71,17 @@ jobs:
         run: |
           ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^(native_|windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)$)' -E '^native_.*budget$'
           if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+      - name: Verify deterministic recovery and filter transition budgets
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^native_(recovery|transition)_budget$'
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery or transition regression' }
+      - name: Record synthetic DSP performance and verify signal invariants
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --verbose --no-tests=error -R '^native_(realtime|full_dsp|live_analysis)_budget$'
+          if ($LASTEXITCODE -ne 0) { throw 'DSP performance harness functional regression' }
+          Write-Output 'Timing statistics on hosted CI are informational, not hardware latency or CPU certification.'
       - name: Verify all 16 bands through native system APO on synthetic PCM
         shell: pwsh
         run: |

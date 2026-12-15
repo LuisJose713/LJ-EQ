@@ -24,7 +24,11 @@ public:
         if(!input||!frames)return 0;
         const auto w=write.load(std::memory_order_relaxed),r=read.load(std::memory_order_acquire);
         const auto n=std::min(frames,Capacity-static_cast<std::size_t>(w-r));
-        for(std::size_t f=0;f<n;++f)for(std::size_t c=0;c<Channels;++c)data[((w+f)&(Capacity-1))*Channels+c]=input[f*Channels+c];
+        // At most two contiguous copies, avoiding ring-mask arithmetic for each frame.
+        const auto offset=static_cast<std::size_t>(w)&(Capacity-1);
+        const auto first=std::min(n,Capacity-offset);
+        if(first)std::copy_n(input,first*Channels,data.data()+offset*Channels);
+        if(n>first)std::copy_n(input+first*Channels,(n-first)*Channels,data.data());
         write.store(w+n,std::memory_order_release);
         if(n<frames)dropped.fetch_add(frames-n,std::memory_order_relaxed);
         return n;
@@ -33,9 +37,12 @@ public:
         if(!output||!frames)return 0;
         const auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
         const auto n=std::min(frames,static_cast<std::size_t>(w-r));
-        for(std::size_t f=0;f<n;++f)for(std::size_t c=0;c<Channels;++c)output[f*Channels+c]=data[((r+f)&(Capacity-1))*Channels+c];
+        const auto offset=static_cast<std::size_t>(r)&(Capacity-1);
+        const auto first=std::min(n,Capacity-offset);
+        if(first)std::copy_n(data.data()+offset*Channels,first*Channels,output);
+        if(n>first)std::copy_n(data.data(),(n-first)*Channels,output+first*Channels);
         read.store(r+n,std::memory_order_release);
-        for(std::size_t f=n;f<frames;++f)for(std::size_t c=0;c<Channels;++c)output[f*Channels+c]=0;
+        if(n<frames)std::fill_n(output+n*Channels,(frames-n)*Channels,0.f);
         if(n<frames)missing.fetch_add(frames-n,std::memory_order_relaxed);
         return n;
     }

@@ -11,7 +11,7 @@ La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones veri
 
 ## Construir en Windows
 
-Abre Developer PowerShell de Visual Studio con CMake, SDK de Windows y NSIS instalados:
+Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script detecta NSIS y lo reutiliza; si falta, instala el paquete `NSIS.NSIS` mediante WinGet (Microsoft App Installer) y localiza `makensis.exe` sin reiniciar la consola. La primera instalación puede necesitar Internet y autorización UAC. NSIS solo se usa para construir el Setup, no para ejecutar Studio:
 
 ```powershell
 .\Crear-native-installer.cmd

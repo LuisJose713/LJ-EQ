@@ -19,7 +19,7 @@ Abre Developer PowerShell de Visual Studio con CMake, SDK de Windows y NSIS inst
 
 El script compila Studio, ejecuta las pruebas y genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages`. Cierra Studio antes de actualizar. La instalación predeterminada usa `C:\Program Files\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
 
-[Crear-native-installer.cmd](Crear-native-installer.cmd) fija `LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO=OFF`. El instalador generado con esta configuración deja la instalación de Equalizer APO a cargo del usuario. Si ya está instalado, Studio puede vincularlo a la salida compatible. Si falta, revisa la configuración en **Audio**. La oferta de descarga durante la instalación pertenece a una opción de compilación independiente.
+[Crear-native-installer.cmd](Crear-native-installer.cmd) habilita `LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO=ON`: el Setup ofrece descargar e instalar Equalizer APO si falta, con confirmación explícita y verificación SHA-256 del instalador oficial. No instala el APO propio experimental ni sustituye automáticamente instalaciones existentes. Selecciona la salida física en el selector de Equalizer APO, activa las mejoras de Windows y reinicia si se solicita. Comprueba el enlace, los permisos y la prueba temporal de -18 dB desde **Audio**; guardar filtros no confirma procesamiento audible.
 
 El candidato incluye el diagnóstico de solo lectura y deja fuera el registro y la instalación del APO propio experimental. Para generar el EXE de Studio basta el SDK de Windows junto con las herramientas de compilación anteriores. El WDK y las herramientas de catálogos se reservan para las pruebas del componente de audio.
 

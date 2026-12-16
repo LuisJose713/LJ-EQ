@@ -1244,7 +1244,13 @@ void layout(HWND hwnd,App& a){
     const auto s=studio(hwnd);
     const bool compact=s.compact();
     const auto captured=GetCapture();
-    if(captured&&std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
+    if(captured){
+        const bool hide_master=compact&&captured==a.gain_slider;
+        const bool hide_fader=!s.graphic&&std::find(a.band_faders.begin(),a.band_faders.end(),captured)!=a.band_faders.end();
+        if(hide_master)a.gain_tracking=false;
+        if(hide_fader)a.band_tracking=-1;
+        if(hide_master||hide_fader||std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
+    }
     a.bank_width=0;a.focus_band=LJEQ_MAX_BANDS;a.hovered_band=LJEQ_MAX_BANDS;
     // Resize is presentation-only. Move focus before hiding the active editor.
     if(compact){
@@ -2881,11 +2887,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         const auto found=std::find(a->band_faders.begin(),a->band_faders.end(),child);
         if(!child||found==a->band_faders.end())break;
+        // The frequency buttons remain visible in the full curve view even
+        // when the faders are hidden. Ignore late slider notifications.
+        if(!studio(hwnd).graphic||!IsWindowVisible(child)){a->band_tracking=-1;return 0;}
         const unsigned i=static_cast<unsigned>(found-a->band_faders.begin());
         const auto code=LOWORD(wp);
         if(code==TB_ENDTRACK){a->band_tracking=-1;submit_system_profile(*a,true);return 0;}
         auto settings=a->model.draft();
-        if(a->syncing_fields||!a->session_ready||!studio(hwnd).console().bank_visible()||i>=settings.count||settings.bypass||!settings.bands[i].enabled||a->solo||a->audio_probe||a->dragging){
+        if(a->syncing_fields||!a->session_ready||i>=settings.count||settings.bypass||!settings.bands[i].enabled||a->solo||a->audio_probe||a->dragging){
             a->band_tracking=-1;fields(*a);return 0;
         }
         if(code>TB_ENDTRACK)return 0;
@@ -2901,6 +2910,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_HSCROLL:{
         if(!a->gain_slider||reinterpret_cast<HWND>(lp)!=a->gain_slider)break;
+        if(studio(hwnd).compact()||!IsWindowVisible(a->gain_slider)){
+            a->gain_tracking=false;
+            SendMessageW(a->gain_slider,TBM_SETPOS,FALSE,ljeq::gain_slider_position(a->model.draft().preamp_db));
+            return 0;
+        }
         if(a->syncing_fields||!a->session_ready||a->model.draft().bypass||a->dragging||a->solo||a->audio_probe){a->gain_tracking=false;fields(*a);return 0;}
         const auto code=LOWORD(wp);
         if(code==TB_ENDTRACK){a->gain_tracking=false;submit_system_profile(*a,true);return 0;}
@@ -3222,6 +3236,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 SetWindowTextW(a->status,id==enable_id?L"Estado de banda actualizado":settings.bypass?L"Filtros y preamp del canal omitidos · Dinámica y protección independientes":L"EQ activo");
             }
         }else if(id==preset_id&&event==CBN_SELCHANGE){
+            if(studio(hwnd).compact()||!IsWindowVisible(a->preset)){
+                set_combo_if_changed(a->preset,a->active_preset);return 0;
+            }
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
             if(index>=normal_presets+3&&index<=total_presets){
                 // Never switch a running native laboratory or unsupported live route.

@@ -295,8 +295,21 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         RECT normal{};GetWindowRect(window,&normal);
         RECT compact_bounds{0,0,dpi.px(460),dpi.px(280)};
         AdjustWindowRectExForDpi(&compact_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
+        const auto master=GetDlgItem(window,126);
+        const auto master_tick=SendMessageW(master,TBM_GETPOS,0,0);
+        SetCapture(master);
         SetWindowPos(window,nullptr,0,0,compact_bounds.right-compact_bounds.left,compact_bounds.bottom-compact_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check(only_panel(),"compact shows just the EQ panel, tabs, undo and redo");
+        check(GetCapture()!=master,"compact releases the hidden master slider");
+        SendMessageW(master,TBM_SETPOS,TRUE,master_tick<120?master_tick+10:master_tick-10);
+        SendMessageW(window,WM_HSCROLL,TB_THUMBPOSITION,reinterpret_cast<LPARAM>(master));
+        SendMessageW(window,WM_HSCROLL,TB_ENDTRACK,reinterpret_cast<LPARAM>(master));
+        check(value(preamp)==prior_preamp&&SendMessageW(master,TBM_GETPOS,0,0)==master_tick,
+              "late master notification cannot change the preamp in compact view");
+        select(window,113,prior_preset==2?5:2);
+        check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset&&
+              value(hz)==prior_hz&&value(gain)==prior_gain&&value(preamp)==prior_preamp,
+              "late selection from the hidden preset cannot replace the compact EQ");
         RECT compact_client{};GetClientRect(window,&compact_client);
         const ljeq::StudioLayout compact_layout{dpi.extent(compact_client.right),dpi.extent(compact_client.bottom)};
         check(compact_layout.compact()&&compact_layout.graph().top>compact_layout.graph_title().y+compact_layout.graph_title().h,"compact keys above curve");
@@ -337,14 +350,21 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
         check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,113))&&IsWindowVisible(GetDlgItem(window,126)),
               "restore native menu, preset and master gain");
+        SendMessageW(compact_fader,TBM_SETPOS,TRUE,new_tick);
+        SendMessageW(window,WM_VSCROLL,TB_THUMBPOSITION,reinterpret_cast<LPARAM>(compact_fader));
+        SendMessageW(window,WM_VSCROLL,TB_ENDTRACK,reinterpret_cast<LPARAM>(compact_fader));
+        check(value(gain)==prior_gain&&value(hz)==prior_hz,"late fader notification cannot edit the restored curve");
         // Also enter from Faders by reducing only the height. The extra menu
         // space must not bring back the console or hide any nodes.
         SendMessageW(window,WM_COMMAND,6471,0);
         check(IsWindowVisible(GetDlgItem(window,6420)),"start compact transition from Faders");
+        check(SendMessageW(compact_fader,TBM_GETPOS,0,0)==compact_tick,"restored fader matches the original band");
         GetClientRect(window,&client);
         const int short_height=normal.bottom-normal.top-client.bottom-dpi.px(1)+dpi.px(610);
         for(unsigned pass=0;pass<3;++pass){
+            SetCapture(compact_fader);
             SetWindowPos(window,nullptr,0,0,normal.right-normal.left,short_height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            check(GetCapture()!=compact_fader,"compact curve releases the hidden fader");
             check(only_panel(),"height-only resize stays compact when menu space is reclaimed");
             SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,6420)),"restore Faders on expansion");

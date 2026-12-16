@@ -67,6 +67,18 @@ BOOL CALLBACK find_editor(HWND hwnd,LPARAM data){
     *reinterpret_cast<HWND*>(data)=hwnd;
     return FALSE;
 }
+BOOL CALLBACK find_analyzer(HWND hwnd,LPARAM data){
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd,cls,64);
+    if(std::wstring_view(cls)!=L"LJEQSignalAnalysis")return TRUE;
+    *reinterpret_cast<HWND*>(data)=hwnd;
+    return FALSE;
+}
+HWND analyzer_window(){
+    HWND found=nullptr;
+    EnumThreadWindows(GetCurrentThreadId(),find_analyzer,reinterpret_cast<LPARAM>(&found));
+    return found;
+}
 std::wstring value(HWND field){
     wchar_t text[128]{};
     GetWindowTextW(field,text,128);
@@ -324,6 +336,22 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             return bounds.left>=dpi.px(r.x)&&bounds.top>=dpi.px(r.y)&&
                    bounds.right<=dpi.px(r.x+r.w)&&bounds.bottom<=dpi.px(r.y+r.h);
         };
+        // Analysis is independent of the optional profile advisor, and
+        // opening it does not start capture or replace the current editor.
+        check(GetMenuState(GetSubMenu(GetMenu(window),2),6336,MF_BYCOMMAND)!=UINT(-1),"analysis menu");
+        SendMessageW(GetDlgItem(window,6407),BM_CLICK,0,0);
+        const auto analyzer=analyzer_window();
+        check(analyzer&&GetWindow(analyzer,GW_OWNER)==window,"modeless analysis window");
+        check(IsWindowEnabled(window)&&GetDlgItem(analyzer,103)&&!IsWindowEnabled(GetDlgItem(analyzer,104)),
+              "analyzer waits for a measurement");
+        SendMessageW(GetDlgItem(analyzer,102),BM_CLICK,0,0);
+        RedrawWindow(analyzer,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        SendMessageW(window,WM_COMMAND,6336,0);
+        check(analyzer_window()==analyzer,"reuse analysis window");
+        SendMessageW(GetDlgItem(analyzer,106),BM_CLICK,0,0);
+        SendMessageW(GetDlgItem(analyzer,107),BM_CLICK,0,0);
+        SendMessageW(analyzer,WM_CLOSE,0,0);
+        check(!IsWindow(analyzer)&&value(hz)==prior_hz&&value(gain)==prior_gain,"analysis preserves EQ settings");
         check(within(104,console.inspector())&&within(6441,console.inspector()),"gain and dial share precision strip");
         check(within(108,console.footer())&&within(126,console.footer()),"numeric and slider preamp share footer");
         check(!IsWindowVisible(GetDlgItem(window,6420))&&within(6450,console.bank()),"parametric view keeps the band selectors");

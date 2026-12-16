@@ -39,6 +39,13 @@ struct StudioLayout {
         const auto p=graph_panel();const int x=p.x+p.w*int(i)/6;
         return {x,console().footer().y-50,p.x+p.w*int(i+1)/6-x,46};
     }
+    bool analysis_at(double x,double y)const noexcept{
+        if(compact()||!show_meters)return false;
+        const auto inside=[&](auto r){return x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h;};
+        if(inside(console().meter()))return true;
+        for(unsigned i=0;i<6;++i)if(inside(metric(i)))return true;
+        return false;
+    }
     bool sparse_graph_labels()const noexcept{return graph_panel().w<720||graph().bottom-graph().top<222;}
     StudioRect inspector()const noexcept{
         const auto p=console().inspector();return {p.x,p.y,p.w,p.h};

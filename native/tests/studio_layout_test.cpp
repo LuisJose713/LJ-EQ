@@ -16,10 +16,16 @@ unsigned validate(int w,int h){
         check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w==w);
         const auto title=l.graph_title();
         check(title.x>=c.view(1).x+c.view(1).w&&title.x+title.w<=c.history(0).x);
+        check(!l.analysis_at(plot.left,plot.top));
+        check(!l.analysis_at(c.gain().x,c.gain().y));
+        check(l.analysis_at(c.meter().x+1,c.meter().y+1)==meters);
+        check(l.analysis_at(l.metric(0).x,l.metric(0).y)==meters);
         if(meters)for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
             check(m.w>=90&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y>=c.bank().y+c.bank().h);
             check(m.y+m.h<=c.footer().y);
+            check(l.analysis_at(m.x+m.w-1,m.y+m.h-1));
+            check(!l.analysis_at(m.x,m.y+m.h));
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         check(c.lane(count-1,count).x+c.lane(count-1,count).w<=g.x+g.w);

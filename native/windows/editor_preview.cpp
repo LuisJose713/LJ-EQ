@@ -1005,7 +1005,9 @@ void submit_system_profile(App& a,bool priority=false){
         return;
     }
 #endif
-    if(!a.system_dirty||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
+    // A final drag event can arrive after the dirty edit was already queued.
+    // Revalidate the binding and promote the latest complete profile.
+    if((!a.system_dirty&&!priority)||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
     const auto current=a.monitor.read();
     // Compare the same derived binding used by monitor_tick. Unknown format,
     // virtual endpoints and empty GUIDs must remove stale filters, not leave
@@ -2541,6 +2543,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal write access root / profile (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
         report+=L"\r\nExternal profile authorized: ";report+=ljeq::deployment::allow_external_profile(m.native)?L"yes":L"no";
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
+        report+=L"\r\nExternal last queue-to-store ms (not audible latency): "+std::to_wstring(a.apo.last_store_ms());
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";

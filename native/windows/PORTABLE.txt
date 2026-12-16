@@ -3,7 +3,9 @@ La versión exacta aparece en Studio y en el nombre del paquete.
 
 Instalación permanente (Windows x64)
 Desde el repositorio, ejecuta Crear-native-installer.cmd con Visual Studio,
-CMake y NSIS instalados. Cierra Studio antes de ejecutar el Setup generado
+CMake y SDK de Windows. Si falta NSIS, el script lo instala con WinGet y
+localiza makensis sin reabrir la consola. Puede requerir Internet y UAC.
+NSIS no es necesario para ejecutar Studio. Cierra Studio antes de ejecutar el Setup generado
 en native-packages. Acepta UAC y conserva la ruta predeterminada:
 C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
 Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.

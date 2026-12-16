@@ -83,6 +83,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     EnumThreadWindows(GetCurrentThreadId(),find_editor,reinterpret_cast<LPARAM>(&window));
     if(!window){PostQuitMessage(1);return;}
     try{
+        // Hosted runners may have a work area too small for the full editor.
+        // The synthetic window test needs its full client geometry, irrespective
+        // of the runner display size. Physical display behavior is not claimed.
+        const auto initial_dpi=GetDpiForWindow(window);
+        RECT full_bounds{0,0,MulDiv(1100,initial_dpi,96),MulDiv(720,initial_dpi,96)};
+        AdjustWindowRectExForDpi(&full_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,initial_dpi);
+        SetWindowPos(window,nullptr,0,0,full_bounds.right-full_bounds.left,full_bounds.bottom-full_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         auto menu=GetMenu(window);
         check(menu&&GetMenuItemCount(menu)==5,"five top-level menus");
         HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
@@ -142,13 +149,6 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(speed&&speed_state!=UINT(-1)&&(speed_state&MF_CHECKED)!=0,"selected spectrum speed is checked");
         SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
         SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
-        // Hosted runners may have a work area too small for the full editor.
-        // The synthetic window test needs its full client geometry, irrespective
-        // of the runner display size. Physical display behavior is not claimed.
-        const auto initial_dpi=GetDpiForWindow(window);
-        RECT full_bounds{0,0,MulDiv(1100,initial_dpi,96),MulDiv(720,initial_dpi,96)};
-        AdjustWindowRectExForDpi(&full_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,initial_dpi);
-        SetWindowPos(window,nullptr,0,0,full_bounds.right-full_bounds.left,full_bounds.bottom-full_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         select(window,113,2); // Rock
         for(unsigned i=0;i<16;++i)check(!GetDlgItem(window,200+i),"no duplicate band cards");
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103);
@@ -280,14 +280,22 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(domain)==L"EQ estéreo"&&value(gain)==left,"return to linked primary");
         const auto prior_hz=value(hz),prior_gain=value(gain);
         const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
+        const auto prior_preamp=value(GetDlgItem(window,108));
+        const auto prior_menu=GetMenu(window);
+        const auto only_curve=[&](){
+            if(GetMenu(window))return false;
+            for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+                if(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)return false;
+            return true;
+        };
         RECT normal{};GetWindowRect(window,&normal);
         RECT compact_bounds{0,0,dpi.px(460),dpi.px(280)};
         AdjustWindowRectExForDpi(&compact_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
         SetWindowPos(window,nullptr,0,0,compact_bounds.right-compact_bounds.left,compact_bounds.bottom-compact_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-        check(IsWindowVisible(GetDlgItem(window,113))&&!IsWindowVisible(gain)&&!IsWindowVisible(GetDlgItem(window,117)),"compact shows only preset and graph");
+        check(only_curve(),"compact shows only the editable response and nodes");
         RECT compact_client{};GetClientRect(window,&compact_client);
         const ljeq::StudioLayout compact_layout{dpi.extent(compact_client.right),dpi.extent(compact_client.bottom)};
-        check(compact_layout.compact(),"compact geometry active");
+        check(compact_layout.compact()&&compact_layout.graph().top==12,"compact curve uses former header space");
         const auto cg=compact_layout.graph();
         const auto compact_point=[&](double f,double db){return MAKELPARAM(dpi.px(cg.x(f)),dpi.px(cg.y(db)));};
         const double f=std::stod(prior_hz),db=std::stod(prior_gain);
@@ -304,6 +312,23 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
+        check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,113))&&IsWindowVisible(GetDlgItem(window,126)),
+              "restore native menu, preset and master gain");
+        // Also enter from Faders by reducing only the height. The extra menu
+        // space must not bring back the console or hide any nodes.
+        SendMessageW(window,WM_COMMAND,6471,0);
+        check(IsWindowVisible(GetDlgItem(window,6420)),"start compact transition from Faders");
+        GetClientRect(window,&client);
+        const int short_height=normal.bottom-normal.top-client.bottom-dpi.px(1)+dpi.px(610);
+        for(unsigned pass=0;pass<3;++pass){
+            SetWindowPos(window,nullptr,0,0,normal.right-normal.left,short_height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            check(only_curve(),"height-only resize stays compact when menu space is reclaimed");
+            SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,6420)),"restore Faders on expansion");
+        }
+        SendMessageW(window,WM_COMMAND,6470,0);
+        check(value(hz)==prior_hz&&value(gain)==prior_gain&&value(GetDlgItem(window,108))==prior_preamp&&
+              SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"resizing preserves settings");
         // La consola amplia usa perillas nativas. Comprobar el último punto
         // incluso si Windows agrupa todos los mensajes de movimiento.
         RECT wide_bounds{0,0,dpi.px(1280),dpi.px(800)};

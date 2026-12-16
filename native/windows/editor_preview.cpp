@@ -29,7 +29,6 @@
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/menu_layout.hpp>
-#include <ljeq/studio_gain_layout.hpp>
 #include <ljeq/console_meter.hpp>
 #include <ljeq/studio_analysis.hpp>
 #include <ljeq/workspace_visibility.hpp>
@@ -465,7 +464,11 @@ struct App {
     ljeq::WorkspaceVisibility workspace_view;
     MenuPaintItems menu_paint_items;
     const MenuPaintItems* pending_menu_paint_items=nullptr;
-    bool menu_loop_active=false,menu_dpi_dirty=false;
+    bool menu_loop_active=false,menu_dpi_dirty=false,switching_menu=false;
+    HMENU detached_menu=nullptr;
+    int menu_pixels=0;
+    unsigned menu_dpi=0;
+    HMENU main_menu(HWND hwnd)const noexcept{return detached_menu?detached_menu:GetMenu(hwnd);}
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
@@ -512,7 +515,7 @@ struct App {
     std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
     ULONGLONG next_spectrum_sample=0;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
-    HWND gain_slider{},gain_caption{},tooltips{};
+    HWND gain_slider{},tooltips{};
     bool gain_tracking=false;
     std::array<HWND,16> band_faders{},band_values{};
     std::array<HWND,3> precision_dials{};
@@ -546,7 +549,7 @@ struct App {
     unsigned display_hz=60;
     double offset_x=0,offset_y=0,drag_start_x=0,drag_start_y=0;
     bool drag_moved=false;
-    ~App(){if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
+    ~App(){if(detached_menu)DestroyMenu(detached_menu);if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
     App()=default;
     App(const App&)=delete;
     App& operator=(const App&)=delete;
@@ -635,17 +638,19 @@ bool install_main_menu(HWND hwnd,App& a){
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
     const bool high_contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
     if(ok&&!high_contrast)ok=theme_menu(root,a.background,a.field_background,painted,true);
-    const auto previous=GetMenu(hwnd);
+    const auto previous=a.main_menu(hwnd);
     if(!ok){DestroyMenu(root);return false;}
     // SetMenu may synchronously request measurements of the staged menu.
     // Both ownership lists remain alive until Windows has switched menus.
     a.pending_menu_paint_items=&painted;
-    const bool installed=SetMenu(hwnd,root)!=FALSE;
+    const bool installed=a.detached_menu||SetMenu(hwnd,root)!=FALSE;
+    if(a.detached_menu)a.detached_menu=root;
     a.pending_menu_paint_items=nullptr;
     if(!installed){DestroyMenu(root);return false;}
     if(previous)DestroyMenu(previous);
     a.menu_paint_items=std::move(painted);
-    DrawMenuBar(hwnd);return true;
+    if(!a.detached_menu)DrawMenuBar(hwnd);
+    return true;
 }
 HWND control(HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,UINT id=0,DWORD ex=0){
     auto h=CreateWindowExW(ex,cls,title,WS_CHILD|WS_VISIBLE|style,0,0,1,1,parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
@@ -714,7 +719,6 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.labels)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.history_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
-    if(a.gain_caption)SendMessageW(a.gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     SendMessageW(a.edit_hint,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.band_values)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.precision_dials)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
@@ -838,11 +842,10 @@ ljeq::DialKind precision_kind(unsigned i,const ljeq_band_v1& b) noexcept {
 const wchar_t* precision_name(unsigned i,const ljeq_band_v1& b) noexcept {
     return i==0?L"Frecuencia":i==1?L"Ganancia":b.kind==LJEQ_BELL?L"Q":L"Pendiente";
 }
+ljeq::StudioLayout studio(HWND hwnd);
 void sync_console_bank(App& a){
     if(!a.status)return;
-    const auto hwnd=GetParent(a.status);RECT rc{};GetClientRect(hwnd,&rc);
-    const auto d=dpi(hwnd);
-    const ljeq::ConsoleLayout c{d.extent(rc.right),d.extent(rc.bottom),a.workspace_view.meters,a.graphic};
+    const auto c=studio(GetParent(a.status)).console();
     const auto& s=a.model.draft();
     const bool reflow=c.width!=a.bank_width||c.height!=a.bank_height||s.count!=a.bank_count||
         a.bank_meters!=c.show_meters||a.bank_frequencies!=a.workspace_view.frequencies;
@@ -912,7 +915,7 @@ void sync_console_bank(App& a){
     }
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
-        if((IsWindowVisible(a.console_nav[i])!=FALSE)!=show)ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
+        if(((GetWindowLongPtrW(a.console_nav[i],GWL_STYLE)&WS_VISIBLE)!=0)!=show)ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
         if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(a.console_nav[i],n.x,n.y,n.w,n.h);}
     }
 }
@@ -928,14 +931,10 @@ void fields(App& a,HWND typing=nullptr){
     if(a.edit_enabled!=(b.enabled!=0)){a.edit_enabled=b.enabled!=0;InvalidateRect(a.enabled,nullptr,FALSE);}
     if(a.edit_bypass!=(s.bypass!=0)){a.edit_bypass=s.bypass!=0;InvalidateRect(a.bypass,nullptr,FALSE);}
     show(a.preamp,s.preamp_db);
-    if(a.gain_slider&&a.gain_caption){
+    if(a.gain_slider){
         const auto pos=ljeq::gain_slider_position(s.preamp_db);
         if(SendMessageW(a.gain_slider,TBM_GETPOS,0,0)!=pos)SendMessageW(a.gain_slider,TBM_SETPOS,TRUE,pos);
         EnableWindow(a.gain_slider,!s.bypass&&!a.solo&&!a.audio_probe);
-        const wchar_t* scope=a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"R":L"L"):L"Master";
-        wchar_t caption[48]{};
-        swprintf_s(caption,L"%ls %+.1f dB",scope,s.preamp_db);
-        set_text_if_changed(a.gain_caption,caption);
     }
     set_text_if_changed(a.edit_hint,edit_hint(a));
     sync_console_bank(a);
@@ -1107,13 +1106,9 @@ bool create(HWND hwnd,App& a){
     if(InitCommonControlsEx(&gain_controls)){
         a.gain_slider=control(hwnd,TRACKBAR_CLASSW,L"Ganancia del canal o perfil seleccionado (preamp)",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,gain_slider_id);
         if(a.gain_slider){
-            a.gain_caption=control(hwnd,L"STATIC",L"+0.0 dB",SS_CENTER|SS_CENTERIMAGE);
-            if(!a.gain_caption){DestroyWindow(a.gain_slider);a.gain_slider=nullptr;}
-            else{
-                SendMessageW(a.gain_slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,ljeq::gain_slider_max));
-                SendMessageW(a.gain_slider,TBM_SETLINESIZE,0,1);
-                SendMessageW(a.gain_slider,TBM_SETPAGESIZE,0,10);
-            }
+            SendMessageW(a.gain_slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,ljeq::gain_slider_max));
+            SendMessageW(a.gain_slider,TBM_SETLINESIZE,0,1);
+            SendMessageW(a.gain_slider,TBM_SETPAGESIZE,0,10);
         }
     }
     a.enabled=control(hwnd,L"BUTTON",L"Banda activa",BS_OWNERDRAW|WS_TABSTOP,enable_id);
@@ -1182,7 +1177,13 @@ bool create(HWND hwnd,App& a){
 ljeq::StudioLayout studio(HWND hwnd){
     RECT r{};GetClientRect(hwnd,&r);const auto d=dpi(hwnd);
     const auto* app=reinterpret_cast<const App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
-    return {d.extent(r.right),d.extent(r.bottom),!app||app->workspace_view.meters,app&&app->graphic};
+    int reserve=0;
+    if(app&&app->detached_menu){
+        const int pixels=app->menu_dpi==d.dpi&&app->menu_pixels>0?app->menu_pixels:
+            std::max(d.px(MenuStyle::bar_height),GetSystemMetricsForDpi(SM_CYMENU,d.dpi));
+        reserve=d.extent(r.bottom)-d.extent(r.bottom-pixels);
+    }
+    return {d.extent(r.right),d.extent(r.bottom),!app||app->workspace_view.meters,app&&app->graphic,reserve};
 }
 void place_console(App& a,const ljeq::ConsoleLayout& c){
     const auto put=[](HWND h,ljeq::ConsoleRect r){if(h)place(h,r.x,r.y,r.w,r.h);};
@@ -1211,34 +1212,47 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     put(a.bypass,c.bypass());put(a.gain_slider,c.gain());put(a.preamp,preamp);put(a.status,status);
     place(a.edit_hint,c.width-196,status.y,184,22);
 }
+// SetMenu changes the client height and can synchronously send WM_SIZE.
+// Keep the native menu and its keyboard bindings alive while the curve fills
+// the window. Measure the actual single-row height to avoid oscillation.
+void sync_compact_menu(HWND hwnd,App& a){
+    if(a.menu_loop_active||a.pending_menu_paint_items||IsIconic(hwnd))return;
+    a.switching_menu=true;
+    if(a.detached_menu&&!studio(hwnd).compact()&&SetMenu(hwnd,a.detached_menu))
+        a.detached_menu=nullptr;
+    if(const auto menu=GetMenu(hwnd);menu&&studio(hwnd).compact()){
+        RECT before{},after{};GetClientRect(hwnd,&before);
+        if(SetMenu(hwnd,nullptr)){
+            a.detached_menu=menu;
+            GetClientRect(hwnd,&after);
+            const auto d=dpi(hwnd);
+            // A narrow window may have wrapped the menu onto multiple rows.
+            if(d.extent(before.right)>=ljeq::ConsoleLayout::min_width){
+                a.menu_pixels=after.bottom-before.bottom;
+                a.menu_dpi=d.dpi;
+            }
+        }
+    }
+    a.switching_menu=false;
+}
 void layout(HWND hwnd,App& a){
+    if(a.switching_menu)return;
+    sync_compact_menu(hwnd,a);
     const auto s=studio(hwnd);
     const bool compact=s.compact();
     const auto captured=GetCapture();
     if(captured&&std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
     a.bank_width=0;a.focus_band=LJEQ_MAX_BANDS;a.hovered_band=LJEQ_MAX_BANDS;
-    const auto gain_layout=ljeq::studio_gain_layout(s.width,compact);
     // Resize is presentation-only. Move focus before hiding the active editor.
-    if(compact&&GetFocus()!=hwnd&&GetFocus()!=a.preset&&GetFocus()!=a.gain_slider&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
+    if(compact&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
+    if(compact&&a.tooltips)SendMessageW(a.tooltips,TTM_POP,0,0);
     const int visibility=compact?SW_HIDE:SW_SHOWNA;
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.gain_slider,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
     for(auto h:a.labels)if(h)ShowWindow(h,visibility);
     for(auto h:a.history_buttons)if(h)ShowWindow(h,visibility);
-    if(a.gain_caption)ShowWindow(a.gain_caption,compact?SW_SHOWNA:SW_HIDE);
     for(auto h:a.view_buttons)ShowWindow(h,visibility);
     sync_console_bank(a);
-    if(compact){
-        const auto p=s.compact_profile();
-        if(a.gain_slider&&a.gain_caption){
-            const auto q=gain_layout.profile,t=gain_layout.fader,v=gain_layout.value;
-            place(a.preset,q.x,q.y,q.w,p.h);
-            place(a.gain_slider,t.x,t.y,t.w,t.h);
-            place(a.gain_caption,v.x,v.y,v.w,v.h);
-        }else place(a.preset,p.x,p.y,p.w,p.h);
-        return;
-    }
-
-    place_console(a,s.console());
+    if(!compact)place_console(a,s.console());
 }
 void text(HDC dc,int x,int y,const wchar_t* s,COLORREF c){
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);TextOutW(dc,x,y,s,static_cast<int>(std::wcslen(s)));
@@ -1354,7 +1368,7 @@ void clear_spectrum_hold(HWND hwnd,App& a){
     a.spectrum_display.reset();a.next_spectrum_sample=0;
     if(!a.frozen_spectrum)return;
     a.frozen_spectrum.reset();
-    if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
+    if(auto config=GetSubMenu(a.main_menu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
     InvalidateRect(hwnd,nullptr,FALSE);
 }
 // The graph must identify the actual signal source rather than imply that
@@ -2685,7 +2699,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
         // USER32 caches owner-draw measurements. Rebuild at the new DPI,
         // but never destroy a menu while its native tracking loop is active.
-        if(GetMenu(hwnd)){
+        if(a->main_menu(hwnd)){
             if(a->menu_loop_active)a->menu_dpi_dirty=true;
             else a->menu_dpi_dirty=!install_main_menu(hwnd,*a);
         }
@@ -2715,7 +2729,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_ERASEBKGND:return 1;
-    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);const auto child=reinterpret_cast<HWND>(lp);SetTextColor(dc,child==a->gain_caption&&IsWindowEnabled(a->gain_slider)?accent:muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>((child==a->status&&!studio(hwnd).console().enabled())||(child==a->gain_caption&&studio(hwnd).compact())?a->background:a->field_background);}
+    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);const auto child=reinterpret_cast<HWND>(lp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>((child==a->status&&!studio(hwnd).console().enabled())?a->background:a->field_background);}
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
@@ -2724,6 +2738,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_EXITMENULOOP:
         a->menu_loop_active=false;
         if(a->menu_dpi_dirty)a->menu_dpi_dirty=!install_main_menu(hwnd,*a);
+        if(a->status&&!IsIconic(hwnd)&&studio(hwnd).compact()!=(a->detached_menu!=nullptr))layout(hwnd,*a);
         break;
     case WM_MENUCHAR:
         if(const auto result=menu_mnemonic(reinterpret_cast<HMENU>(lp),static_cast<wchar_t>(LOWORD(wp)),a->menu_paint_items))return *result;
@@ -3049,7 +3064,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                     SetWindowTextW(a->status,L"No hay espectro disponible; reproduce audio y desactiva la vista de fase");return 0;
                 }
                 a->frozen_spectrum=*a->spectrum_display;
-                if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_CHECKED);
+                if(auto config=GetSubMenu(a->main_menu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_CHECKED);
                 InvalidateRect(hwnd,nullptr,FALSE);
             }
             return 0;
@@ -3297,6 +3312,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
     install_main_menu(hwnd,app);
+    layout(hwnd,app);
     studio_ui::install_studio_chrome(hwnd);
     ShowWindow(hwnd,login_start?SW_SHOWMINNOACTIVE:show);if(!login_start)UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){

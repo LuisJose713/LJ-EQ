@@ -87,14 +87,35 @@ int main(){
             StudioLayout l{w,h};const auto graph=l.graph();check(graph.valid());
             check(graph.left>=0&&graph.top>=0&&graph.right<=w&&graph.bottom<=h);
             if(!l.compact())cases+=validate(w,h);
-            else {const auto selector=l.compact_profile();check(selector.x+selector.w<=w&&selector.y+30<graph.top);}
+            else check(graph.left==12&&graph.top==12&&graph.right==w-12&&graph.bottom==h-12);
         }
     }
     for(int w:{420,560,899,900,1280})for(int h:{240,360,609,610,900}){
         StudioLayout l{w,h};if(!l.compact())continue;
-        const auto p=l.graph_panel(),selector=l.compact_profile();
-        check(p.x==0&&p.y>=40&&p.x+p.w==w&&p.y+p.h==h&&l.graph().valid());
-        check(selector.x>=0&&selector.x+selector.w<=w&&selector.y+30<p.y);
+        const auto p=l.graph_panel();
+        check(p.x==0&&p.y==0&&p.w==w&&p.h==h&&l.graph().valid());
+        check(l.console().band_at(w/2,h/2,16)==16);
+    }
+    // Reclaim the menu row for the curve without immediately reopening the
+    // console. Both axes independently trigger compact mode at every DPI.
+    for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u,384u,480u}){
+        const DpiGeometry d{dpi};
+        for(bool graphic:{false,true})for(bool meters:{false,true})
+        for(int w:{420,899,900,901,1920})for(int h:{240,580,609,610,611,720}){
+            const auto width=d.extent(d.px(w)),height=d.extent(d.px(h));
+            const auto expanded=d.extent(d.px(h)+d.px(MenuStyle::bar_height));
+            const StudioLayout attached{width,height,meters,graphic};
+            const StudioLayout hidden{width,expanded,meters,graphic,expanded-height};
+            check(attached.compact()==hidden.compact());
+            if(!hidden.compact())continue;
+            const auto g=hidden.graph();
+            check(g.valid()&&g.top==12&&g.bottom==expanded-12&&g.left==12&&g.right==width-12);
+            for(unsigned count=5;count<=16;++count)for(unsigned i=0;i<count;++i){
+                const double hz=20*std::pow(1000.,double(i)/(count-1));
+                check(g.x(hz)>=11&&g.x(hz)<=width-11&&g.y(24)>=11&&g.y(-24)<=expanded-11);
+                check(hidden.console().band_at(g.x(hz),g.y(0),count)==count);
+            }
+        }
     }
     std::cout<<"OK: "<<cases<<" layout combinations, 5-16 bands, Full HD/QHD/UHD and DPI scaling\n";
 }

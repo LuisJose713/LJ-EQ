@@ -9,7 +9,8 @@ inline constexpr int studio_margin=0,studio_panel_gap=1,studio_workspace_top=68,
 struct ConsoleLayout {
     int width,height;
     bool show_meters=true,graphic=false;
-    constexpr bool enabled()const noexcept{return width>=900&&height>=610;}
+    static constexpr int min_width=900,min_height=610;
+    constexpr bool enabled()const noexcept{return width>=min_width&&height>=min_height;}
     constexpr int rail()const noexcept{return width<1100?78:width<1440?88:98;}
     constexpr int strip()const noexcept{return std::clamp(width/5,218,290);}
     constexpr int content_top()const noexcept{return studio_workspace_top;}

@@ -8,16 +8,18 @@ struct StudioRect {int x,y,w,h;};
 struct StudioLayout {
     int width,height;
     bool show_meters=true,graphic=false;
+    // Test the space the full console would have with its menu attached.
+    // The compact curve itself gets the entire client area.
+    int hidden_menu_height=0;
     bool compact() const noexcept{return !console().enabled();}
-    ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic};}
-    StudioRect compact_profile() const noexcept{return {studio_header_inset,10,width-2*studio_header_inset,440};}
+    ConsoleLayout console() const noexcept{return {width,height-hidden_menu_height,show_meters,graphic};}
     StudioRect graph_panel()const noexcept{
-        if(compact())return {0,50,width,height-50};
+        if(compact())return {0,0,width,height};
         const auto p=console().panel();return {p.x,p.y,p.w,p.h};
     }
     GraphGeometry graph()const noexcept{
         const auto p=graph_panel();
-        if(compact())return {12.,62.,double(width-12),double(height-12)};
+        if(compact())return {12.,12.,double(width-12),double(height-12)};
         return {double(p.x+46),double(p.y+62),double(p.x+p.w-45),double(console().bank().y-47)};
     }
     // Lectura temporal en coordenadas lógicas. Dejar el nodo y el cursor libres

@@ -2216,8 +2216,9 @@ void native_status_dialog(HWND hwnd,App& a){
     const auto current=a.monitor.read().id;
     native_scan_tick(a,current);
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
-        auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nRespaldo actual: Equalizer APO. El motor propio aún no se activa; este diagnóstico no modifica controladores.\r\n\r\n");
+        auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nMotor de respaldo previsto: Equalizer APO (su instalación y vinculación requieren comprobación). El motor propio aún no se activa; este diagnóstico no modifica controladores.\r\n\r\n");
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
+        detail+=L"\r\n\r\nNOT READY se refiere únicamente al APO propio experimental. Para el motor externo, consulta Audio > Diagnóstico y Ayuda > Copiar diagnóstico del motor.";
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
         if(choice==IDYES)native_scan_tick(a,a.monitor.read().id,true);
     }else studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",
@@ -2501,7 +2502,13 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
             report+=L"\r\nEndpoint metadata verified: ";report+=m.endpoint_ready?L"yes":L"no";
             report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
         }
+        report+=L"\r\nExternal configuration present: ";report+=a.apo.installed()?L"yes":L"no";
+        report+=L"\r\nExternal selector available: ";report+=a.apo.selector_path().empty()?L"no":L"yes";
         report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
+        report+=L"\r\nExternal pre-mix hook: ";report+=a.apo.supports_pre_mix()?L"yes":L"no";
+        report+=L"\r\nExternal write access root / profile (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
+        report+=L"\r\nExternal profile authorized: ";report+=ljeq::deployment::allow_external_profile(m.native)?L"yes":L"no";
+        report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
@@ -2626,7 +2633,9 @@ void toggle_route(HWND hwnd,App& a){
 #endif
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
             if(!ljeq::deployment::allow_external_profile(a.monitor.read().native)){
-                SetWindowTextW(a.status,L"Respaldo no autorizado: comprueba el inventario del APO propio.");return;
+                studio_ui::message(hwnd,L"Motor de respaldo",
+                    L"No se autoriza vincular ni publicar filtros externos: el inventario del APO propio está incompleto o contiene un efecto nativo. "
+                    L"Selecciona una salida física activa en Windows, vuelve a abrir Audio y consulta Copiar diagnóstico del motor. No se han modificado los controladores.",L"Entendido");return;
             }
             a.profile_recovery.reset();a.profile_retry_outstanding=false;
             if(!a.apo.installed()){offer_dependency(hwnd,a);return;}

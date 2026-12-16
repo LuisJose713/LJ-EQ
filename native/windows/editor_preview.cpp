@@ -14,6 +14,9 @@
 #include "default_output.hpp"
 #include "apo_link.hpp"
 #include "dependency_install.hpp"
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+#include "auto_device_enroll.hpp"
+#endif
 #include <ljeq/recovery_budget.hpp>
 #include "update_check.hpp"
 #include "studio_resources.h"
@@ -474,6 +477,9 @@ struct App {
     studio_ui::DefaultOutput monitor;
     studio_ui::ApoLink apo;
     studio_ui::DependencyInstall dependency;
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+    studio_ui::AutoDeviceEnroll auto_enroll;
+#endif
     ljeq::RecoveryBudget profile_recovery;
     bool profile_retry_outstanding=false,dependency_offered=false,dependency_prompt=false;
     studio_ui::UpdateCheck updates;
@@ -2265,6 +2271,12 @@ void monitor_tick(HWND hwnd,App& a){
         if(!audio_busy)SetWindowTextW(a.status,a.dependency.state==studio_ui::DependencyInstall::State::success?
             L"Instalador finalizado; comprobando motor":L"Instalación no completada; reintenta desde Ruta de audio");
     }
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+    if(a.auto_enroll.poll()){
+        a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;
+        a.profile_recovery.reset();a.profile_retry_outstanding=false;
+    }
+#endif
     if(audio_busy)return;
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
@@ -2386,6 +2398,17 @@ void monitor_tick(HWND hwnd,App& a){
     }
     if(!a.minimized&&!a.dependency_offered&&!a.dependency.running()&&identified&&format_known&&!m.cable&&!a.apo.installed()&&
         ljeq::deployment::allow_external_profile(m.native)){offer_dependency(hwnd,a);return;}
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+    // Only the current physical Windows render endpoint; never capture, never
+    // auto-repair a disabled/unknown/conflicting effect chain, never prompt
+    // during a modal dialog, startup minimization or another installation.
+    if(!a.minimized&&IsWindowEnabled(hwnd)&&!a.dragging&&identified&&format_known&&m.endpoint_ready&&
+       !m.cable&&!guid.empty()&&m.effect==studio_ui::EndpointEffect::absent&&
+       ljeq::deployment::allow_external_profile(m.native)&&a.apo.installed()&&a.apo.linked()&&
+       !a.dependency.running()&&!a.auto_enroll.running()&&!a.auto_enroll.tried(guid)){
+        a.auto_enroll.start(hwnd,guid);
+    }
+#endif
     submit_system_profile(a);
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
@@ -2403,7 +2426,12 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.profile_recovery.exhausted())status+=L" · Reparación agotada · Abre Ruta de audio para reintentar";
     else if(a.apo.state()==WriteState::failed)status+=L" · Recuperando perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
-    else if(m.effect==studio_ui::EndpointEffect::absent)status+=L" · APO no registrado en esta salida";
+    else if(m.effect==studio_ui::EndpointEffect::absent){
+        status+=L" · APO no registrado en esta salida";
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+        if(a.auto_enroll.target==guid){status+=L" · ";status+=a.auto_enroll.status();}
+#endif
+    }
     else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
     else if(m.effect==studio_ui::EndpointEffect::unknown)status+=L" · Registro del APO externo sin confirmar · Revisa Audio";
     else status+=!a.system_dirty&&a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
@@ -2502,6 +2530,10 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
             report+=L"\r\nEndpoint metadata verified: ";report+=m.endpoint_ready?L"yes":L"no";
             report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
         }
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+        report+=L"\r\nAutomatic enrollment: ";report+=a.auto_enroll.status();
+        report+=L"\r\nAutomatic enrollment exit code: "+std::to_wstring(a.auto_enroll.exit_code);
+#endif
         report+=L"\r\nExternal configuration present: ";report+=a.apo.installed()?L"yes":L"no";
         report+=L"\r\nExternal selector available: ";report+=a.apo.selector_path().empty()?L"no":L"yes";
         report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
@@ -2643,6 +2675,9 @@ void toggle_route(HWND hwnd,App& a){
                 studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
                 return;
             }
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+            if(result==IDC_SYSTEM_USE)a.auto_enroll.retry(a.monitor.read().guid);
+#endif
             start_default(a);a.system_dirty=true;return;
         }
         if(result!=IDOK){

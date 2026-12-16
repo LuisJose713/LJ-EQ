@@ -530,7 +530,7 @@ struct App {
     std::array<HWND,4> history_buttons{};
     HFONT body=font(14),title=font(25,FW_SEMIBOLD),value=font(19,FW_SEMIBOLD),caption_font=font(12);
     HFONT native_body=nullptr,native_caption=nullptr;
-    bool graphic=false;
+    bool graphic=false,compact_graphic=false;
     HWND view_buttons[2]{};
     unsigned focus_band=LJEQ_MAX_BANDS;
     std::array<double,321> focus_curve{};
@@ -855,7 +855,7 @@ void sync_console_bank(App& a){
     for(unsigned i=0;i<a.band_faders.size();++i){
         const auto h=a.band_faders[i],label=a.band_values[i];
         if(!h||!label)continue;
-        const bool show=c.enabled()&&i<s.count;
+        const bool show=c.bank_visible()&&i<s.count;
         if(reflow){
             if(show){
                 const auto r=c.fader(i,s.count),v=c.frequency(i,s.count);
@@ -1183,17 +1183,25 @@ ljeq::StudioLayout studio(HWND hwnd){
             std::max(d.px(MenuStyle::bar_height),GetSystemMetricsForDpi(SM_CYMENU,d.dpi));
         reserve=d.extent(r.bottom)-d.extent(r.bottom-pixels);
     }
-    return {d.extent(r.right),d.extent(r.bottom),!app||app->workspace_view.meters,app&&app->graphic,reserve};
+    ljeq::StudioLayout result{d.extent(r.right),d.extent(r.bottom),!app||app->workspace_view.meters,app&&app->graphic,reserve};
+    if(app&&result.compact())result.graphic=app->compact_graphic;
+    return result;
 }
 void place_console(App& a,const ljeq::ConsoleLayout& c){
     const auto put=[](HWND h,ljeq::ConsoleRect r){if(h)place(h,r.x,r.y,r.w,r.h);};
+    for(unsigned i=0;i<2;++i){put(a.view_buttons[i],c.view(i));InvalidateRect(a.view_buttons[i],nullptr,FALSE);}
+    for(unsigned i=0;i<a.history_buttons.size();++i){
+        const auto r=c.history(i);
+        if(r.w)put(a.history_buttons[i],r);
+        ShowWindow(a.history_buttons[i],r.w?SW_SHOWNA:SW_HIDE);
+    }
+    if(!c.enabled())return;
     const auto filter=c.filter(),preamp=c.preamp(),status=c.status();
     const auto profile=c.profile(),count=c.count();
     place(a.preset,profile.x,profile.y,profile.w,440);
     place(a.count,count.x,count.y,count.w,440);
     put(a.save,c.save());put(a.stereo,c.stereo());
     put(a.route,c.route());put(a.test,c.test());
-    for(unsigned i=0;i<2;++i){put(a.view_buttons[i],c.view(i));InvalidateRect(a.view_buttons[i],nullptr,FALSE);}
     place(a.kind,filter.x,filter.y,filter.w,160);
     ShowWindow(a.labels[0],SW_HIDE);
     HWND fields[]={a.hz,a.gain,a.q,a.slope};
@@ -1204,16 +1212,11 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     HWND commands[]={a.enabled,a.solo_button,a.domain_button,a.channel_button,a.headroom,a.flat};
     for(unsigned i=0;i<std::size(commands);++i)put(commands[i],c.command(i));
     for(auto h:{a.load,a.dynamic_button,a.update,a.phase,a.labels[5]})if(h)ShowWindow(h,SW_HIDE);
-    for(unsigned i=0;i<a.history_buttons.size();++i){
-        const auto r=c.history(i);
-        if(r.w)put(a.history_buttons[i],r);
-        ShowWindow(a.history_buttons[i],r.w?SW_SHOWNA:SW_HIDE);
-    }
     put(a.bypass,c.bypass());put(a.gain_slider,c.gain());put(a.preamp,preamp);put(a.status,status);
     place(a.edit_hint,c.width-196,status.y,184,22);
 }
 // SetMenu changes the client height and can synchronously send WM_SIZE.
-// Keep the native menu and its keyboard bindings alive while the curve fills
+// Keep the native menu and its keyboard bindings alive while the EQ panel fills
 // the window. Measure the actual single-row height to avoid oscillation.
 void sync_compact_menu(HWND hwnd,App& a){
     if(a.menu_loop_active||a.pending_menu_paint_items||IsIconic(hwnd))return;
@@ -1244,15 +1247,20 @@ void layout(HWND hwnd,App& a){
     if(captured&&std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
     a.bank_width=0;a.focus_band=LJEQ_MAX_BANDS;a.hovered_band=LJEQ_MAX_BANDS;
     // Resize is presentation-only. Move focus before hiding the active editor.
-    if(compact&&IsChild(hwnd,GetFocus()))SetFocus(hwnd);
+    if(compact){
+        const HWND focus=GetFocus();
+        if(IsChild(hwnd,focus)&&focus!=a.view_buttons[0]&&focus!=a.view_buttons[1]&&
+           focus!=a.history_buttons[0]&&focus!=a.history_buttons[1])SetFocus(hwnd);
+    }
     if(compact&&a.tooltips)SendMessageW(a.tooltips,TTM_POP,0,0);
     const int visibility=compact?SW_HIDE:SW_SHOWNA;
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.gain_slider,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
     for(auto h:a.labels)if(h)ShowWindow(h,visibility);
-    for(auto h:a.history_buttons)if(h)ShowWindow(h,visibility);
-    for(auto h:a.view_buttons)ShowWindow(h,visibility);
+    // Both sizes use the same native tabs and history commands. Enter the
+    // compact panel on Curva and restore the full console's own tab on exit.
+    if(!compact)a.compact_graphic=false;
     sync_console_bank(a);
-    if(!compact)place_console(a,s.console());
+    place_console(a,s.console());
 }
 void text(HDC dc,int x,int y,const wchar_t* s,COLORREF c){
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);TextOutW(dc,x,y,s,static_cast<int>(std::wcslen(s)));
@@ -1268,17 +1276,16 @@ bool ensure_curve(HWND hwnd,App& a){
     const auto g=geometry(hwnd);
     const auto n=ljeq::response_samples((g.right-g.left)*dpi(hwnd).factor());
     if(n!=a.curve_count){a.curve_count=n;a.curve_valid=false;}
-    const bool phase=a.show_phase&&!studio(hwnd).compact();
     // Render one filter separately in a copy. The live model and the audio
     // submission queue are never touched by this visual comparison.
-    if(!studio(hwnd).compact()&&(!a.curve_valid||a.focus_band!=a.selected)){
+    if(!a.curve_valid||a.focus_band!=a.selected){
         a.focus_band=a.selected;
         a.focus_valid=ljeq::band_preview(a.model,a.selected,a.focus_curve);
     }
-    if(!a.curve_valid||(phase&&!a.curve_has_phase)){
+    if(!a.curve_valid||(a.show_phase&&!a.curve_has_phase)){
         a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),
-            std::span(a.cached_phase).first(phase?n:0),&a.curve_cache);
-        a.curve_has_phase=phase&&a.curve_valid;
+            std::span(a.cached_phase).first(a.show_phase?n:0),&a.curve_cache);
+        a.curve_has_phase=a.show_phase&&a.curve_valid;
         const auto& s=a.model.draft();
         a.curve_readout=a.curve_valid?ljeq::curve_readout(std::span(a.cached_curve).first(n),s.preamp_db,s.bypass!=0):ljeq::CurveReadout{};
     }
@@ -1424,7 +1431,13 @@ const wchar_t* response_mode(const App& a,wchar_t (&label)[64]){
     else swprintf_s(label,L"%ls%ls",channel,suffix);
     return label;
 }
-const wchar_t* graph_legend(const App& a){
+const wchar_t* graph_legend(const App& a,bool abbreviated){
+    if(abbreviated){
+        if(a.show_phase)return L"EQ dB / Fase °";
+        if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
+            return a.frozen_spectrum?L"EQ dB / FFT fija":L"EQ dB / FFT dBFS";
+        return L"EQ · dB";
+    }
     if(a.show_phase)return L"EQ · dB     /     Fase · ±180°";
     if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
         return a.frozen_spectrum?L"EQ en vivo · FFT congelada":L"EQ · dB     /     FFT · dBFS";
@@ -1454,37 +1467,26 @@ COLORREF band_ink(const App& a,unsigned i){
 // Draw the same scale, selection and units on the Direct2D and GDI paths.
 // Native controls occupy the rectangles returned by ConsoleLayout.
 template<class Box,class Label>
-void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label label){
+void paint_eq_panel(const App& a,const ljeq::StudioLayout& layout,Box box,Label label){
     using F=studio_ui::Canvas;
     const auto c=layout.console();
-    const auto p=c.panel(),r=c.inspector(),b=c.bank(),f=c.footer(),g=c.gain();
-    const auto& s=a.model.draft();const auto& chosen=s.bands[a.selected];
-    const auto selected=band_ink(a,a.selected);
-    const auto caption=[&](const wchar_t* text,int x,int y,int w,COLORREF ink){
-        label(text,x,y,w,18,ink,F::caption,false);
-    };
-    box(0,0,c.rail(),c.height,palette::rail);
-    box(c.rail(),0,c.width-c.rail(),c.content_top(),panel);
-    box(r.x,r.y,r.w,r.h,panel);box(f.x,f.y,f.w,f.h,panel);
-    box(c.rail(),0,1,c.height,grid);box(r.x-1,r.y,1,r.h,grid);
-    box(c.rail(),p.y-1,f.w,1,grid);box(f.x,f.y,f.w,1,grid);
-    // Studio mark. All elements are logical pixels on both backends.
-    constexpr int bars[]={10,24,36,18,28,12};
-    for(int i=0;i<6;++i)box(c.rail()/2-17+6*i,34-bars[i]/2,4,bars[i],i==4?palette::selection:accent);
-    const auto anchor=c.navigation_item(4);
-    box(17,anchor.y-8,c.rail()-34,1,grid);
-    label(L"LJ-EQ Studio",c.rail()+18,5,178,34,fg,F::title,false);
-    wchar_t mode[64]{};
-    caption(response_mode(a,mode),c.rail()+19,38,c.profile().x-c.rail()-20,muted);
-    if(c.profile().x>c.rail()+288)caption(L"PERFIL",c.profile().x-62,25,58,muted);
-    const auto title=layout.graph_title();
-    const int mid=title.x+(title.w-(title.w>=322?300:194))/2;
-    box(mid,p.y+26,19,2,accent);caption(L"EQ + preamp",mid+25,p.y+18,90,fg);
-    box(mid+115,p.y+26,17,2,selected);caption(L"Banda",mid+138,p.y+18,56,fg);
-    if(title.w>=322&&(a.show_phase||a.workspace_view.spectrum)){
-        box(mid+210,p.y+26,17,2,a.show_phase?RGB(205,159,245):palette::spectrum);
-        caption(a.show_phase?L"Fase":L"Espectro",mid+234,p.y+18,72,fg);
+    const auto& s=a.model.draft();
+    if(layout.curve_visible()){
+        const auto selected=band_ink(a,a.selected);
+        const auto caption=[&](const wchar_t* text,int x,int y,int w,COLORREF ink){
+            label(text,x,y,w,18,ink,F::caption,false);
+        };
+        const auto title=layout.graph_title();
+        const int mid=title.x+(title.w-(title.w>=322?300:194))/2;
+        box(mid,title.y+14,19,2,accent);caption(L"EQ + preamp",mid+25,title.y+6,90,fg);
+        box(mid+115,title.y+14,17,2,selected);caption(L"Banda",mid+138,title.y+6,56,fg);
+        if(title.w>=322&&(a.show_phase||a.workspace_view.spectrum)){
+            box(mid+210,title.y+14,17,2,a.show_phase?RGB(205,159,245):palette::spectrum);
+            caption(a.show_phase?L"Fase":L"Espectro",mid+234,title.y+6,72,fg);
+        }
     }
+    if(!c.bank_visible())return;
+    const auto p=c.panel(),b=c.bank();
     // Frequencies select a band without moving a gain fader.
     box(b.x,b.y,b.w,b.h,panel);box(b.x,b.y,b.w,1,grid);
     if(b.w>=760){
@@ -1519,6 +1521,33 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         }
     }
     if(c.meters())box(p.x,b.y+b.h,p.w,c.metric_height(),palette::rail);
+}
+template<class Box,class Label>
+void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label label){
+    using F=studio_ui::Canvas;
+    const auto c=layout.console();
+    if(!c.enabled()){paint_eq_panel(a,layout,box,label);return;}
+    const auto p=c.panel(),r=c.inspector(),f=c.footer(),g=c.gain();
+    const auto& s=a.model.draft();const auto& chosen=s.bands[a.selected];
+    const auto selected=band_ink(a,a.selected);
+    const auto caption=[&](const wchar_t* text,int x,int y,int w,COLORREF ink){
+        label(text,x,y,w,18,ink,F::caption,false);
+    };
+    box(0,0,c.rail(),c.height,palette::rail);
+    box(c.rail(),0,c.width-c.rail(),c.content_top(),panel);
+    box(r.x,r.y,r.w,r.h,panel);box(f.x,f.y,f.w,f.h,panel);
+    box(c.rail(),0,1,c.height,grid);box(r.x-1,r.y,1,r.h,grid);
+    box(c.rail(),p.y-1,f.w,1,grid);box(f.x,f.y,f.w,1,grid);
+    // Studio mark. All elements are logical pixels on both backends.
+    constexpr int bars[]={10,24,36,18,28,12};
+    for(int i=0;i<6;++i)box(c.rail()/2-17+6*i,34-bars[i]/2,4,bars[i],i==4?palette::selection:accent);
+    const auto anchor=c.navigation_item(4);
+    box(17,anchor.y-8,c.rail()-34,1,grid);
+    label(L"LJ-EQ Studio",c.rail()+18,5,178,34,fg,F::title,false);
+    wchar_t mode[64]{};
+    caption(response_mode(a,mode),c.rail()+19,38,c.profile().x-c.rail()-20,muted);
+    if(c.profile().x>c.rail()+288)caption(L"PERFIL",c.profile().x-62,25,58,muted);
+    paint_eq_panel(a,layout,box,label);
     const auto filter=c.filter();
     wchar_t name[64]{};
     swprintf_s(name,L"BANDA %02u   /   %ls",a.selected+1,zone_name(chosen.hz));
@@ -1596,7 +1625,6 @@ void paint_metrics(const App& a,const ljeq::StudioLayout& l,Box box,Label label)
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
-    if(!l.compact()){
     const auto box=[&](int x,int y,int w,int h,COLORREF ink){fill_rect(dc,{x,y,x+w,y+h},ink);};
     const auto label=[&](const wchar_t* t,int x,int y,int w,int h,COLORREF ink,studio_ui::Canvas::Text style,bool center){
         const auto font=style==studio_ui::Canvas::title?a.title:style==studio_ui::Canvas::value?a.value:style==studio_ui::Canvas::caption?a.caption_font:a.body;
@@ -1605,19 +1633,18 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         DrawTextW(dc,t,-1,&rect,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|(center?DT_CENTER:DT_LEFT));
         if(previous)SelectObject(dc,previous);
     };
-    if(l.console().enabled())paint_console(a,l,box,label);
-    paint_metrics(a,l,box,label);
+    paint_console(a,l,box,label);
+    if(!l.compact())paint_metrics(a,l,box,label);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    }else surface(dc,l.graph_panel(),panel,grid);
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     if(right>left&&bottom>top){
         RECT graph{left,top,right,bottom};fill_rect(dc,graph,palette::canvas);
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
         const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
-        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(!l.compact()&&a.workspace_view.gain_labels&&(!l.sparse_graph_labels()||db%12==0)){wchar_t label[24]{};swprintf_s(label,db?L"%+d":L"%d",db);text(dc,left-37,y-7,label,muted);}}
+        for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(a.workspace_view.gain_labels&&(!l.sparse_graph_labels()||db%12==0)){wchar_t label[24]{};swprintf_s(label,db?L"%+d":L"%d",db);text(dc,left-37,y-7,label,muted);}}
         for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
-            const int x=px(hz);line(dc,x,top,x,bottom,grid);if(!l.compact()&&a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);}
+            const int x=px(hz);line(dc,x,top,x,bottom,grid);if(a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);text(dc,x-8,bottom+5,label,muted);}
         }
         if(ensure_curve(hwnd,a)){
             const auto curve=std::span(a.cached_curve).first(a.curve_count);
@@ -1630,13 +1657,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 auto shade=CreateSolidBrush(tint(muted,palette::canvas,10));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
                 std::array<POINT,spectrum_points> spectrum{};
-                if(!l.compact()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
+                if(spectrum_projection(a,[&](unsigned k,double hz,double level){
                     spectrum[k]={px(hz),bottom-static_cast<LONG>(std::lround(level*(bottom-top)))};
                 })){
                     auto pen=CreatePen(PS_SOLID,1,palette::spectrum);
                     if(pen){auto previous=SelectObject(dc,pen);Polyline(dc,spectrum.data(),static_cast<int>(spectrum.size()));SelectObject(dc,previous);DeleteObject(pen);}
                 }
-                if(!l.compact()&&a.focus_valid){
+                if(a.focus_valid){
                     std::array<POINT,321> isolated{};
                     for(unsigned i=0;i<isolated.size();++i)
                         isolated[i]={left+LONG((right-left)*i/(isolated.size()-1)),py(a.focus_curve[i])};
@@ -1649,7 +1676,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                     auto pen=CreatePen(PS_SOLID,2,color);
                     if(pen){auto old=SelectObject(dc,pen);Polyline(dc,points.data()+first,static_cast<int>(last-first+1));SelectObject(dc,old);DeleteObject(pen);}
                 },a.uniform_bands);
-                if(!l.compact()&&a.show_phase){
+                if(a.show_phase){
                     const auto yp=[&](double v){return top+static_cast<int>(std::lround((180.-v)/360.*(bottom-top)));};
                     // Reutilizar el trazado y una sola pluma GDI por cuadro.
                     if(auto pen=CreatePen(PS_SOLID,1,RGB(205,159,245))){
@@ -1686,20 +1713,21 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 }
             }
         }
-        if(!l.compact()){
+        {
             wchar_t summary[96]{};
             const auto color=response_summary(a,summary);
             SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-            RECT legend{left,bottom+21,right-266,bottom+39},readout{right-260,bottom+21,right,bottom+39};
+            const int split=right-l.summary_width();
+            RECT legend{left,bottom+21,split-6,bottom+39},readout{split,bottom+21,right,bottom+39};
             SetBkMode(dc,TRANSPARENT);
             SetTextColor(dc,a.frozen_spectrum&&!a.show_phase?accent:muted);
-            DrawTextW(dc,graph_legend(a),-1,&legend,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+            DrawTextW(dc,graph_legend(a,l.short_units()),-1,&legend,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             SetTextColor(dc,color);
             DrawTextW(dc,summary,-1,&readout,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         }
-        if(!l.compact()&&a.show_phase){
+        if(a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
-        }else if(!l.compact()&&a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
+        }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
             const COLORREF fft_color=palette::spectrum;
             text(dc,right+3,top-7,L"0",fft_color);
             text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
@@ -1711,15 +1739,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
 void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     using F=studio_ui::Canvas;
     const auto l=studio(hwnd);c.clear(bg);
-    if(!l.compact()){
     const auto box=[&](int x,int y,int w,int h,COLORREF ink){c.box(x,y,w,h,ink);};
     const auto label=[&](const wchar_t* t,int x,int y,int w,int h,COLORREF ink,F::Text style,bool center){
         if(style==F::value&&center)c.instrument_number(t,x,y,w,h,ink);
         else c.label(t,x,y,w,h,ink,style,center);
     };
-    if(l.console().enabled())paint_console(a,l,box,label);
-    paint_metrics(a,l,box,label);
-    }else{const auto p=l.graph_panel();c.surface(p.x,p.y,p.w,p.h,panel,grid);}
+    paint_console(a,l,box,label);
+    if(!l.compact())paint_metrics(a,l,box,label);
     const auto g=geometry(hwnd);if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     c.box(left,top,right-left,bottom-top,palette::inset);
@@ -1727,13 +1753,13 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     for(int db=-36;db<=36;db+=6){
         const float yy=py(db);c.line(left,yy,right,yy,db?tint(grid,bg,68):muted,db?.7f:1.f);
-        if(!l.compact()&&a.workspace_view.gain_labels&&(!l.sparse_graph_labels()||db%12==0)){
+        if(a.workspace_view.gain_labels&&(!l.sparse_graph_labels()||db%12==0)){
             wchar_t label[24]{};swprintf_s(label,db?L"%+d":L"%d",db);c.label(label,left-42,yy-10,37,20,muted,F::caption,true);
         }
     }
     for(double hz:{20.,50.,100.,200.,500.,1000.,2000.,5000.,10000.,20000.}){
         const float xx=px(hz);c.line(xx,top,xx,bottom,tint(grid,bg,72),.7f);
-        if(!l.compact()&&a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
+        if(a.workspace_view.frequencies){wchar_t label[24]{};if(hz>=1000)swprintf_s(label,L"%.0fk",hz/1000);else swprintf_s(label,L"%.0f",hz);
         c.label(label,xx-23,bottom+2,46,20,muted,F::caption,true);}
     }
     if(ensure_curve(hwnd,a)){
@@ -1743,7 +1769,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         points[curve.size()]=D2D1::Point2F(right,py(0));points[curve.size()+1]=D2D1::Point2F(left,py(0));
         c.push_clip(left,top,right-left,bottom-top);
         std::array<D2D1_POINT_2F,spectrum_points> spectrum{};
-        if(!l.compact()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
+        if(spectrum_projection(a,[&](unsigned k,double hz,double level){
             spectrum[k]=D2D1::Point2F(px(hz),bottom-static_cast<float>(level)*(bottom-top));
         })){
             std::array<D2D1_POINT_2F,spectrum_points+2> area{};
@@ -1753,7 +1779,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             c.path(area,palette::spectrum,true,1.f,.18f);
             c.path(spectrum,palette::spectrum,false,1.45f,.9f);
         }
-        if(!l.compact()&&a.focus_valid){
+        if(a.focus_valid){
             std::array<D2D1_POINT_2F,323> isolated{};
             const auto n=a.focus_curve.size();
             for(unsigned i=0;i<n;++i)isolated[i]=D2D1::Point2F(left+(right-left)*i/(n-1),py(a.focus_curve[i]));
@@ -1767,7 +1793,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
             c.path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,false,2.6f);
         },a.uniform_bands);
-        if(!l.compact()&&a.show_phase){
+        if(a.show_phase){
             const auto yp=[&](double v){return top+static_cast<float>((180.-v)/360.)*(bottom-top);};
             std::array<D2D1_POINT_2F,4096> phase_storage{};auto phase=std::span(phase_storage).first(curve.size());
             unsigned first=0;
@@ -1802,11 +1828,11 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             }
         }
     }
-    if(l.compact())return;
     wchar_t summary[96]{};
     const auto color=response_summary(a,summary);
-    c.label(graph_legend(a),left,bottom+23,right-left-266,18,a.frozen_spectrum&&!a.show_phase?accent:muted,F::caption);
-    c.menu_text(summary,static_cast<UINT32>(std::wcslen(summary)),right-260,bottom+21,260,18,color,true);
+    const int summary_width=l.summary_width();
+    c.label(graph_legend(a,l.short_units()),left,bottom+23,right-left-summary_width-6,18,a.frozen_spectrum&&!a.show_phase?accent:muted,F::caption);
+    c.menu_text(summary,static_cast<UINT32>(std::wcslen(summary)),right-summary_width,bottom+21,summary_width,18,color,true);
     if(a.show_phase){
         c.label(L"+180°",right+3,top-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
@@ -1980,7 +2006,8 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     RECT r=d.rcItem;const auto dc=d.hDC;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     const bool on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
-    const bool current=d.CtlID==(a.graphic?view_graphic:view_curve)||d.CtlID==console_nav_base;
+    const bool current=d.CtlID==console_nav_base||((d.CtlID==view_curve||d.CtlID==view_graphic)&&
+        (d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic);
     const auto normal=current||(toggle&&on)?palette::active:panel;
     const auto c=disabled?panel:down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
     auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
@@ -2048,7 +2075,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             paint_console_nav_icon(c,index,(w-20.f)*.5f,(height-42.f)*.5f,ink,fill);
             c.label(label,0,(height-42.f)*.5f+23,w,20,disabled?palette::disabled:current?palette::light:fg,F::caption,true);
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
-            const bool current=d.CtlID==(a.graphic?view_graphic:view_curve);
+            const bool current=(d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic;
             c.clear(bg);
             c.menu_fill(0,0,w,height,disabled?palette::rail:down?palette::pressed_surface:studio_ui::hover_color(d.hwndItem,current?palette::active:palette::rail,palette::hover),5.f);
             c.label(label,0,0,w,height,disabled?palette::disabled:current?palette::light:muted,F::body,true);
@@ -2858,7 +2885,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto code=LOWORD(wp);
         if(code==TB_ENDTRACK){a->band_tracking=-1;submit_system_profile(*a,true);return 0;}
         auto settings=a->model.draft();
-        if(a->syncing_fields||!a->session_ready||!studio(hwnd).console().enabled()||i>=settings.count||settings.bypass||!settings.bands[i].enabled||a->solo||a->audio_probe||a->dragging){
+        if(a->syncing_fields||!a->session_ready||!studio(hwnd).console().bank_visible()||i>=settings.count||settings.bypass||!settings.bands[i].enabled||a->solo||a->audio_probe||a->dragging){
             a->band_tracking=-1;fields(*a);return 0;
         }
         if(code>TB_ENDTRACK)return 0;
@@ -2908,13 +2935,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;a->dial_tracking=-1;}
         if((id==view_curve||id==view_graphic)&&event==BN_CLICKED){
-            if(studio(hwnd).compact()||a->graphic==(id==view_graphic))return 0;
-            a->graphic=id==view_graphic;
+            bool& graphic=studio(hwnd).compact()?a->compact_graphic:a->graphic;
+            if(graphic==(id==view_graphic))return 0;
+            graphic=id==view_graphic;
             layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);return 0;
         }
         if(id>=console_select_base&&id<console_select_base+LJEQ_MAX_BANDS&&event==BN_CLICKED){
             const unsigned index=id-console_select_base;
-            if(index>=a->model.draft().count||!studio(hwnd).console().enabled()||a->solo||a->audio_probe)return 0;
+            if(index>=a->model.draft().count||!studio(hwnd).console().bank_visible()||a->solo||a->audio_probe)return 0;
             a->selected=index;fields(*a);InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }

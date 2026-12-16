@@ -22,7 +22,25 @@ void group(ConsoleRect bounds,const std::vector<ConsoleRect>& controls){
 }
 void verify(ConsoleLayout c){
     check(c.enabled()==(c.width>=900&&c.height>=610));
-    if(!c.enabled())return;
+    if(!c.enabled()){
+        const auto p=c.panel();
+        check(p.x==0&&p.y==0&&p.w==c.width&&p.h==c.height);
+        std::vector<ConsoleRect> controls{c.view(0),c.view(1),c.history(0),c.history(1)};
+        if(!c.graphic){group(p,controls);check(!c.lane(0,16).w);return;}
+        controls.push_back(c.bank());group(p,controls);
+        for(unsigned count=5;count<=16;++count){
+            std::vector<ConsoleRect> lanes;
+            for(unsigned i=0;i<count;++i){
+                const auto lane=c.lane(i,count),slider=c.fader(i,count);
+                check(lane.w>=40&&slider.h>=48);
+                group(lane,{slider,c.frequency(i,count),c.value(i,count)});
+                check(c.band_at(lane.x+lane.w/2,lane.y+lane.h/2,count)==i);
+                lanes.push_back(lane);
+            }
+            group(c.bank(),lanes);
+        }
+        return;
+    }
     const ConsoleRect client{0,0,c.width,c.height};
     const auto n=c.navigation(),p=c.panel(),i=c.inspector(),b=c.bank(),f=c.footer();
     group(client,{n,c.header(),p,i,f});
@@ -73,6 +91,7 @@ int main(){
     for(int w:{420,899,900,991,992,1099,1100,1199,1200,1264,1279,1280,1366,1440,1600,1920,2560,3840,7680})
         for(int h:{240,609,610,649,650,672,697,698,700,759,760,820,849,850,1080,2160,4320})
             for(bool meters:{false,true})for(bool graphic:{false,true})verify({w,h,meters,graphic});
+    for(int w=420;w<=900;++w)for(int h:{240,280,341,342,609})verify({w,h,false,true});
     for(int w=900;w<1800;++w)for(bool graphic:{false,true})verify({w,610,true,graphic});
     std::cout<<"PASS: "<<checks<<" console geometry checks\n";
 }

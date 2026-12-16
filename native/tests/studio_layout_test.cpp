@@ -29,7 +29,52 @@ unsigned validate(int w,int h){
     }
     return cases;
 }
+// The compact window is the center panel of the full console, down to the
+// header controls, graph margins, grid and footer. Only the origin changes.
+void same_panel(){
+    const StudioLayout full{1600,785};
+    const auto panel=full.graph_panel();
+    const StudioLayout compact{panel.w,full.console().bank().y-panel.y};
+    check(compact.compact()&&compact.width==1210&&compact.height==489);
+    auto same=[&](auto big,auto small){
+        check(big.x-panel.x==small.x&&big.y-panel.y==small.y&&big.w==small.w&&big.h==small.h);
+    };
+    same(full.graph_title(),compact.graph_title());
+    for(unsigned i=0;i<2;++i){
+        same(full.console().view(i),compact.console().view(i));
+        same(full.console().history(i),compact.console().history(i));
+    }
+    const auto a=full.graph(),b=compact.graph();
+    check(a.left-panel.x==b.left&&a.top-panel.y==b.top);
+    check(a.right-panel.x==b.right&&a.bottom-panel.y==b.bottom);
+    same(full.band_readout(90,3.8),compact.band_readout(90,3.8));
+}
+void check_compact(const StudioLayout& l){
+    const auto c=l.console();
+    const auto g=l.graph();
+    check(!c.enabled()&&!c.meters()&&!c.history(2).w&&!c.history(3).w);
+    check(c.view(1).x+c.view(1).w<=c.history(0).x&&c.history(1).x+c.history(1).w<=l.width);
+    check(c.view(0).w>0&&c.view(1).w>0&&c.history(0).w>0&&c.history(1).w>0);
+    check(c.bank_visible()==l.graphic&&g.valid()!=l.graphic);
+    if(l.graphic){
+        check(c.bank().y>=c.view(0).y+c.view(0).h&&!l.graph_title().w);
+        check(c.bank().y+c.bank().h==l.height);
+        return;
+    }
+    check(!c.bank().h&&c.band_at(l.width/2,l.height/2,16)==16);
+    const auto title=l.graph_title();
+    check(title.w>=322&&title.x>=0&&title.x+title.w<=l.width);
+    for(auto button:{c.view(0),c.view(1),c.history(0),c.history(1)}){
+        check(!intersects(title,{button.x,button.y,button.w,button.h}));
+        check(button.y+button.h<=g.top-10);
+    }
+    check(title.y+title.h<=g.top-10);
+    check(g.left==46&&g.right==l.width-45&&g.bottom==l.height-47&&g.bottom-g.top>=100);
+    check(g.right-g.left-l.summary_width()-6>=(l.short_units()?104:200));
+    check(l.summary_width()>=215&&l.summary_width()<=260);
+}
 int main(){
+    same_panel();
     unsigned cases=0;
     // Exercise fractional text widths, DPI rounding and extra OS padding.
     for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u,384u}){
@@ -87,16 +132,16 @@ int main(){
             StudioLayout l{w,h};const auto graph=l.graph();check(graph.valid());
             check(graph.left>=0&&graph.top>=0&&graph.right<=w&&graph.bottom<=h);
             if(!l.compact())cases+=validate(w,h);
-            else check(graph.left==12&&graph.top==12&&graph.right==w-12&&graph.bottom==h-12);
+            else check_compact(l);
         }
     }
-    for(int w:{420,560,899,900,1280})for(int h:{240,360,609,610,900}){
+    for(int w:{420,425,559,560,711,712,713,899,900,1280})for(int h:{240,360,609,610,900}){
         StudioLayout l{w,h};if(!l.compact())continue;
         const auto p=l.graph_panel();
         check(p.x==0&&p.y==0&&p.w==w&&p.h==h&&l.graph().valid());
-        check(l.console().band_at(w/2,h/2,16)==16);
+        check_compact(l);
     }
-    // Reclaim the menu row for the curve without immediately reopening the
+    // Reclaim the menu row for the panel without immediately reopening the
     // console. Both axes independently trigger compact mode at every DPI.
     for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u,384u,480u}){
         const DpiGeometry d{dpi};
@@ -108,8 +153,9 @@ int main(){
             const StudioLayout hidden{width,expanded,meters,graphic,expanded-height};
             check(attached.compact()==hidden.compact());
             if(!hidden.compact())continue;
+            check_compact(hidden);
+            if(graphic)continue;
             const auto g=hidden.graph();
-            check(g.valid()&&g.top==12&&g.bottom==expanded-12&&g.left==12&&g.right==width-12);
             for(unsigned count=5;count<=16;++count)for(unsigned i=0;i<count;++i){
                 const double hz=20*std::pow(1000.,double(i)/(count-1));
                 check(g.x(hz)>=11&&g.x(hz)<=width-11&&g.y(24)>=11&&g.y(-24)<=expanded-11);

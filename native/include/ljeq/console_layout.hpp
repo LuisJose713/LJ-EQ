@@ -9,8 +9,10 @@ inline constexpr int studio_margin=0,studio_panel_gap=1,studio_workspace_top=68,
 struct ConsoleLayout {
     int width,height;
     bool show_meters=true,graphic=false;
+    int hidden_menu_height=0;
     static constexpr int min_width=900,min_height=610;
-    constexpr bool enabled()const noexcept{return width>=min_width&&height>=min_height;}
+    constexpr bool enabled()const noexcept{return width>=min_width&&height-hidden_menu_height>=min_height;}
+    constexpr bool bank_visible()const noexcept{return enabled()||graphic;}
     constexpr int rail()const noexcept{return width<1100?78:width<1440?88:98;}
     constexpr int strip()const noexcept{return std::clamp(width/5,218,290);}
     constexpr int content_top()const noexcept{return studio_workspace_top;}
@@ -22,7 +24,10 @@ struct ConsoleLayout {
         return {5,content_top()+6+int(index)*pitch+(index>=4?10:0),rail()-10,pitch-5};
     }
     constexpr ConsoleRect header()const noexcept{return {rail(),0,width-rail(),content_top()};}
-    constexpr ConsoleRect panel()const noexcept{return {rail()+1,content_top(),width-rail()-strip()-2,panel_height()};}
+    constexpr ConsoleRect panel()const noexcept{
+        if(!enabled())return {0,0,width,height};
+        return {rail()+1,content_top(),width-rail()-strip()-2,panel_height()};
+    }
     constexpr ConsoleRect inspector()const noexcept{return {width-strip(),content_top(),strip(),panel_height()};}
     constexpr ConsoleRect footer()const noexcept{return {rail(),height-studio_footer_height,width-rail(),studio_footer_height};}
     constexpr ConsoleRect bypass()const noexcept{return {width-138,17,120,34};}
@@ -34,29 +39,39 @@ struct ConsoleLayout {
         return {x,17,count().x-10-x,34};
     }
     constexpr ConsoleRect history(unsigned i)const noexcept{
-        if(i==3&&width>=992)return {width-330,17,92,34};
+        if(i==3&&enabled()&&width>=992)return {width-330,17,92,34};
         if(i>1)return {};
         const auto p=panel();
         return {p.x+p.w-179+int(i)*84,p.y+12,80,30};
     }
     constexpr ConsoleRect view(unsigned i)const noexcept{
-        return i<2?ConsoleRect{panel().x+16+int(i)*86,content_top()+10,86,34}:ConsoleRect{};
+        return i<2?ConsoleRect{panel().x+16+int(i)*86,panel().y+10,86,34}:ConsoleRect{};
     }
     constexpr int metric_height()const noexcept{return show_meters?54:0;}
     constexpr ConsoleRect bank()const noexcept{
+        if(!enabled())return graphic?ConsoleRect{0,54,width,height-54}:ConsoleRect{};
         const auto p=panel();
         const int h=graphic?std::min(480,(p.h-metric_height()-112)*52/100):74;
         return {p.x,p.y+p.h-metric_height()-h,p.w,h};
     }
     constexpr ConsoleRect lane(unsigned index,unsigned count)const noexcept{
-        if(count<5||count>16||index>=count)return {};
+        if(!bank_visible()||count<5||count>16||index>=count)return {};
         const auto b=bank();
         const int inset=b.w<760?4:43,span=b.w-inset-(b.w<760?4:13);
+        // Only split the compact faders when a single row would clip the
+        // frequency, gain or thumb. Each row keeps the same band ordering.
+        if(!enabled()&&span<40*int(count)){
+            const unsigned split=(count+1)/2;
+            const bool second=index>=split;
+            const int n=int(second?count-split:split),i=int(second?index-split:index);
+            const int y=second?b.h/2:0;
+            return {b.x+inset+span*i/n,b.y+y+2,span*(i+1)/n-span*i/n,(second?b.h-y:b.h/2)-4};
+        }
         const int x=b.x+inset+span*int(index)/int(count);
         return {x,b.y+5,b.x+inset+span*int(index+1)/int(count)-x,b.h-10};
     }
     constexpr unsigned band_at(double x,double y,unsigned count)const noexcept{
-        if(enabled()&&y>=bank().y&&y<bank().y+bank().h&&count>=5&&count<=16){
+        if(bank_visible()&&y>=bank().y&&y<bank().y+bank().h&&count>=5&&count<=16){
             for(unsigned i=0;i<count;++i){
                 const auto r=lane(i,count);
                 if(x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)return i;
@@ -66,14 +81,17 @@ struct ConsoleLayout {
     }
     constexpr ConsoleRect frequency(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
+        if(r.w&&!enabled()&&r.h<140)return {r.x+1,r.y,r.w-2,19};
         return r.w?ConsoleRect{r.x+1,r.y+3,r.w-2,graphic?24:29}:ConsoleRect{};
     }
     constexpr ConsoleRect fader(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
+        if(r.w&&!enabled()&&r.h<140)return {r.x+1,r.y+20,r.w-2,r.h-39};
         return r.w&&graphic?ConsoleRect{r.x+1,r.y+28,r.w-2,r.h-52}:ConsoleRect{};
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
+        if(r.w&&!enabled()&&r.h<140)return {r.x+1,r.y+r.h-18,r.w-2,18};
         return r.w?ConsoleRect{r.x+1,r.y+r.h-(graphic?24:31),r.w-2,22}:ConsoleRect{};
     }
     constexpr ConsoleRect filter()const noexcept{

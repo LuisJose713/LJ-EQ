@@ -9,18 +9,28 @@ struct StudioLayout {
     int width,height;
     bool show_meters=true,graphic=false;
     // Test the space the full console would have with its menu attached.
-    // The compact curve itself gets the entire client area.
+    // The compact EQ panel gets the entire client area.
     int hidden_menu_height=0;
     bool compact() const noexcept{return !console().enabled();}
-    ConsoleLayout console() const noexcept{return {width,height-hidden_menu_height,show_meters,graphic};}
+    ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic,hidden_menu_height};}
     StudioRect graph_panel()const noexcept{
-        if(compact())return {0,0,width,height};
         const auto p=console().panel();return {p.x,p.y,p.w,p.h};
     }
+    bool curve_visible()const noexcept{return !compact()||!graphic;}
+    // A single row needs 390 DIPs for tabs, commands and gaps, plus
+    // 322 DIPs for the three keys. Move the keys together on small screens.
+    bool stacked_legend()const noexcept{return compact()&&width<390+322;}
     GraphGeometry graph()const noexcept{
+        if(!curve_visible())return {};
         const auto p=graph_panel();
-        if(compact())return {12.,12.,double(width-12),double(height-12)};
-        return {double(p.x+46),double(p.y+62),double(p.x+p.w-45),double(console().bank().y-47)};
+        const int end=compact()?p.y+p.h:console().bank().y;
+        return {double(p.x+46),double(p.y+(stacked_legend()?84:62)),double(p.x+p.w-45),double(end-47)};
+    }
+    bool short_units()const noexcept{return compact()&&width<560;}
+    int summary_width()const noexcept{
+        const auto g=graph();
+        // Reserve 104 DIPs for abbreviated units and 6 DIPs of separation.
+        return std::clamp(int(g.right-g.left)-110,0,260);
     }
     // Lectura temporal en coordenadas lógicas. Dejar el nodo y el cursor libres
     // también en las esquinas de la vista compacta.
@@ -35,7 +45,10 @@ struct StudioLayout {
         return {x,y,w,h};
     }
     StudioRect graph_title()const noexcept{
-        const auto p=graph_panel();return {p.x+202,p.y+12,p.w-390,30};
+        if(!curve_visible())return {};
+        const auto p=graph_panel();
+        if(stacked_legend())return {p.x,p.y+45,p.w,24};
+        return {p.x+202,p.y+12,p.w-390,30};
     }
     StudioRect metric(unsigned i)const noexcept{
         const auto p=graph_panel();const int x=p.x+p.w*int(i)/6;

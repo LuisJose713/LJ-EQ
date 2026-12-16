@@ -282,20 +282,24 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         const auto prior_preamp=value(GetDlgItem(window,108));
         const auto prior_menu=GetMenu(window);
-        const auto only_curve=[&](){
+        const auto only_panel=[&](){
             if(GetMenu(window))return false;
-            for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
-                if(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)return false;
+            for(int id:{400,401,6470,6471})if(!IsWindowVisible(GetDlgItem(window,id)))return false;
+            for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+                if(!(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE))continue;
+                const auto id=GetDlgCtrlID(child);
+                if(id!=400&&id!=401&&id!=6470&&id!=6471)return false;
+            }
             return true;
         };
         RECT normal{};GetWindowRect(window,&normal);
         RECT compact_bounds{0,0,dpi.px(460),dpi.px(280)};
         AdjustWindowRectExForDpi(&compact_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
         SetWindowPos(window,nullptr,0,0,compact_bounds.right-compact_bounds.left,compact_bounds.bottom-compact_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-        check(only_curve(),"compact shows only the editable response and nodes");
+        check(only_panel(),"compact shows just the EQ panel, tabs, undo and redo");
         RECT compact_client{};GetClientRect(window,&compact_client);
         const ljeq::StudioLayout compact_layout{dpi.extent(compact_client.right),dpi.extent(compact_client.bottom)};
-        check(compact_layout.compact()&&compact_layout.graph().top==12,"compact curve uses former header space");
+        check(compact_layout.compact()&&compact_layout.graph().top>compact_layout.graph_title().y+compact_layout.graph_title().h,"compact keys above curve");
         const auto cg=compact_layout.graph();
         const auto compact_point=[&](double f,double db){return MAKELPARAM(dpi.px(cg.x(f)),dpi.px(cg.y(db)));};
         const double f=std::stod(prior_hz),db=std::stod(prior_gain);
@@ -309,7 +313,26 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,vertical);
         SendMessageW(window,WM_LBUTTONUP,0,vertical);
         check(value(hz)==prior_hz&&std::abs(std::stod(value(gain))-(db-3))<1,"compact vertical drag changes gain only");
-        SendMessageW(window,WM_COMMAND,400,0);
+        const auto compact_gain=value(gain);
+        SendMessageW(GetDlgItem(window,400),BM_CLICK,0,0);
+        check(value(gain)==prior_gain,"compact undo");
+        SendMessageW(GetDlgItem(window,401),BM_CLICK,0,0);
+        check(value(gain)==compact_gain,"compact redo");
+        SendMessageW(GetDlgItem(window,400),BM_CLICK,0,0);
+        SendMessageW(GetDlgItem(window,6471),BM_CLICK,0,0);
+        auto compact_fader=GetDlgItem(window,6423);
+        check(IsWindowVisible(compact_fader)&&IsWindowVisible(GetDlgItem(window,6453))&&
+              !IsWindowVisible(GetDlgItem(window,113))&&!IsWindowVisible(GetDlgItem(window,126))&&
+              !IsWindowVisible(gain)&&!GetMenu(window),"compact faders stay inside the EQ panel");
+        const int compact_tick=static_cast<int>(SendMessageW(compact_fader,TBM_GETPOS,0,0));
+        const int new_tick=compact_tick<240?compact_tick+10:compact_tick-10;
+        SendMessageW(compact_fader,TBM_SETPOS,TRUE,new_tick);
+        SendMessageW(window,WM_VSCROLL,TB_THUMBPOSITION,reinterpret_cast<LPARAM>(compact_fader));
+        check(std::abs(std::stod(value(gain))-(24.-new_tick/10.))<.001&&value(hz)==prior_hz,
+              "compact fader edits the same band");
+        SendMessageW(GetDlgItem(window,400),BM_CLICK,0,0);
+        SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
+        check(only_panel()&&value(gain)==prior_gain,"return from compact faders");
         SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
         check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,113))&&IsWindowVisible(GetDlgItem(window,126)),
@@ -322,7 +345,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const int short_height=normal.bottom-normal.top-client.bottom-dpi.px(1)+dpi.px(610);
         for(unsigned pass=0;pass<3;++pass){
             SetWindowPos(window,nullptr,0,0,normal.right-normal.left,short_height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-            check(only_curve(),"height-only resize stays compact when menu space is reclaimed");
+            check(only_panel(),"height-only resize stays compact when menu space is reclaimed");
             SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,6420)),"restore Faders on expansion");
         }

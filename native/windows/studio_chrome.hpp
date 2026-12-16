@@ -209,7 +209,10 @@ inline void paint_studio_scroll(HWND h) noexcept {
     const LONG thumb_top=std::clamp(rail.top+static_cast<LONG>(info.xyThumbTop),rail.top,rail.bottom);
     const LONG thumb_bottom=std::clamp(rail.top+static_cast<LONG>(info.xyThumbBottom),thumb_top,rail.bottom);
     RECT thumb{rail.left+inset,thumb_top,rail.right-inset,thumb_bottom};
-    if(thumb.right>thumb.left&&thumb.bottom>thumb.top)chrome::fill(dc,thumb,palette::steel);
+    POINT pointer{};
+    const bool over=GetCursorPos(&pointer)&&chrome::contains(info.rcScrollBar,pointer);
+    if(thumb.right>thumb.left&&thumb.bottom>thumb.top)
+        chrome::fill(dc,thumb,over?palette::muted:palette::steel);
     const int button=std::min<int>(info.dxyLineButton,(rail.bottom-rail.top)/2);
     if(button>0){
         const int x=(rail.left+rail.right)/2,d=chrome::px(h,3);
@@ -274,31 +277,82 @@ inline void studio_heading(HWND dlg,int id,bool caution=false){
     if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))return;
     if(auto h=GetDlgItem(dlg,id))SetWindowSubclass(h,heading_proc,10,caution);
 }
-// Keep owner-drawn buttons native. Track just the transition across a
-// boundary rather than redrawing the entire editor on pointer movement.
-inline LRESULT CALLBACK studio_hover(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR hot){
-    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,studio_hover,id);
-    if(msg==WM_MOUSEMOVE&&!hot&&IsWindowEnabled(h)){
+// Native owner-drawn buttons retain their keyboard and click semantics.
+// Animate only the affected control, for at most 120 ms per transition.
+struct HoverState {
+    bool hot=false,animating=false;
+    unsigned from=0;
+    ULONGLONG began=0;
+};
+inline constexpr UINT_PTR hover_timer=0x4c4a;
+inline constexpr unsigned hover_duration=120;
+inline unsigned hover_amount(const HoverState& s,ULONGLONG now) noexcept {
+    const unsigned target=s.hot?100u:0u;
+    if(!s.animating)return target;
+    const auto elapsed=now-s.began;
+    if(elapsed>=hover_duration)return target;
+    return static_cast<unsigned>((s.from*(hover_duration-elapsed)+target*elapsed+hover_duration/2)/hover_duration);
+}
+inline void hover_transition(HWND h,HoverState& s,bool hot) noexcept {
+    if(s.hot==hot)return;
+    const auto now=GetTickCount64();
+    s.from=hover_amount(s,now);s.hot=hot;s.began=now;
+    BOOL animate=FALSE;
+    s.animating=s.from!=(hot?100u:0u)&&IsWindowVisible(h)&&
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0)&&animate&&
+        SetTimer(h,hover_timer,16,nullptr)!=0;
+    if(!s.animating)KillTimer(h,hover_timer);
+    InvalidateRect(h,nullptr,FALSE);
+}
+inline LRESULT CALLBACK studio_hover(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
+    auto* s=reinterpret_cast<HoverState*>(data);
+    if(msg==WM_NCDESTROY){
+        KillTimer(h,hover_timer);RemoveWindowSubclass(h,studio_hover,id);delete s;
+        return DefSubclassProc(h,msg,wp,lp);
+    }
+    if(msg==WM_MOUSEMOVE&&!s->hot&&IsWindowEnabled(h)){
         TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};
-        if(TrackMouseEvent(&track)){
-            SetWindowSubclass(h,studio_hover,id,1);
+        if(TrackMouseEvent(&track))hover_transition(h,*s,true);
+    }else if(msg==WM_MOUSELEAVE){
+        hover_transition(h,*s,false);
+    }else if(msg==WM_ENABLE||(msg==WM_SHOWWINDOW&&!wp)||msg==WM_CANCELMODE){
+        s->hot=s->animating=false;KillTimer(h,hover_timer);InvalidateRect(h,nullptr,FALSE);
+    }else if(msg==WM_TIMER&&wp==hover_timer){
+        if(!IsWindowVisible(h)||!IsWindowEnabled(h)){
+            s->hot=s->animating=false;KillTimer(h,hover_timer);
+        }else{
+            if(GetTickCount64()-s->began>=hover_duration){s->animating=false;KillTimer(h,hover_timer);}
             InvalidateRect(h,nullptr,FALSE);
         }
-    }else if((msg==WM_MOUSELEAVE||msg==WM_ENABLE||msg==WM_SHOWWINDOW&& !wp||msg==WM_CANCELMODE)&&hot){
-        SetWindowSubclass(h,studio_hover,id,0);
-        InvalidateRect(h,nullptr,FALSE);
+        return 0;
     }
     return DefSubclassProc(h,msg,wp,lp);
 }
 inline bool hovered(HWND h) noexcept {
-    DWORD_PTR hot=0;
-    return GetWindowSubclass(h,studio_hover,42,&hot)&&hot&&IsWindowEnabled(h);
+    DWORD_PTR data=0;
+    return GetWindowSubclass(h,studio_hover,42,&data)&&data&&
+        reinterpret_cast<const HoverState*>(data)->hot&&IsWindowEnabled(h);
+}
+inline COLORREF hover_color(HWND h,COLORREF normal,COLORREF hot) noexcept {
+    DWORD_PTR data=0;
+    if(!IsWindowEnabled(h)||!GetWindowSubclass(h,studio_hover,42,&data)||!data)return normal;
+    const unsigned p=hover_amount(*reinterpret_cast<const HoverState*>(data),GetTickCount64());
+    const auto mix=[p](unsigned x,unsigned y){return (x*(100-p)+y*p+50)/100;};
+    return RGB(mix(GetRValue(normal),GetRValue(hot)),mix(GetGValue(normal),GetGValue(hot)),mix(GetBValue(normal),GetBValue(hot)));
+}
+inline bool install_hover_control(HWND h) noexcept {
+    DWORD_PTR data=0;
+    if(GetWindowSubclass(h,studio_hover,42,&data))return true;
+    auto* s=new(std::nothrow) HoverState{};
+    if(!s)return false;
+    if(!SetWindowSubclass(h,studio_hover,42,reinterpret_cast<DWORD_PTR>(s))){delete s;return false;}
+    return true;
 }
 inline BOOL CALLBACK install_hover(HWND h,LPARAM){
     wchar_t name[16]{};
     if(GetClassNameW(h,name,16)&&lstrcmpiW(name,L"Button")==0&&
        (GetWindowLongPtrW(h,GWL_STYLE)&BS_TYPEMASK)==BS_OWNERDRAW)
-        SetWindowSubclass(h,studio_hover,42,0);
+        install_hover_control(h);
     return TRUE;
 }
 // Draw existing dialog buttons in their native device coordinates. The
@@ -310,8 +364,8 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
     const bool disabled=(d.itemState&ODS_DISABLED)!=0;
     const bool pressed=(d.itemState&ODS_SELECTED)!=0;
     const bool hot=hovered(d.hwndItem);
-    const auto face=disabled?palette::panel:primary?(pressed?palette::pressed:hot?palette::light:accent):
-                    pressed?palette::pressed_surface:hot?palette::hover:chosen?palette::active:palette::raised;
+    const auto face=disabled?palette::panel:primary?(pressed?palette::pressed:hover_color(d.hwndItem,accent,palette::light)):
+                    pressed?palette::pressed_surface:hover_color(d.hwndItem,chosen?palette::active:palette::raised,palette::hover);
     const auto edge=disabled?palette::rule:primary||chosen?accent:hot?palette::pressed:palette::outline;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);
@@ -347,8 +401,9 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
         const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
-        const auto border=focus?palette::aqua:palette::outline;
-        chrome::fill(dc,r,combo?chrome::line:chrome::canvas);
+        const bool opened=combo&&SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
+        const auto border=enabled&&(focus||opened)?palette::aqua:palette::outline;
+        chrome::fill(dc,r,combo?(opened&&enabled?palette::active:chrome::line):chrome::canvas);
         wchar_t label[1024]{};
         RECT text=r;
         if(combo){
@@ -356,7 +411,8 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
             const auto index=SendMessageW(h,CB_GETCURSEL,0,0);
             if(index>=0){const auto length=SendMessageW(h,CB_GETLBTEXTLEN,index,0);if(length>=0&&length<1024)SendMessageW(h,CB_GETLBTEXT,index,reinterpret_cast<LPARAM>(label));}
             const int x=r.right-chrome::px(h,13),y=(r.top+r.bottom)/2,d=chrome::px(h,4);
-            if(auto p=CreatePen(PS_SOLID,1,chrome::muted)){auto old=SelectObject(dc,p);MoveToEx(dc,x-d,y-d/2,nullptr);LineTo(dc,x,y+d/2);LineTo(dc,x+d,y-d/2);SelectObject(dc,old);DeleteObject(p);}
+            const int direction=opened?-1:1;
+            if(auto p=CreatePen(PS_SOLID,std::max(1,chrome::px(h,1)),enabled?(opened?palette::aqua:chrome::muted):palette::disabled)){auto old=SelectObject(dc,p);MoveToEx(dc,x-d,y-direction*d/2,nullptr);LineTo(dc,x,y+direction*d/2);LineTo(dc,x+d,y-direction*d/2);SelectObject(dc,old);DeleteObject(p);}
             text.left+=chrome::px(h,9);text.right-=chrome::px(h,25);
         }else{
             GetWindowTextW(h,label,1024);

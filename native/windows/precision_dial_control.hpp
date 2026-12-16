@@ -1,5 +1,5 @@
 #pragma once
-#include "studio_theme.hpp"
+#include "studio_chrome.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -51,6 +51,7 @@ inline bool install_dial_drag(HWND h) noexcept {
     auto* state=new(std::nothrow) DialGesture{};
     if(!state)return false;
     if(!SetWindowSubclass(h,dial_drag,1,reinterpret_cast<DWORD_PTR>(state))){delete state;return false;}
+    install_hover_control(h);
     return true;
 }
 // Draw the same logical arc geometry as the native fallback, but in
@@ -70,7 +71,7 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     if(!dc||!canvas.begin(dc,r,dpi))return false;
     const bool enabled=IsWindowEnabled(h)!=FALSE;
     const COLORREF accent=enabled?palette::aqua:palette::disabled;
-    const COLORREF edge=palette::outline,body=palette::raised;
+    const COLORREF edge=enabled&&GetFocus()==h?accent:palette::outline,body=enabled?hover_color(h,palette::raised,palette::hover):palette::raised;
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,float rad){
         const double a=(135.+270.*t)*std::numbers::pi/180.;
@@ -93,7 +94,7 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     canvas.circle(cx,cy,inner,body,edge,.9f);
     canvas.circle(cx,cy,inner-3.f,palette::panel,body,.8f);
     const std::array<D2D1_POINT_2F,2> pointer{{at(u,inner*.38f),at(u,std::max(1.f,inner-3.f))}};
-    canvas.menu_path(pointer,palette::silver,2.1f);
+    canvas.menu_path(pointer,enabled?palette::silver:palette::disabled,2.1f);
 
     if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
     if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
@@ -105,7 +106,7 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background) no
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const auto dpi=GetDpiForWindow(h);const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
     const bool enabled=IsWindowEnabled(h)!=FALSE;
-    const COLORREF accent=enabled?palette::aqua:palette::disabled,edge=palette::outline;
+    const COLORREF accent=enabled?palette::aqua:palette::disabled,edge=enabled&&GetFocus()==h?accent:palette::outline;
     auto fill=CreateSolidBrush(background);if(fill){FillRect(d.hdc,&r,fill);DeleteObject(fill);}
     const int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
     const int radius=std::min(int(r.right-r.left)/2-px(5),cy-px(5));
@@ -119,14 +120,14 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background) no
     };
     arc(1,edge);if(u>0)arc(u,accent);
     const int inner=radius-px(5);
-    auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(palette::raised);
+    auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(enabled?hover_color(h,palette::raised,palette::hover):palette::raised);
     if(pen&&body){
         auto oldpen=SelectObject(d.hdc,pen),oldbrush=SelectObject(d.hdc,body);
         Ellipse(d.hdc,cx-inner,cy-inner,cx+inner,cy+inner);
         SelectObject(d.hdc,oldbrush);SelectObject(d.hdc,oldpen);
     }
     if(pen)DeleteObject(pen);if(body)DeleteObject(body);
-    auto pointer=CreatePen(PS_SOLID,px(2),accent);
+    auto pointer=CreatePen(PS_SOLID,px(2),enabled?palette::silver:palette::disabled);
     if(pointer){auto old=SelectObject(d.hdc,pointer);auto a=at(u,inner/3),b=at(u,std::max(1,inner-px(3)));MoveToEx(d.hdc,a.x,a.y,nullptr);LineTo(d.hdc,b.x,b.y);SelectObject(d.hdc,old);DeleteObject(pointer);}
     if(GetFocus()==h){InflateRect(&r,-px(1),-px(1));DrawFocusRect(d.hdc,&r);}
     return CDRF_SKIPDEFAULT;

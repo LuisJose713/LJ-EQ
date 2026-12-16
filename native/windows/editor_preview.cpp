@@ -5,6 +5,7 @@
 #include "startup_preferences.hpp"
 #include <windows.h>
 #include <commctrl.h>
+#include <uxtheme.h>
 #include <iterator>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -511,7 +512,7 @@ struct App {
     std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
     ULONGLONG next_spectrum_sample=0;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
-    HWND gain_slider{},gain_caption{};
+    HWND gain_slider{},gain_caption{},tooltips{};
     bool gain_tracking=false;
     std::array<HWND,16> band_faders{},band_values{};
     std::array<HWND,3> precision_dials{};
@@ -663,7 +664,8 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
         const auto d=dpi(h);const bool opened=SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
-        const bool focused=GetFocus()==h||opened;
+        const bool enabled=IsWindowEnabled(h)!=FALSE;
+        const bool focused=enabled&&(GetFocus()==h||opened);
         // Use the same vector renderer as the editor, preserving the real
         // combobox and its keyboard, accessibility and dropdown behavior.
         wchar_t vector_label[256]{};const auto index=SendMessageW(h,CB_GETCURSEL,0,0);
@@ -675,18 +677,20 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
         if(buffer&&face_canvas.begin(buffer,r,d.dpi)){
             const float w=static_cast<float>(d.dip(pw)),height=static_cast<float>(d.dip(ph));
             face_canvas.clear(panel);
-            face_canvas.surface(0,0,w,height,palette::canvas,focused?accent:grid,5.f);
+            face_canvas.surface(0,0,w,height,opened&&enabled?palette::active:palette::canvas,focused?accent:grid,5.f);
             face_canvas.label(vector_label,10.f,0,w-36.f,height,IsWindowEnabled(h)?fg:muted,studio_ui::Canvas::body);
             const float x=w-13.f,y=height*.5f;
-            const std::array<D2D1_POINT_2F,3> arrow{{{x-4.f,y-2.f},{x,y+2.f},{x+4.f,y-2.f}}};
+            const float direction=opened?-1.f:1.f;
+            const std::array<D2D1_POINT_2F,3> arrow{{{x-4.f,y-2.f*direction},{x,y+2.f*direction},{x+4.f,y-2.f*direction}}};
             face_canvas.menu_path(arrow,focused?accent:muted,1.4f);
             if(face_canvas.end()&&BitBlt(dc,0,0,pw,ph,buffer,0,0,SRCCOPY)){EndPaint(h,&ps);return 0;}
         }
-        HBRUSH b=CreateSolidBrush(panel);if(b){FillRect(dc,&r,b);DeleteObject(b);}
+        HBRUSH b=CreateSolidBrush(opened&&enabled?palette::active:panel);if(b){FillRect(dc,&r,b);DeleteObject(b);}
         HBRUSH edge=CreateSolidBrush(focused?accent:grid);if(edge){FrameRect(dc,&r,edge);DeleteObject(edge);}
         const int arrow=d.px(26),cx=r.right-arrow/2,cy=(r.top+r.bottom)/2;
         HPEN pen=CreatePen(PS_SOLID,std::max(1,d.px(2)),focused?accent:muted);
-        if(pen){auto old=SelectObject(dc,pen);MoveToEx(dc,cx-d.px(4),cy-d.px(2),nullptr);LineTo(dc,cx,cy+d.px(2));LineTo(dc,cx+d.px(4),cy-d.px(2));SelectObject(dc,old);DeleteObject(pen);}
+        const int direction=opened?-1:1;
+        if(pen){auto old=SelectObject(dc,pen);MoveToEx(dc,cx-d.px(4),cy-direction*d.px(2),nullptr);LineTo(dc,cx,cy+direction*d.px(2));LineTo(dc,cx+d.px(4),cy-direction*d.px(2));SelectObject(dc,old);DeleteObject(pen);}
         wchar_t label[256]{};const auto i=SendMessageW(h,CB_GETCURSEL,0,0);
         if(i>=0){const auto n=SendMessageW(h,CB_GETLBTEXTLEN,i,0);if(n>=0&&n<256)SendMessageW(h,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(label));}
         auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));auto oldfont=font?SelectObject(dc,font):nullptr;
@@ -696,7 +700,7 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
         if(oldfont)SelectObject(dc,oldfont);EndPaint(h,&ps);return 0;
     }
     const auto result=DefSubclassProc(h,msg,wp,lp);
-    if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==CB_SETCURSEL||msg==CB_SHOWDROPDOWN||msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP)
+    if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_ENABLE||msg==CB_SETCURSEL||msg==CB_SHOWDROPDOWN||msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP)
         InvalidateRect(h,nullptr,FALSE);
     return result;
 }
@@ -719,7 +723,57 @@ void sync_fonts(HWND hwnd,App& a){
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
     for(auto h:{a.count,a.kind,a.preset})if(h){SendMessageW(h,CB_SETITEMHEIGHT,0,d.px(32));SendMessageW(h,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),d.px(26));}
     SendMessageW(a.preset,CB_SETDROPPEDWIDTH,d.px(264),0);SendMessageW(a.kind,CB_SETDROPPEDWIDTH,d.px(180),0);
+    if(a.tooltips)SendMessageW(a.tooltips,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     if(a.native_body)DeleteObject(a.native_body);if(a.native_caption)DeleteObject(a.native_caption);a.native_body=body;a.native_caption=caption;
+}
+// Optional, native tooltip control; static text outlives each registered tool.
+// This changes presentation only and leaves native keyboard interaction intact.
+void install_tooltips(HWND hwnd,App& a){
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_WIN95_CLASSES};
+    if(!InitCommonControlsEx(&controls))return;
+    auto tip=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE,TOOLTIPS_CLASSW,nullptr,
+        WS_POPUP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,
+        hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!tip)return;
+    a.tooltips=tip;
+    HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
+    if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&!(hc.dwFlags&HCF_HIGHCONTRASTON)){
+        SetWindowTheme(tip,L"",L"");
+        SendMessageW(tip,TTM_SETTIPBKCOLOR,palette::raised,0);
+        SendMessageW(tip,TTM_SETTIPTEXTCOLOR,palette::silver,0);
+    }
+    SendMessageW(tip,TTM_SETDELAYTIME,TTDT_INITIAL,650);
+    SendMessageW(tip,TTM_SETDELAYTIME,TTDT_RESHOW,150);
+    SendMessageW(tip,TTM_SETDELAYTIME,TTDT_AUTOPOP,6500);
+    SendMessageW(tip,TTM_SETMAXTIPWIDTH,0,dpi(hwnd).px(300));
+    RECT margin{8,5,8,5};
+    SendMessageW(tip,TTM_SETMARGIN,0,reinterpret_cast<LPARAM>(&margin));
+    if(a.native_caption)SendMessageW(tip,WM_SETFONT,reinterpret_cast<WPARAM>(a.native_caption),TRUE);
+    const auto add=[&](HWND h,const wchar_t* label){
+        if(!h)return;
+        TTTOOLINFOW info{};info.cbSize=sizeof(info);info.uFlags=TTF_IDISHWND|TTF_SUBCLASS;
+        info.hwnd=hwnd;info.uId=reinterpret_cast<UINT_PTR>(h);info.lpszText=const_cast<wchar_t*>(label);
+        SendMessageW(tip,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&info));
+    };
+    add(a.hz,L"Frecuencia central del filtro, en Hz.");
+    add(a.gain,L"Ganancia del filtro, en dB.");
+    add(a.q,L"Factor Q: anchura de la banda del filtro.");
+    add(a.preamp,L"Ganancia previa de la salida o perfil.");
+    add(a.slope,L"Pendiente del filtro.");
+    add(a.headroom,L"Ajustar automáticamente el margen de ganancia.");
+    add(a.bypass,L"Omitir la ecualización de la curva.");
+    add(a.solo_button,L"Escuchar la banda seleccionada cuando la ruta lo permite.");
+    add(a.phase,L"Mostrar u ocultar la respuesta de fase.");
+    add(a.dynamic_button,L"Abrir los controles de ecualización dinámica.");
+    add(a.view_buttons[0],L"Mostrar la curva paramétrica.");
+    add(a.view_buttons[1],L"Mostrar los faders de las bandas.");
+    add(a.route,L"Configurar la ruta de audio.");
+    add(a.count,L"Seleccionar el número de bandas.");
+    add(a.kind,L"Seleccionar el tipo de filtro.");
+    add(a.preset,L"Seleccionar un perfil de ecualización.");
+    add(a.precision_dials[0],L"Frecuencia: arrastra verticalmente; Mayús para ajuste fino.");
+    add(a.precision_dials[1],L"Ganancia: arrastra verticalmente; Mayús para ajuste fino.");
+    add(a.precision_dials[2],L"Q: arrastra verticalmente; Mayús para ajuste fino.");
 }
 void set_text_if_changed(HWND h,const wchar_t* text){
     wchar_t current[256]{};
@@ -1119,7 +1173,7 @@ bool create(HWND hwnd,App& a){
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
     for(auto h:{a.count,a.kind,a.preset})if(!SetWindowSubclass(h,combo_face,1,0))return false;
     for(auto h:{a.count,a.kind,a.preset})studio_ui::install_combo_scroll(h);
-    sync_fonts(hwnd,a);layout(hwnd,a);refresh(hwnd,a);a.session_ready=true;
+    sync_fonts(hwnd,a);layout(hwnd,a);refresh(hwnd,a);install_tooltips(hwnd,a);a.session_ready=true;
     if(a.session_recovery==studio_ui::Recovery::backup){SetWindowTextW(a.status,L"Sesión recuperada desde copia de seguridad");queue_session(hwnd,a);}
     if(a.session_recovery==studio_ui::Recovery::unavailable)SetWindowTextW(a.status,L"Sesión no recuperable | Archivos conservados; guarda un perfil manual");
 
@@ -1913,7 +1967,8 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     const bool on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     const bool current=d.CtlID==(a.graphic?view_graphic:view_curve)||d.CtlID==console_nav_base;
-    const auto c=disabled?panel:down?palette::pressed_surface:highlighted?palette::hover:current||(toggle&&on)?palette::active:panel;
+    const auto normal=current||(toggle&&on)?palette::active:panel;
+    const auto c=disabled?panel:down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
     auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
     if(button){
         auto border=CreateSolidBrush(highlighted?palette::steel:grid);if(border){FrameRect(dc,&r,border);DeleteObject(border);}
@@ -1971,7 +2026,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             const unsigned index=d.CtlID-console_nav_base;
             // Other entries open tools; only the equalizer is the persistent workspace.
             const bool current=index==0||(index==3&&a.show_phase);
-            const auto fill=disabled?palette::rail:down?palette::pressed_surface:highlighted?palette::hover:current?palette::active:palette::rail;
+            const auto fill=disabled?palette::rail:down?palette::pressed_surface:studio_ui::hover_color(d.hwndItem,current?palette::active:palette::rail,palette::hover);
             const auto ink=disabled?palette::disabled:current||highlighted?accent:muted;
             c.clear(palette::rail);
             c.menu_fill(2,1,w-4,height-2,fill,8);
@@ -1981,13 +2036,14 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
             const bool current=d.CtlID==(a.graphic?view_graphic:view_curve);
             c.clear(bg);
-            c.menu_fill(0,0,w,height,disabled?palette::rail:down?palette::pressed_surface:highlighted?palette::hover:current?palette::active:palette::rail,5.f);
+            c.menu_fill(0,0,w,height,disabled?palette::rail:down?palette::pressed_surface:studio_ui::hover_color(d.hwndItem,current?palette::active:palette::rail,palette::hover),5.f);
             c.label(label,0,0,w,height,disabled?palette::disabled:current?palette::light:muted,F::body,true);
             if(current)c.menu_fill(9,height-2,w-18,2,accent,1);
         }else{
             const bool primary=button&&d.CtlID==save_id&&!(d.itemState&ODS_DISABLED);
             const bool active=(toggle&&on)||(d.CtlID==solo_id&&a.solo);
-            const auto fill=disabled?panel:primary?(down?palette::pressed:highlighted?palette::light:accent):down?palette::pressed_surface:highlighted?palette::hover:active?palette::active:palette::raised;
+            const auto normal=active?palette::active:palette::raised;
+            const auto fill=disabled?panel:primary?(down?palette::pressed:studio_ui::hover_color(d.hwndItem,accent,palette::light)):down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
             if(button){
                 if(d.CtlID==undo_cmd||d.CtlID==redo_cmd)c.clear(bg);
                 c.surface(0,0,w,height,fill,disabled?palette::rule:primary?accent:active||highlighted?palette::pressed:palette::rule,6);
@@ -2007,9 +2063,8 @@ bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
         const bool selected=a.selected==index;
         const bool disabled=(physical.itemState&ODS_DISABLED)!=0;
         const bool down=!disabled&&(physical.itemState&ODS_SELECTED)!=0;
-        const bool hot=!disabled&&studio_ui::hovered(physical.hwndItem);
         const auto dc=physical.hDC;auto r=physical.rcItem;
-        fill_rect(dc,r,disabled?panel:down?palette::pressed_surface:hot?palette::hover:selected?palette::selected:panel);
+        fill_rect(dc,r,disabled?panel:down?palette::pressed_surface:studio_ui::hover_color(physical.hwndItem,selected?palette::selected:panel,palette::hover));
         if(selected&&!disabled){
             RECT mark=r;mark.top=std::max(mark.top,mark.bottom-dpi(physical.hwndItem).px(2));
             fill_rect(dc,mark,band_ink(a,index));
@@ -2656,7 +2711,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 }else{a->next_spectrum_sample=0;a->startup_deadline=0;}
             }
         }
-        if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);}
+        if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);}
         return 0;
     }
     case WM_ERASEBKGND:return 1;
@@ -3210,7 +3265,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(a->dependency.running()||a->dependency_prompt){SetWindowTextW(a->status,L"Finaliza el asistente de instalación antes de cerrar Studio");return 0;}
         if(!save_session(*a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return 0;
         DestroyWindow(hwnd);return 0;
-    case WM_DESTROY:KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
+    case WM_DESTROY:if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);

@@ -44,6 +44,20 @@ Escuchar por la salida predeterminada de Windows
    cambio, copia Ayuda > Copiar diagnóstico del motor mientras suena música.
    El estado NOT READY del APO propio no diagnostica el motor externo.
 
+Registro automático por salida (candidato Windows x64 instalado)
+
+Studio intenta registrar Equalizer APO 1.4.2 en la salida física
+predeterminada cuando detecta que falta, con autorización UAC. No descarga
+otra copia del motor ni modifica micrófonos. Solo se intenta una vez por
+salida y sesión; Usar salida de Windows permite reintentar.
+El asistente nativo requiere una instalación estándar y un inventario
+FX legible, sin efectos existentes ni política EFX previa. No cambia ACL,
+protecciones, servicios ni efectos de otros dispositivos. Si hay conflicto
+o Windows niega acceso, conserva el estado y ofrece el selector manual.
+El registro correcto no prueba audio audible; vuelve a abrir el reproductor
+o reinicia si Windows lo requiere. Comprueba el diagnóstico y la prueba
+de -18 dB. La compatibilidad física de esta ruta automática está pendiente.
+
 Ruta con VB-CABLE y el motor nativo de Studio
 
 1. En Ruta de audio elige CABLE Output como entrada y tus audífonos como

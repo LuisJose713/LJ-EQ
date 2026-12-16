@@ -14,6 +14,17 @@ namespace studio_ui {
 // page clicks, keyboard increments, capture and accessibility intact.
 inline LRESULT CALLBACK fader_hit(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,fader_hit,id);
+    else {
+        DWORD_PTR hot=0;
+        if(GetWindowSubclass(h,fader_hit,id,&hot)){
+            if(msg==WM_MOUSEMOVE&&!hot&&IsWindowEnabled(h)){
+                TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};
+                if(TrackMouseEvent(&track)&&SetWindowSubclass(h,fader_hit,id,1))InvalidateRect(h,nullptr,FALSE);
+            }else if(hot&&(msg==WM_MOUSELEAVE||msg==WM_ENABLE||msg==WM_CANCELMODE||(msg==WM_SHOWWINDOW&&!wp))){
+                if(SetWindowSubclass(h,fader_hit,id,0))InvalidateRect(h,nullptr,FALSE);
+            }
+        }
+    }
     if(msg==WM_LBUTTONDOWN){
         RECT thumb{},r{};GetClientRect(h,&r);
         SendMessageW(h,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
@@ -41,6 +52,8 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
     };
     fill(client,background);
     const bool enabled=IsWindowEnabled(h)!=FALSE;
+    DWORD_PTR hover_state=0;
+    const bool hot=enabled&&GetWindowSubclass(h,fader_hit,1,&hover_state)&&hover_state;
     const COLORREF track=palette::inset,accent=enabled?ink:palette::disabled;
     const int cy=(thumb.top+thumb.bottom)/2;
     const int cx=(thumb.left+thumb.right)/2;
@@ -70,7 +83,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                 canvas.menu_fill(xx-3,t-1,6,b-t+2,track,3);
                 canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.5f);
                 const auto face=!enabled?palette::rule:selected?accent:palette::silver;
-                const auto rim=!enabled?palette::outline:focus?accent:selected?palette::selection:palette::muted;
+                const auto rim=!enabled?palette::outline:focus||hot?accent:selected?palette::selection:palette::muted;
                 canvas.menu_fill(xx-13,yy-3,26,13,palette::inset,4);
                 canvas.surface(xx-13,yy-6,26,12,face,rim,4);
                 canvas.line(xx-8,yy,xx+8,yy,palette::inset,1.4f);
@@ -79,7 +92,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
             if(!painted){
                 fill(RECT{x-px(2),top,x+px(2),bottom},track);
                 fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
-                fill(RECT{x-px(15),y-px(7),x+px(15),y+px(7)},selected?accent:palette::steel);
+                fill(RECT{x-px(15),y-px(7),x+px(15),y+px(7)},!enabled?palette::rule:selected?accent:hot?palette::muted:palette::steel);
                 fill(RECT{x-px(12),y,x+px(12),y+px(1)},selected?track:palette::silver);
             }
         }

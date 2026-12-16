@@ -95,14 +95,16 @@ inline void draw(HWND h,const State& state) noexcept {
     for(unsigned i=0;i<3;++i){
         const auto b=g.buttons[i];if(b.right<=b.left)continue;
         const bool selected=state.hot==g.codes[i]&&(state.pressed==HTNOWHERE||state.pressed==g.codes[i]);
-        if(selected)fill(dc,b,i==2?RGB(148,46,58):hover);
+        const bool down=selected&&state.pressed==g.codes[i];
+        const auto face=selected?(i==2?(down?RGB(118,34,45):RGB(148,46,58)):(down?palette::pressed_surface:hover)):canvas;
+        if(selected)fill(dc,b,face);
         const int x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,d=px(h,5);
         HPEN pen=CreatePen(PS_SOLID,std::max(1,px(h,1)),selected?ink:muted);
         if(!pen)continue;
         const auto old=SelectObject(dc,pen);const auto brush=SelectObject(dc,GetStockObject(NULL_BRUSH));
         if(i==0){MoveToEx(dc,x-d,y+px(h,3),nullptr);LineTo(dc,x+d+1,y+px(h,3));}
         else if(i==1){
-            if(IsZoomed(h)){Rectangle(dc,x-d+px(h,2),y-d,x+d+1,y+d-px(h,2)+1);fill(dc,RECT{x-d,y-d+px(h,2),x+d-px(h,2)+1,y+d+1},selected?hover:canvas);Rectangle(dc,x-d,y-d+px(h,2),x+d-px(h,2)+1,y+d+1);}
+            if(IsZoomed(h)){Rectangle(dc,x-d+px(h,2),y-d,x+d+1,y+d-px(h,2)+1);fill(dc,RECT{x-d,y-d+px(h,2),x+d-px(h,2)+1,y+d+1},face);Rectangle(dc,x-d,y-d+px(h,2),x+d-px(h,2)+1,y+d+1);}
             else Rectangle(dc,x-d,y-d,x+d+1,y+d+1);
         }else{MoveToEx(dc,x-d,y-d,nullptr);LineTo(dc,x+d+1,y+d+1);MoveToEx(dc,x+d,y-d,nullptr);LineTo(dc,x-d-1,y+d+1);}
         SelectObject(dc,brush);SelectObject(dc,old);DeleteObject(pen);
@@ -276,13 +278,13 @@ inline void studio_heading(HWND dlg,int id,bool caution=false){
 // boundary rather than redrawing the entire editor on pointer movement.
 inline LRESULT CALLBACK studio_hover(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR hot){
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,studio_hover,id);
-    if(msg==WM_MOUSEMOVE&&!hot){
+    if(msg==WM_MOUSEMOVE&&!hot&&IsWindowEnabled(h)){
         TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};
         if(TrackMouseEvent(&track)){
             SetWindowSubclass(h,studio_hover,id,1);
             InvalidateRect(h,nullptr,FALSE);
         }
-    }else if((msg==WM_MOUSELEAVE||msg==WM_ENABLE)&&hot){
+    }else if((msg==WM_MOUSELEAVE||msg==WM_ENABLE||msg==WM_SHOWWINDOW&& !wp||msg==WM_CANCELMODE)&&hot){
         SetWindowSubclass(h,studio_hover,id,0);
         InvalidateRect(h,nullptr,FALSE);
     }
@@ -309,7 +311,7 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
     const bool pressed=(d.itemState&ODS_SELECTED)!=0;
     const bool hot=hovered(d.hwndItem);
     const auto face=disabled?palette::panel:primary?(pressed?palette::pressed:hot?palette::light:accent):
-                    pressed||hot?palette::hover:chosen?palette::active:palette::raised;
+                    pressed?palette::pressed_surface:hot?palette::hover:chosen?palette::active:palette::raised;
     const auto edge=disabled?palette::rule:primary||chosen?accent:hot?palette::pressed:palette::outline;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);

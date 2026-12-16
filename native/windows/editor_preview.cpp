@@ -1223,7 +1223,7 @@ void frequency_label(wchar_t (&out)[32],double hz){
 void band_readout_label(wchar_t (&out)[64],const ljeq_band_v1& b){
     swprintf_s(out,L"%.1f Hz   ·   %+.1f dB",b.hz,std::abs(b.gain_db)<.05?0.:b.gain_db);
 }
-void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned index,bool selected,bool uniform=false){
+void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned index,bool selected,bool uniform=false,bool hovered=false){
     const int x=static_cast<int>(std::lround(g.x(b.hz))),y=static_cast<int>(std::lround(g.y(b.gain_db))),radius=selected?8:5;
     const auto c=b.enabled?(uniform?(selected?palette::selection:accent):colors[index]):muted;
     const auto circle=[&](int r,COLORREF fill,COLORREF edge,int width){
@@ -1232,6 +1232,7 @@ void node(HDC dc,const ljeq::GraphGeometry& g,const ljeq_band_v1& b,unsigned ind
         if(p)DeleteObject(p);if(brush)DeleteObject(brush);
     };
     if(selected)circle(radius+5,tint(c,panel,12),tint(c,panel,48),1);
+    else if(hovered)circle(radius+3,tint(c,panel,12),tint(c,panel,55),1);
     circle(radius,b.enabled?c:bg,c,selected?2:1);
     if(selected&&b.enabled)circle(3,bg,bg,1);
 }
@@ -1600,7 +1601,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 RestoreDC(dc,clip);
             }
             const auto& s=a.model.draft();const auto& b=s.bands[a.selected];line(dc,px(b.hz),top,px(b.hz),bottom,tint(band_ink(a,a.selected),grid,46));
-            for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false,a.uniform_bands);
+            for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false,a.uniform_bands,!a.dragging&&i==a.hovered_band);
             node(dc,g,b,a.selected,true,a.uniform_bands);
             const auto preview=a.dragging?a.selected:a.hovered_band;
             if(preview<s.count){
@@ -1716,6 +1717,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             const auto& b=s.bands[i];const bool selected=i==a.selected;
             const float xx=px(b.hz),yy=py(b.gain_db),radius=selected?7.f:4.5f;const auto edge=band_ink(a,i);
             if(selected)c.circle(xx,yy,radius+5,tint(edge,panel,16),tint(edge,panel,42),1.f);
+            else if(!a.dragging&&i==a.hovered_band)c.circle(xx,yy,radius+3,tint(edge,panel,12),tint(edge,panel,55),1.f);
             c.circle(xx,yy,radius,selected?edge:bg,edge,selected?2.f:1.6f);
             if(selected&&b.enabled)c.circle(xx,yy,2.f,bg,bg,1.f);
         };
@@ -1904,15 +1906,17 @@ void drag(HWND hwnd,App& a,double x,double y){
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
     const bool button=d.CtlType==ODT_BUTTON;
-    const bool highlighted=(d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem));
+    const bool disabled=(d.itemState&ODS_DISABLED)!=0;
+    const bool down=button&&!disabled&&(d.itemState&ODS_SELECTED)!=0;
+    const bool highlighted=!disabled&&((d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem)));
     RECT r=d.rcItem;const auto dc=d.hDC;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     const bool on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     const bool current=d.CtlID==(a.graphic?view_graphic:view_curve)||d.CtlID==console_nav_base;
-    const auto c=highlighted?palette::hover:current|| (toggle&&on)?palette::active:panel;
+    const auto c=disabled?panel:down?palette::pressed_surface:highlighted?palette::hover:current||(toggle&&on)?palette::active:panel;
     auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
     if(button){
-        auto border=CreateSolidBrush(grid);if(border){FrameRect(dc,&r,border);DeleteObject(border);}
+        auto border=CreateSolidBrush(highlighted?palette::steel:grid);if(border){FrameRect(dc,&r,border);DeleteObject(border);}
     }
     wchar_t label[128]{};
     if(toggle)wcscpy_s(label,d.CtlID==enable_id?(on?L"Activa":L"Inactiva"):(on?L"Bypass ON":L"Bypass OFF"));
@@ -1949,7 +1953,10 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     if(!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
-    const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem)),on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
+    const bool button=d.CtlType==ODT_BUTTON,disabled=(d.itemState&ODS_DISABLED)!=0;
+    const bool down=button&&!disabled&&(d.itemState&ODS_SELECTED)!=0;
+    const bool highlighted=!disabled&&((d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem)));
+    const bool on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};
     if(toggle)wcscpy_s(label,d.CtlID==enable_id?(on?L"Activa":L"Inactiva"):(on?L"Bypass ON":L"Bypass OFF"));
     else if(button)GetWindowTextW(d.hwndItem,label,128);
@@ -1964,26 +1971,26 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             const unsigned index=d.CtlID-console_nav_base;
             // Other entries open tools; only the equalizer is the persistent workspace.
             const bool current=index==0||(index==3&&a.show_phase);
-            const auto fill=highlighted?palette::hover:current?palette::active:palette::rail;
-            const auto ink=current||highlighted?accent:muted;
+            const auto fill=disabled?palette::rail:down?palette::pressed_surface:highlighted?palette::hover:current?palette::active:palette::rail;
+            const auto ink=disabled?palette::disabled:current||highlighted?accent:muted;
             c.clear(palette::rail);
             c.menu_fill(2,1,w-4,height-2,fill,8);
             if(current)c.menu_fill(2,(height-24)*.5f,3,24,accent,1.5f);
             paint_console_nav_icon(c,index,(w-20.f)*.5f,(height-42.f)*.5f,ink,fill);
-            c.label(label,0,(height-42.f)*.5f+23,w,20,current?palette::light:fg,F::caption,true);
+            c.label(label,0,(height-42.f)*.5f+23,w,20,disabled?palette::disabled:current?palette::light:fg,F::caption,true);
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
             const bool current=d.CtlID==(a.graphic?view_graphic:view_curve);
             c.clear(bg);
-            c.menu_fill(0,0,w,height,current?palette::active:highlighted?palette::hover:palette::rail,5.f);
-            c.label(label,0,0,w,height,current?palette::light:muted,F::body,true);
+            c.menu_fill(0,0,w,height,disabled?palette::rail:down?palette::pressed_surface:highlighted?palette::hover:current?palette::active:palette::rail,5.f);
+            c.label(label,0,0,w,height,disabled?palette::disabled:current?palette::light:muted,F::body,true);
             if(current)c.menu_fill(9,height-2,w-18,2,accent,1);
         }else{
             const bool primary=button&&d.CtlID==save_id&&!(d.itemState&ODS_DISABLED);
             const bool active=(toggle&&on)||(d.CtlID==solo_id&&a.solo);
-            const auto fill=primary?(highlighted?palette::light:accent):highlighted?palette::hover:active?palette::active:palette::raised;
+            const auto fill=disabled?panel:primary?(down?palette::pressed:highlighted?palette::light:accent):down?palette::pressed_surface:highlighted?palette::hover:active?palette::active:palette::raised;
             if(button){
                 if(d.CtlID==undo_cmd||d.CtlID==redo_cmd)c.clear(bg);
-                c.surface(0,0,w,height,fill,primary?accent:active||highlighted?palette::pressed:palette::rule,6);
+                c.surface(0,0,w,height,fill,disabled?palette::rule:primary?accent:active||highlighted?palette::pressed:palette::rule,6);
             }
             else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
             c.label(label,button?3.f:8.f,0,w-(button?6.f:10.f),height,(d.itemState&ODS_DISABLED)?palette::disabled:primary?bg:active?palette::light:fg,(w<99||d.CtlID==undo_cmd||d.CtlID==redo_cmd)?F::caption:F::body,button);
@@ -1998,9 +2005,15 @@ bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
         const auto index=physical.CtlID-console_select_base;
         if(index>=a.model.draft().count)return true;
         const bool selected=a.selected==index;
-        const bool hot=studio_ui::hovered(physical.hwndItem)||(physical.itemState&ODS_SELECTED);
+        const bool disabled=(physical.itemState&ODS_DISABLED)!=0;
+        const bool down=!disabled&&(physical.itemState&ODS_SELECTED)!=0;
+        const bool hot=!disabled&&studio_ui::hovered(physical.hwndItem);
         const auto dc=physical.hDC;auto r=physical.rcItem;
-        fill_rect(dc,r,hot?palette::hover:selected?palette::selected:panel);
+        fill_rect(dc,r,disabled?panel:down?palette::pressed_surface:hot?palette::hover:selected?palette::selected:panel);
+        if(selected&&!disabled){
+            RECT mark=r;mark.top=std::max(mark.top,mark.bottom-dpi(physical.hwndItem).px(2));
+            fill_rect(dc,mark,band_ink(a,index));
+        }
         wchar_t name[32]{};GetWindowTextW(physical.hwndItem,name,32);
         const auto font=(r.right-r.left<dpi(physical.hwndItem).px(51))?a.native_caption:a.native_body;
         const auto old=SelectObject(dc,font?font:GetStockObject(DEFAULT_GUI_FONT));

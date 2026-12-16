@@ -20,6 +20,7 @@ on:
       - 'native/windows/install-external-apo.ps1'
       - 'native/windows/build_version.hpp.in'
       - 'native/windows/studio_render.hpp'
+      - 'native/windows/studio_chrome.hpp'
       - 'native/windows/native_preflight.hpp'
       - 'native/CMakeLists.txt'
       - 'Validar-apo-propio.ps1'

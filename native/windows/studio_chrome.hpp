@@ -11,7 +11,15 @@
 namespace studio_ui {
 namespace chrome {
 inline constexpr COLORREF canvas=palette::inset,ink=palette::silver,muted=palette::muted,hover=palette::hover,line=palette::panel;
-struct State {int hot=HTNOWHERE,pressed=HTNOWHERE;};
+struct State {int hot=HTNOWHERE,pressed=HTNOWHERE;bool tracking=false;};
+// USER32 can issue these legacy theme redraw messages independently of
+// WM_NCPAINT. They are undocumented compatibility notifications; keep them
+// local to our custom caption and never depend on them for normal painting.
+inline constexpr UINT legacy_caption_redraw=0x00AE;
+inline constexpr UINT legacy_frame_redraw=0x00AF;
+inline constexpr bool caption_button(LRESULT hit) noexcept {
+    return hit==HTMINBUTTON||hit==HTMAXBUTTON||hit==HTCLOSE;
+}
 struct Geometry {
     RECT caption{},outer{},client{};std::array<RECT,3> buttons{};
     std::array<int,3> codes{HTMINBUTTON,HTMAXBUTTON,HTCLOSE};
@@ -86,7 +94,7 @@ inline void draw(HWND h,const State& state) noexcept {
     DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
     for(unsigned i=0;i<3;++i){
         const auto b=g.buttons[i];if(b.right<=b.left)continue;
-        const bool selected=state.hot==g.codes[i]||state.pressed==g.codes[i];
+        const bool selected=state.hot==g.codes[i]&&(state.pressed==HTNOWHERE||state.pressed==g.codes[i]);
         if(selected)fill(dc,b,i==2?RGB(148,46,58):hover);
         const int x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,d=px(h,5);
         HPEN pen=CreatePen(PS_SOLID,std::max(1,px(h,1)),selected?ink:muted);
@@ -106,7 +114,22 @@ inline LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
     switch(msg){
     case WM_NCDESTROY:RemoveWindowSubclass(h,proc,id);delete state;return DefSubclassProc(h,msg,wp,lp);
     case WM_NCPAINT:{const auto r=DefSubclassProc(h,msg,wp,lp);draw(h,*state);return r;}
-    case WM_NCACTIVATE:{const auto r=DefSubclassProc(h,msg,wp,static_cast<LPARAM>(-1));draw(h,*state);return r;}
+    case WM_NCACTIVATE:{
+        if(IsIconic(h)||!geometry(h).valid)break;
+        if(!wp){state->hot=HTNOWHERE;state->tracking=false;}
+        const auto r=DefSubclassProc(h,msg,wp,static_cast<LPARAM>(-1));draw(h,*state);return r;
+    }
+    case legacy_caption_redraw:
+        if(!IsIconic(h)&&geometry(h).valid){draw(h,*state);return 0;}
+        break;
+    case legacy_frame_redraw:{
+        // Preserve native menu/scrollbar/frame handling; finish with our paint.
+        const auto r=DefSubclassProc(h,msg,wp,lp);draw(h,*state);return r;
+    }
+    case WM_SETCURSOR:
+        if(reinterpret_cast<HWND>(wp)==h&&caption_button(LOWORD(lp))&&geometry(h).valid){
+            SetCursor(LoadCursorW(nullptr,IDC_ARROW));return TRUE;
+        }break;
     case WM_NCHITTEST:{
         const auto native=DefSubclassProc(h,msg,wp,lp);
         // Native edge/corner hit testing has precedence.
@@ -116,25 +139,44 @@ inline LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWO
         if(g.valid&&contains(g.caption,p))return HTCAPTION;
         return native;
     }
-    case WM_NCMOUSEMOVE:{
-        const auto g=geometry(h);const int hot=button_at(g,relative(h,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}));
-        if(hot!=state->hot){state->hot=hot;draw(h,*state);}
-        TRACKMOUSEEVENT track{sizeof(track),TME_NONCLIENT|TME_LEAVE,h,0};TrackMouseEvent(&track);
-        if(hot!=HTNOWHERE)return 0;
-        break;
+    case WM_NCMOUSEMOVE:case WM_NCMOUSEHOVER:{
+        const auto g=geometry(h);if(!g.valid)break;
+        const auto p=relative(h,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});
+        const int hot=button_at(g,p);
+        const bool changed=hot!=state->hot;state->hot=hot;
+        if(!state->tracking){
+            TRACKMOUSEEVENT track{sizeof(track),TME_NONCLIENT|TME_LEAVE,h,0};
+            state->tracking=TrackMouseEvent(&track)!=FALSE;
+        }
+        // Do not let the legacy caption handler paint its own hover glyphs.
+        // Leave resizing and native menu interaction to USER32.
+        if(hot!=HTNOWHERE||caption_button(wp)||wp==HTCAPTION){
+            if(changed||msg==WM_NCMOUSEHOVER)draw(h,*state);
+            return 0;
+        }
+        const auto r=DefSubclassProc(h,msg,wp,lp);
+        if(changed)draw(h,*state);
+        return r;
     }
-    case WM_NCMOUSELEAVE:state->hot=HTNOWHERE;draw(h,*state);return 0;
-    case WM_NCLBUTTONDOWN:
-        if(wp==HTMINBUTTON||wp==HTMAXBUTTON||wp==HTCLOSE){
-            state->pressed=static_cast<int>(wp);state->hot=state->pressed;SetCapture(h);draw(h,*state);return 0;
+    case WM_NCMOUSELEAVE:
+        state->tracking=false;state->hot=HTNOWHERE;draw(h,*state);return 0;
+    case WM_NCLBUTTONDOWN:case WM_NCLBUTTONDBLCLK:
+        if(caption_button(wp)&&geometry(h).valid){
+            state->pressed=static_cast<int>(wp);state->hot=state->pressed;
+            SetCapture(h);
+            if(GetCapture()!=h)state->pressed=HTNOWHERE;
+            draw(h,*state);return 0;
         }break;
+    case WM_NCLBUTTONUP:
+        if(caption_button(wp)&&geometry(h).valid){draw(h,*state);return 0;}
+        break;
     case WM_MOUSEMOVE:
         if(state->pressed!=HTNOWHERE){POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(h,&p);const int hot=button_at(geometry(h),relative(h,p));if(hot!=state->hot){state->hot=hot;draw(h,*state);}return 0;}break;
     case WM_LBUTTONUP:
         if(state->pressed!=HTNOWHERE){
             POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ClientToScreen(h,&p);
             const int pressed=state->pressed,hot=button_at(geometry(h),relative(h,p));
-            state->pressed=state->hot=HTNOWHERE;
+            state->pressed=HTNOWHERE;state->hot=hot;
             if(GetCapture()==h)ReleaseCapture();draw(h,*state);
             if(hot==pressed)PostMessageW(h,WM_SYSCOMMAND,pressed==HTCLOSE?SC_CLOSE:pressed==HTMINBUTTON?SC_MINIMIZE:IsZoomed(h)?SC_RESTORE:SC_MAXIMIZE,0);
             return 0;

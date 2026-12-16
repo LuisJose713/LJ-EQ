@@ -22,6 +22,12 @@ private:
     WriteState result=WriteState::idle;
     std::string pending,published;
     bool notify_again=false;
+    std::chrono::steady_clock::time_point queued_at{};
+    unsigned long long last_store_ms_=0;
+    // Bound config reloads while dragging; these are publication intervals,
+    // not an audio-engine latency guarantee.
+    static constexpr auto write_interval=std::chrono::milliseconds(50);
+    static constexpr auto renotify_interval=std::chrono::milliseconds(100);
     static constexpr char filename[]="LJ-EQ-Studio.txt";
     static constexpr std::string_view legacy_hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
     static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: pre-mix post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
@@ -83,7 +89,7 @@ private:
             // Drain the final accepted edit on shutdown; skip redundant notifications.
             if(closing&&pending.empty())break;
             if(pending.empty()&&notify_again){
-                if(!changed.wait_for(lock,std::chrono::milliseconds(200),[&]{return closing||!pending.empty();})){
+                if(!changed.wait_for(lock,renotify_interval,[&]{return closing||!pending.empty();})){
                     notify_again=false;
                     lock.unlock();notify_profile();lock.lock();
                 }
@@ -93,6 +99,7 @@ private:
             // Closing wakes the throttle early so the newest pending edit is written.
             std::string data;
             data.swap(pending);
+            const auto submitted_at=queued_at;
             const bool priority=urgent;urgent=false;writing=true;
             const bool same=data==published;
             lock.unlock();
@@ -102,10 +109,13 @@ private:
                 if(!ok){rewritten=true;ok=owned()&&save_profile(directory/filename,data)&&verify_profile(data);}
             }catch(...){ok=false;}
             lock.lock();
-            if(ok){published=std::move(data);notify_again=notify_again||rewritten||priority;}else published.clear();
+            if(ok){
+                published=std::move(data);notify_again=notify_again||rewritten||priority;
+                last_store_ms_=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-submitted_at).count());
+            }else published.clear();
             writing=false;
             if(pending.empty())result=ok?WriteState::applied:WriteState::failed;
-            next_write=Clock::now()+std::chrono::milliseconds(70);
+            next_write=Clock::now()+write_interval;
             changed.notify_all();
         }
     }
@@ -115,7 +125,7 @@ private:
             try{writer=std::thread([this]{write_changes();});}
             catch(const std::system_error&){result=WriteState::failed;return;}
         }
-        pending=std::move(data);urgent=priority;result=WriteState::pending;
+        pending=std::move(data);queued_at=std::chrono::steady_clock::now();urgent=priority;result=WriteState::pending;
         changed.notify_one();
     }
 public:
@@ -202,6 +212,7 @@ public:
         enqueue(std::move(data),priority);
     }
     WriteState state(){std::lock_guard lock(mutex);return result;}
+    unsigned long long last_store_ms(){std::lock_guard lock(mutex);return last_store_ms_;}
     bool neutral(){
         if(!linked_)return true;
         enqueue(std::string(ljeq::system_profile_header),true);

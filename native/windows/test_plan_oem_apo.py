@@ -4,6 +4,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from plan_oem_apo import review_backup
+from test_oem_review_patch import ReviewPatchTests
 
 HARDWARE = r'INTELAUDIO\FUNC_01&VEN_10EC&DEV_1234&SUBSYS_12345678'
 BASE = r'''
@@ -58,6 +59,15 @@ class BackupReview(unittest.TestCase):
                          context + ',%PKEY_FX_Association%,,%KSNODETYPE_ANY%')
         self.assertEqual(candidate['add_render_user_store_line'], context + r'\User,,,')
         self.assertEqual(candidate['status'], 'REVIEW_ONLY_NOT_INSTALLABLE')
+
+    def test_review_patch_is_bound_to_backup_candidate(self):
+        candidate = self.review([])['candidate']
+        self.assertEqual(candidate['source_archive_entry'], 'base.inf')
+        patch = candidate['review_patch']
+        self.assertIn('+' + candidate['replace_render_line']['after'], patch)
+        self.assertIn('+' + candidate['add_render_context_line'], patch)
+        self.assertIn('+' + candidate['add_render_user_store_line'], patch)
+        self.assertIn('+' + candidate['add_component_line'], patch)
 
     def test_conflicting_extension_is_blocked(self):
         result = self.review([('other.inf', OTHER + '\nHKR,FX, %PKEY_CompositeFX_EndpointEffectClsid%,0x10000,x')])

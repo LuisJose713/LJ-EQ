@@ -5,6 +5,7 @@ import json
 import re
 import zipfile
 from pathlib import Path
+from oem_review_patch import extension_review_patch
 
 NATIVE = '{4e3b829f-02fa-4b9d-b8e3-546623f1f96c}'
 CONTEXT = '{8d633d62-6d09-4f5e-957a-5e8c4fab7031}'
@@ -67,7 +68,7 @@ def plan(raw, hardware_id):
     require(len(chain) == len(set(chain)) and NATIVE not in chain and not EXTERNAL.intersection(chain), 'duplicate or competing EQ in OEM chain')
     require(NATIVE not in text.lower() and CONTEXT not in text.lower(), 'LJ-EQ already declared')
     require(any(line.lower().startswith((prefix + r'\%REALTEK_APO_CONTEXT_GUID%,%PKEY_FX_Association%').lower()) for line in lines), 'OEM CAPX context not established')
-    return {'status': 'REVIEW_ONLY_NOT_INSTALLABLE', 'oem_sha256': hashlib.sha256(raw).hexdigest(),
+    review = {'status': 'REVIEW_ONLY_NOT_INSTALLABLE', 'oem_sha256': hashlib.sha256(raw).hexdigest(),
             'hardware_id': hardware_id, 'install_section': install,
             'render_addreg_section': 'IntcAzAudModelAddReg',
             'original_efx_chain': chain, 'proposed_efx_chain': chain + [NATIVE],
@@ -78,6 +79,8 @@ def plan(raw, hardware_id):
             'add_component_line': 'AddComponent = LJEQAPO,,LJEQAPO_Install',
             'component_registration': ['[LJEQAPO_Install]', 'ComponentIDs = VEN_LJEQ&CID_LAB_APO', 'Description = "LJ-EQ Native Audio Engine"'],
             'blockers': ['Verify actual endpoint topology and full current FX chain, including SFX/MFX/offload.', 'Confirm OEM approval, CAPX user context provisioning and access.', 'Produce separate supported extension and signed component packages; validate WDK and rollback.', 'Run physical 16-band playback acceptance. Do not install this review plan.']}
+    review['review_patch'] = extension_review_patch(text, review)
+    return review
 
 
 
@@ -118,6 +121,7 @@ def review_backup(path, hardware_id):
                    'mentions_capx_association': any('fx_association' in line.casefold() for line in lines)}
             try:
                 candidate = plan(raw, hardware_id)
+                candidate['source_archive_entry'] = item.filename
                 candidates.append((row, candidate))
                 row['plan_status'] = 'review_candidate'
             except (ValueError, UnicodeError) as exc:

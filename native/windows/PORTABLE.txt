@@ -8,7 +8,9 @@ en native-packages. Acepta UAC y conserva la ruta predeterminada:
 C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
 Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
 El acceso directo al escritorio es opcional. El Setup local no está firmado.
-Por defecto el instalador no descarga, registra ni modifica motores de audio.
+El Setup ofrece instalar Equalizer APO si falta, solo con confirmación explícita.
+El instalador oficial permite elegir la salida física y solicitar reinicio.
+Studio no registra su APO propio ni reemplaza motores existentes automáticamente.
 
 Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja
 ljeq_native.dll en la misma carpeta. Los perfiles de ambos modos están
@@ -36,7 +38,11 @@ Escuchar por la salida predeterminada de Windows
 4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.
    Mueve una banda mientras suena la música. Studio envía filtros paramétricos independientes,
    el preamplificador y los controles estéreo durante el arrastre. «Solo
-   medición» significa que los medidores están activos y falta vincular el EQ.
+   medición» significa que no se ha establecido una ruta de EQ audible.
+5. Desde Audio, abre Diagnóstico y ejecuta la prueba temporal de -18 dB
+   a volumen bajo. No subas el volumen durante la prueba. Si no oyes un
+   cambio, copia Ayuda > Copiar diagnóstico del motor mientras suena música.
+   El estado NOT READY del APO propio no diagnostica el motor externo.
 
 Ruta con VB-CABLE y el motor nativo de Studio
 

@@ -35,6 +35,23 @@ En Developer PowerShell de Visual Studio ejecuta:
 
 Compila el DLL propio x64 con el SDK, ejecuta las pruebas COM, CAPX y PCM con memoria DSP bloqueada en el host de laboratorio, e informa el SHA-256. No crea el EXE de Studio ni modifica dispositivos. Para validar el INF con tu WDK instalado, añade `-InfVerif 'ruta\infverif.exe' -ValidateInfOnly`; para generar también el catálogo de laboratorio, añade `-InfVerif 'ruta\infverif.exe' -Inf2Cat 'ruta\inf2cat.exe'`. Solo se ejecutan herramientas con firma Microsoft válida. El resultado es un componente de laboratorio, no un controlador firmado o instalable en la salida física. La integración OEM y la autorización de firma/activación se verifican por separado.
 
+### Prueba aislada desde Studio
+
+En un equipo que ya tenga el componente APO propio provisionado y una salida
+sin otros efectos detectados, abre **Audio > Motor nativo · Estado**. Si el
+preflight de la salida actual devuelve candidato de laboratorio, se habilita
+**Probar nativo**. Con consentimiento explícito, Studio neutraliza su perfil
+externo y conecta el trabajador CAPX a esa salida. Se vuelve a verificar
+identidad, formato y efectos en cada escritura. No se instala, registra ni
+desinstala ningún APO. El estado «perfil guardado» no certifica audición.
+
+Usa volumen bajo, activa Bypass antes de cerrar y vuelve a abrir Studio para
+regresar al modo normal. Un cambio de dispositivo, formato o efecto termina
+la autorización de esa sesión. Si no hay candidato, solo se ofrece actualizar
+el diagnóstico. La instalación estándar sigue usando Equalizer APO; faltan
+paquetes de extensión compatibles, firma de producción y validación física
+antes de la activación automática del motor propio.
+
 ## Diagnóstico del controlador físico
 
 Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audio.ps1` después de compilar el candidato. Lee el dispositivo, el formato, los efectos y la identidad del INF OEM sin modificar el sistema. El informe permite preparar la extensión específica, pero no autoriza instalarla.

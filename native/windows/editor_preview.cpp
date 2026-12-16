@@ -2224,8 +2224,60 @@ void native_status_dialog(HWND hwnd,App& a){
     const auto current=a.monitor.read().id;
     native_scan_tick(a,current);
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
-        auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nMotor de respaldo previsto: Equalizer APO (su instalación y vinculación requieren comprobación). El motor propio aún no se activa; este diagnóstico no modifica controladores.\r\n\r\n");
+        const bool candidate=a.native_report->code==0&&a.native_report->lab_candidate;
+        auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nMotor de respaldo: Equalizer APO.\r\n"
+            L"El instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n");
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
+        if(candidate&&!a.native_lab){
+            detail+=L"\r\n\r\nSalida candidata para prueba aislada CAPX. No demuestra firma, instalación correcta ni audición. La prueba no instala el APO.";
+            const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Probar nativo",L"Cerrar");
+            if(choice!=IDYES)return;
+            if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
+                L"Solo se escribirá el perfil CAPX de la salida actual, si sigue siendo compatible y no tiene otros APO detectados. "
+                L"Los cambios pueden persistir después de cerrar. Usa volumen bajo y activa Bypass antes de terminar. "
+                L"Para regresar al modo normal, cierra y vuelve a abrir Studio. No se instala ni elimina ningún controlador.",
+                L"Probar",L"Cancelar",true)!=IDYES)return;
+            const auto m=a.monitor.read();
+            if(a.native_lab||a.live.active()||a.session.running()||a.dependency.running()||a.dependency_prompt||
+               m.id!=current||m.native!=ljeq::deployment::NativePresence::present||!m.endpoint_ready||m.cable||
+               !ljeq::deployment::output_format(m.rate,m.channels).supported()
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+               ||a.auto_enroll.running()
+#endif
+               ){
+                studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió o hay otra operación de audio activa. No se inició la prueba.",L"Entendido");
+                return;
+            }
+            // The existing worker independently revalidates the exact endpoint
+            // and isolated native effect inventory before every CAPX write.
+            // No automatic handoff from an external or ambiguous effect chain.
+            cancel_audio_probe(a);cancel_solo(a);
+            if(!a.apo.neutral()){
+                studio_ui::message(hwnd,L"Motor nativo",L"No se pudo neutralizar el perfil externo. No se inició la prueba.",L"Entendido");
+                return;
+            }
+            const auto after=a.monitor.read();
+            if(after.id!=current||after.rate!=m.rate||after.channels!=m.channels||
+               after.native!=ljeq::deployment::NativePresence::present||!after.endpoint_ready||after.cable){
+                studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió mientras se preparaba la prueba. Revisa Audio.",L"Entendido");
+                a.system_dirty=true;return;
+            }
+            try{
+                auto route=std::make_unique<ljeq::windows::StudioNativeRoute>(after.id,after.rate,after.channels);
+                if(!route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint)){
+                    studio_ui::message(hwnd,L"Motor nativo",L"No se pudo iniciar el trabajador CAPX. No se modificaron controladores.",L"Entendido");
+                    a.system_dirty=true;return;
+                }
+                a.native_route=std::move(route);a.native_lab=true;a.native_lab_failed=false;
+                a.system_dirty=true;
+                set_text_if_changed(a.status,L"APO propio · prueba aislada · verificando perfil CAPX");
+                InvalidateRect(hwnd,nullptr,FALSE);
+            }catch(...){
+                a.system_dirty=true;
+                studio_ui::message(hwnd,L"Motor nativo",L"No se pudo preparar la prueba aislada.",L"Entendido");
+            }
+            return;
+        }
         detail+=L"\r\n\r\nNOT READY se refiere únicamente al APO propio experimental. Para el motor externo, consulta Audio > Diagnóstico y Ayuda > Copiar diagnóstico del motor.";
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
         if(choice==IDYES)native_scan_tick(a,a.monitor.read().id,true);

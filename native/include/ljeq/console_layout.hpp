@@ -29,7 +29,7 @@ struct ConsoleLayout {
     constexpr ConsoleRect save()const noexcept{return {width-(width<992?318:418),17,80,34};}
     constexpr ConsoleRect count()const noexcept{return {save().x-124,17,114,34};}
     constexpr ConsoleRect profile()const noexcept{
-        const int x=std::max(rail()+197,count().x-std::clamp(width/5,230,330));
+        const int x=std::max(rail()+197,count().x-330);
         return {x,17,count().x-10-x,34};
     }
     constexpr ConsoleRect history(unsigned i)const noexcept{

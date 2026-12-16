@@ -31,17 +31,11 @@ La entrada Hi-Fi es estéreo. Los dos canales traseros replican la pareja fronta
 
 Existe un [adaptador de graves](../native/include/ljeq/bass_output.hpp) que reconoce posiciones FL, FR y LFE en formatos compatibles y silencia las demás. Su uso cubre un subconjunto del problema. Dos subwoofers independientes exigen dos salidas direccionables. Tener una única posición LFE no demuestra esa capacidad.
 
-## 2. Correcciones del rediseño
+## 2. Consola de Windows
 
-| Hallazgo | Cambio aplicado | Regresión cubierta |
-|---|---|---|
-| El gráfico y la ventana separada podían congelar espectros diferentes y repetían mediciones. | Análisis ocupa el gráfico central y utiliza la misma FFT. Curva, Faders, perfil, inspector y ganancia conservan su estado. Se mantienen L/R, zoom, lectura por frecuencia y agujas VU. | [Modelo de análisis](../native/tests/studio_analysis_test.cpp) y [prueba Win32](../native/tests/windows_band_edit_test.cpp). |
-| Inspeccionar el espectro podía dejar controles de la curva detrás de la vista. | El cursor y las flechas consultan frecuencias de la FFT. La gráfica de análisis excluye el arrastre y doble clic en filtros ocultos. Las perillas y los faders visibles siguen siendo editables. | Geometría, selección, perfil, etiquetas y controles de historial. La interacción Win32 requiere ejecución nativa. |
-| Podían quedar datos anteriores mientras reintentaba el monitor. | Se limpian lecturas al parar el monitor, minimizar o cambiar de salida. El botón y el menú de congelación requieren una captura válida. Congelar la FFT mantiene los medidores en vivo. | Reinicio del flujo, cambio de frecuencia, pérdida de salida y regreso al gráfico. |
-| El historial incompleto podía parecer una medición integrada válida. | Se ocultan integrada y LRA ante pérdidas o desbordamiento. Se conservan las ventanas M y S disponibles. Se distinguen silencio y dato inválido, y se omite la correlación en mono. | Indicadores de pérdida, desbordamiento, huecos, muestras inválidas y silencio. |
-| La guía anunciaba una descarga que el script desactiva. | Se corrigieron el [README](../README.md) y la [guía de uso](../native/windows/PORTABLE.txt). | Contraste con [Crear-native-installer.cmd](../Crear-native-installer.cmd) y la configuración de CPack. |
+Se restauró la [interfaz aprobada de Curva y Faders](https://github.com/LuisJose713/LJ-EQ/commit/b9d95e426681408a065078cfe2e0e9fb50d2a60974b77bca5f896ac5ce94792d). El espectro se superpone a la curva del ecualizador. Los medidores horizontales, el inspector, la ganancia y los controles de historial permanecen en sus posiciones originales. Análisis vuelve a abrir la revisión del perfil cuando está habilitada.
 
-Los picos son de muestra. Las agujas aproximan el nivel RMS con referencia de −18 dBFS a 0 VU. El máximo retenido corresponde a las lecturas observadas por la interfaz. La vista ampliada reutiliza los datos publicados por el motor. La corrección no incorpora un segundo lector de audio ni cambia DSP, formatos de perfiles, registro de efectos, versiones o despliegue.
+Se retiraron la ventana de análisis y la vista ampliada que sustituía el gráfico. Se conservaron la limpieza de lecturas al detenerse el monitor, la distinción entre datos inválidos y silencio y la detección de pérdidas en el historial de sonoridad. Las [pruebas de medición](../native/tests/studio_analysis_test.cpp) también comprueban que los picos estrechos sigan visibles en el espectro.
 
 ## 3. Estado frente al documento maestro
 

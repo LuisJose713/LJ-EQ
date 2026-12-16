@@ -61,22 +61,6 @@ avanzados no modifica el audio de Windows. El APO propio no se instala con
 el EXE de Studio; requiere paquete firmado, integración OEM y pruebas reales.
 No desactives el motor externo que ya funciona ni las protecciones de Windows.
 
-Análisis en la consola
-
-Pulsa Análisis, un medidor o Herramientas > Análisis de señal. El espectro
-ocupa el gráfico central. En la consola puedes elegir L, R o ambos y ampliar
-graves, medios o agudos. El cursor indica la frecuencia de la muestra de
-la FFT más cercana. Con el gráfico enfocado puedes usar las flechas izquierda
-y derecha. Curva o Faders vuelve al EQ. Esc funciona desde el gráfico y los
-controles del analizador. En la vista compacta usa el menú Herramientas.
-
-Congelar conserva la FFT mientras los medidores y el audio siguen en vivo.
-Al cambiar de dispositivo o minimizar se descarta la captura. El pico es
-de muestra. Las agujas VU son una aproximación basada en RMS con referencia
-de −18 dBFS. LRA* es provisional. Un guion indica falta de lectura válida.
-Si hay pérdidas en el historial, revisa la señal y reinicia la medición
-antes de interpretar la sonoridad integrada o el rango.
-
 Distribución de altavoces en Hi-Fi
 
 Cada configuración 2.0, 2.1, 2.2, 4.0, 4.1 o 4.2 mantiene su propio perfil.

@@ -14,30 +14,12 @@ unsigned validate(int w,int h){
         check(c.enabled()&&g.w>=600&&g.h>=442&&!intersects(g,p)&&plot.valid());
         check(plot.top>=g.y+55&&plot.bottom-plot.top>=130&&plot.bottom+45<c.bank().y);
         check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w==w);
-        const auto fft=l.analysis_plot();
-        check(fft.w>=500&&fft.h>=110&&fft.y+fft.h+60<c.bank().y);
-        check(l.analysis_cursor(fft.x,fft.y)==0&&l.analysis_cursor(fft.x+fft.w,fft.y+fft.h)==1);
-        check(l.analysis_cursor(fft.x-1,fft.y)<0&&l.analysis_cursor(fft.x,fft.y+fft.h+1)<0);
-        if(l.analysis_gauges())check(meters&&fft.h>=222&&fft.x+fft.w+234<g.x+g.w);
-        int stop=c.view(1).x+c.view(1).w;
-        for(unsigned i=0;i<8;++i){
-            const auto b=l.analysis_button(i);
-            if(i==7&&!b.w)continue;
-            check(b.w>=30&&b.x>stop&&b.y+b.h<fft.y&&b.x+b.w<=g.x+g.w);
-            stop=b.x+b.w;
-        }
         const auto title=l.graph_title();
         check(title.x>=c.view(1).x+c.view(1).w&&title.x+title.w<=c.history(0).x);
-        check(!l.analysis_at(plot.left,plot.top));
-        check(!l.analysis_at(c.gain().x,c.gain().y));
-        check(l.analysis_at(c.meter().x+1,c.meter().y+1)==meters);
-        check(l.analysis_at(l.metric(0).x,l.metric(0).y)==meters);
         if(meters)for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
             check(m.w>=90&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y>=c.bank().y+c.bank().h);
             check(m.y+m.h<=c.footer().y);
-            check(l.analysis_at(m.x+m.w-1,m.y+m.h-1));
-            check(!l.analysis_at(m.x,m.y+m.h));
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         check(c.lane(count-1,count).x+c.lane(count-1,count).w<=g.x+g.w);
@@ -49,11 +31,6 @@ unsigned validate(int w,int h){
 }
 int main(){
     unsigned cases=0;
-    for(int w:{420,540,899}){
-        const StudioLayout compact{w,240};
-        check(compact.compact()&&!compact.analysis_button(0).w&&!compact.analysis_gauges());
-        check(compact.analysis_plot().w>=350&&compact.analysis_plot().h>=100);
-    }
     // Exercise fractional text widths, DPI rounding and extra OS padding.
     for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u,384u}){
         const DpiGeometry d{dpi};

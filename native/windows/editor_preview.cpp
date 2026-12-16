@@ -80,7 +80,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,analyzer_cmd=6336;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,analyzer_cmd=6336,reset_peaks_cmd=6337;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,analyzer_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
@@ -450,7 +450,8 @@ struct App {
     ljeq::EditorModel model;
     studio_ui::HiFiWorkspaceWindow hifi_workspace;
     ljeq::analysis::Levels levels;
-    studio_ui::analysis_view::Window analyzer;
+    ljeq::analysis::SpectrumView spectrum;
+    std::array<HWND,std::size(studio_ui::analysis_view::captions)> analysis_buttons{};
     ljeq_settings_v1 other{};
     unsigned other_selected=0,domain=0,active=0;
     ljeq::DynamicBands dynamic{};
@@ -510,8 +511,6 @@ struct App {
     std::array<double,4096> cached_curve{},cached_phase{};
     unsigned curve_count=601;
     bool show_phase=false;
-    std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
-    ULONGLONG next_spectrum_sample=0;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     HWND gain_slider{},gain_caption{};
     bool gain_tracking=false;
@@ -554,7 +553,7 @@ struct App {
 };
 // Native menu bar keeps existing command handlers and exposes shortcuts visibly.
 bool install_main_menu(HWND hwnd,App& a){
-    const auto& keys=a.shortcuts;const bool frozen=a.frozen_spectrum.has_value();
+    const auto& keys=a.shortcuts;const bool frozen=a.spectrum.held;
     HMENU root=CreateMenu();if(!root)return false;
     const auto group=[](HMENU parent,const wchar_t* name){
         HMENU child=CreatePopupMenu();if(!child)return static_cast<HMENU>(nullptr);
@@ -577,8 +576,8 @@ bool install_main_menu(HWND hwnd,App& a){
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
-        AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
-        item(tools,analyzer_cmd,L"Analizador de señal")&&
+        AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.spectrum.frame?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
+        item(tools,analyzer_cmd,L"Análisis de señal")&&item(tools,reset_peaks_cmd,L"Reiniciar picos")&&
         (!a.advisor_visible||(item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok){
@@ -717,6 +716,7 @@ void sync_fonts(HWND hwnd,App& a){
     SendMessageW(a.edit_hint,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
     for(auto h:a.band_values)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.precision_dials)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(caption),TRUE);
+    for(auto h:a.analysis_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.view_buttons)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:a.console_nav)if(h)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(body),TRUE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(d.px(8),d.px(8)));
@@ -1080,6 +1080,12 @@ bool create(HWND hwnd,App& a){
     a.view_buttons[0]=control(hwnd,L"BUTTON",L"Curva",BS_OWNERDRAW|WS_TABSTOP,view_curve);
     a.view_buttons[1]=control(hwnd,L"BUTTON",L"Faders",BS_OWNERDRAW|WS_TABSTOP,view_graphic);
     if(!a.view_buttons[0]||!a.view_buttons[1])return false;
+    for(unsigned i=0;i<a.analysis_buttons.size();++i){
+        auto& button=a.analysis_buttons[i];
+        button=control(hwnd,L"BUTTON",studio_ui::analysis_view::captions[i],BS_OWNERDRAW|WS_TABSTOP,studio_ui::analysis_view::base+i);
+        if(!button)return false;
+        ShowWindow(button,SW_HIDE);
+    }
     const wchar_t* nav_names[]={L"EQ",L"Hi-Fi",L"Dinámica",L"Fase",L"A/B",L"Perfiles",L"Audio",L"Análisis"};
     for(unsigned i=0;i<a.console_nav.size();++i){
         a.console_nav[i]=control(hwnd,L"BUTTON",nav_names[i],BS_OWNERDRAW|WS_TABSTOP,console_nav_base+i);
@@ -1154,6 +1160,7 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     for(auto h:{a.load,a.dynamic_button,a.update,a.phase,a.labels[5]})if(h)ShowWindow(h,SW_HIDE);
     for(unsigned i=0;i<a.history_buttons.size();++i){
         const auto r=c.history(i);
+        if(a.spectrum.inspecting&&i<2){ShowWindow(a.history_buttons[i],SW_HIDE);continue;}
         if(r.w)put(a.history_buttons[i],r);
         ShowWindow(a.history_buttons[i],r.w?SW_SHOWNA:SW_HIDE);
     }
@@ -1175,6 +1182,15 @@ void layout(HWND hwnd,App& a){
     for(auto h:a.history_buttons)if(h)ShowWindow(h,visibility);
     if(a.gain_caption)ShowWindow(a.gain_caption,compact?SW_SHOWNA:SW_HIDE);
     for(auto h:a.view_buttons)ShowWindow(h,visibility);
+    for(unsigned i=0;i<a.analysis_buttons.size();++i){
+        const auto r=s.analysis_button(i);
+        const auto button=a.analysis_buttons[i];
+        const bool show=a.spectrum.inspecting&&r.w>0;
+        if(show)place(button,r.x,r.y,r.w,r.h);
+        if(!show&&GetFocus()==button)SetFocus(hwnd);
+        ShowWindow(button,show?SW_SHOWNA:SW_HIDE);
+    }
+    for(auto h:a.console_nav)if(h)InvalidateRect(h,nullptr,FALSE);
     sync_console_bank(a);
     if(compact){
         const auto p=s.compact_profile();
@@ -1274,29 +1290,43 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
 // Use the same spectrum projection for Direct2D and the GDI fallback.
 // Keep peak/loudness measurements live; independently decimate only the
 // published FFT view, never the audio callback or analysis worker.
-const wchar_t* graph_source(const App& a);
-const wchar_t* output_label(const App& a);
-void update_analyzer(App& a){
-    if(a.analyzer.visible())a.analyzer.publish(a.reading,a.spectrum_display?&a.spectrum_display->analysis.spectrum:nullptr,graph_source(a),output_label(a));
-}
-void publish_reading(App& a,const ljeq::StudioSession::Reading& next){
-    a.reading=next;
-    const auto now=GetTickCount64();
-    a.levels.observe(next.meter.audio.audio,next.running&&next.meter_status==LJEQ_OK,now);
-    if(!next.running||next.analysis.spectrum_status!=LJEQ_OK||!ljeq::analysis::valid(next.analysis.spectrum)){
-        a.spectrum_display.reset();a.next_spectrum_sample=0;
-    }else if(!a.spectrum_display||now>=a.next_spectrum_sample){
-        a.spectrum_display=next;
-        a.next_spectrum_sample=now+a.preferences.spectrum_ms;
+void sync_analysis(HWND hwnd,App& a){
+    if(auto config=GetSubMenu(GetMenu(hwnd),3)){
+        CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|(a.spectrum.held?MF_CHECKED:MF_UNCHECKED));
+        EnableMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|(a.spectrum.frame?MF_ENABLED:MF_GRAYED));
     }
-    if(!a.minimized)update_analyzer(a);
+    const auto hold=a.analysis_buttons[studio_ui::analysis_view::freeze];
+    set_text_if_changed(hold,a.spectrum.held?L"Reanudar":L"Congelar");
+    if(!a.spectrum.frame&&GetFocus()==hold)SetFocus(hwnd);
+    EnableWindow(hold,bool(a.spectrum.frame));
+    for(auto h:a.analysis_buttons)if(h)InvalidateRect(h,nullptr,FALSE);
+    InvalidateRect(hwnd,nullptr,FALSE);
+}
+void update_spectrum(HWND hwnd,App& a){
+    const auto& r=a.reading;
+    const bool was_held=a.spectrum.held,had_frame=bool(a.spectrum.frame);
+    const auto* fft=r.running&&r.analysis.spectrum_status==LJEQ_OK?&r.analysis.spectrum:nullptr;
+    a.spectrum.update(fft,a.workspace_view.spectrum&&!a.show_phase,GetTickCount64(),a.preferences.spectrum_ms);
+    if(was_held!=a.spectrum.held||had_frame!=bool(a.spectrum.frame))sync_analysis(hwnd,a);
+}
+void show_analysis(HWND hwnd,App& a,bool show){
+    if(a.dragging||a.spectrum.inspecting==show)return;
+    a.spectrum.show_detail(show,a.workspace_view.spectrum&&!a.show_phase);
+    a.spectrum.next_ms=0;
+    update_spectrum(hwnd,a);
+    SetFocus(hwnd);layout(hwnd,a);sync_analysis(hwnd,a);
+}
+void publish_reading(HWND hwnd,App& a,const ljeq::StudioSession::Reading& next){
+    a.reading=next;
+    if(a.minimized)return;
+    a.levels.observe(next.meter.audio.audio,next.running&&next.meter_status==LJEQ_OK,GetTickCount64());
+    update_spectrum(hwnd,a);
 }
 constexpr unsigned spectrum_points=301;
 template<class Point>
 bool spectrum_projection(const App& a,Point point){
-    if(!a.workspace_view.spectrum||(!a.frozen_spectrum&&!a.spectrum_display))return false;
-    const auto& r=a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display;const auto& spec=r.analysis.spectrum;
-    if(a.show_phase||!r.running||r.analysis.spectrum_status!=LJEQ_OK||!ljeq::analysis::valid(spec))return false;
+    if(!a.workspace_view.spectrum||a.show_phase||!a.spectrum.frame)return false;
+    const auto& spec=*a.spectrum.frame;
     ljeq::analysis::project(spec,spectrum_points,[&](unsigned k,double hz,double mag){
         const double level=std::clamp(mag>0?20*std::log10(mag):-100.,-100.,0.);
         point(k,hz,(level+100)/100);
@@ -1304,14 +1334,13 @@ bool spectrum_projection(const App& a,Point point){
     return true;
 }
 void clear_spectrum_hold(HWND hwnd,App& a){
-    a.spectrum_display.reset();a.next_spectrum_sample=0;
-    if(!a.frozen_spectrum)return;
-    a.frozen_spectrum.reset();
-    if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
-    InvalidateRect(hwnd,nullptr,FALSE);
+    const bool changed=a.spectrum.held||a.spectrum.frame.has_value();
+    a.spectrum.clear();
+    if(changed)sync_analysis(hwnd,a);
 }
 void clear_audio_display(HWND hwnd,App& a){
-    clear_spectrum_hold(hwnd,a);a.reading={};a.levels={};a.analyzer.clear();
+    clear_spectrum_hold(hwnd,a);a.reading={};a.levels={};
+    InvalidateRect(hwnd,nullptr,FALSE);
 }
 // The graph must identify the actual signal source rather than imply that
 // Windows loopback alone proves the native system effect is executing.
@@ -1373,8 +1402,8 @@ const wchar_t* response_mode(const App& a,wchar_t (&label)[64]){
 }
 const wchar_t* graph_legend(const App& a){
     if(a.show_phase)return L"EQ · dB     /     Fase · ±180°";
-    if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
-        return a.frozen_spectrum?L"EQ en vivo · FFT congelada":L"EQ · dB     /     FFT · dBFS";
+    if(a.workspace_view.spectrum&&a.spectrum.frame)
+        return a.spectrum.held?L"EQ en vivo · FFT congelada":L"EQ · dB     /     FFT · dBFS";
     return L"Mayús · ganancia    Ctrl · frecuencia";
 }
 COLORREF response_summary(const App& a,wchar_t (&label)[96]){
@@ -1435,13 +1464,15 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         label(output_label(a),x,29,w,28,fg,F::body,false);
     }
     if((available>294&&!route_header)||available>=510)caption(L"PERFIL",c.profile().x-62,25,58,muted);
-    const auto title=layout.graph_title();
-    const int mid=title.x+(title.w-(title.w>=322?300:194))/2;
-    box(mid,p.y+26,19,2,accent);caption(L"EQ + preamp",mid+25,p.y+18,90,fg);
-    box(mid+115,p.y+26,17,2,selected);caption(L"Banda",mid+138,p.y+18,56,fg);
-    if(title.w>=322&&(a.show_phase||a.workspace_view.spectrum)){
-        box(mid+210,p.y+26,17,2,a.show_phase?RGB(205,159,245):palette::spectrum);
-        caption(a.show_phase?L"Fase":L"Espectro",mid+234,p.y+18,72,fg);
+    if(!a.spectrum.inspecting){
+        const auto title=layout.graph_title();
+        const int mid=title.x+(title.w-(title.w>=322?300:194))/2;
+        box(mid,p.y+26,19,2,accent);caption(L"EQ + preamp",mid+25,p.y+18,90,fg);
+        box(mid+115,p.y+26,17,2,selected);caption(L"Banda",mid+138,p.y+18,56,fg);
+        if(title.w>=322&&(a.show_phase||a.workspace_view.spectrum)){
+            box(mid+210,p.y+26,17,2,a.show_phase?RGB(205,159,245):palette::spectrum);
+            caption(a.show_phase?L"Fase":L"Espectro",mid+234,p.y+18,72,fg);
+        }
     }
     // Frequencies select a band without moving a gain fader.
     box(b.x,b.y,b.w,b.h,panel);box(b.x,b.y,b.w,1,grid);
@@ -1518,9 +1549,12 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     box(f.x,f.y+71,f.w,1,grid);
     box(c.status().x-7,c.status().y+8,3,7,graph_source_color(a));
 }
-double dbfs(float v){return v>0?20.*std::log10(v):-std::numeric_limits<double>::infinity();}
+double stereo_correlation(const App& a){
+    const bool stereo=a.session.running()||(a.live.active()?a.live.supports_split():a.output_channels==2);
+    return stereo?a.reading.meter.audio.audio.correlation:std::numeric_limits<double>::quiet_NaN();
+}
 void metric_value(wchar_t (&buf)[32],bool valid,double value){
-    if(!valid)wcscpy_s(buf,L"—");
+    if(!valid||std::isnan(value)||value==INFINITY)wcscpy_s(buf,L"—");
     else if(!std::isfinite(value))wcscpy_s(buf,L"-inf");
     else swprintf_s(buf,L"%.1f",value);
 }
@@ -1532,11 +1566,17 @@ void paint_metrics(const App& a,const ljeq::StudioLayout& l,Box box,Label label)
     const bool meters=r.running&&r.meter_status==LJEQ_OK&&m.frames>0;
     const bool lu=r.running&&r.analysis.loudness_status==LJEQ_OK;
     const bool wide=l.graph_panel().w>=920;
-    const wchar_t* names[]={L"PICO dBFS",L"RMS dBFS",wide?L"MOMENTÁNEA · LUFS":L"M LUFS",
-        wide?L"CORTO PLAZO · LUFS":L"S LUFS",wide?L"INTEGRADA · LUFS":L"I LUFS",
-        (loud.flags&LJEQ_LOUD_R_60S)?L"LRA · LU":wide?L"LRA PROV. · LU":L"LRA* LU"};
-    const double values[]={dbfs(std::max(m.peak_l,m.peak_r)),dbfs(std::max(m.rms_l,m.rms_r)),loud.momentary,loud.short_term,loud.integrated,loud.range};
-    const bool valid[]={meters,meters,lu&&bool(loud.flags&LJEQ_LOUD_M_READY),lu&&bool(loud.flags&LJEQ_LOUD_S_READY),lu&&bool(loud.flags&LJEQ_LOUD_I_READY),lu&&bool(loud.flags&LJEQ_LOUD_R_READY)};
+    const auto peak=ljeq::analysis::channel_maximum(m.peak_l,m.peak_r,meters);
+    const auto rms=ljeq::analysis::channel_maximum(m.rms_l,m.rms_r,meters);
+    const bool partial=lu&&ljeq::analysis::incomplete(loud);
+    const auto flags=lu?ljeq::analysis::usable_loudness(loud):0u;
+    const wchar_t* names[]={wide?L"PICO MUESTRA · dBFS":L"PICO dBFS",L"RMS dBFS",
+        wide?L"MOMENTÁNEA · LUFS":L"M LUFS",wide?L"CORTO PLAZO · LUFS":L"S LUFS",
+        partial?L"I · PARCIAL":wide?L"INTEGRADA · LUFS":L"I LUFS",
+        partial?L"LRA · PARCIAL":(flags&LJEQ_LOUD_R_60S)?L"LRA · LU":wide?L"LRA PROV. · LU":L"LRA* LU"};
+    const double values[]={peak.db,rms.db,loud.momentary,loud.short_term,loud.integrated,loud.range};
+    const bool valid[]={peak.valid,rms.valid,bool(flags&LJEQ_LOUD_M_READY),bool(flags&LJEQ_LOUD_S_READY),
+                        bool(flags&LJEQ_LOUD_I_READY),bool(flags&LJEQ_LOUD_R_READY)};
     for(unsigned i=0;i<6;++i){
         const auto cell=l.metric(i);
         const bool overload=i==0&&valid[i]&&values[i]>=0.;
@@ -1547,7 +1587,7 @@ void paint_metrics(const App& a,const ljeq::StudioLayout& l,Box box,Label label)
         if(overload)box(cell.x,cell.y,cell.w,cell.h,RGB(58,32,32));
         const COLORREF reading_ink=i==0?accent:i==1?palette::light:fg;
         if(i)box(cell.x,cell.y+7,1,cell.h-14,grid);
-        label(names[i],cell.x,cell.y+1,cell.w,17,muted,F::caption,true);
+        label(names[i],cell.x,cell.y+1,cell.w,17,partial&&i>=4?palette::warning:muted,F::caption,true);
         wchar_t val[32]{};metric_value(val,valid[i],values[i]);
         label(val,cell.x,cell.y+17,cell.w,24,overload?palette::overload:valid[i]?reading_ink:muted,F::value,true);
     }
@@ -1568,6 +1608,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     paint_metrics(a,l,box,label);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     }else surface(dc,l.graph_panel(),panel,grid);
+    if(a.spectrum.inspecting){
+        {
+            studio_ui::analysis_view::Gdi painter(dc,dpi(hwnd).dpi);
+            studio_ui::analysis_view::paint(painter,l,a.spectrum,a.levels,stereo_correlation(a));
+        }
+        SelectObject(dc,oldfont);return;
+    }
     const auto g=geometry(hwnd);
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     if(right>left&&bottom>top){
@@ -1651,14 +1698,14 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
             RECT legend{left,bottom+21,right-266,bottom+39},readout{right-260,bottom+21,right,bottom+39};
             SetBkMode(dc,TRANSPARENT);
-            SetTextColor(dc,a.frozen_spectrum&&!a.show_phase?accent:muted);
+            SetTextColor(dc,a.spectrum.held&&!a.show_phase?accent:muted);
             DrawTextW(dc,graph_legend(a),-1,&legend,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             SetTextColor(dc,color);
             DrawTextW(dc,summary,-1,&readout,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         }
         if(!l.compact()&&a.show_phase){
             text(dc,right+3,top-7,L"+180°",RGB(205,159,245));text(dc,right+3,(top+bottom)/2-7,L"0°",RGB(205,159,245));text(dc,right+3,bottom-7,L"-180°",RGB(205,159,245));
-        }else if(!l.compact()&&a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
+        }else if(!l.compact()&&a.workspace_view.spectrum&&a.spectrum.frame){
             const COLORREF fft_color=palette::spectrum;
             text(dc,right+3,top-7,L"0",fft_color);
             text(dc,right+3,(top+bottom)/2-7,L"-50",fft_color);
@@ -1679,6 +1726,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(l.console().enabled())paint_console(a,l,box,label);
     paint_metrics(a,l,box,label);
     }else{const auto p=l.graph_panel();c.surface(p.x,p.y,p.w,p.h,panel,grid);}
+    if(a.spectrum.inspecting){
+        studio_ui::analysis_view::paint(c,l,a.spectrum,a.levels,stereo_correlation(a));
+        return;
+    }
     const auto g=geometry(hwnd);if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     c.box(left,top,right-left,bottom-top,palette::inset);
@@ -1763,13 +1814,13 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(l.compact())return;
     wchar_t summary[96]{};
     const auto color=response_summary(a,summary);
-    c.label(graph_legend(a),left,bottom+23,right-left-266,18,a.frozen_spectrum&&!a.show_phase?accent:muted,F::caption);
+    c.label(graph_legend(a),left,bottom+23,right-left-266,18,a.spectrum.held&&!a.show_phase?accent:muted,F::caption);
     c.menu_text(summary,static_cast<UINT32>(std::wcslen(summary)),right-260,bottom+21,260,18,color,true);
     if(a.show_phase){
         c.label(L"+180°",right+3,top-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"0°",right+3,(top+bottom)/2-9,40,18,RGB(205,159,245),F::caption);
         c.label(L"-180°",right+3,bottom-9,40,18,RGB(205,159,245),F::caption);
-    }else if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display)){
+    }else if(a.workspace_view.spectrum&&a.spectrum.frame){
         c.label(L"0",right+3,top-9,37,18,palette::spectrum,F::caption);
         c.label(L"-50",right+3,(top+bottom)/2-9,37,18,palette::spectrum,F::caption);
         c.label(L"-100",right+3,bottom-9,37,18,palette::spectrum,F::caption);
@@ -1835,6 +1886,7 @@ void edit_field(HWND hwnd,App& a,HWND field){
 }
 unsigned hit_band(HWND hwnd,const App& a,double x,double y){
     const auto g=geometry(hwnd);const auto& s=a.model.draft();
+    if(a.spectrum.inspecting)return s.count;
     return ljeq::nearest_band(g,s.bands,s.count,a.selected,x,y,13.);
 }
 void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
@@ -1870,6 +1922,17 @@ void reset_node(HWND hwnd,App& a,double x,double y){
 }
 bool graph_key(HWND hwnd,App& a,WPARAM key){
     if(a.dragging)return false;
+    if(a.spectrum.inspecting){
+        if((key==VK_LEFT||key==VK_RIGHT)&&a.spectrum.frame){
+            auto& view=a.spectrum;const auto& fft=*view.frame;
+            const ljeq::analysis::Axis axis(fft,ljeq::analysis::bands[view.range]);
+            const unsigned peak=axis.strongest(fft,view.channels);
+            const auto bin=view.cursor<0?std::max(peak,axis.first):axis.nearest(view.cursor);
+            const auto next=key==VK_LEFT?std::max(axis.first,bin-1):std::min(axis.last,bin+1);
+            view.cursor=axis.fraction(next*axis.step);InvalidateRect(hwnd,nullptr,FALSE);
+        }
+        return key==VK_LEFT||key==VK_RIGHT||key==VK_UP||key==VK_DOWN||key==VK_PRIOR||key==VK_NEXT;
+    }
     if(key==VK_PRIOR||key==VK_NEXT){
         const auto count=a.model.draft().count;
         if(!count)return false;
@@ -1894,11 +1957,11 @@ void drag_visual_tick(HWND hwnd,App& a){
     const auto meter_now=GetTickCount64();
     if(meter_now>=a.next_drag_meter){
         a.next_drag_meter=meter_now+50;
-        if(a.live.active())publish_reading(a,a.live.read());
+        if(a.live.active())publish_reading(hwnd,a,a.live.read());
         else if(a.monitor.running()&&!a.session.running()){
             const auto current=a.monitor.read();
             // Do not show old-device samples against a different endpoint curve.
-            publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate&&current.channels==a.output_channels?
+            publish_reading(hwnd,a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate&&current.channels==a.output_channels?
                 current.audio:ljeq::StudioSession::Reading{});
         }
     }
@@ -1930,13 +1993,15 @@ void drag(HWND hwnd,App& a,double x,double y){
     drag_visual_tick(hwnd,a);
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
-    if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
+    if(!studio_ui::analysis_view::owns(d.CtlID)&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
     const bool button=d.CtlType==ODT_BUTTON;
     const bool highlighted=(d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem));
     RECT r=d.rcItem;const auto dc=d.hDC;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     const bool on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
-    const bool current=d.CtlID==(a.graphic?view_graphic:view_curve)||d.CtlID==console_nav_base;
+    const bool current=studio_ui::analysis_view::selected(a.spectrum,d.CtlID)||
+        (a.spectrum.inspecting?d.CtlID==console_nav_base+7:
+        (d.CtlID==(a.graphic?view_graphic:view_curve)||d.CtlID==console_nav_base));
     const auto c=highlighted?palette::hover:current|| (toggle&&on)?palette::active:panel;
     auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
     if(button){
@@ -1976,7 +2041,7 @@ void paint_console_nav_icon(studio_ui::Canvas& c,unsigned index,float x,float y,
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
-    if(!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
+    if(!studio_ui::analysis_view::owns(d.CtlID)&&!toggle&&!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
     const bool button=d.CtlType==ODT_BUTTON,highlighted=(d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem)),on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
     wchar_t label[128]{};
     if(toggle)wcscpy_s(label,d.CtlID==enable_id?(on?L"Activa":L"Inactiva"):(on?L"Bypass ON":L"Bypass OFF"));
@@ -1988,10 +2053,13 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     c.clear(panel);
     {
         const bool nav=d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size();
-        if(nav&&button){
+        if(studio_ui::analysis_view::owns(d.CtlID)){
+            const unsigned i=d.CtlID-studio_ui::analysis_view::base;
+            studio_ui::analysis_view::button(c,i,label,w,height,studio_ui::analysis_view::selected(a.spectrum,d.CtlID),
+                                            highlighted,!(d.itemState&ODS_DISABLED));
+        }else if(nav&&button){
             const unsigned index=d.CtlID-console_nav_base;
-            // Other entries open tools; only the equalizer is the persistent workspace.
-            const bool current=index==0||(index==3&&a.show_phase);
+            const bool current=a.spectrum.inspecting?index==7:index==0||(index==3&&a.show_phase);
             const auto fill=highlighted?palette::hover:current?palette::active:palette::rail;
             const auto ink=current||highlighted?accent:muted;
             c.clear(palette::rail);
@@ -2000,7 +2068,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             paint_console_nav_icon(c,index,(w-20.f)*.5f,(height-42.f)*.5f,ink,fill);
             c.label(label,0,(height-42.f)*.5f+23,w,20,current?palette::light:fg,F::caption,true);
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
-            const bool current=d.CtlID==(a.graphic?view_graphic:view_curve);
+            const bool current=!a.spectrum.inspecting&&d.CtlID==(a.graphic?view_graphic:view_curve);
             c.clear(bg);
             c.menu_fill(0,0,w,height,current?palette::active:highlighted?palette::hover:palette::rail,5.f);
             c.label(label,0,0,w,height,current?palette::light:muted,F::body,true);
@@ -2181,6 +2249,12 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
+        // A stopped monitor can leave its previous snapshot behind during
+        // the retry delay, including on endpoints without a usable GUID.
+        if(a.reading.running||a.spectrum.frame||a.levels.frames||a.display_rate||!a.display_output.empty()){
+            clear_audio_display(hwnd,a);a.display_rate=0;a.display_output.clear();
+            a.monitor_label=L"Sin señal";
+        }
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(a.native_lab&&a.native_route){a.native_route->stop();a.native_lab_failed=true;}
 #endif
@@ -2270,7 +2344,7 @@ void monitor_tick(HWND hwnd,App& a){
         }
         submit_system_profile(a);
         if(a.minimized)return; // CAPX control stays active without loopback or repaint.
-        publish_reading(a,m.audio);
+        publish_reading(hwnd,a,m.audio);
         std::wstring status=L"APO propio · prueba directa · "+m.name;
         if(a.native_route){
             const auto state=a.native_route->snapshot();
@@ -2295,7 +2369,7 @@ void monitor_tick(HWND hwnd,App& a){
         ljeq::deployment::allow_external_profile(m.native)){offer_dependency(hwnd,a);return;}
     submit_system_profile(a);
     if(a.minimized)return; // No visual analysis or repaint while minimized.
-    publish_reading(a,m.audio);
+    publish_reading(hwnd,a,m.audio);
     std::wstring status=L"Salida de Windows";
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
@@ -2569,7 +2643,7 @@ void signal_tick(HWND hwnd,App& a){
         finish_route(hwnd,a,text);return;
     }
     if(a.live.active()){
-        publish_reading(a,a.live.read());
+        publish_reading(hwnd,a,a.live.read());
         if(a.live.status()==LR::State::playing){
             const auto& meter=a.reading.meter.audio.audio;
             const bool measured=a.reading.meter_status==LJEQ_OK&&meter.frames>0;
@@ -2612,10 +2686,10 @@ void signal_tick(HWND hwnd,App& a){
     }
     const auto result=a.session.process(a.signal_in,a.signal_out,test_frames);
     if(result.status!=LJEQ_OK&&result.status!=LJEQ_CLIPPED){stop_signal(hwnd,a,L"Prueba detenida: error de procesamiento DSP");return;}
-    a.signal_position+=test_frames;publish_reading(a,a.session.read());
+    a.signal_position+=test_frames;publish_reading(hwnd,a,a.session.read());
     // Timer-driven synthetic PCM only; the processed buffer is discarded.
     const auto& l=a.reading.analysis.loudness;
-    if(l.flags&(LJEQ_LOUD_LOSS|LJEQ_LOUD_OVERFLOW))SetWindowTextW(a.status,L"Prueba silenciosa | Pérdida de análisis o límite de historial: reinicia");
+    if(ljeq::analysis::incomplete(l))SetWindowTextW(a.status,L"Prueba silenciosa | Pérdida de análisis o límite de historial: reinicia");
     else if(result.status==LJEQ_CLIPPED)SetWindowTextW(a.status,L"Prueba silenciosa | Saturación detectada");
     else set_text_if_changed(a.status,L"Prueba PCM interna | 48 kHz estéreo | Sin salida física");
     InvalidateRect(hwnd,nullptr,FALSE);
@@ -2663,7 +2737,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                     clear_audio_display(hwnd,*a);
                     a->main_buffer.release();a->control_buffer.release();a->curve_cache.release();
                     if(a->session_dirty)save_session(*a);
-                }else{a->next_spectrum_sample=0;a->startup_deadline=0;}
+                }else{a->spectrum.next_ms=0;a->startup_deadline=0;}
             }
         }
         if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);}
@@ -2702,11 +2776,22 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(studio(hwnd).analysis_at(x,y)){SendMessageW(hwnd,WM_COMMAND,analyzer_cmd,0);return 0;}
         const auto index=studio(hwnd).console().band_at(x,y,count);
         if(index<count){SendMessageW(hwnd,WM_COMMAND,console_select_base+index,0);return 0;}
+        if(a->spectrum.inspecting){SetFocus(hwnd);return 0;}
         begin_drag(hwnd,*a,x,y,wp);return 0;
     }
     case WM_MOUSEMOVE:{
         const auto d=dpi(hwnd);const auto x=d.dip(GET_X_LPARAM(lp)),y=d.dip(GET_Y_LPARAM(lp));
         if(a->dragging){drag(hwnd,*a,x,y);return 0;}
+        if(a->spectrum.inspecting){
+            const auto position=studio(hwnd).analysis_cursor(x,y);
+            if(position!=a->spectrum.cursor){
+                if(position>=0&&a->spectrum.cursor<0){
+                    TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);
+                }
+                a->spectrum.cursor=position;InvalidateRect(hwnd,nullptr,FALSE);
+            }
+            return 0;
+        }
         const auto hit=hit_band(hwnd,*a,x,y);
         const auto next=hit<a->model.draft().count?hit:LJEQ_MAX_BANDS;
         if(a->hovered_band!=next){
@@ -2719,6 +2804,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     case WM_MOUSELEAVE:
+        if(a->spectrum.cursor>=0){a->spectrum.cursor=-1;InvalidateRect(hwnd,nullptr,FALSE);}
         if(a->hovered_band!=LJEQ_MAX_BANDS){
             a->hovered_band=LJEQ_MAX_BANDS;InvalidateRect(hwnd,nullptr,FALSE);
         }
@@ -2850,7 +2936,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;a->dial_tracking=-1;}
         if((id==view_curve||id==view_graphic)&&event==BN_CLICKED){
-            if(studio(hwnd).compact()||a->graphic==(id==view_graphic))return 0;
+            if(studio(hwnd).compact()||a->dragging)return 0;
+            if(a->spectrum.inspecting)show_analysis(hwnd,*a,false);
+            if(a->graphic==(id==view_graphic))return 0;
             a->graphic=id==view_graphic;
             layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);return 0;
         }
@@ -2866,10 +2954,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(command)SendMessageW(hwnd,WM_COMMAND,command,0);else{SendMessageW(hwnd,WM_COMMAND,view_curve,0);SetFocus(hwnd);}
             return 0;
         }
-        if(id==analyzer_cmd&&lp==0){
-            if(a->analyzer.show(hwnd,a->levels))update_analyzer(*a);
-            else SetWindowTextW(a->status,L"No se pudo abrir el analizador de señal");
-            return 0;
+        if(id==analyzer_cmd&&lp==0){show_analysis(hwnd,*a,!a->spectrum.inspecting);return 0;}
+        if(id==reset_peaks_cmd&&lp==0){a->levels.reset_peaks();InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+        if(studio_ui::analysis_view::owns(id)&&event==BN_CLICKED){
+            if(!a->spectrum.inspecting)return 0;
+            const unsigned i=id-studio_ui::analysis_view::base;
+            if(i==studio_ui::analysis_view::freeze){SendMessageW(hwnd,WM_COMMAND,spectrum_hold_cmd,0);return 0;}
+            if(i==studio_ui::analysis_view::reset){SendMessageW(hwnd,WM_COMMAND,reset_peaks_cmd,0);return 0;}
+            if(i<2)a->spectrum.toggle_channel(1u<<i);
+            else a->spectrum.range=i-2;
+            a->spectrum.cursor=-1;sync_analysis(hwnd,*a);return 0;
         }
         if(id==hifi_workspace_cmd&&lp==0){try{a->hifi_workspace.show(hwnd,studio_ui::profiles_directory());}catch(...){}return 0;}
         if(id==shortcut_reset||(id>=shortcut_base&&id<shortcut_base+shortcut_actions.size()*27)){
@@ -2968,6 +3062,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
             a->workspace_view=candidate;
+            if(!candidate.spectrum)a->spectrum.show_detail(false,false);
+            update_spectrum(hwnd,*a);
             layout(hwnd,*a);
             install_main_menu(hwnd,*a);
             InvalidateRect(hwnd,nullptr,FALSE);
@@ -2982,6 +3078,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else candidate.gain_labels=!candidate.gain_labels;
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
             a->workspace_view=candidate;
+            if(id==view_spectrum_cmd&&!candidate.spectrum)a->spectrum.show_detail(false,false);
+            update_spectrum(hwnd,*a);
             layout(hwnd,*a);
             install_main_menu(hwnd,*a);
             InvalidateRect(hwnd,nullptr,FALSE);
@@ -2993,26 +3091,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(id==auto_updates_cmd)candidate.auto_updates=!candidate.auto_updates;
             else{const unsigned periods[]={50,100,200};candidate.spectrum_ms=periods[id-spectrum_speed_base];}
             if(!save_preferences(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar las preferencias");return 0;}
-            a->preferences=candidate;a->next_spectrum_sample=0;
+            a->preferences=candidate;a->spectrum.next_ms=0;
             if(id==auto_updates_cmd&&candidate.auto_updates)a->next_update_check=0;
             install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Preferencias guardadas · Audio sin cambios");return 0;
         }
         if(id==spectrum_hold_cmd){
-            if(!a->workspace_view.spectrum)return 0;
-            if(a->frozen_spectrum){
-                clear_spectrum_hold(hwnd,*a);
-                // Resume from the newest measurement instead of leaving a blank graph until the next tick.
-                const auto latest=a->reading;publish_reading(*a,latest);
-                SetWindowTextW(a->status,L"Espectro en directo");
-            }else{
-                if(!spectrum_projection(*a,[](unsigned,double,double){})){
-                    SetWindowTextW(a->status,L"No hay espectro disponible; reproduce audio y desactiva la vista de fase");return 0;
-                }
-                a->frozen_spectrum=*a->spectrum_display;
-                if(auto config=GetSubMenu(GetMenu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_CHECKED);
-                InvalidateRect(hwnd,nullptr,FALSE);
+            if(!a->spectrum.toggle_hold()){
+                SetWindowTextW(a->status,L"Sin espectro disponible · abre Análisis y comprueba la salida");return 0;
             }
+            if(!a->spectrum.held)update_spectrum(hwnd,*a);
+            sync_analysis(hwnd,*a);
+            SetWindowTextW(a->status,a->spectrum.held?L"FFT congelada · medidores en directo":L"Espectro en directo");
             return 0;
         }
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -3073,7 +3163,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a->other=previous;std::swap(a->selected,a->other_selected);a->active=1-a->active;
             a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);return 0;
         }
-        if(id==phase_id&&event==BN_CLICKED){clear_spectrum_hold(hwnd,*a);a->show_phase=!a->show_phase;if(a->console_nav[3])InvalidateRect(a->console_nav[3],nullptr,FALSE);SetWindowTextW(a->phase,a->show_phase?L"Fase: Sí":L"Fase");InvalidateRect(a->phase,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
+        if(id==phase_id&&event==BN_CLICKED){show_analysis(hwnd,*a,false);clear_spectrum_hold(hwnd,*a);a->show_phase=!a->show_phase;if(a->console_nav[3])InvalidateRect(a->console_nav[3],nullptr,FALSE);SetWindowTextW(a->phase,a->show_phase?L"Fase: Sí":L"Fase");InvalidateRect(a->phase,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
         if(id==headroom_id&&event==BN_CLICKED){
             auto settings=a->model.draft();ljeq::Headroom result{};
             if(!ljeq::estimate_headroom(settings,a->live_rate,result)){
@@ -3262,7 +3352,13 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     ShowWindow(hwnd,login_start?SW_SHOWMINNOACTIVE:show);if(!login_start)UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         const bool main_message=msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd);
-        if(!main_message){if(!app.analyzer.dialog_message(msg)&&!app.hifi_workspace.dialog_message(msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}continue;}
+        if(!main_message){if(!app.hifi_workspace.dialog_message(msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}continue;}
+        if(msg.message==WM_KEYDOWN&&msg.wParam==VK_ESCAPE&&app.spectrum.inspecting){
+            const auto focus=GetFocus();
+            if(focus==hwnd||std::find(app.analysis_buttons.begin(),app.analysis_buttons.end(),focus)!=app.analysis_buttons.end()){
+                show_analysis(hwnd,app,false);continue;
+            }
+        }
         if(msg.message==WM_KEYDOWN&&GetFocus()==hwnd&&!(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&graph_key(hwnd,app,msg.wParam))continue;
         if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)&&!(GetKeyState(VK_SHIFT)&0x8000)){
             wchar_t cls[32]{};GetClassNameW(GetFocus(),cls,32);

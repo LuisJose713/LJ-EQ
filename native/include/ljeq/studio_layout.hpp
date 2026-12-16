@@ -39,6 +39,39 @@ struct StudioLayout {
         const auto p=graph_panel();const int x=p.x+p.w*int(i)/6;
         return {x,console().footer().y-50,p.x+p.w*int(i+1)/6-x,46};
     }
+    // Inspection takes the existing graph area. Keep the band bank,
+    // parameter editor and global meters in their normal positions.
+    StudioRect analysis_button(unsigned index)const noexcept{
+        if(compact()||index>=8)return {};
+        const auto p=graph_panel();
+        const bool full=p.w>=790;
+        if(index==7&&!full)return {};
+        constexpr int widths[]{30,30,43,54,54,54,74,109};
+        const int gap=full?7:4;
+        const int available=p.w-202-12;
+        const int count=full?8:7;
+        int sum=gap*(count-1);
+        for(int i=0;i<count;++i)sum+=widths[i];
+        const int extra=std::clamp((available-sum)/count,0,22);
+        int x=p.x+p.w-12-sum-extra*count;
+        for(unsigned i=0;i<index;++i)x+=widths[i]+extra+gap;
+        return {x,p.y+10,widths[index]+extra,34};
+    }
+    StudioRect analysis_plot()const noexcept{
+        const auto p=graph_panel();
+        if(compact())return {p.x+42,p.y+9,p.w-66,p.h-62};
+        const int h=console().bank().y-p.y-129;
+        const int side=show_meters&&p.w>=810&&h>=222?225:0;
+        return {p.x+48,p.y+62,p.w-75-side,h};
+    }
+    bool analysis_gauges()const noexcept{
+        return !compact()&&analysis_plot().w<graph_panel().w-75;
+    }
+    double analysis_cursor(double x,double y)const noexcept{
+        const auto r=analysis_plot();
+        if(r.w<=0||r.h<=0||x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h)return -1.;
+        return (x-r.x)/r.w;
+    }
     bool analysis_at(double x,double y)const noexcept{
         if(compact()||!show_meters)return false;
         const auto inside=[&](auto r){return x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h;};

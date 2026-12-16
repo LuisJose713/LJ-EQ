@@ -26,6 +26,23 @@ int main(){
     check(r.valid&&r.held==-INFINITY&&l.smooth==0,"new stream starts in silence");
     v.observe(m,false,3050);check(!l.valid&&!r.valid,"disconnected");
 
+    check(!channel_maximum(.5,NAN,true).valid&&!channel_maximum(-1,1,true).valid,"invalid stereo measurements");
+    check(!channel_maximum(1,1,false).valid&&channel_maximum(0,0,true).db==-INFINITY,"absent vs silent");
+    check(channel_maximum(.25,1,true).overload,"detect right-channel overload");
+    ljeq_loudness_v1 loud{};
+    constexpr unsigned local=LJEQ_LOUD_M_READY|LJEQ_LOUD_S_READY;
+    constexpr unsigned history=LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY|LJEQ_LOUD_R_60S;
+    loud.flags=local|history;
+    check(usable_loudness(loud)==loud.flags,"complete history");
+    for(auto flag:{LJEQ_LOUD_LOSS,LJEQ_LOUD_OVERFLOW}){
+        loud.flags=local|history|flag;
+        check(usable_loudness(loud)==(local|flag),"discard incomplete I and LRA, preserve local readings");
+    }
+    loud.flags=local|history;loud.gaps=1;
+    check(usable_loudness(loud)==local,"gap invalidates history");
+    loud.gaps=0;loud.dropped_frames=1;
+    check(usable_loudness(loud)==local,"dropped audio invalidates history");
+
     ljeq_spectrum_v1 f{};
     check(!valid(f)&&Axis(f,bands[0]).nearest(.5)==0,"empty FFT");
     for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned n:{1024u,2048u,4096u,8192u}){
@@ -40,6 +57,33 @@ int main(){
     f.fft_size=8192;f.rate=48000;f.bins=4097;f.end_frame=8192;
     f.left[0]=1;f.right[2943]=.75f;f.left[100]=NAN;
     check(Axis(f,bands[0]).strongest(f)==2943&&Axis(f,bands[1]).strongest(f)==0,"ignore DC, NaN and hidden peaks");
+    SpectrumView view;
+    check(!view.toggle_hold(),"cannot hold phantom FFT");
+    view.update(&f,false,10,100);check(!view.frame,"hidden spectrum is not cached");
+    view.show_detail(true,false);view.update(&f,false,15,100);
+    check(view.frame&&view.frame->right[2943]==.75f,"explicit inspection without changing overlay preference");
+    view.toggle_channel(1);check(view.channels==2,"right only");
+    view.toggle_channel(2);check(view.channels==3,"cannot hide both channels");
+    view.toggle_channel(2);check(view.channels==1,"left only");
+    view.toggle_channel(2);
+    f.right[2943]=.5f;f.end_frame+=4096;
+    view.update(&f,true,50,100);check(view.frame->right[2943]==.75f,"FFT refresh interval");
+    check(view.toggle_hold()&&view.held,"hold displayed FFT");
+    view.show_detail(false,true);view.update(&f,true,350,100);
+    check(view.held&&view.frame->right[2943]==.75f,"overlay reuses the held frame");
+    view.show_detail(true,true);view.update(nullptr,true,400,100);
+    check(view.held&&view.frame,"inspection keeps the same explicit hold while idle");
+    check(view.toggle_hold()&&!view.held,"resume");
+    view.update(&f,true,410,100);check(view.frame->right[2943]==.5f,"immediate refresh");
+    view.toggle_hold();f.rate=96000;view.update(&f,true,415,100);
+    check(!view.held&&view.frame->rate==96000,"rate change invalidates hold");
+    view.toggle_hold();f.end_frame=8192;view.update(&f,true,420,100);
+    check(!view.held&&view.frame->end_frame==8192,"stream restart invalidates hold");
+    view.toggle_hold();view.show_detail(false,false);
+    check(!view.held&&!view.frame&&!view.inspecting,"hiding clears the display");
+    view.update(&f,true,510,50);view.toggle_hold();view.clear();
+    check(!view.held&&!view.frame&&view.next_ms==0,"endpoint loss clears all spectral state");
+    f.rate=48000;f.right[2943]=.75f;
     double highest=0;unsigned count=0;
     project(f,301,[&](unsigned,double,double mag){highest=std::max(mag,highest);++count;});
     check(highest==.75&&count==301,"isolated high frequency bin survives downsampling");

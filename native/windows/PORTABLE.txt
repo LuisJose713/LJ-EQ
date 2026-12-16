@@ -61,6 +61,29 @@ avanzados no modifica el audio de Windows. El APO propio no se instala con
 el EXE de Studio; requiere paquete firmado, integración OEM y pruebas reales.
 No desactives el motor externo que ya funciona ni las protecciones de Windows.
 
+Análisis en la consola
+
+Pulsa Análisis, un medidor o Herramientas > Análisis de señal. El espectro
+ocupa el gráfico central. En la consola puedes elegir L, R o ambos y ampliar
+graves, medios o agudos. El cursor indica la frecuencia de la muestra de
+la FFT más cercana. Con el gráfico enfocado puedes usar las flechas izquierda
+y derecha. Curva o Faders vuelve al EQ. Esc funciona desde el gráfico y los
+controles del analizador. En la vista compacta usa el menú Herramientas.
+
+Congelar conserva la FFT mientras los medidores y el audio siguen en vivo.
+Al cambiar de dispositivo o minimizar se descarta la captura. El pico es
+de muestra. Las agujas VU son una aproximación basada en RMS con referencia
+de −18 dBFS. LRA* es provisional. Un guion indica falta de lectura válida.
+Si hay pérdidas en el historial, revisa la señal y reinicia la medición
+antes de interpretar la sonoridad integrada o el rango.
+
+Distribución de altavoces en Hi-Fi
+
+Cada configuración 2.0, 2.1, 2.2, 4.0, 4.1 o 4.2 mantiene su propio perfil.
+Selecciona Master o el altavoz para editar su curva. Cambiar entre perfiles
+de Hi-Fi conserva la ecualización estéreo de Windows. La vista calcula la
+respuesta a 48 kHz y guarda borradores locales sin abrir salidas físicas.
+
 Edición y actualizaciones
 
 Al arrastrar un punto verás su frecuencia y ganancia junto al cursor.
@@ -74,7 +97,7 @@ los valores mientras suena el audio. Cada arrastre se deshace en un paso
 desde Herramientas. Studio guarda la última curva para la próxima sesión.
 Prueba señal genera una señal interna para los medidores.
 
-Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
+Con la opción automática activa, Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
 un ZIP disponible. Pulsa Nueva versión para leer los cambios y descargarla.
 Cierra Studio y extrae la nueva versión completa antes de abrirla. Para
 comprobarlo en cualquier momento, usa el botón inferior o el menú del título.

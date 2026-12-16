@@ -3,6 +3,7 @@
 #include <ljeq/console_meter.hpp>
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace ljeq::analysis {
 // UI time only. These maxima describe observed snapshots, not a second
@@ -46,6 +47,19 @@ struct Levels {
     }
 };
 
+// Invalid channels must not turn into silence or a plausible stereo maximum.
+inline ConsoleMeter channel_maximum(double left,double right,bool available) noexcept {
+    if(!available||!std::isfinite(left)||!std::isfinite(right)||left<0||right<0)return {};
+    return console_meter_linear(std::max(left,right),true);
+}
+inline bool incomplete(const ljeq_loudness_v1& v) noexcept {
+    return (v.flags&(LJEQ_LOUD_OVERFLOW|LJEQ_LOUD_LOSS))||v.gaps||v.dropped_frames;
+}
+inline unsigned usable_loudness(const ljeq_loudness_v1& v) noexcept {
+    constexpr unsigned history=LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY|LJEQ_LOUD_R_60S;
+    return incomplete(v)?v.flags&~history:v.flags;
+}
+
 struct Range {double low,high;};
 inline constexpr std::array<Range,4> bands{{{20,20000},{20,250},{250,4000},{4000,20000}}};
 inline bool valid(const ljeq_spectrum_v1& f) noexcept {
@@ -54,6 +68,42 @@ inline bool valid(const ljeq_spectrum_v1& f) noexcept {
         f.bins==f.fft_size/2+1&&f.end_frame>=f.fft_size;
 }
 inline double magnitude(float x) noexcept {return std::isfinite(x)&&x>0?x:0.;}
+
+// One UI snapshot for both the EQ overlay and the detailed view.
+// Holding the FFT must never freeze the meters or change the audio route.
+struct SpectrumView {
+    std::optional<ljeq_spectrum_v1> frame;
+    std::uint64_t next_ms=0;
+    unsigned range=0,channels=3;
+    double cursor=-1;
+    bool inspecting=false,held=false;
+    void clear() noexcept {
+        frame.reset();next_ms=0;held=false;cursor=-1;
+    }
+    void show_detail(bool show,bool overlay) noexcept {
+        inspecting=show;cursor=-1;
+        if(!show&&!overlay)clear();
+    }
+    void toggle_channel(unsigned bit) noexcept {
+        if(bit==1||bit==2)channels=channels==bit?3:channels^bit;
+    }
+    bool toggle_hold() noexcept {
+        if(!frame)return false;
+        held=!held;next_ms=0;return true;
+    }
+    void update(const ljeq_spectrum_v1* input,bool overlay,std::uint64_t now,unsigned interval) noexcept {
+        if(!inspecting&&!overlay){clear();return;}
+        if(!input||!valid(*input)){
+            if(!held){frame.reset();next_ms=0;}
+            return;
+        }
+        if(frame&&(frame->rate!=input->rate||frame->fft_size!=input->fft_size||
+                   input->end_frame<frame->end_frame))clear();
+        if(held||(frame&&now<next_ms))return;
+        next_ms=now+interval;
+        frame=*input;
+    }
+};
 
 // Zoom changes only the horizontal scale. Probe the nearest real FFT bin
 // within the selected range, never an interpolated frequency or DC.

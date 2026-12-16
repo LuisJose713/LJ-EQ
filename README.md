@@ -2,7 +2,7 @@
 
 Ecualizador paramétrico nativo C++20 para Windows x64. Hasta 16 bandas, DSP de doble precisión y perfiles locales.
 
-Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
+La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones verificadas, el estado de cada ruta y las pruebas pendientes en hardware. Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
 
 ## Versiones
 
@@ -17,9 +17,11 @@ Abre Developer PowerShell de Visual Studio con CMake, SDK de Windows y NSIS inst
 .\Crear-native-installer.cmd
 ```
 
-Ejecuta compilación y pruebas antes de generar el instalador **UNSIGNED-QA** en `native-packages`. La compilación local de Studio usa el SDK de Windows, no requiere WDK ni Inf2Cat y desactiva explícitamente el APO experimental y sus pruebas de instalación. El diagnóstico de solo lectura sigue disponible. La integración de Equalizer APO externo permanece activa. No descarga el motor al compilar: la descarga opcional se realiza al ejecutar el instalador interactivo. GitHub valida código; el propietario genera el EXE localmente. Cierra Studio antes de actualizar. Conserva tus perfiles y comprueba instalación, desinstalación y audio en un equipo real.
+El script compila Studio, ejecuta las pruebas y genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages`. Cierra Studio antes de actualizar. La instalación predeterminada usa `C:\Program Files\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
 
-El instalador interactivo detecta Equalizer APO y, si falta, ofrece descargar la versión oficial x64 1.4.2, verifica SHA-256 y abre su instalador original para elegir los dispositivos. No reinstala una copia detectada; el modo silencioso no descarga ni cambia audio. Si se omite o falla la descarga, Studio sigue instalado y permite configurar el motor desde Audio. La desinstalación de Studio no elimina Equalizer APO ni sus perfiles. Se usa RemoteSigned solo en el proceso del asistente de instalación, respetando las políticas de grupo.
+[Crear-native-installer.cmd](Crear-native-installer.cmd) fija `LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO=OFF`. El instalador generado con esta configuración deja la instalación de Equalizer APO a cargo del usuario. Si ya está instalado, Studio puede vincularlo a la salida compatible. Si falta, revisa la configuración en **Audio**. La oferta de descarga durante la instalación pertenece a una opción de compilación independiente.
+
+El candidato incluye el diagnóstico de solo lectura y deja fuera el registro y la instalación del APO propio experimental. Para generar el EXE de Studio basta el SDK de Windows junto con las herramientas de compilación anteriores. El WDK y las herramientas de catálogos se reservan para las pruebas del componente de audio.
 
 Para un ZIP portátil, ejecuta `.\Validar-native-windows.cmd`. Extrae todo y abre `ljeq_editor_preview.exe` junto a `ljeq_native.dll`.
 
@@ -41,7 +43,8 @@ Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audi
 
 ## Audio y límites
 
-- Salida automática: WASAPI mide la mezcla compartida; Equalizer APO aplica los filtros mientras el motor propio no esté certificado. Selecciona la salida física y activa las mejoras de Windows. TIDAL debe usar modo compartido.
+- En la salida automática, WASAPI mide la mezcla compartida. Para aplicar los filtros externos, Equalizer APO debe estar instalado, vinculado y activo en la salida física elegida. Guardar el perfil por sí solo no confirma el efecto audible. Las aplicaciones deben usar la mezcla compartida.
+- Hi-Fi permite editar perfiles de distribución de altavoces 2.0, 2.1, 2.2, 4.0, 4.1 y 4.2. La asignación a salidas físicas está pendiente.
 - Con VB-CABLE, el DSP de LJ-EQ procesa el perfil y envía la mezcla a la salida física elegida. En estéreo admite EQ enlazado, L/R y Mid/Side. La EQ dinámica tiene 16 bandas globales y el limitador de picos de muestra actúa a −1 dBFS. Consulta las [pruebas y límites](docs/REVISION-AUDIO.md).
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
 - Dynamic EQ y protección avanzada no deben confundirse con efectos activos en la ruta externa.

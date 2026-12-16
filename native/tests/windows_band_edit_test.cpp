@@ -336,22 +336,33 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             return bounds.left>=dpi.px(r.x)&&bounds.top>=dpi.px(r.y)&&
                    bounds.right<=dpi.px(r.x+r.w)&&bounds.bottom<=dpi.px(r.y+r.h);
         };
-        // Analysis is independent of the optional profile advisor, and
-        // opening it does not start capture or replace the current editor.
+        // The existing graph hosts the spectral inspection. Its cursor
+        // must not hit an invisible EQ node, even with a double click.
         check(GetMenuState(GetSubMenu(GetMenu(window),2),6336,MF_BYCOMMAND)!=UINT(-1),"analysis menu");
+        SendMessageW(window,WM_COMMAND,6320,0); // hide the background overlay
         SendMessageW(GetDlgItem(window,6407),BM_CLICK,0,0);
-        const auto analyzer=analyzer_window();
-        check(analyzer&&GetWindow(analyzer,GW_OWNER)==window,"modeless analysis window");
-        check(IsWindowEnabled(window)&&GetDlgItem(analyzer,103)&&!IsWindowEnabled(GetDlgItem(analyzer,104)),
-              "analyzer waits for a measurement");
-        SendMessageW(GetDlgItem(analyzer,102),BM_CLICK,0,0);
-        RedrawWindow(analyzer,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        check(!analyzer_window()&&within(6480,console.panel())&&within(6486,console.panel()),"one inline analysis surface");
+        const auto hold_state=GetMenuState(GetSubMenu(GetMenu(window),3),6302,MF_BYCOMMAND);
+        check(!IsWindowEnabled(GetDlgItem(window,6486))&&hold_state!=UINT(-1)&&(hold_state&MF_GRAYED),
+              "button and menu cannot freeze before a measurement");
+        SendMessageW(window,WM_COMMAND,6322,0);
+        check(IsWindowVisible(GetDlgItem(window,6480)),"changing labels preserves explicit inspection");
+        SendMessageW(window,WM_COMMAND,6322,0);
+        check(!IsWindowVisible(GetDlgItem(window,400))&&within(104,console.inspector()),"toolbar leaves EQ controls accessible");
+        SendMessageW(GetDlgItem(window,6480),BM_CLICK,0,0);
+        SendMessageW(GetDlgItem(window,6484),BM_CLICK,0,0);
+        const ljeq::StudioLayout inspection{console.width,console.height};
+        const auto analysis_graph=inspection.graph();
+        const auto center=MAKELPARAM(dpi.px(analysis_graph.x(std::stod(prior_hz))),dpi.px(analysis_graph.y(std::stod(prior_gain))));
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,center);
+        check(GetCapture()!=window,"no hidden graph drag");
+        SendMessageW(window,WM_LBUTTONDBLCLK,0,center);
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
         SendMessageW(window,WM_COMMAND,6336,0);
-        check(analyzer_window()==analyzer,"reuse analysis window");
-        SendMessageW(GetDlgItem(analyzer,106),BM_CLICK,0,0);
-        SendMessageW(GetDlgItem(analyzer,107),BM_CLICK,0,0);
-        SendMessageW(analyzer,WM_CLOSE,0,0);
-        check(!IsWindow(analyzer)&&value(hz)==prior_hz&&value(gain)==prior_gain,"analysis preserves EQ settings");
+        check(!IsWindowVisible(GetDlgItem(window,6480))&&IsWindowVisible(GetDlgItem(window,400)),"restore history controls");
+        SendMessageW(window,WM_COMMAND,6320,0); // restore the overlay
+        check(value(hz)==prior_hz&&value(gain)==prior_gain&&
+              SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"inspection preserves EQ settings and preset");
         check(within(104,console.inspector())&&within(6441,console.inspector()),"gain and dial share precision strip");
         check(within(108,console.footer())&&within(126,console.footer()),"numeric and slider preamp share footer");
         check(!IsWindowVisible(GetDlgItem(window,6420))&&within(6450,console.bank()),"parametric view keeps the band selectors");

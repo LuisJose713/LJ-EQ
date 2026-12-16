@@ -51,6 +51,14 @@ class BackupReview(unittest.TestCase):
         self.assertEqual(result['candidate']['proposed_efx_chain'][:-1],
                          result['candidate']['original_efx_chain'])
 
+    def test_capx_user_store_in_same_context(self):
+        candidate = self.review([])['candidate']
+        context = r'HKR,InterfaceSetting\SysCustomizedFx\FX\0\{8d633d62-6d09-4f5e-957a-5e8c4fab7031}'
+        self.assertEqual(candidate['add_render_context_line'],
+                         context + ',%PKEY_FX_Association%,,%KSNODETYPE_ANY%')
+        self.assertEqual(candidate['add_render_user_store_line'], context + r'\User,,,')
+        self.assertEqual(candidate['status'], 'REVIEW_ONLY_NOT_INSTALLABLE')
+
     def test_conflicting_extension_is_blocked(self):
         result = self.review([('other.inf', OTHER + '\nHKR,FX, %PKEY_CompositeFX_EndpointEffectClsid%,0x10000,x')])
         self.assertEqual(result['status'], 'BLOCKED_AMBIGUOUS')

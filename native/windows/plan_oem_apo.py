@@ -73,6 +73,7 @@ def plan(raw, hardware_id):
             'original_efx_chain': chain, 'proposed_efx_chain': chain + [NATIVE],
             'replace_render_line': {'before': chains[0], 'after': chains[0] + ',' + NATIVE},
             'add_render_context_line': prefix + '\\' + CONTEXT + ',%PKEY_FX_Association%,,%KSNODETYPE_ANY%',
+            'add_render_user_store_line': prefix + '\\' + CONTEXT + r'\User,,,',
             'add_component_section': component,
             'add_component_line': 'AddComponent = LJEQAPO,,LJEQAPO_Install',
             'component_registration': ['[LJEQAPO_Install]', 'ComponentIDs = VEN_LJEQ&CID_LAB_APO', 'Description = "LJ-EQ Native Audio Engine"'],

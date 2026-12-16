@@ -56,6 +56,17 @@ antes de la activación automática del motor propio.
 
 Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audio.ps1` después de compilar el candidato. Lee el dispositivo, el formato, los efectos y la identidad del INF OEM sin modificar el sistema. El informe permite preparar la extensión específica, pero no autoriza instalarla.
 
+Para preparar la integración del APO propio con el controlador activo, ejecuta
+`.\Preparar-integracion-native.ps1` con la salida física seleccionada.
+El script reúne el preflight, la identidad del dispositivo MEDIA, copias de
+los INF encontrados y las interfaces PnP. Revalida la salida y el controlador;
+si encuentra InfVerif e Inf2Cat de Microsoft con firma válida, también genera
+el componente de laboratorio sin firmar. El resultado queda en
+`%LOCALAPPDATA%\LJ-EQ Studio\IntegrationReview`. No instala ni registra
+controladores, no cambia el audio y no transmite los informes. Los informes
+pueden contener identificadores: compartir solo de forma privada.
+No es una extensión OEM lista para instalar.
+
 `Preparar-actualizacion.ps1 -Novedades "Descripción"` prepara solo un candidato local y sus hashes; el canal público permanece reservado a la publicación verificada.
 
 ## Audio y límites

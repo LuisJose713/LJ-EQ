@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/native-apo-tests.yml'
       - 'native/windows/apo_*'
+      - 'native/windows/review-apo-rollback.ps1'
       - 'native/windows/plan_oem_apo.py'
       - 'native/windows/test_plan_oem_apo.py'
       - 'native/windows/studio_native_route.hpp'
@@ -162,6 +163,51 @@ jobs:
           try { $null = Ensure-LjeqKitTools } catch { $failed = $true }
           if (-not $failed -or ($script:installedKits -join ',') -ne 'SDK') { throw 'Missing SDK must block WDK' }
           exit 0
+      - name: Verify rollback baseline integrity with synthetic files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/review-apo-rollback.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid rollback script: $errors" }
+          # Execute only the pure hash helper and file comparison branch.
+          # Never run endpoint discovery or access the registry on the runner.
+          $hashAst = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-BaselineHash'},$false))
+          if ($hashAst.Count -ne 1) { throw 'Missing unique baseline hash helper' }
+          . ([scriptblock]::Create($hashAst[0].Extent.Text))
+          if ((Get-BaselineHash ([Text.Encoding]::UTF8.GetBytes('abc'))) -cne 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD') { throw 'SHA256 known vector failed' }
+          $branch = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -ceq '$PSCmdlet.ParameterSetName -eq ''Capture'''},$false))
+          if ($branch.Count -ne 1 -or $null -eq $branch[0].ElseClause) { throw 'Missing unique comparison branch' }
+          $body = $branch[0].ElseClause.Extent.Text
+          $compare = [scriptblock]::Create($body.Substring(1,$body.Length-2))
+          $limit = 4MB
+          $first = '{"synthetic":true}'
+          $CompareWith = Join-Path $env:RUNNER_TEMP ('ljeq-baseline-' + [guid]::NewGuid().ToString('N') + '.json')
+          $bytes = [Text.Encoding]::UTF8.GetBytes($first)
+          $ExpectedSha256 = Get-BaselineHash $bytes
+          function Assert-Rejected([string]$ExpectedMessage) {
+            $failure = $null
+            try { $null = & $compare } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$ExpectedMessage*") { throw "Unexpected comparison result: $failure" }
+          }
+          try {
+            [IO.File]::WriteAllBytes($CompareWith,$bytes)
+            & $compare
+            $originalHash = $ExpectedSha256
+            $ExpectedSha256 = '0' * 64
+            Assert-Rejected 'Baseline SHA256 mismatch'
+            $ExpectedSha256 = $originalHash
+            [IO.File]::WriteAllBytes($CompareWith,[byte[]]@(1,2,3))
+            Assert-Rejected 'Baseline SHA256 mismatch'
+            $ExpectedSha256 = Get-BaselineHash ([byte[]]@(1,2,3))
+            Assert-Rejected 'Baseline differs'
+            [IO.File]::WriteAllBytes($CompareWith,[byte[]]@())
+            Assert-Rejected 'Invalid baseline file'
+            [IO.File]::WriteAllBytes($CompareWith,(New-Object byte[] ($limit+1)))
+            Assert-Rejected 'Invalid baseline file'
+          } finally {
+            if (Test-Path -LiteralPath $CompareWith) { Remove-Item -LiteralPath $CompareWith -Force }
+          }
       - name: Verify read-only OEM backup planning
         shell: pwsh
         run: |

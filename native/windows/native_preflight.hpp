@@ -16,12 +16,13 @@ NativePreflightReport inspect_native_audio();
 // Separate inventory of active render endpoints. No stream initialization,
 // default-device change, CAPX write or admission to native processing.
 int inspect_render_candidates(std::wostream& out);
-enum class PreflightMode { inspect_default, lab_ready, list_render, invalid };
+enum class PreflightMode { inspect_default, lab_ready, list_render, list_topology, invalid };
 inline PreflightMode preflight_mode(int argc,std::string_view option={}) noexcept {
     if(argc==1)return PreflightMode::inspect_default;
     if(argc!=2)return PreflightMode::invalid;
     if(option=="--lab-ready")return PreflightMode::lab_ready;
     if(option=="--list-render")return PreflightMode::list_render;
+    if(option=="--list-topology")return PreflightMode::list_topology;
     return PreflightMode::invalid;
 }
 // Classify the read-only protected-audio test override query. An absent

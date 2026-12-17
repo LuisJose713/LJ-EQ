@@ -158,6 +158,8 @@ int main(){
     check(preflight_mode(1)==PreflightMode::inspect_default);
     check(preflight_mode(2,"--lab-ready")==PreflightMode::lab_ready);
     check(preflight_mode(2,"--list-render")==PreflightMode::list_render);
+    check(preflight_mode(2,"--list-topology")==PreflightMode::list_topology);
+    check(preflight_mode(3,"--list-topology")==PreflightMode::invalid);
     check(preflight_mode(2,"--install")==PreflightMode::invalid);
     check(preflight_mode(3,"--list-render")==PreflightMode::invalid);
     // Pure policy fixtures: no registry reads or changes in CI.

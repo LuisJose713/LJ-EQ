@@ -2,6 +2,12 @@
 #include <windows.h>
 
 namespace studio_ui {
+// Test the child's own visibility bit, not IsWindowVisible: the parent
+// may be hidden during initial layout or minimized.
+inline void show_child_if_changed(HWND h,bool visible) noexcept {
+    if(h&&((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)!=0)!=visible)
+        ShowWindow(h,visible?SW_SHOWNA:SW_HIDE);
+}
 // Ordinary child controls can skip redundant synchronous moves/repaints.
 // Combo boxes must retain their requested dropdown height, which differs
 // from the closed-face window rectangle. Keep that path unchanged.

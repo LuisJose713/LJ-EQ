@@ -875,7 +875,7 @@ void sync_console_bank(App& a){
                 if(c.graphic)place(h,r.x,r.y,r.w,r.h);
                 place(label,v.x,v.y,v.w,v.h);
             }
-            ShowWindow(h,show&&c.graphic?SW_SHOWNA:SW_HIDE);ShowWindow(label,show?SW_SHOWNA:SW_HIDE);
+            studio_ui::show_child_if_changed(h,show&&c.graphic);studio_ui::show_child_if_changed(label,show);
         }
         if(!show)continue;
         const auto& b=s.bands[i];
@@ -901,7 +901,7 @@ void sync_console_bank(App& a){
         for(unsigned i:{3u,4u}){
             const bool show=(i==3)==bell;
             for(HWND field:{a.labels[i],i==3?a.q:a.slope})
-                if(((GetWindowLongPtrW(field,GWL_STYLE)&WS_VISIBLE)!=0)!=show)ShowWindow(field,show?SW_SHOWNA:SW_HIDE);
+                studio_ui::show_child_if_changed(field,show);
         }
     }
     if(has_precision_dials(a)&&a.selected<s.count){
@@ -911,7 +911,7 @@ void sync_console_bank(App& a){
             const auto h=a.precision_dials[i];
             if(reflow){
                 if(c.enabled()){const auto p=c.dial(i);place(h,p.x,p.y,p.w,p.h);}
-                ShowWindow(h,c.enabled()?SW_SHOWNA:SW_HIDE);
+                studio_ui::show_child_if_changed(h,c.enabled());
             }
             const int tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),values[i]);
             const bool position_changed=SendMessageW(h,TBM_GETPOS,0,0)!=tick;
@@ -928,7 +928,7 @@ void sync_console_bank(App& a){
     }
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
-        if(((GetWindowLongPtrW(a.console_nav[i],GWL_STYLE)&WS_VISIBLE)!=0)!=show)ShowWindow(a.console_nav[i],show?SW_SHOWNA:SW_HIDE);
+        studio_ui::show_child_if_changed(a.console_nav[i],show);
         if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(a.console_nav[i],n.x,n.y,n.w,n.h);}
     }
 }
@@ -1223,7 +1223,7 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     for(unsigned i=0;i<a.history_buttons.size();++i){
         const auto r=c.history(i);
         if(r.w)put(a.history_buttons[i],r);
-        ShowWindow(a.history_buttons[i],r.w?SW_SHOWNA:SW_HIDE);
+        studio_ui::show_child_if_changed(a.history_buttons[i],r.w!=0);
     }
     if(!c.enabled())return;
     const auto filter=c.filter(),preamp=c.preamp(),status=c.status();
@@ -1233,7 +1233,6 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     put(a.save,c.save());put(a.stereo,c.stereo());
     put(a.route,c.route());put(a.test,c.test());
     place(a.kind,filter.x,filter.y,filter.w,160,true);
-    ShowWindow(a.labels[0],SW_HIDE);
     HWND fields[]={a.hz,a.gain,a.q,a.slope};
     for(unsigned i=0;i<4;++i){
         const auto r=c.field(std::min(i,2u));
@@ -1241,7 +1240,6 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     }
     HWND commands[]={a.enabled,a.solo_button,a.domain_button,a.channel_button,a.headroom,a.flat};
     for(unsigned i=0;i<std::size(commands);++i)put(commands[i],c.command(i));
-    for(auto h:{a.load,a.dynamic_button,a.update,a.phase,a.labels[5]})if(h)ShowWindow(h,SW_HIDE);
     put(a.bypass,c.bypass());put(a.gain_slider,c.gain());put(a.preamp,preamp);put(a.status,status);
     place(a.edit_hint,c.width-196,status.y,184,22);
 }
@@ -1289,9 +1287,15 @@ void layout(HWND hwnd,App& a){
            focus!=a.history_buttons[0]&&focus!=a.history_buttons[1])SetFocus(hwnd);
     }
     if(compact&&a.tooltips)SendMessageW(a.tooltips,TTM_POP,0,0);
-    const int visibility=compact?SW_HIDE:SW_SHOWNA;
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.gain_slider,a.save,a.load,a.test,a.route,a.stereo,a.update})if(h)ShowWindow(h,visibility);
-    for(auto h:a.labels)if(h)ShowWindow(h,visibility);
+    // Set the final visibility directly. Do not expose menu-only controls
+    // or the unused overlapping Q/slope editor even for a single resize.
+    const bool bell=a.model.draft().bands[a.selected].kind==LJEQ_BELL;
+    for(auto h:{a.phase,a.dynamic_button,a.load,a.update,a.labels[0],a.labels[5]})
+        studio_ui::show_child_if_changed(h,false);
+    for(auto h:{a.q,a.labels[3]})studio_ui::show_child_if_changed(h,!compact&&bell);
+    for(auto h:{a.slope,a.labels[4]})studio_ui::show_child_if_changed(h,!compact&&!bell);
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.domain_button,a.channel_button,a.solo_button,a.flat,a.status,a.preset,a.gain_slider,a.save,a.test,a.route,a.stereo,a.labels[1],a.labels[2]})
+        studio_ui::show_child_if_changed(h,!compact);
     // Both sizes use the same native tabs and history commands. Enter the
     // compact panel on Curva and restore the full console's own tab on exit.
     if(!compact)a.compact_graphic=false;

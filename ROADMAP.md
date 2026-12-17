@@ -15,6 +15,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [x] Add on-demand Studio-process working set, peak working set, private commit, cumulative user/kernel CPU time and monotonic sample timestamp to Copy engine diagnostic; no periodic sampler. Counters exclude the system audio engine and external APO host. Windows CI and real-device acceptance required.
 - [ ] Expand resource/continuity measurements, without changing the DSP, presets or currently working external route.
 - [x] Avoid redundant synchronous moves of ordinary child controls at unchanged physical geometry; preserve explicit native combo dropdown sizing. Add real Win32 child geometry/move-message regression test. CI and physical flicker acceptance pending.
+- [x] Set final child visibility directly during layout, avoiding transient exposure of menu-only controls and overlapping Q/slope editors; verify hidden controls receive no show notifications on repeated layout. CI and physical acceptance pending.
 - [ ] UI-only resize/paint regression fixes, isolated from audio behavior.
 - [ ] Clean installer/upgrade/rollback and long-running Windows device-change acceptance.
 

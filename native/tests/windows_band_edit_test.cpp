@@ -98,6 +98,19 @@ void check_child_layout(HWND parent){
     check(GetWindowRect(child,&r)!=FALSE&&r.right-r.left==83,"resized geometry");
     RemoveWindowSubclass(child,count_child_moves,1);
 }
+LRESULT CALLBACK count_child_shows(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
+    if(msg==WM_SHOWWINDOW&&wp)++*reinterpret_cast<unsigned*>(data);
+    return DefSubclassProc(h,msg,wp,lp);
+}
+void check_hidden_layout(HWND parent,HWND hidden){
+    check(hidden&&!(GetWindowLongPtrW(hidden,GWL_STYLE)&WS_VISIBLE),"fixture starts hidden");
+    unsigned shows=0;
+    check(SetWindowSubclass(hidden,count_child_shows,1,reinterpret_cast<DWORD_PTR>(&shows))!=FALSE,"observe hidden control");
+    RECT r{};GetClientRect(parent,&r);
+    for(unsigned i=0;i<3;++i)SendMessageW(parent,WM_SIZE,SIZE_RESTORED,MAKELPARAM(r.right,r.bottom));
+    RemoveWindowSubclass(hidden,count_child_shows,1);
+    check(!shows&&!(GetWindowLongPtrW(hidden,GWL_STYLE)&WS_VISIBLE),"repeated layout never exposes hidden control");
+}
 void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     KillTimer(nullptr,timer);
     HWND window=nullptr;
@@ -224,6 +237,8 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         select(window,102,LJEQ_BELL);
         if(layout.console().enabled())check(IsWindowVisible(GetDlgItem(window,105))&&!IsWindowVisible(GetDlgItem(window,106)),"only bell Q is visible");
         check(IsWindowEnabled(GetDlgItem(window,105))&&!IsWindowEnabled(GetDlgItem(window,106)),"bell uses Q");
+        check_hidden_layout(window,GetDlgItem(window,106)); // unused slope editor
+        check_hidden_layout(window,GetDlgItem(window,115)); // menu-only load
         SetWindowTextW(GetDlgItem(window,105),L"1,75");
 
         const auto initial_hz=value(hz),initial_gain=value(gain);

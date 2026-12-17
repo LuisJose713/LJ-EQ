@@ -43,9 +43,28 @@ if (-not $NoInstallTools -and -not ($InfVerif -or $Inf2Cat -or $SignTool)) { $nu
 $verify = Require-MicrosoftTool $InfVerif 'infverif.exe'
 $catTool = Require-MicrosoftTool $Inf2Cat 'inf2cat.exe'
 $sign = Require-MicrosoftTool $SignTool 'signtool.exe'
+# Bind the lab artifact to the same clean tracked source before and after tests.
+function Get-ReviewedSource {
+    $revision = (& git -C $PSScriptRoot rev-parse HEAD | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+        throw 'No se pudo identificar el commit de la compilacion.'
+    }
+    $changes = @(& git -C $PSScriptRoot status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'La firma requiere archivos versionados sin cambios locales.' }
+    return $revision
+}
+$testedSource = Get-ReviewedSource
 # Test the exact native engine before signing any copy.
 & (Join-Path $PSScriptRoot 'Validar-apo-propio.ps1')
 $source = Join-Path $PSScriptRoot 'native-apo-local-build\Release\ljeq_apo_com_trial.dll'
+$testedHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+function Assert-TestedInputs {
+    if ((Get-ReviewedSource) -cne $testedSource) { throw 'El commit cambio durante la firma.' }
+    if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ine $testedHash) {
+        throw 'La DLL de laboratorio cambio despues de las pruebas.'
+    }
+}
+Assert-TestedInputs
 $subject = 'CN=LJ-EQ Private Development'
 $base = Join-Path $env:LOCALAPPDATA 'LJ-EQ Studio\PrivateAPO'
 New-Item -ItemType Directory -Path $base -Force | Out-Null
@@ -97,7 +116,10 @@ Write-Output "Certificado SHA256: $digest"
 $root = New-Item -ItemType Directory -Path (Join-Path $base ([Guid]::NewGuid().ToString('N')))
 $inputDir = New-Item -ItemType Directory -Path (Join-Path $root.FullName 'input')
 $dll = Join-Path $inputDir.FullName 'ljeq_apo_com_trial.dll'
+Assert-TestedInputs
 Copy-Item -LiteralPath $source -Destination $dll
+if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ine $testedHash) { throw 'La copia no coincide con la DLL probada.' }
+Assert-TestedInputs
 Invoke-Checked $sign @('sign','/s','My','/sha1',$pin,'/fd','SHA256',$dll)
 Assert-PrivateSigner $dll $pin
 # Catalog generation must occur AFTER the embedded DLL signature.
@@ -126,12 +148,8 @@ foreach ($target in @((Join-Path $package 'LJEQ-ApoComponent.inf'),$stagedDll)) 
     $checks += "$([IO.Path]::GetFileName($target)) catalog kernel-policy exit: $LASTEXITCODE"
 }
 $checks | Write-Output
-$sha = 'unknown'
-if (Get-Command git -ErrorAction SilentlyContinue) {
-    $sha = & git -C $PSScriptRoot rev-parse HEAD 2>$null
-    if ($LASTEXITCODE -ne 0) { $sha = 'unknown' }
-}
-@('DEVELOPMENT ONLY - NOT INSTALLABLE / NOT DEPLOYMENT APPROVAL',"Source SHA: $sha","Local signer: $pin","Local signer certificate SHA256: $digest",$checks) | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
+Assert-TestedInputs
+@('DEVELOPMENT ONLY - NOT INSTALLABLE / NOT DEPLOYMENT APPROVAL',"Source SHA: $testedSource","Tested unsigned DLL SHA256: $testedHash","Local signer: $pin","Local signer certificate SHA256: $digest",$checks) | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
 Get-ChildItem -LiteralPath $package -File | Get-FileHash -Algorithm SHA256 |
     ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } |
     Set-Content -LiteralPath (Join-Path $root.FullName 'SHA256SUMS.txt') -Encoding UTF8

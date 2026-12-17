@@ -75,6 +75,9 @@ jobs:
         run: |
           cmake --build apo-qa --config Release --parallel --target ljeq_regression_tests ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_control_pipe_trial ljeq_stream_trial
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $pdb = Get-Item -LiteralPath 'apo-qa/Release/ljeq_apo_com_trial.pdb'
+          if ($pdb.PSIsContainer -or $pdb.Length -le 0) { throw 'Missing Release APO symbols' }
+          Get-FileHash -LiteralPath $pdb.FullName -Algorithm SHA256
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh
         run: |

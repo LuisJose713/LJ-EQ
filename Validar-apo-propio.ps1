@@ -33,7 +33,11 @@ try {
     Invoke-Checked 'ctest' @('--test-dir',$build,'-C','Release','-R','^windows_apo_(com_smoke|property)$','--output-on-failure','--no-tests=error')
     $dll = (Resolve-Path -LiteralPath (Join-Path $build 'Release\ljeq_apo_com_trial.dll')).Path
     Invoke-Checked (Join-Path $build 'Release\ljeq_apo_pcm_smoke.exe') @($dll,'--resident-lab')
-    Get-FileHash -LiteralPath $dll -Algorithm SHA256 | Format-Table -AutoSize
+    $symbols = Get-Item -LiteralPath (Join-Path $build 'Release\ljeq_apo_com_trial.pdb')
+    if ($symbols.PSIsContainer -or ($symbols.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $symbols.Length -le 0) {
+        throw 'Expected private Release APO symbols.'
+    }
+    Get-FileHash -LiteralPath @($dll,$symbols.FullName) -Algorithm SHA256 | Format-Table -AutoSize
     Write-Output 'Local native COM and PCM tests passed. No audio endpoint was modified.'
     if ($InfVerif) {
         $output = Join-Path $build ('apo-lab-' + [Guid]::NewGuid().ToString('N'))

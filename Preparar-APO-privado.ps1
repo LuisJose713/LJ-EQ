@@ -58,10 +58,19 @@ $testedSource = Get-ReviewedSource
 & (Join-Path $PSScriptRoot 'Validar-apo-propio.ps1')
 $source = Join-Path $PSScriptRoot 'native-apo-local-build\Release\ljeq_apo_com_trial.dll'
 $testedHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+$symbolSource = Join-Path $PSScriptRoot 'native-apo-local-build\Release\ljeq_apo_com_trial.pdb'
+$symbolItem = Get-Item -LiteralPath $symbolSource
+if ($symbolItem.PSIsContainer -or ($symbolItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $symbolItem.Length -le 0) {
+    throw 'Simbolos privados del APO no disponibles.'
+}
+$symbolHash = (Get-FileHash -LiteralPath $symbolSource -Algorithm SHA256).Hash
 function Assert-TestedInputs {
     if ((Get-ReviewedSource) -cne $testedSource) { throw 'El commit cambio durante la firma.' }
     if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ine $testedHash) {
         throw 'La DLL de laboratorio cambio despues de las pruebas.'
+    }
+    if ((Get-FileHash -LiteralPath $symbolSource -Algorithm SHA256).Hash -ine $symbolHash) {
+        throw 'Los simbolos privados cambiaron despues de las pruebas.'
     }
 }
 Assert-TestedInputs
@@ -115,6 +124,13 @@ Write-Output "Certificado privado local (huella para reutilizar): $pin"
 Write-Output "Certificado SHA256: $digest"
 $root = New-Item -ItemType Directory -Path (Join-Path $base ([Guid]::NewGuid().ToString('N')))
 $inputDir = New-Item -ItemType Directory -Path (Join-Path $root.FullName 'input')
+# Preserve symbols separately from the three-member lab driver package.
+$symbolsDir = New-Item -ItemType Directory -Path (Join-Path $root.FullName 'symbols-private')
+$symbolCopy = Join-Path $symbolsDir.FullName 'ljeq_apo_com_trial.pdb'
+Copy-Item -LiteralPath $symbolSource -Destination $symbolCopy
+if ((Get-FileHash -LiteralPath $symbolCopy -Algorithm SHA256).Hash -ine $symbolHash) {
+    throw 'La copia PDB no coincide con los simbolos de la compilacion.'
+}
 $dll = Join-Path $inputDir.FullName 'ljeq_apo_com_trial.dll'
 Assert-TestedInputs
 Copy-Item -LiteralPath $source -Destination $dll
@@ -149,7 +165,7 @@ foreach ($target in @((Join-Path $package 'LJEQ-ApoComponent.inf'),$stagedDll)) 
 }
 $checks | Write-Output
 Assert-TestedInputs
-@('DEVELOPMENT ONLY - NOT INSTALLABLE / NOT DEPLOYMENT APPROVAL',"Source SHA: $testedSource","Tested unsigned DLL SHA256: $testedHash","Local signer: $pin","Local signer certificate SHA256: $digest",$checks) | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
+@('DEVELOPMENT ONLY - NOT INSTALLABLE / NOT DEPLOYMENT APPROVAL',"Source SHA: $testedSource","Tested unsigned DLL SHA256: $testedHash","Private PDB SHA256: $symbolHash","Local signer: $pin","Local signer certificate SHA256: $digest",$checks) | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
 Get-ChildItem -LiteralPath $package -File | Get-FileHash -Algorithm SHA256 |
     ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } |
     Set-Content -LiteralPath (Join-Path $root.FullName 'SHA256SUMS.txt') -Encoding UTF8

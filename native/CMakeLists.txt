@@ -353,6 +353,17 @@ if(LJEQ_WINDOWS_APO_COM_TRIAL)
   # loaded in protected audio. Do not change Studio or other executables.
   # https://learn.microsoft.com/windows-hardware/drivers/audio/implementing-audio-processing-objects
   target_link_options(ljeq_apo_com_trial PRIVATE /MANIFEST:NO)
+  # Keep private full symbols from the exact optimized Release APO for
+  # driver submission/crash diagnosis; never include PDBs in the installer.
+  # /DEBUG changes linker defaults, so explicitly preserve Release
+  # dead-code elimination, identical COMDAT folding and nonincremental link.
+  target_compile_options(ljeq_apo_com_trial PRIVATE $<$<CONFIG:Release>:/Zi>)
+  target_link_options(ljeq_apo_com_trial PRIVATE
+    $<$<CONFIG:Release>:/DEBUG:FULL>
+    $<$<CONFIG:Release>:/OPT:REF>
+    $<$<CONFIG:Release>:/OPT:ICF>
+    $<$<CONFIG:Release>:/INCREMENTAL:NO>
+    $<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>)
   if(LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
     target_compile_definitions(ljeq_apo_com_trial PRIVATE LJEQ_APO_RESIDENT_ENGINE)
     if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE)

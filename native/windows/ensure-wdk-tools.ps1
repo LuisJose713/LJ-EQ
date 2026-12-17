@@ -49,13 +49,56 @@ function Get-LjeqToolCandidates([string]$Name) {
         }
     }
 }
+# Keep bootstrapper and SignTool validation strict. Only the installed
+# Inf2Cat with an identifiable Microsoft embedded signer and UnknownError
+# may be retried with independently trusted SignTool. No warnings accepted.
+function Test-LjeqInf2CatFallback([string]$Status,[string]$Subject,[string]$SignatureType,[bool]$Compatible,[bool]$TrustedVerifier,[int]$VerifyExit) {
+    return ($Status -eq 'UnknownError' -and $SignatureType -eq 'Authenticode' -and
+        $Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)' -and
+        $Compatible -and $TrustedVerifier -and $VerifyExit -eq 0)
+}
+function Test-LjeqInstalledTool([string]$Path,[bool]$Explain=$false) {
+    if (Test-LjeqMicrosoftExecutable $Path) { return $true }
+    try {
+        $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if ($file.PSIsContainer -or $file.Name -ine 'inf2cat.exe' -or
+            ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $root = (Get-LjeqKitRoot).TrimEnd('\') + '\'
+        if (-not $file.FullName.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { return $false }
+        $relative = $file.FullName.Substring($root.Length)
+        $version = $file.VersionInfo
+        $family = Test-LjeqToolFamily $relative $version.FileMajorPart $version.FileBuildPart $version.ProductMajorPart $version.ProductBuildPart
+        $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName -ErrorAction Stop
+        # Reject non-Microsoft, non-embedded, altered, unsigned or explicitly
+        # untrusted signatures without invoking another verifier.
+        if (-not $sig.SignerCertificate -or -not (Test-LjeqInf2CatFallback ([string]$sig.Status) $sig.SignerCertificate.Subject ([string]$sig.SignatureType) $family $true 0)) { return $false }
+        $verifier = $null
+        foreach ($candidate in @(Get-LjeqToolCandidates 'signtool.exe')) {
+            if (Test-LjeqMicrosoftExecutable $candidate.FullName) { $verifier = $candidate.FullName; break }
+        }
+        if (-not $verifier) { return $false }
+        # Prevent PowerShell 7 native-error preference from hiding the
+        # verifier output; decide exclusively by the actual exit code.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $lines = @(& $verifier verify /pa /all /v $file.FullName 2>&1)
+        $code = $LASTEXITCODE
+        if ($Explain -or $code -ne 0) {
+            Write-Host "Inf2Cat independent Authenticode verification (exit $code):"
+            $lines | ForEach-Object { Write-Host $_ }
+        }
+        return (Test-LjeqInf2CatFallback ([string]$sig.Status) $sig.SignerCertificate.Subject ([string]$sig.SignatureType) $family $true $code)
+    } catch {
+        if ($Explain) { Write-Host "Inf2Cat verification error: $($_.Exception.Message)" }
+        return $false
+    }
+}
 function Get-LjeqToolEvidence([string]$Name) {
     $root = Get-LjeqKitRoot
     foreach ($file in @(Get-LjeqToolCandidates $Name)) {
         $relative = $file.FullName.Substring($root.Length).TrimStart('\')
         $version = $file.VersionInfo
         $family = Test-LjeqToolFamily $relative $version.FileMajorPart $version.FileBuildPart $version.ProductMajorPart $version.ProductBuildPart
-        $trusted = Test-LjeqMicrosoftExecutable $file.FullName
+        $trusted = Test-LjeqInstalledTool $file.FullName
         [pscustomobject]@{Name=$Name; Path=$file.FullName; FileVersion=$version.FileVersion; ProductVersion=$version.ProductVersion; Compatible=$family; Trusted=$trusted}
     }
 }
@@ -71,7 +114,8 @@ function Show-LjeqKitDiagnostics {
         if (-not $items.Count) { Write-Host ("{0}: no encontrado" -f $name); continue }
         foreach ($item in $items) {
             $sig = Get-AuthenticodeSignature -LiteralPath $item.Path -ErrorAction SilentlyContinue
-            Write-Host ("{0}: {1}; FileVersion={2}; ProductVersion={3}; compatible={4}; trusted={5}; signature={6}; signer={7}" -f $name,$item.Path,$item.FileVersion,$item.ProductVersion,$item.Compatible,$item.Trusted,$sig.Status,$sig.SignerCertificate.Subject)
+            Write-Host ("{0}: {1}; FileVersion={2}; ProductVersion={3}; compatible={4}; trusted={5}; signature={6}; signer={7}; signatureType={8}; message={9}" -f $name,$item.Path,$item.FileVersion,$item.ProductVersion,$item.Compatible,$item.Trusted,$sig.Status,$sig.SignerCertificate.Subject,$sig.SignatureType,$sig.StatusMessage)
+            if ($name -eq 'inf2cat.exe' -and $item.Compatible -and $sig.Status -eq 'UnknownError') { $null = Test-LjeqInstalledTool $item.Path $true }
         }
     }
 }

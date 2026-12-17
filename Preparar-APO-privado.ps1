@@ -21,8 +21,7 @@ function Require-MicrosoftTool([string]$Explicit,[string]$Name) {
         $item = Get-Item -LiteralPath $path
         if ($item.PSIsContainer -or $item.Name -ine $Name -or
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-        $sig = Get-AuthenticodeSignature -LiteralPath $item.FullName
-        if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+        if (Test-LjeqInstalledTool $item.FullName $true) {
             return $item.FullName
         }
     }

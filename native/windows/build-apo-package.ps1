@@ -9,12 +9,12 @@ param(
     [switch]$ValidateInfOnly
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ensure-wdk-tools.ps1')
 function RequireTool([string]$path,[string]$name) {
     $item = Get-Item -LiteralPath $path
     if ($item.PSIsContainer -or $item.Name -ine $name -or
         ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Invalid tool: $name" }
-    $signature = Get-AuthenticodeSignature -LiteralPath $item.FullName
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+    if (-not (Test-LjeqInstalledTool $item.FullName $true)) {
         throw "Tool not trusted: $name"
     }
     $item.FullName

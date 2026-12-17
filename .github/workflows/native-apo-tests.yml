@@ -108,6 +108,17 @@ jobs:
           }
           # Pure fixture: sourcing never downloads; stub discovery and installer.
           . ./native/windows/ensure-wdk-tools.ps1
+          $ms = 'CN=Windows Internal Build Tools CodeSign, O=Microsoft Corporation, C=US'
+          if (-not (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $true 0)) { throw 'Strict independent verification regression' }
+          foreach ($bad in @('NotTrusted','HashMismatch','NotSigned')) {
+            if (Test-LjeqInf2CatFallback $bad $ms 'Authenticode' $true $true 0) { throw 'Rejected status accepted' }
+          }
+          foreach ($code in @(1,2)) {
+            if (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $true $code) { throw 'Failed or warning verifier accepted' }
+          }
+          if (Test-LjeqInf2CatFallback 'UnknownError' 'CN=Other' 'Authenticode' $true $true 0) { throw 'Foreign publisher accepted' }
+          if (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Catalog' $true $true 0) { throw 'Ambiguous signature accepted' }
+          if (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $false 0) { throw 'Untrusted verifier accepted' }
           if (-not (Test-LjeqToolFamily 'tools\10.0.26100.6584\subdir\x64\infverif.exe' 1 0 1 0)) { throw 'Versioned WDK detection regression' }
           if (Test-LjeqToolFamily 'bin\10.0.28000.0\x64\inf2cat.exe' 10 26100 10 26100) { throw 'Foreign kit family accepted' }
           if (-not (Test-LjeqToolFamily 'tools\x64\infverif.exe' 1 0 10 26100)) { throw 'Product-version fallback regression' }

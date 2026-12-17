@@ -24,6 +24,8 @@ public:
     static constexpr unsigned max_attempts=4;
     bool allowed(std::uint64_t now)const noexcept{return failures_<max_attempts&&now>=next_;}
     bool exhausted()const noexcept{return failures_>=max_attempts;}
+    unsigned failures()const noexcept{return failures_;}
+    std::uint64_t wait_ms(std::uint64_t now)const noexcept{return !exhausted()&&next_>now?next_-now:0;}
     void failure(std::uint64_t now)noexcept{
         if(exhausted())return;
         ++failures_;

@@ -84,7 +84,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
@@ -482,6 +482,7 @@ struct App {
     studio_ui::AutoDeviceEnroll auto_enroll;
 #endif
     ljeq::RecoveryBudget profile_recovery;
+    unsigned long long recovery_failures=0,recovery_successes=0,recovery_manual_requests=0;
     bool profile_retry_outstanding=false,dependency_offered=false,dependency_prompt=false,factory_offer_shown=false;
     studio_ui::UpdateCheck updates;
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -583,7 +584,7 @@ bool install_main_menu(HWND hwnd,App& a){
     bool ok=file&&audio&&tools&&config&&help;
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
-        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -998,6 +999,20 @@ void update_display_mode(HWND hwnd,App& a,bool force=false){
         a.display_hz=ljeq::display_paint_hz(mode.dmDisplayFrequency);
     a.next_drag_visual={};
 }
+// A new edit must not discard an already visible failed publication before
+// the GUI's periodic recovery supervisor has accounted for it.
+void observe_external_recovery(App& a,ULONGLONG now){
+    if(!a.profile_retry_outstanding)return;
+    using W=studio_ui::ApoLink::WriteState;
+    const auto state=a.apo.state();
+    if(state==W::applied){
+        if(a.profile_recovery.failures())++a.recovery_successes;
+        a.profile_recovery.reset();a.profile_retry_outstanding=false;
+    }else if(state==W::failed){
+        ++a.recovery_failures;a.profile_recovery.failure(now);
+        a.profile_retry_outstanding=false;a.system_dirty=true;
+    }
+}
 void submit_system_profile(App& a,bool priority=false){
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.native_lab){
@@ -1029,6 +1044,7 @@ void submit_system_profile(App& a,bool priority=false){
         a.system_dirty=!a.output_guid.empty()&&a.output_channels!=0&&allow_external_profile(a.output_native);
         return;
     }
+    observe_external_recovery(a,GetTickCount64());
     if(!a.profile_recovery.allowed(GetTickCount64()))return;
     auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -2534,11 +2550,7 @@ void monitor_tick(HWND hwnd,App& a){
     }
 #endif
     using WriteState=studio_ui::ApoLink::WriteState;
-    const auto write=a.apo.state();
-    if(a.profile_retry_outstanding&&write==WriteState::applied){a.profile_recovery.reset();a.profile_retry_outstanding=false;}
-    else if(a.profile_retry_outstanding&&write==WriteState::failed){
-        a.profile_recovery.failure(now);a.profile_retry_outstanding=false;a.system_dirty=true;
-    }
+    observe_external_recovery(a,now);
     if(!a.minimized&&!a.dependency_offered&&!a.dependency.running()&&identified&&format_known&&!m.cable&&!a.apo.installed()&&
         ljeq::deployment::allow_external_profile(m.native)){offer_dependency(hwnd,a);return;}
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
@@ -2567,6 +2579,10 @@ void monitor_tick(HWND hwnd,App& a){
     else if(!format_known)status+=L" · EQ suspendido · Se requiere formato mono o estéreo de 44,1 a 192 kHz";
     else if(a.domain&&channels!=2)status+=L" · EQ avanzado suspendido · Se requiere estéreo";
     else if(a.profile_recovery.exhausted())status+=L" · Reparación agotada · Abre Ruta de audio para reintentar";
+    else if(a.profile_recovery.failures()){
+        status+=L" · Recuperación EQ "+std::to_wstring(a.profile_recovery.failures())+L"/"+std::to_wstring(ljeq::RecoveryBudget::max_attempts);
+        if(a.profile_recovery.wait_ms(now))status+=L" · Esperando reintento";
+    }
     else if(a.apo.state()==WriteState::failed)status+=L" · Recuperando perfil de Equalizer APO";
     else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
     else if(m.effect==studio_ui::EndpointEffect::absent){
@@ -2704,6 +2720,10 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal last / max actual rewrite ms (not audible latency): "+std::to_wstring(external_stats.last_rewrite_ms)+L" / "+std::to_wstring(external_stats.max_rewrite_ms);
         report+=L"\r\nExternal session quick retries: "+std::to_wstring(external_stats.quick_retries);
         report+=L"\r\nExternal session watcher notifications OK / failed: "+std::to_wstring(external_stats.notifications)+L" / "+std::to_wstring(external_stats.notification_failures);
+        report+=L"\r\nExternal recovery budget failures / limit: "+std::to_wstring(a.profile_recovery.failures())+L" / "+std::to_wstring(ljeq::RecoveryBudget::max_attempts);
+        report+=L"\r\nExternal recovery exhausted: ";report+=a.profile_recovery.exhausted()?L"yes":L"no";
+        report+=L"\r\nExternal recovery wait ms: "+std::to_wstring(a.profile_recovery.wait_ms(GetTickCount64()));
+        report+=L"\r\nExternal recovery observed failures / recovered / manual requests: "+std::to_wstring(a.recovery_failures)+L" / "+std::to_wstring(a.recovery_successes)+L" / "+std::to_wstring(a.recovery_manual_requests);
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
@@ -3518,6 +3538,29 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
         else if((id==device_save_cmd||id==device_load_cmd)&&lp==0)device_profile_command(hwnd,*a,id==device_save_cmd);
+        else if(id==retry_recovery_cmd&&lp==0){
+            const auto m=a->monitor.read();
+            using E=studio_ui::EndpointEffect;
+            // Explicit retry of the current owned profile only. Do not restart
+            // WASAPI, register effects, link an unknown configuration or change EQ.
+            const auto stage=m.effect==E::pre_mix?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
+            if(!device_profile_available(*a,m)||
+               (m.effect!=E::post_mix&&m.effect!=E::pre_mix)||
+               (m.effect==E::pre_mix&&!a->apo.supports_pre_mix())||
+               stage!=a->output_stage||!ljeq::deployment::allow_external_profile(a->output_native)||
+               (a->domain&&m.channels!=2)){
+                SetWindowTextW(a->status,L"No se autoriza reparar esta ruta. Revisa Audio y el diagnóstico.");return 0;
+            }
+            if(a->apo.state()==studio_ui::ApoLink::WriteState::pending){
+                SetWindowTextW(a->status,L"Ya hay una actualización de EQ en curso");return 0;
+            }
+            observe_external_recovery(*a,GetTickCount64());
+            ++a->recovery_manual_requests;
+            a->profile_recovery.reset();a->profile_retry_outstanding=false;
+            a->system_dirty=true;a->next_profile_retry=0;
+            submit_system_profile(*a,true);
+            SetWindowTextW(a->status,L"Reparación del perfil solicitada · Sin reiniciar audio");return 0;
+        }
         else if(id==count_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
             const auto before=snapshot(*a);

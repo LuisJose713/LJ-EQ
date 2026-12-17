@@ -166,6 +166,24 @@ public:
     }
     void release() noexcept {if(handle){CloseHandle(handle);handle=nullptr;}}
 };
+// Reconfirm exact endpoint identity, active state and render direction.
+// Only call on non-realtime CAPX control/startup paths.
+inline HRESULT verify_startup_endpoint(IMMDevice* endpoint,std::wstring_view id) noexcept {
+    if(!endpoint||id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
+    LPWSTR raw=nullptr;const auto hr=endpoint->GetId(&raw);
+    struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
+    if(hr!=S_OK||!raw)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    if(id!=raw)return E_INVALIDARG;
+    DWORD state=0;auto status=endpoint->GetState(&state);
+    if(status!=S_OK)return require_complete(status);
+    if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+    Microsoft::WRL::ComPtr<IMMEndpoint> direction;
+    status=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
+    if(status!=S_OK||!direction)return status==S_OK?E_UNEXPECTED:require_complete(status);
+    EDataFlow flow=eAll;status=direction->GetDataFlow(&flow);
+    if(status!=S_OK)return require_complete(status);
+    return flow==eRender?S_OK:E_INVALIDARG;
+}
 // Endpoint-bound editor-side client. The caller must complete deployment
 // authorization before using it. The lease only coordinates LJ-EQ clients;
 // OS permissions still govern access and other writers are not controlled.
@@ -192,25 +210,16 @@ public:
     // The callback is synchronous and must not retain the property store.
     template<class Action>
     HRESULT with_user_store(IMMDevice* endpoint,Action&& action) noexcept {
-        if(!endpoint||expected.empty())return E_INVALIDARG;
-        LPWSTR raw=nullptr;auto hr=endpoint->GetId(&raw);
-        struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
-        // Use exact canonical ID: the wire codec binds the same code units.
-        if(hr!=S_OK||!raw)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-        if(expected!=raw)return E_INVALIDARG;
-        DWORD state=0;hr=endpoint->GetState(&state);
-        if(hr!=S_OK)return require_complete(hr);
-        if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
-        Microsoft::WRL::ComPtr<IMMEndpoint> direction;
-        hr=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
-        if(hr!=S_OK||!direction)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-        EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
-        if(hr!=S_OK)return require_complete(hr);
-        if(flow!=eRender)return E_INVALIDARG;
+        auto hr=verify_startup_endpoint(endpoint,expected);
+        if(hr!=S_OK){lease.release();return hr;}
         hr=lease.acquire();if(hr!=S_OK)return hr;
         Microsoft::WRL::ComPtr<IPropertyStore> store;
         hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
         if(hr!=S_OK||!store){lease.release();return hr==S_OK?E_UNEXPECTED:require_complete(hr);}
+        // Opening CAPX may block while the device changes state. Do not
+        // enter the write callback using only the earlier validation.
+        hr=verify_startup_endpoint(endpoint,expected);
+        if(hr!=S_OK){lease.release();return hr;}
         std::array<char16_t,wire::endpoint_limit> id{};
         for(std::size_t i=0;i<expected.size();++i)id[i]=static_cast<char16_t>(expected[i]);
         return action(store.Get(),std::u16string_view(id.data(),expected.size()));
@@ -251,24 +260,6 @@ HRESULT with_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsi
     const auto result=action();
     if(result!=S_OK&&result!=S_FALSE)return require_complete(result);
     hr=verify();return hr==S_OK?result:hr;
-}
-// A system APO can be relocked after its original endpoint changes state.
-// Reconfirm identity and direction on the non-realtime startup path.
-inline HRESULT verify_startup_endpoint(IMMDevice* endpoint,std::wstring_view id) noexcept {
-    if(!endpoint||id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
-    LPWSTR raw=nullptr;const auto hr=endpoint->GetId(&raw);
-    struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
-    if(hr!=S_OK||!raw)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-    if(id!=raw)return E_INVALIDARG;
-    DWORD state=0;auto status=endpoint->GetState(&state);
-    if(status!=S_OK)return require_complete(status);
-    if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
-    Microsoft::WRL::ComPtr<IMMEndpoint> direction;
-    status=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
-    if(status!=S_OK||!direction)return status==S_OK?E_UNEXPECTED:require_complete(status);
-    EDataFlow flow=eAll;status=direction->GetDataFlow(&flow);
-    if(status!=S_OK)return require_complete(status);
-    return flow==eRender?S_OK:E_INVALIDARG;
 }
 inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
     const auto verified=verify_startup_endpoint(endpoint,id);

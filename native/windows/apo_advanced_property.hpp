@@ -112,24 +112,15 @@ inline HRESULT publish_endpoint_advanced(IMMDevice* endpoint,std::wstring_view i
     for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
     const std::u16string_view expected{key.data(),id.size()};
     if(!wire::valid_endpoint(expected))return E_INVALIDARG;
-    LPWSTR raw=nullptr;auto hr=endpoint->GetId(&raw);
-    struct FreeId{LPWSTR value;~FreeId(){CoTaskMemFree(value);}} owner{raw};
-    if(hr!=S_OK||!raw)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-    if(id!=raw)return E_INVALIDARG;
-    DWORD state=0;hr=endpoint->GetState(&state);
-    if(hr!=S_OK)return require_complete(hr);
-    if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
-    Microsoft::WRL::ComPtr<IMMEndpoint> direction;
-    hr=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
-    if(hr!=S_OK||!direction)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-    EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
-    if(hr!=S_OK)return require_complete(hr);
-    if(flow!=eRender)return E_INVALIDARG;
+    auto hr=verify_startup_endpoint(endpoint,id);
+    if(hr!=S_OK)return hr;
     NativeWriterLease lease;
     hr=lease.acquire();if(hr!=S_OK)return hr;
     Microsoft::WRL::ComPtr<IPropertyStore> store;
     hr=open_user_profile_store(endpoint,STGM_READWRITE,store.GetAddressOf());
-    if(hr!=S_OK||!store)return FAILED(hr)?hr:E_UNEXPECTED;
+    if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    hr=verify_startup_endpoint(endpoint,id);
+    if(hr!=S_OK)return hr;
     return publish_advanced_property(store.Get(),expected,rate,candidate);
 }
 inline HRESULT startup_advanced(IMMDevice* endpoint,std::wstring_view id,unsigned rate,AdvancedProfile& out) noexcept {

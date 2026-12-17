@@ -63,7 +63,7 @@ public:
     bool writable=false;
     HRESULT open_result=S_OK;
     unsigned reads_until_change=0;
-    std::function<void()> on_read;
+    std::function<void()> on_read,on_write;
     ljeq::wire::StereoMessage replacement{};
     explicit UserStore(IPropertyStore* p):store(p){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
@@ -80,6 +80,7 @@ public:
         if(!out)return E_POINTER;*out=nullptr;
         if(access!=STGM_READ&&!(writable&&access==STGM_READWRITE))return E_ACCESSDENIED;
         if(access==STGM_READ&&on_read)on_read();
+        if(access==STGM_READWRITE&&on_write)on_write();
         if(open_result!=S_OK){
             // Simulate a partial success with a returned interface: the
             // client must release it and never report a valid store.
@@ -539,6 +540,17 @@ bool system_test(GetFactory get){
     primary->set_state(DEVICE_STATE_UNPLUGGED);
     ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
     primary->set_state(DEVICE_STATE_ACTIVE);
+    // A disconnect during the writable store open must not enter the
+    // publisher callback or reserve a revision. Release the lease.
+    user_store->on_write=[&]{primary->set_state(DEVICE_STATE_UNPLUGGED);};
+    ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
+    user_store->on_write={};
+    primary->set_state(DEVICE_STATE_ACTIVE);
+    ljeq::wire::StereoMessage before_write{};
+    ok=publisher.confirmed_revision()==0&&read_profile_property(store.Get(),primary_wire,before_write)==S_OK&&before_write.sequence==1&&ok;
+    NativeWriterLease after_disconnect;
+    ok=after_disconnect.acquire()==S_OK&&ok;
+    after_disconnect.release();
     ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==S_OK&&publisher.confirmed_revision()==2&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(-12,-12)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
@@ -672,6 +684,12 @@ bool system_test(GetFactory get){
     user_store->writable=false;
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==E_ACCESSDENIED&&ok;
     user_store->writable=true;
+    user_store->on_write=[&]{primary->set_state(DEVICE_STATE_UNPLUGGED);};
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
+    user_store->on_write={};
+    primary->set_state(DEVICE_STATE_ACTIVE);
+    AdvancedProfile before_advanced{};
+    ok=read_advanced_property(store.Get(),primary_wire,48000,before_advanced)==S_FALSE&&ok;
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_OK&&ok;
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_FALSE&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;

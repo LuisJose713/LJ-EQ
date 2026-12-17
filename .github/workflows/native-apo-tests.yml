@@ -35,6 +35,7 @@ on:
       - 'Preparar-integracion-native.ps1'
       - 'native/windows/ensure-wdk-tools.ps1'
       - 'native/windows/*apo-package.ps1'
+      - 'native/windows/prepare-apo-submission.ps1'
       - 'native/src/**'
       - 'native/include/**'
       - 'native/tests/**'
@@ -305,6 +306,31 @@ jobs:
             }
             & ./native/windows/prepare-apo-submission.ps1 @argsForCab
             if (-not (Test-Path -LiteralPath (Join-Path $argsForCab.OutputDirectory 'STATUS.txt'))) { throw 'Missing CAB evidence' }
+            $tokens=$null; $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/prepare-apo-submission.ps1').Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw 'Invalid CAB preparation script' }
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-CabMemberPaths'},$false))
+            if ($helper.Count -ne 1) { throw 'Missing unique CAB path verifier' }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+            $cab=Join-Path $argsForCab.OutputDirectory 'LJEQ-APO-submission.cab'
+            Assert-CabMemberPaths $cab $names
+            $bytes=[IO.File]::ReadAllBytes($cab)
+            $nameStart=[BitConverter]::ToUInt32($bytes,16)+16
+            $bad=Join-Path $root 'bad.cab'
+            foreach ($variant in @('rooted','traversal','chained','count','truncated')) {
+              $changed=[byte[]]($bytes.Clone())
+              switch ($variant) {
+                'rooted' { $changed[$nameStart]=92 }
+                'traversal' { $changed[$nameStart]=46; $changed[$nameStart+1]=46; $changed[$nameStart+2]=92 }
+                'chained' { $changed[30]=$changed[30] -bor 1 }
+                'count' { $changed[28]=0; $changed[29]=0 }
+                'truncated' { $changed=[byte[]]($changed[0..20]) }
+              }
+              [IO.File]::WriteAllBytes($bad,$changed)
+              $rejected=$false
+              try { Assert-CabMemberPaths $bad $names } catch { $rejected=$true }
+              if (-not $rejected) { throw "Invalid CAB accepted: $variant" }
+            }
             $argsForCab.OutputDirectory = Join-Path $root 'rejected'
             [IO.File]::WriteAllText($symbols,'changed fixture')
             $rejected = $false

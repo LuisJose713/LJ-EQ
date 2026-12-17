@@ -1,0 +1,93 @@
+; LJ-EQ USB Audio 2.0 extension design -- REVIEW ONLY, NEVER INSTALL.
+; All INF directives are commented and required identifiers are absent.
+; This is NOT an INF package, is not consumed by the build or installer,
+; and deliberately cannot be staged by Windows. Do not rename/uncomment.
+;
+; Target only an independently reviewed exact USB VID/PID/interface hardware
+; ID. Never match USB\Class_01, a friendly name, or a wildcard. Retain
+; usbaudio2.inf, usbaudio2.sys, base service and the original MSEP/MSFX.
+; Source evidence: local topology and inbox INF, 2026-12-17.
+;
+; [Version]
+; Signature="$WINDOWS NT$"
+; Class=Extension
+; ClassGuid={e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+; Provider=%Provider%
+; ExtensionId=<UNASSIGNED_REVIEWED_EXTENSION_ID>
+; DriverVer=<REVIEWED_DATE_AND_VERSION>
+; CatalogFile=<SEPARATE_SIGNED_EXTENSION_CATALOG>
+; PnpLockDown=1
+;
+; [Manufacturer]
+; %Provider%=UsbModels,NTamd64.10.0...22621
+;
+; [UsbModels.NTamd64.10.0...22621]
+; %DeviceDescription%=UsbExtension,<EXACT_OWNER_REVIEWED_USB_HARDWARE_ID>
+;
+; [UsbExtension.NT]
+; No service, driver replacement, device security, endpoint defaults or
+; global COM registration. Base INF remains the installed function driver.
+;
+; [UsbExtension.NT.Components]
+; AddComponent=LJEQAPO,,LJEQ_Component
+;
+; [LJEQ_Component]
+; ComponentIDs=VEN_LJEQ&CID_LAB_APO
+; Description=%EngineName%
+;
+; [UsbExtension.NT.Interfaces]
+; AddInterface=%KSCATEGORY_AUDIO%,%TopologyReference%,UsbSpeakerInterface
+;
+; [UsbSpeakerInterface]
+; AddReg=UsbSpeakerEffects
+;
+; [UsbSpeakerEffects]
+; The FX store has higher priority than the existing generic MSFX store.
+; Keep the original display name and supported SFX/MFX mode declarations
+; in the candidate store rather than assuming Windows merges properties.
+; No SFX or MFX CLSID was declared by the reviewed inbox INF.
+; This does not establish the absence of runtime or future effects.
+; HKR,"FX\0",%PKEY_FX_Association%,,%KSNODETYPE_SPEAKER%
+; HKR,"FX\0",%PKEY_ItemNameDisplay%,,%OriginalFxName%
+; HKR,"FX\0",%PKEY_SFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
+; HKR,"FX\0",%PKEY_MFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
+; HKR,"FX\0",%PKEY_Composite_EFX%,%REG_MULTI_SZ%,%SystemCLSID%
+;
+; CAPX association must be scoped too. User store provisioning must be
+; validated in the Windows host. An empty User subkey alone is not proof
+; that the OS creates an accessible CAPX store. A future reviewed seed
+; property, if needed, must not be the profile or advanced snapshot key:
+; those are endpoint-bound and cannot be serialized into a static INF.
+; HKR,"FX\0\%ProfileContext%",%PKEY_FX_Association%,,%KSNODETYPE_SPEAKER%
+; <UNRESOLVED_USER_STORE_PROVISIONING>
+;
+; No FX wildcard, capture category, EP/MSEP modification, legacy slot
+; deletion, SFX/MFX class, or offload claim. EFX streaming modes are not
+; inferred from the inbox SFX/MFX modes.
+;
+; [Strings]
+; Provider="LJ-EQ"
+; DeviceDescription="LJ-EQ USB render extension (review)"
+; EngineName="LJ-EQ Native Audio Engine"
+; KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+; TopologyReference="msft_topo"
+; KSNODETYPE_SPEAKER="{DFF21CE1-F70F-11D0-B917-00A0C9223196}"
+; PKEY_FX_Association="{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},0"
+; PKEY_ItemNameDisplay="{B725F130-47EF-101A-A5F1-02608C9EEBAC},10"
+; PKEY_Composite_EFX="{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},15"
+; PKEY_SFX_Streaming="{D3993A3F-99C2-4402-B5EC-A92A0367664B},5"
+; PKEY_MFX_Streaming="{D3993A3F-99C2-4402-B5EC-A92A0367664B},6"
+; REG_MULTI_SZ=0x00010000
+; DefaultMode="{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
+; OriginalFxName="Microsoft Audio Home Theater Effects"
+; SystemCLSID="{4e3b829f-02fa-4b9d-b8e3-546623f1f96c}"
+; ProfileContext="{8d633d62-6d09-4f5e-957a-5e8c4fab7031}"
+;
+; REVIEW GATES (not implemented by this draft):
+; - exact hardware identity, hardware-end pin category and sibling scope;
+; - approved isolated test environment, extension identity and ownership;
+; - CAPX provisioning/permissions and preservation of inbox behavior;
+; - external EQ neutralization and recoverable baseline, no security edits;
+; - WDK verification, appropriate signed component and extension packages;
+; - actual host load, PCM response, microphone unaffected, unplug/replug,
+;   restart and rollback. No release or installation authorization.

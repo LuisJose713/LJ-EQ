@@ -351,3 +351,8 @@ References:
 - https://learn.microsoft.com/en-us/windows/win32/api/devicetopology/nf-devicetopology-ipart-getsubtype
 - https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
 - https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/pin-category-property
+
+
+### USB extension design artifact
+
+Actions #177 (50133354041) completed successfully. `USB-ApoExtension.inf.review` is a deliberately non-installable, entirely commented design for the two-package USB render route. It binds the existing component identity and EFX CLSID to the candidate speaker-only FX association and preserves the reviewed inbox SFX/MFX mode and display declarations, since a more specific FX store is selected rather than merged. CAPX user-store provisioning is explicitly unresolved: neither an empty key nor a fabricated static endpoint-bound profile is evidence of access. The template has no owner hardware ID, assigned extension ID or catalog and is not part of any packaging target. No code, audio configuration, trust policy, or deployment changes. References: Microsoft implementing audio processing objects, componentized installation, composite endpoint effect CLSID, and Windows 11 CAPX settings framework. A signed compatible extension and component, isolated test authorization and physical acceptance remain necessary.

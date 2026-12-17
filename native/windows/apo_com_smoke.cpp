@@ -54,8 +54,26 @@ bool matches_inf(const APO_REG_PROPERTIES& p,const wchar_t* path){
         contains_line("SystemCLSID=\""+class_id+"\"")&&
         contains_line("%ComponentName%=LJEQ_Install,APO\\VEN_LJEQ&CID_LAB_APO");
 }
+// Inspect the PE resources without executing DllMain or loading dependencies.
+// The protected audio host must not encounter an embedded manifest.
+BOOL CALLBACK manifest_found(HMODULE,LPCWSTR,LPWSTR,LONG_PTR data){
+    *reinterpret_cast<bool*>(data)=true;
+    return TRUE;
+}
+bool no_embedded_manifest(const wchar_t* path){
+    HMODULE image=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_AS_IMAGE_RESOURCE|LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE);
+    if(!image)return false;
+    bool found=false;
+    SetLastError(ERROR_SUCCESS);
+    const auto ok=EnumResourceNamesW(image,MAKEINTRESOURCEW(24),manifest_found,reinterpret_cast<LONG_PTR>(&found));
+    const auto error=GetLastError();
+    FreeLibrary(image);
+    return !found&&!ok&&(error==ERROR_RESOURCE_TYPE_NOT_FOUND||error==ERROR_RESOURCE_DATA_NOT_FOUND);
+}
 int wmain(int argc,wchar_t** argv){
     if(argc!=2&&argc!=3)return 2;
+    if(!no_embedded_manifest(argv[1])){std::cerr<<"FAIL: embedded manifest or unreadable APO resource table\n";return 1;}
+    std::cout<<"OK: no embedded APO manifest\n";
     if(GetModuleHandleW(L"ljeq_native.dll"))return 1;
     HMODULE dll=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!dll)return 1;

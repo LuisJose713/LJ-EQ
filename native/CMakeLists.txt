@@ -349,6 +349,10 @@ if(LJEQ_WINDOWS_APO_COM_TRIAL)
   # continues to use the shared C ABI. No sibling DLL lookup in the audio host.
   add_library(ljeq_apo_com_trial SHARED windows/apo_com_trial.cpp windows/apo_exports.def src/api.cpp)
   target_compile_definitions(ljeq_apo_com_trial PRIVATE LJEQ_STATIC_API)
+  # Microsoft APO implementation guidance: no embedded manifest in an APO
+  # loaded in protected audio. Do not change Studio or other executables.
+  # https://learn.microsoft.com/windows-hardware/drivers/audio/implementing-audio-processing-objects
+  target_link_options(ljeq_apo_com_trial PRIVATE /MANIFEST:NO)
   if(LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
     target_compile_definitions(ljeq_apo_com_trial PRIVATE LJEQ_APO_RESIDENT_ENGINE)
     if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE)

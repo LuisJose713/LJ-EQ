@@ -92,6 +92,30 @@ int main() try {
         check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header+"# transient contention",
               "worker recovers temporary file sharing conflict without GUI retry");
     }
+    // Force a blocked publication to be superseded by newer edits while
+    // its retry window is open. Avoid relying on one fixed sleep interval.
+    {
+        const auto before=link.diagnostics();
+        struct ReadLock {
+            HANDLE h;
+            ~ReadLock(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+        } held{CreateFileW(profile.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr)};
+        check(held.h!=INVALID_HANDLE_VALUE,"open superseded retry fixture");
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        unsigned n=0;
+        while(link.diagnostics().superseded_retry_cycles==before.superseded_retry_cycles&&
+              std::chrono::steady_clock::now()<until){
+            link.publish(header+"# superseded contention "+std::to_string(++n),true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(link.diagnostics().superseded_retry_cycles>before.superseded_retry_cycles,"retry supersession reported separately");
+        CloseHandle(held.h);held.h=INVALID_HANDLE_VALUE;
+        check(link.neutral()&&read(profile)==header,"latest profile recovers after supersession");
+        const auto after=link.diagnostics();
+        check(after.superseded_retry_cycles<=after.unsuccessful_cycles&&
+              after.terminal_write_cycles()+after.superseded_retry_cycles==after.unsuccessful_cycles,
+              "failed cycle accounting remains complete");
+    }
     // Drain the preceding fallback notification, then keep edits arriving
     // faster than the fallback interval. It must still notify while dragging.
     const auto idle_until=std::chrono::steady_clock::now()+std::chrono::milliseconds(350);

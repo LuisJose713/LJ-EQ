@@ -19,6 +19,12 @@ public:
         unsigned long long submitted=0,coalesced=0,rewrites=0,verified_only=0,unsuccessful_cycles=0;
         unsigned long long quick_retries=0,notification_failures=0,last_rewrite_ms=0,max_rewrite_ms=0;
         unsigned long long notifications=0;
+        // Subset of unsuccessful cycles: a newer pending edit superseded
+        // an unsuccessful attempt during the bounded retry wait.
+        unsigned long long superseded_retry_cycles=0;
+        unsigned long long terminal_write_cycles() const noexcept {
+            return unsuccessful_cycles-superseded_retry_cycles;
+        }
     };
 private:
     std::filesystem::path directory;
@@ -135,7 +141,7 @@ private:
             urgent=false;writing=true;
             const bool same=data==published;
             lock.unlock();
-            bool ok=false,rewritten=false;
+            bool ok=false,rewritten=false,superseded_retry=false;
             unsigned retries=0;
             try{
                 ok=same&&verify_profile(data);
@@ -151,7 +157,12 @@ private:
                     const bool superseded=changed.wait_for(lock,transient_retry_interval,
                         [&]{return closing||!pending.empty();});
                     lock.unlock();
-                    if(superseded)break;
+                    if(superseded){
+                        // Only a newer edit is supersession. Closing by
+                        // itself is still an unsuccessful publication.
+                        lock.lock();superseded_retry=!pending.empty();lock.unlock();
+                        break;
+                    }
                     ++retries;
                 }
             }catch(...){ok=false;}
@@ -167,7 +178,10 @@ private:
                     diagnostics_.last_rewrite_ms=last_store_ms_;
                     diagnostics_.max_rewrite_ms=std::max(diagnostics_.max_rewrite_ms,last_store_ms_);
                 }else ++diagnostics_.verified_only;
-            }else{published.clear();++diagnostics_.unsuccessful_cycles;}
+            }else{
+                published.clear();++diagnostics_.unsuccessful_cycles;
+                if(superseded_retry)++diagnostics_.superseded_retry_cycles;
+            }
             writing=false;
             if(pending.empty())result=ok?WriteState::applied:WriteState::failed;
             next_write=Clock::now()+write_interval;

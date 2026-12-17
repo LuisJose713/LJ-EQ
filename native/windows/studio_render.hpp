@@ -99,6 +99,13 @@ class Canvas {
     static D2D1_RECT_F rect(float x,float y,float w,float h){return D2D1::RectF(x,y,x+w,y+h);}
 public:
     enum Text { caption, body, value, title };
+    // UI thread only; release the size-dependent Direct2D surface and
+    // dependent brush when the window is hidden. Keep font/layout metadata.
+    // Never destroy an active drawing session. begin() recreates lazily.
+    void release_surface() noexcept {
+        if(active)return;
+        brush.Reset();target.Reset();
+    }
     bool begin(HDC dc,const RECT& pixels,unsigned dpi){
         if(active||pixels.right<=pixels.left||pixels.bottom<=pixels.top||!initialize())return false;
         if(FAILED(target->BindDC(dc,&pixels)))return false;

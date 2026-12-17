@@ -2896,6 +2896,8 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         const auto external_stats=a.apo.diagnostics();
         report+=L"\r\nExternal session submitted / coalesced: "+std::to_wstring(external_stats.submitted)+L" / "+std::to_wstring(external_stats.coalesced);
         report+=L"\r\nExternal session rewritten / verified unchanged / unsuccessful cycles: "+std::to_wstring(external_stats.rewrites)+L" / "+std::to_wstring(external_stats.verified_only)+L" / "+std::to_wstring(external_stats.unsuccessful_cycles);
+        report+=L"\r\nExternal unsuccessful cycles: superseded during retry / other unsuccessful: "+
+            std::to_wstring(external_stats.superseded_retry_cycles)+L" / "+std::to_wstring(external_stats.terminal_write_cycles());
         report+=L"\r\nExternal last / max actual rewrite ms (not audible latency): "+std::to_wstring(external_stats.last_rewrite_ms)+L" / "+std::to_wstring(external_stats.max_rewrite_ms);
         report+=L"\r\nExternal session quick retries: "+std::to_wstring(external_stats.quick_retries);
         report+=L"\r\nExternal session watcher notifications OK / failed: "+std::to_wstring(external_stats.notifications)+L" / "+std::to_wstring(external_stats.notification_failures);
@@ -3211,6 +3213,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
                 if(minimized){
                     a->reading={};clear_spectrum_hold(hwnd,*a);
+                    a->main_canvas.release_surface();a->control_canvas.release_surface();
                     a->main_buffer.release();a->control_buffer.release();a->curve_cache.release();
                     if(a->session_dirty)save_session(*a);
                 }else{a->next_spectrum_sample=0;a->startup_deadline=0;}

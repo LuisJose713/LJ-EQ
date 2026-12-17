@@ -209,15 +209,41 @@ bool read_connected_interface(std::wostream& out,IMMDevice* endpoint,std::wstrin
     hr=connector->GetDeviceIdConnectedTo(&raw);
     struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{raw};
     if(hr!=S_OK||!raw){report(out,L"Topology GetDeviceIdConnectedTo",hr);return fail(L"connected device ID unavailable");}
-    const std::wstring_view link(raw);
-    if(link.empty()||link.size()>4096)return fail(L"connected device ID invalid length");
+    const std::wstring_view opaque(raw);
+    if(opaque.empty()||opaque.size()>4096)return fail(L"connected device ID invalid length");
+    std::wstring_view link=opaque;
+    const wchar_t* interface_path=raw;
     // Core Audio exposes an opaque adapter device ID. Its documented use is
     // IMMDeviceEnumerator::GetDevice, not necessarily a PnP symbolic link.
-    // Report the ID locally for review; never rewrite or trim it into a link.
+    // Report the ID locally for review; any observed wrapper correlation is advisory.
     out<<L"Topology connected device ID (opaque): "<<link<<L"\n";
     GUID category{};DEVPROPTYPE type=0;ULONG bytes=sizeof(category);
-    auto rc=CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_ClassGuid,&type,
+    auto rc=CM_Get_Device_Interface_PropertyW(interface_path,&DEVPKEY_DeviceInterface_ClassGuid,&type,
         reinterpret_cast<PBYTE>(&category),&bytes,0);
+    // Observed adapter IDs may wrap a PnP path in "{2}.". This is not a
+    // documented Core Audio identifier format. Treat the unwrapped path
+    // solely as an advisory candidate, never as installation authorization.
+    // Require the exact present/enabled interface on the resolved MEDIA node.
+    constexpr std::wstring_view wrapper=L"{2}.";
+    constexpr std::wstring_view path_prefix=L"\\\\?\\";
+    constexpr auto wrapped_candidate=[](std::wstring_view value) {
+        return value.starts_with(L"{2}.\\\\?\\") && value.size()>8;
+    };
+    static_assert(wrapped_candidate(L"{2}.\\\\?\\device"));
+    static_assert(!wrapped_candidate(L"{3}.\\\\?\\device"));
+    static_assert(!wrapped_candidate(L"{2}.device"));
+    static_assert(!wrapped_candidate(L"{2}.\\\\?\\"));
+    bool advisory_wrapper=false;
+    if(rc==CR_NO_SUCH_DEVICE_INTERFACE&&wrapped_candidate(opaque)){
+        link=opaque.substr(wrapper.size());
+        if(!link.starts_with(path_prefix))return fail(L"wrapped interface path invalid");
+        interface_path=raw+wrapper.size();
+        category={};type=0;bytes=sizeof(category);
+        rc=CM_Get_Device_Interface_PropertyW(interface_path,&DEVPKEY_DeviceInterface_ClassGuid,&type,
+            reinterpret_cast<PBYTE>(&category),&bytes,0);
+        advisory_wrapper=true;
+        out<<L"Observed Core Audio wrapper; testing exact PnP candidate (advisory only).\n";
+    }
     if(rc!=CR_SUCCESS)return cm_fail(L"ClassGuid",rc);
     if(type!=DEVPROP_TYPE_GUID||bytes!=sizeof(category))return fail(L"ClassGuid property type or size invalid");
     // Retry only the documented size/list race, with a strict buffer bound.
@@ -235,11 +261,12 @@ bool read_connected_interface(std::wostream& out,IMMDevice* endpoint,std::wstrin
         if(!ljeq::windows::unique_interface_link(links,link))
             return fail(L"no unique exact match in present MEDIA interface list");
         DEVPROP_BOOLEAN enabled=DEVPROP_FALSE;type=0;bytes=sizeof(enabled);
-        rc=CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_Enabled,&type,
+        rc=CM_Get_Device_Interface_PropertyW(interface_path,&DEVPKEY_DeviceInterface_Enabled,&type,
             reinterpret_cast<PBYTE>(&enabled),&bytes,0);
         if(rc!=CR_SUCCESS)return cm_fail(L"Enabled",rc);
         if(type!=DEVPROP_TYPE_BOOLEAN||bytes!=sizeof(enabled))return fail(L"Enabled property type or size invalid");
         if(enabled!=DEVPROP_TRUE)return fail(L"interface not enabled");
+        if(advisory_wrapper)out<<L"Wrapped candidate independently matched present/enabled MEDIA interface; undocumented mapping, review only.\n";
         verified.assign(link);return true;
     }
     return fail(L"interface list changed repeatedly");

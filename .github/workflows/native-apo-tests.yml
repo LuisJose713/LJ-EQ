@@ -57,7 +57,7 @@ permissions:
   contents: read
 concurrency:
   group: windows-apo-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   windows-apo:
     runs-on: windows-2025
@@ -500,8 +500,42 @@ jobs:
           $tokens = $null; $errors = $null
           $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/review-apo-rollback.ps1').Path,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { throw "Invalid rollback script: $errors" }
-          # Execute only the pure hash helper and file comparison branch.
+          # Exercise nested FX traversal with in-memory keys only.
           # Never run endpoint discovery or access the registry on the runner.
+          foreach ($name in @('Read-FxTreeNode','Get-FxTreeSnapshot')) {
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
+            if ($helper.Count -ne 1) { throw 'Missing FX traversal helper' }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          function New-FakeFxKey([hashtable]$Values,[hashtable]$Children) {
+            $key=[pscustomobject]@{Entries=$Values;Children=$Children}
+            $key | Add-Member ScriptMethod GetValueNames { @($this.Entries.Keys) }
+            $key | Add-Member ScriptMethod GetSubKeyNames { @($this.Children.Keys) }
+            $key | Add-Member ScriptMethod GetValueKind { param($name) $this.Entries[$name].Kind }
+            $key | Add-Member ScriptMethod GetValue { param($name,$fallback,$options) return ,($this.Entries[$name].Data) }
+            $key | Add-Member ScriptMethod OpenSubKey { param($name,$writable) if ($writable) { throw 'Write requested' }; $this.Children[$name] }
+            $key | Add-Member ScriptMethod Dispose {}
+            return $key
+          }
+          $empty=New-FakeFxKey @{} @{}
+          $leaf=New-FakeFxKey @{Gain=@{Kind='DWord';Data=7};Modes=@{Kind='MultiString';Data=[string[]]@('a','b')}} @{}
+          $root=New-FakeFxKey @{RootValue=@{Kind='String';Data='original'}} @{z=$empty;a=(New-FakeFxKey @{} @{nested=$leaf})}
+          $tree=Get-FxTreeSnapshot $root
+          if ($tree.Count -ne 4 -or ($tree.Path -join '|') -cne '|a|a\nested|z' -or $tree[3].Values.Count -ne 0 -or $tree[2].Values[0].Value -cne '7' -or ($tree[2].Values[1].Value -join ',') -cne 'a,b') { throw 'Nested FX evidence incomplete' }
+          $firstTree=$tree | ConvertTo-Json -Depth 8 -Compress
+          if ((Get-FxTreeSnapshot $root | ConvertTo-Json -Depth 8 -Compress) -cne $firstTree) { throw 'Unstable FX serialization' }
+          $leaf.Entries.Gain.Data=8
+          if ((Get-FxTreeSnapshot $root | ConvertTo-Json -Depth 8 -Compress) -ceq $firstTree) { throw 'Nested change not captured' }
+          $root.Children['missing']=$null
+          $failed=$false
+          try { $null=Get-FxTreeSnapshot $root } catch { $failed=$_.Exception.Message -like '*inaccessible*' }
+          if (-not $failed) { throw 'Inaccessible subkey accepted' }
+          $deep=$empty
+          for ($i=0;$i -lt 13;$i++) { $deep=New-FakeFxKey @{} @{child=$deep} }
+          $failed=$false
+          try { $null=Get-FxTreeSnapshot $deep } catch { $failed=$_.Exception.Message -like '*exceeds bound*' }
+          if (-not $failed) { throw 'Excessive FX depth accepted' }
+          # Exercise the hash helper and file comparison branch as before.
           $hashAst = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-BaselineHash'},$false))
           if ($hashAst.Count -ne 1) { throw 'Missing unique baseline hash helper' }
           . ([scriptblock]::Create($hashAst[0].Extent.Text))

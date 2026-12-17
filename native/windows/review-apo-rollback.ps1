@@ -63,36 +63,67 @@ function Read-Identity {
     }
     throw 'No MEDIA ancestor within review bound.'
 }
+# Capture every decoded value and empty subkey in the selected FX subtree.
+# Limit depth, entries and serialized bytes; never skip an inaccessible key.
+# Key is deliberately duck-typed so CI can exercise the same traversal with
+# in-memory fixtures without touching the runner's registry.
+function Read-FxTreeNode($Key,[string]$RelativePath,[int]$Depth,[hashtable]$State) {
+    if ($Depth -gt 12 -or $RelativePath.Length -gt 4096 -or $State.Nodes.Count -ge 256) {
+        throw 'FX subkey inventory exceeds bound.'
+    }
+    [string[]]$names = @($Key.GetValueNames())
+    if ($names.Count -gt (2048 - $State.ValueCount)) { throw 'FX property inventory exceeds bound.' }
+    $State.ValueCount += $names.Count
+    [Array]::Sort($names,[StringComparer]::Ordinal)
+    $values = @(
+        foreach ($name in $names) {
+            if ($name.Length -gt 16384) { throw 'FX value name exceeds bound.' }
+            $kind = $Key.GetValueKind($name)
+            $data = $Key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($null -eq $data) { throw 'FX value disappeared during review.' }
+            switch ($kind.ToString()) {
+                'String' { $encoded = [string]$data }
+                'ExpandString' { $encoded = [string]$data }
+                'MultiString' { $encoded = @([string[]]$data) }
+                'Binary' {
+                    if ($data.Length -gt 3MB) { throw 'FX binary exceeds bound.' }
+                    $encoded = [Convert]::ToBase64String([byte[]]$data)
+                }
+                'DWord' { $encoded = ([int]$data).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                'QWord' { $encoded = ([long]$data).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                default { throw "Unsupported FX registry value kind: $kind" }
+            }
+            $value = [ordered]@{Name=$name;Kind=$kind.ToString();Value=$encoded}
+            $State.Bytes += [Text.Encoding]::UTF8.GetByteCount(($value | ConvertTo-Json -Depth 8 -Compress))
+            if ($State.Bytes -gt 4MB) { throw 'FX snapshot exceeds bound.' }
+            $value
+        }
+    )
+    $State.Nodes.Add([ordered]@{Path=$RelativePath;Values=$values})
+    [string[]]$children = @($Key.GetSubKeyNames())
+    if ($children.Count -gt (256 - $State.Nodes.Count)) { throw 'FX subkey inventory exceeds bound.' }
+    [Array]::Sort($children,[StringComparer]::Ordinal)
+    foreach ($childName in $children) {
+        $child = $Key.OpenSubKey($childName,$false)
+        if ($null -eq $child) { throw 'FX subkey disappeared or is inaccessible.' }
+        try {
+            $path = if ($RelativePath) { $RelativePath + '\' + $childName } else { $childName }
+            Read-FxTreeNode $child $path ($Depth+1) $State
+        } finally { $child.Dispose() }
+    }
+}
+function Get-FxTreeSnapshot($Key) {
+    $state = @{Nodes=[Collections.Generic.List[object]]::new();ValueCount=0;Bytes=0L}
+    Read-FxTreeNode $Key '' 0 $state
+    return ,($state.Nodes.ToArray())
+}
 function Read-FxProperties {
     $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
         [Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
     try {
         $key = $base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\' + $guid + '\FxProperties',$false)
         if ($null -eq $key) { throw 'FX property store absent or inaccessible; baseline incomplete.' }
-        try {
-            if ($key.SubKeyCount -ne 0) { throw 'Nested FX properties require separate review.' }
-            [string[]]$names = $key.GetValueNames()
-            if ($names.Count -gt 512) { throw 'FX property inventory exceeds bound.' }
-            [Array]::Sort($names,[StringComparer]::Ordinal)
-            $values = @(
-                foreach ($name in $names) {
-                    $kind = $key.GetValueKind($name)
-                    $data = $key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                    if ($null -eq $data) { throw 'FX value disappeared during review.' }
-                    switch ($kind.ToString()) {
-                        'String' { $encoded = [string]$data }
-                        'ExpandString' { $encoded = [string]$data }
-                        'MultiString' { $encoded = @([string[]]$data) }
-                        'Binary' { $encoded = [Convert]::ToBase64String([byte[]]$data) }
-                        'DWord' { $encoded = ([int]$data).ToString([Globalization.CultureInfo]::InvariantCulture) }
-                        'QWord' { $encoded = ([long]$data).ToString([Globalization.CultureInfo]::InvariantCulture) }
-                        default { throw "Unsupported FX registry value kind: $kind" }
-                    }
-                    [ordered]@{Name=$name;Kind=$kind.ToString();Value=$encoded}
-                }
-            )
-            return ,$values
-        } finally { $key.Dispose() }
+        try { return ,(Get-FxTreeSnapshot $key) } finally { $key.Dispose() }
     } finally { $base.Dispose() }
 }
 function Read-Snapshot {
@@ -102,7 +133,13 @@ function Read-Snapshot {
     if (($identity | ConvertTo-Json -Depth 8 -Compress) -cne ($after | ConvertTo-Json -Depth 8 -Compress)) {
         throw 'Driver identity changed during review.'
     }
-    $snapshot = [ordered]@{Schema='LJEQ-FX-BASELINE-1';Identity=$identity;FxValues=@($fx)}
+    # Keep exact schema-1 compatibility for flat stores; nested evidence
+    # uses a distinct schema and cannot be confused with a partial old capture.
+    $snapshot = if ($fx.Count -eq 1) {
+        [ordered]@{Schema='LJEQ-FX-BASELINE-1';Identity=$identity;FxValues=@($fx[0].Values)}
+    } else {
+        [ordered]@{Schema='LJEQ-FX-BASELINE-2';Identity=$identity;FxKeys=@($fx)}
+    }
     $json = $snapshot | ConvertTo-Json -Depth 8 -Compress
     if ([Text.Encoding]::UTF8.GetByteCount($json) -gt $limit) { throw 'Snapshot exceeds bound.' }
     return $json
@@ -148,5 +185,5 @@ if ($PSCmdlet.ParameterSetName -eq 'Capture') {
     Write-Output 'Decoded FX property baseline and MEDIA identity match exactly.'
 }
 Write-Output 'REVIEW ONLY: no Windows settings changed.'
-Write-Output 'Not a complete backup or rollback proof: CAPX stores, OEM packages, other endpoints, raw registry bytes and audible playback are outside this check.'
+Write-Output 'Not a complete backup or rollback proof: CAPX API state, OEM packages, ACLs, other endpoints, raw registry bytes and audible playback are outside this check.'
 Write-Output 'Keep baseline private and retain its capture hash independently. Compare requires -ExpectedSha256. Use the same PowerShell version.'

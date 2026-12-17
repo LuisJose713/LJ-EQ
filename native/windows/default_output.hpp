@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <ljeq/effect_registry.hpp>
 #include <ljeq/deployment_gate.hpp>
+#include <ljeq/recovery_budget.hpp>
 
 namespace studio_ui {
 enum class EndpointEffect { unknown, absent, disabled, pre_mix, post_mix };
@@ -220,7 +221,9 @@ class DefaultOutput {
         DefaultReading setup;
         setup.status=FAILED(apartment.hr)?apartment.hr:CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(enumerator.GetAddressOf()));
         if(setup.status!=S_OK||!enumerator){if(SUCCEEDED(setup.status))setup.status=E_UNEXPECTED;publish(setup);return;}
+        ljeq::MonitorRetry retry;
         while(!token.stop_requested()){
+            const auto started=GetTickCount64();
             DefaultReading current;
             auto hr=default_render_id(enumerator.Get(),current.id);
             if(SUCCEEDED(hr))hr=capture(enumerator.Get(),current,token);
@@ -234,9 +237,13 @@ class DefaultOutput {
             if(hr==S_FALSE)current={};
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);
-            // Normal capture/metadata mode changes rebuild immediately.
-            if(hr==S_FALSE)for(unsigned i=0;i<2&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            else if(FAILED(hr))for(unsigned i=0;i<10&&!token.stop_requested();++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            // Retain the adaptive recovery budget without re-opening a
+            // healthy render stream at every effect-inventory poll.
+            const auto delay=retry.delay_ms(FAILED(hr),hr==S_OK,GetTickCount64()-started);
+            for(unsigned remaining=delay;remaining&&!token.stop_requested();){
+                const auto slice=std::min(remaining,50u);
+                std::this_thread::sleep_for(std::chrono::milliseconds(slice));remaining-=slice;
+            }
         }
     }
 public:

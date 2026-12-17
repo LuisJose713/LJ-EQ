@@ -26,6 +26,7 @@ private:
     std::chrono::steady_clock::time_point queued_at{};
     unsigned long long last_store_ms_=0;
     unsigned last_store_retries_=0;
+    unsigned long long notifications_=0;
     // Bound config reloads while dragging; these are publication intervals,
     // not an audio-engine latency guarantee.
     static constexpr auto write_interval=std::chrono::milliseconds(70);
@@ -87,28 +88,37 @@ private:
         std::string actual;const bool ok=read_handle(h,actual);CloseHandle(h);
         return ok&&actual==expected;
     }
-    void notify_profile() const {
+    bool notify_profile() const {
         const auto h=CreateFileW((directory/filename).c_str(),FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
-        if(h==INVALID_HANDLE_VALUE)return;
+        if(h==INVALID_HANDLE_VALUE)return false;
         FILETIME now{};GetSystemTimeAsFileTime(&now);
-        SetFileTime(h,nullptr,nullptr,&now);CloseHandle(h);
+        const bool ok=SetFileTime(h,nullptr,nullptr,&now)!=FALSE;CloseHandle(h);return ok;
     }
     void write_changes(){
         using Clock=std::chrono::steady_clock;
-        auto next_write=Clock::now();
+        auto next_write=Clock::now(),notify_due=Clock::time_point::max();
         std::unique_lock lock(mutex);
         for(;;){
             changed.wait(lock,[&]{return closing||!pending.empty()||notify_again;});
-            // Drain the final accepted edit on shutdown; skip redundant notifications.
+            // Drain the last edit on shutdown; ordinary notifications are
+            // redundant once the application is closing.
             if(closing&&pending.empty())break;
-            if(pending.empty()&&notify_again){
-                if(!changed.wait_for(lock,renotify_interval,[&]{return closing||!pending.empty();})){
-                    notify_again=false;
-                    lock.unlock();notify_profile();lock.lock();
-                }
+            const auto now=Clock::now();
+            // A config watcher may consume the temporary-file event before
+            // the atomic rename. Do not postpone the fallback notification
+            // indefinitely while a drag continuously supplies new edits.
+            if(!closing&&notify_again&&now>=notify_due){
+                notify_again=false;
+                lock.unlock();const bool notified=notify_profile();lock.lock();
+                if(notified)++notifications_;
                 continue;
             }
-            if(!closing)changed.wait_until(lock,next_write,[&]{return closing||urgent;});
+            if(!closing&&(pending.empty()||(!urgent&&now<next_write))){
+                const auto write_due=pending.empty()?Clock::time_point::max():next_write;
+                const auto wake=std::min(write_due,notify_again?notify_due:Clock::time_point::max());
+                changed.wait_until(lock,wake);
+                continue;
+            }
             // Closing wakes the throttle early so the newest pending edit is written.
             std::string data;
             data.swap(pending);
@@ -139,7 +149,8 @@ private:
             lock.lock();
             last_store_retries_=retries;
             if(ok){
-                published=std::move(data);notify_again=notify_again||rewritten;
+                published=std::move(data);
+                if(rewritten&&!notify_again){notify_again=true;notify_due=Clock::now()+renotify_interval;}
                 last_store_ms_=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-submitted_at).count());
             }else published.clear();
             writing=false;
@@ -154,7 +165,7 @@ private:
             try{writer=std::thread([this]{write_changes();});}
             catch(const std::system_error&){result=WriteState::failed;return;}
         }
-        pending=std::move(data);queued_at=std::chrono::steady_clock::now();urgent=priority;result=WriteState::pending;
+        pending=std::move(data);queued_at=std::chrono::steady_clock::now();urgent=urgent||priority;result=WriteState::pending;
         changed.notify_one();
     }
 public:
@@ -286,6 +297,7 @@ public:
     WriteState state(){std::lock_guard lock(mutex);return result;}
     unsigned long long last_store_ms(){std::lock_guard lock(mutex);return last_store_ms_;}
     unsigned last_store_retries(){std::lock_guard lock(mutex);return last_store_retries_;}
+    unsigned long long notifications(){std::lock_guard lock(mutex);return notifications_;}
     bool neutral(){
         if(!linked_)return true;
         enqueue(std::string(ljeq::system_profile_header),true);

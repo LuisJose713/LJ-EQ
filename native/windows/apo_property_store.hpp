@@ -98,6 +98,11 @@ public:
         wire::StereoMessage previous{};
         auto hr=read_profile_property(store,endpoint,previous);
         if(hr!=S_OK&&hr!=S_FALSE)return hr;
+        // A previously confirmed revision must not disappear or move
+        // backwards during this writer generation. Treat such a store reset
+        // as lost authorization, not permission to silently recreate it.
+        if(confirmed&&(hr==S_FALSE||previous.sequence<confirmed))
+            return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         const auto floor=std::max<uint64_t>(attempted,hr==S_OK?previous.sequence:0);
         if(floor==std::numeric_limits<uint64_t>::max())return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
         const wire::StereoMessage candidate{floor+1,domain,first,second};

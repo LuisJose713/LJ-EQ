@@ -91,6 +91,18 @@ int main(){
     l=r=0;for(unsigned i=0;i<480;++i){l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
     check(effect.processed_revision(revision)==LJEQ_OK&&revision==12);
     check(std::abs(10*std::log10(l/in)+12)<.02&&std::abs(10*std::log10(r/in)+12)<.02);
+    // A store rollback/reset during an existing writer generation must
+    // not be overwritten, even when its contents are otherwise valid.
+    check(write_profile_property(store.Get(),endpoint,m)==S_OK);
+    check(restarted.publish(store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    check(restarted.confirmed_revision()==12);
+    check(read_profile_property(store.Get(),endpoint,out)==S_OK&&out.sequence==m.sequence);
+    Microsoft::WRL::ComPtr<IPropertyStore> empty_store;
+    check(PSCreateMemoryPropertyStore(IID_PPV_ARGS(empty_store.GetAddressOf()))==S_OK);
+    check(read_profile_property(empty_store.Get(),endpoint,out)==S_FALSE);
+    check(restarted.publish(empty_store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    check(restarted.confirmed_revision()==12);
+    check(read_profile_property(empty_store.Get(),endpoint,out)==S_FALSE);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

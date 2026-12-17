@@ -233,7 +233,20 @@ public:
                 }
             }
         }
-        const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
+        // System host only: one bounded, non-RT retry with a neutral profile.
+        // A failed optional profile must not leave partially configured DSP
+        // state or advance its accepted revision. Never retry invalid host
+        // descriptors (already rejected above), or change the local COM trial.
+        const auto neutral_retry=[&]() -> HRESULT {
+            adapter.unlock();
+            ljeq_settings_v1 flat{};
+            const auto rc=ljeq_defaults(&flat,sizeof(flat));
+            if(rc!=LJEQ_OK)return result(rc);
+            settings=second=flat;domain=0;startup_sequence=0;
+            return adapter.lock(ni,in,no,out,settings);
+        };
+        auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
+        if(FAILED(hr)&&system_host&&startup_sequence)hr=neutral_retry();
         if(FAILED(hr))return hr;
         // Advanced settings are latched at format lock. No change to delay
         // or dynamic topology is attempted from a live property notification.
@@ -244,14 +257,18 @@ public:
             ljeq::windows::AdvancedProfile candidate{};
             if(ljeq::windows::startup_advanced(context.endpoint.Get(),context.endpoint_id,a.format.rate,candidate)==S_OK)advanced=candidate;
         }
-        if(system_host?advanced.peak_guard:peak_guard){
-            const auto rc=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
-            if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
-        }
+        int32_t advanced_status=LJEQ_OK;
+        if(system_host?advanced.peak_guard:peak_guard)
+            advanced_status=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
         const auto& configured_bands=system_host?advanced.bands:dynamic_bands;
-        for(unsigned i=0;i<configured_bands.size();++i)if(configured_bands[i].struct_size){
-            const auto rc=adapter.configure_dynamic(i,configured_bands[i]);
-            if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
+        for(unsigned i=0;advanced_status==LJEQ_OK&&i<configured_bands.size();++i)if(configured_bands[i].struct_size)
+            advanced_status=adapter.configure_dynamic(i,configured_bands[i]);
+        if(advanced_status!=LJEQ_OK){
+            if(!system_host){adapter.unlock();return result(advanced_status);}
+            // Discard all partially applied advanced effects, including
+            // latency-changing protection, before reporting a successful lock.
+            hr=neutral_retry();
+            if(FAILED(hr))return hr;
         }
         if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}
         const auto sequence=system_host?startup_sequence:control.accepted_sequence();

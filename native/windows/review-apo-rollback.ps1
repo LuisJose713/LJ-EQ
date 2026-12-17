@@ -1,11 +1,13 @@
 # Developer-only endpoint FX baseline and post-rollback comparison.
 # Reads Windows state and optionally writes a NEW local JSON report.
 # Never modifies registry, certificates, devices, defaults or audio services.
+# Compare example: -Endpoint '<exact ID>' -CompareWith baseline.json -ExpectedSha256 '<recorded hash>'
 [CmdletBinding(DefaultParameterSetName='Capture')]
 param(
     [Parameter(Mandatory)][string]$Endpoint,
     [Parameter(Mandatory,ParameterSetName='Capture')][string]$CaptureTo,
-    [Parameter(Mandatory,ParameterSetName='Compare')][string]$CompareWith
+    [Parameter(Mandatory,ParameterSetName='Compare')][string]$CompareWith,
+    [Parameter(Mandatory,ParameterSetName='Compare')][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedSha256
 )
 $ErrorActionPreference = 'Stop'
 if ($Endpoint -notmatch '^\{0\.0\.0\.00000000\}\.\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$') {
@@ -15,6 +17,11 @@ $Endpoint = $Endpoint.ToLowerInvariant()
 $guid = $Endpoint.Substring($Endpoint.Length - 38)
 $softwareId = 'SWD\MMDEVAPI\' + $Endpoint
 $limit = 4MB
+function Get-BaselineHash([byte[]]$Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','') }
+    finally { $sha.Dispose() }
+}
 function Read-DeviceProperty([string]$Id,[string]$Key) {
     $p = @(Get-PnpDeviceProperty -InstanceId $Id -KeyName $Key -ErrorAction Stop)
     if ($p.Count -ne 1 -or $p[0].KeyName -ine $Key -or $null -eq $p[0].Data) {
@@ -111,12 +118,30 @@ if ($PSCmdlet.ParameterSetName -eq 'Capture') {
     $stream = [IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
     Write-Output ('Baseline saved: ' + $path)
-    Write-Output ('Baseline SHA256: ' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
+    Write-Output ('Baseline SHA256: ' + (Get-BaselineHash $bytes))
 } else {
     $file = Get-Item -LiteralPath $CompareWith
     if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $file.Length -le 0 -or $file.Length -gt $limit) { throw 'Invalid baseline file.' }
-    $baseline = [IO.File]::ReadAllText($file.FullName,[Text.UTF8Encoding]::new($false,$true))
+    # Hash and compare the same bounded bytes from one read-only handle.
+    # The expected digest must come from the separately retained capture output.
+    $stream = [IO.File]::Open($file.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -le 0 -or $length -gt $limit) { throw 'Invalid baseline file length.' }
+        $bytes = New-Object byte[] ([int]$length)
+        $offset = 0
+        while ($offset -lt $bytes.Length) {
+            $count = $stream.Read($bytes,$offset,$bytes.Length-$offset)
+            if ($count -le 0) { throw 'Baseline truncated during read.' }
+            $offset += $count
+        }
+        if ($stream.ReadByte() -ne -1) { throw 'Baseline grew during read.' }
+    } finally { $stream.Dispose() }
+    if ((Get-BaselineHash $bytes) -ine $ExpectedSha256) {
+        throw 'Baseline SHA256 mismatch. Do not use this file as rollback evidence.'
+    }
+    $baseline = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
     if ($baseline -cne $first) {
         throw 'Baseline differs: endpoint, driver identity or FX values changed. Do not overwrite or restore blindly.'
     }
@@ -124,4 +149,4 @@ if ($PSCmdlet.ParameterSetName -eq 'Capture') {
 }
 Write-Output 'REVIEW ONLY: no Windows settings changed.'
 Write-Output 'Not a complete backup or rollback proof: CAPX stores, OEM packages, other endpoints, raw registry bytes and audible playback are outside this check.'
-Write-Output 'Keep baseline private and verify its independently recorded hash before comparing. Use the same PowerShell version.'
+Write-Output 'Keep baseline private and retain its capture hash independently. Compare requires -ExpectedSha256. Use the same PowerShell version.'

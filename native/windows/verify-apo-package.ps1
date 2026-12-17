@@ -121,6 +121,27 @@ Assert-ApoComponentTemplate $actualLines @(Get-Content -LiteralPath (Join-Path $
 if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
 & $sign verify /kp /v $cat[0].FullName
 if ($LASTEXITCODE -ne 0) { throw "Catalog verification failed: $LASTEXITCODE" }
+# Inspect the actual returned catalog signer, not a certificate supplied
+# alongside the package. SignTool policy checks are still mandatory.
+# https://learn.microsoft.com/windows-hardware/drivers/dashboard/code-signing-validate
+$catalogSignature = Get-AuthenticodeSignature -LiteralPath $cat[0].FullName
+if ($catalogSignature.Status -ne 'Valid' -or -not $catalogSignature.SignerCertificate) {
+    throw 'Returned catalog signer could not be verified.'
+}
+$certificate = $catalogSignature.SignerCertificate
+$eku = @($certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
+if ($eku.Count -ne 1) { throw 'Missing unique catalog signing EKU extension.' }
+$decoded = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku[0],$eku[0].Critical)
+$oids = @($decoded.EnhancedKeyUsages | ForEach-Object { $_.Value })
+if ('1.3.6.1.4.1.311.10.3.5' -notin $oids -and '1.3.6.1.4.1.311.10.3.5.1' -notin $oids) {
+    throw 'No Windows hardware driver verification EKU found.'
+}
+$sha = [Security.Cryptography.SHA256]::Create()
+try { $catalogSignerSha256 = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-','') }
+finally { $sha.Dispose() }
+Write-Output "Catalog signer SHA256: $catalogSignerSha256"
+Write-Output "Catalog signer EKU OIDs: $($oids -join ', ')"
+Write-Output 'Review the catalog signer and submission record against Microsoft evidence; EKU alone is not proof of PETrust.'
 foreach ($f in @($inf[0], $dll[0])) {
     & $sign verify /kp /v /c $cat[0].FullName $f.FullName
     if ($LASTEXITCODE -ne 0) { throw "Catalog member verification failed: $($f.Name)" }

@@ -19,6 +19,45 @@ function Copy-PinnedMember([string]$Source,[string]$Destination,[string]$Expecte
     Copy-Item -LiteralPath $item.FullName -Destination $Destination
     if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ine $Expected) { throw 'Submission copy hash mismatch.' }
 }
+# Inspect the unsigned CAB file table before extraction. Microsoft's
+# submission format requires each driver under its own non-root directory.
+# This narrow check accepts only a single unchained CAB, not arbitrary input.
+function Assert-CabMemberPaths([string]$Path,[string[]]$Names) {
+    $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $reader = [IO.BinaryReader]::new($stream)
+        if ($stream.Length -lt 36 -or $stream.Length -gt 320MB -or $reader.ReadUInt32() -ne 0x4643534D) { throw 'Invalid CAB header.' }
+        $stream.Position = 8
+        if ($reader.ReadUInt32() -ne $stream.Length) { throw 'CAB length mismatch.' }
+        $stream.Position = 16
+        $offset = $reader.ReadUInt32()
+        $stream.Position = 26
+        $count = $reader.ReadUInt16()
+        $flags = $reader.ReadUInt16()
+        if ($count -ne $Names.Count -or ($flags -band 3) -or $offset -lt 36 -or $offset -gt ($stream.Length-16)) {
+            throw 'Unexpected CAB file table.'
+        }
+        $stream.Position = $offset
+        $seen = @{}
+        foreach ($unused in $Names) {
+            if ($stream.Position -gt ($stream.Length-17)) { throw 'Truncated CAB entry.' }
+            $stream.Position += 16
+            $nameBytes = [Collections.Generic.List[byte]]::new()
+            do {
+                $ch = $reader.ReadByte()
+                if ($ch -eq 0) { break }
+                if ($ch -gt 127 -or $nameBytes.Count -ge 128) { throw 'Invalid CAB member path.' }
+                $nameBytes.Add($ch)
+            } while ($true)
+            $name = [Text.Encoding]::ASCII.GetString($nameBytes.ToArray())
+            $allowed = @($Names | ForEach-Object { 'LJEQ-ApoComponent\' + $_ })
+            if ($name -cnotin $allowed -or $seen.ContainsKey($name)) { throw "Unexpected CAB member path: $name" }
+            $seen[$name] = $true
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
 $package = Get-Item -LiteralPath $PackageDirectory
 if (-not $package.PSIsContainer -or ($package.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid component directory.' }
 $names = @('LJEQ-ApoComponent.inf','LJEQ-ApoComponent.cat','ljeq_apo_com_trial.dll')
@@ -44,6 +83,11 @@ $expand = Join-Path $env:windir 'System32\expand.exe'
 $directives = @(
     '.OPTION EXPLICIT',
     '.Set CabinetNameTemplate=LJEQ-APO-submission.cab',
+    '.Set CabinetFileCountThreshold=0',
+    '.Set FolderFileCountThreshold=0',
+    '.Set FolderSizeThreshold=0',
+    '.Set MaxCabinetSize=0',
+    '.Set MaxDiskFileCount=0',
     '.Set DiskDirectoryTemplate=.',
     '.Set Cabinet=on',
     '.Set Compress=on',
@@ -62,6 +106,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'CAB creation failed.' }
     $cab = Get-Item -LiteralPath (Join-Path $root.FullName 'LJEQ-APO-submission.cab')
     if ($cab.PSIsContainer -or $cab.Length -le 0 -or $cab.Length -gt 320MB) { throw 'Unexpected CAB size.' }
+    Assert-CabMemberPaths $cab.FullName @($names + 'ljeq_apo_com_trial.pdb')
     # Extract only the newly created local CAB, then compare every member.
     $roundtrip = New-Item -ItemType Directory -Path (Join-Path $root.FullName 'roundtrip')
     & $expand '-F:*' $cab.FullName $roundtrip.FullName

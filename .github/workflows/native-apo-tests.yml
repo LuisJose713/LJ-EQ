@@ -163,6 +163,31 @@ jobs:
           try { $null = Ensure-LjeqKitTools } catch { $failed = $true }
           if (-not $failed -or ($script:installedKits -join ',') -ne 'SDK') { throw 'Missing SDK must block WDK' }
           exit 0
+      - name: Verify signed APO INF declaration policy without signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/verify-apo-package.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid package verifier: $errors" }
+          $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ApoInfDeclarations'},$false))
+          if ($helper.Count -ne 1) { throw 'Missing unique INF declaration helper' }
+          . ([scriptblock]::Create($helper[0].Extent.Text))
+          $name = 'LJEQ-ApoComponent.cat'
+          $original = @(Get-Content -LiteralPath 'native/windows/LJEQ-ApoComponent.inf')
+          Assert-ApoInfDeclarations $original $name
+          function Assert-Invalid([string[]]$Lines,[string]$Expected) {
+            $failure = $null
+            try { Assert-ApoInfDeclarations $Lines $name } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$Expected*") { throw "Unexpected INF policy result: $failure" }
+          }
+          Assert-Invalid ($original -replace '^CatalogFile=.*','CatalogFile=other.cat') 'Catalog mismatch'
+          Assert-Invalid ($original -replace '^CatalogFile=.*','CatalogFile.NTamd64=LJEQ-ApoComponent.cat') 'Ambiguous catalog directive'
+          Assert-Invalid ($original + @('[Version]','CatalogFile=LJEQ-ApoComponent.cat')) 'Catalog mismatch'
+          Assert-Invalid ($original -replace '^PETrust=true$','PETrust=false') 'Expected one explicit PETrust'
+          Assert-Invalid ($original -replace '^ljeq_apo_com_trial\.dll=SignatureAttributes\.PETrust$','other.dll=SignatureAttributes.PETrust') 'Expected one explicit PETrust'
+          Assert-Invalid ($original + @('[SignatureAttributes.PETrust]','PETrust=true')) 'Expected one explicit PETrust'
+          Assert-Invalid ($original | Where-Object { $_ -ne 'PETrust=true' }) 'Expected one explicit PETrust'
       - name: Verify rollback baseline integrity with synthetic files
         shell: pwsh
         run: |

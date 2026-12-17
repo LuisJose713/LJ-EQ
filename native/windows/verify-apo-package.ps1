@@ -43,38 +43,36 @@ if ($inf.Count -ne 1 -or $cat.Count -ne 1 -or $dll.Count -ne 1 -or
 # verification; it is not a security boundary against concurrent hostile writes.
 $before = @{}
 foreach ($f in $files) { $before[$f.Name] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash }
-# Use only an unambiguous literal CatalogFile in [Version].
-# Decorated/macro/multiple catalog directives need a separate reviewed gate.
-$version = $false; $catalog = @()
-foreach ($line in Get-Content -LiteralPath $inf[0].FullName) {
-    $line = ($line -split ';',2)[0].Trim()
-    if ($line -match '^\[([^\]]+)\]$') { $version = $Matches[1] -ieq 'Version'; continue }
-    if ($version -and $line -match '^CatalogFile(?:\.[^=]+)?\s*=') {
-        if ($line -notmatch '^CatalogFile\s*=\s*([A-Za-z0-9_.-]+\.cat)$') { throw 'Ambiguous catalog directive.' }
-        $catalog += $Matches[1]
+# Narrow, pure declaration check; this is not a full INF parser or signature test.
+# InfVerif and independent signature checks remain mandatory.
+function Assert-ApoInfDeclarations([string[]]$Lines,[string]$CatalogName) {
+    $section = ''; $catalog = @(); $requests = @(); $attributes = @()
+    $sectionCounts = @{'Version'=0;'SignatureAttributes'=0;'SignatureAttributes.PETrust'=0}
+    foreach ($line in $Lines) {
+        $line = ($line -split ';',2)[0].Trim()
+        if ($line -match '^\[([^\]]+)\]$') {
+            $section = $Matches[1]
+            if ($sectionCounts.ContainsKey($section)) { $sectionCounts[$section]++ }
+            continue
+        }
+        if (-not $line) { continue }
+        if ($section -ieq 'Version' -and $line -match '^CatalogFile(?:\.[^=]+)?\s*=') {
+            if ($line -notmatch '^CatalogFile\s*=\s*([A-Za-z0-9_.-]+\.cat)$') { throw 'Ambiguous catalog directive.' }
+            $catalog += $Matches[1]
+        }
+        if ($section -ieq 'SignatureAttributes') { $requests += $line }
+        if ($section -ieq 'SignatureAttributes.PETrust') { $attributes += $line }
+    }
+    if ($sectionCounts['Version'] -ne 1 -or $catalog.Count -ne 1 -or $catalog[0] -ine $CatalogName) {
+        throw 'Catalog mismatch.'
+    }
+    if ($sectionCounts['SignatureAttributes'] -ne 1 -or $sectionCounts['SignatureAttributes.PETrust'] -ne 1 -or
+        $requests.Count -ne 1 -or $requests[0] -notmatch '^ljeq_apo_com_trial\.dll\s*=\s*SignatureAttributes\.PETrust$' -or
+        $attributes.Count -ne 1 -or $attributes[0] -notmatch '^PETrust\s*=\s*true$') {
+        throw 'Expected one explicit PETrust request for the native DLL.'
     }
 }
-if ($catalog.Count -ne 1 -or $catalog[0] -ine $cat[0].Name) { throw 'Catalog mismatch.' }
-# PETrust is requested in the reviewed INF; this declaration alone is not
-# evidence that Microsoft actually granted the additional signature.
-$section = ''; $requests = @(); $attributes = @()
-$sectionCounts = @{'SignatureAttributes'=0;'SignatureAttributes.PETrust'=0}
-foreach ($line in Get-Content -LiteralPath $inf[0].FullName) {
-    $line = ($line -split ';',2)[0].Trim()
-    if ($line -match '^\[([^\]]+)\]$') {
-        $section = $Matches[1]
-        if ($sectionCounts.ContainsKey($section)) { $sectionCounts[$section]++ }
-        continue
-    }
-    if (-not $line) { continue }
-    if ($section -ieq 'SignatureAttributes') { $requests += $line }
-    if ($section -ieq 'SignatureAttributes.PETrust') { $attributes += $line }
-}
-if ($sectionCounts['SignatureAttributes'] -ne 1 -or $sectionCounts['SignatureAttributes.PETrust'] -ne 1 -or
-    $requests.Count -ne 1 -or $requests[0] -notmatch '^ljeq_apo_com_trial\.dll\s*=\s*SignatureAttributes\.PETrust$' -or
-    $attributes.Count -ne 1 -or $attributes[0] -notmatch '^PETrust\s*=\s*true$') {
-    throw 'Expected one explicit PETrust request for the native DLL.'
-}
+Assert-ApoInfDeclarations @(Get-Content -LiteralPath $inf[0].FullName) $cat[0].Name
 & $verify /w $inf[0].FullName
 if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
 & $sign verify /kp /v $cat[0].FullName

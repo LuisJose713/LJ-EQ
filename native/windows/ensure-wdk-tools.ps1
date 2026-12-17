@@ -177,14 +177,32 @@ function Initialize-LjeqWdkEvidence {
     $hashes = Get-LjeqVerifiedInf2CatHashes
     if (-not $hashes) { throw 'No se pudo verificar el contenido oficial de Inf2Cat.' }
 }
+# SignTool wraps the diagnostic across lines (and can indent the continuation).
+# Normalize whitespace only; do not broaden the allowed trust failure.
+function Test-LjeqUntrustedRoot([int]$ExitCode,[string]$Details) {
+    $normalized = ($Details -replace '\s+',' ').Trim()
+    return ($ExitCode -eq 1 -and
+        $normalized -match '(?i)terminated in a root certificate which is not trusted by the trust provider|0x800b0109' -and
+        $normalized -notmatch '(?i)revoked|hash mismatch|0x800b010c|0x80096010')
+}
 function Test-LjeqExactWdkTool([string]$Path,[bool]$Explain) {
     try {
         $file = Get-Item -LiteralPath $Path
         if ($file.Name -ine 'inf2cat.exe' -or $file.Directory.Name -notin @('x86','x64')) { return $false }
         $hashes = Get-LjeqVerifiedInf2CatHashes
-        if (-not $hashes -or -not $hashes.ContainsKey($file.Directory.Name.ToLowerInvariant())) { return $false }
-        $match = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ceq $hashes[$file.Directory.Name.ToLowerInvariant()]
-        if ($Explain -or $match) { Write-Host "Inf2Cat coincide con paquete oficial firmado: $match" }
+        $arch = $file.Directory.Name.ToLowerInvariant()
+        if (-not $hashes -or -not $hashes.ContainsKey($arch)) {
+            if ($Explain) { Write-Host "No hay evidencia verificada para Inf2Cat $arch." }
+            return $false
+        }
+        $actual = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        $expected = $hashes[$arch]
+        $match = $actual -ceq $expected
+        if ($Explain -or $match) {
+            Write-Host "Inf2Cat SHA256 instalado: $actual"
+            Write-Host "Inf2Cat SHA256 paquete oficial ($arch): $expected"
+            Write-Host "Inf2Cat coincide con paquete oficial firmado: $match"
+        }
         return $match
     } catch {
         if ($Explain) { Write-Host "Evidencia WDK: $($_.Exception.Message)" }
@@ -226,8 +244,7 @@ function Test-LjeqInstalledTool([string]$Path,[bool]$Explain=$false) {
         }
         if (Test-LjeqInf2CatFallback ([string]$sig.Status) $sig.SignerCertificate.Subject ([string]$sig.SignatureType) $family $true $code) { return $true }
         $details = $lines -join ' '
-        if ($code -eq 1 -and $details -match '(?i)terminated in a root certificate which is not trusted|0x800b0109' -and
-            $details -notmatch '(?i)revoked|hash mismatch|0x800b010c|0x80096010') {
+        if (Test-LjeqUntrustedRoot $code $details) {
             return (Test-LjeqExactWdkTool $file.FullName $Explain)
         }
         return $false

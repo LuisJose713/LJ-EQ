@@ -108,6 +108,16 @@ jobs:
           }
           # Pure fixture: sourcing never downloads; stub discovery and installer.
           . ./native/windows/ensure-wdk-tools.ps1
+          $rootFailure = @(
+            'SignTool Error: A certificate chain processed, but terminated in a root'
+            '        certificate which is not trusted by the trust provider.'
+          ) -join [Environment]::NewLine
+          if (-not (Test-LjeqUntrustedRoot 1 $rootFailure)) { throw 'Wrapped SignTool diagnostic regression' }
+          if (-not (Test-LjeqUntrustedRoot 1 ($rootFailure -replace '\r?\n',' '))) { throw 'Indented continuation regression' }
+          if (Test-LjeqUntrustedRoot 1 ($rootFailure + ' hash mismatch')) { throw 'Corrupt file accepted' }
+          if (Test-LjeqUntrustedRoot 1 ($rootFailure + ' revoked')) { throw 'Revocation accepted' }
+          if (Test-LjeqUntrustedRoot 2 $rootFailure) { throw 'Warning exit accepted' }
+          if (Test-LjeqUntrustedRoot 1 'Unknown signature error') { throw 'Unrelated error accepted' }
           $nugetArgs = @(Get-LjeqNuGetVerifyArguments 'test.nupkg')
           if ($nugetArgs[0] -ne 'verify' -or $nugetArgs[1] -ne '-Signatures' -or $nugetArgs[2] -ne 'test.nupkg' -or $nugetArgs[3] -ne '-CertificateFingerprint' -or ($nugetArgs[4].Split(';').Count -ne 3) -or $nugetArgs -notcontains '-NonInteractive') { throw 'Standalone NuGet signature command regression' }
           if ($nugetArgs -contains '-AllowUntrustedRoot') { throw 'Trust policy bypass' }

@@ -11,7 +11,7 @@ $Novedades = $Novedades.Trim()
 if (!$Novedades -or $Novedades -match '[\x00-\x1f\x7f]' -or $utf8.GetByteCount($Novedades) -gt 500) {
     throw 'Escribe las novedades en una linea de hasta 500 bytes UTF-8.'
 }
-& (Join-Path $PSScriptRoot 'Crear-native-installer.cmd')
+& (Join-Path $PSScriptRoot 'Crear-native-installer.cmd') --build-only
 if ($LASTEXITCODE -ne 0) { throw 'Fallo la compilacion, las pruebas o el empaquetado.' }
 $directory = Join-Path $PSScriptRoot 'native-packages'
 $installer = Get-Item -LiteralPath (Join-Path $directory "LJ-EQ-Studio-$version-x64-Setup-UNSIGNED.exe")

@@ -9,7 +9,10 @@ param(
     # Never generate these from the directory being verified in this invocation.
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedInfSha256,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedCatalogSha256,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedDllSha256
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedDllSha256,
+    # Retain the exact tested unsigned binary outside the returned package.
+    [Parameter(Mandatory)][string]$TestedUnsignedDll,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedUnsignedDllSha256
 )
 $ErrorActionPreference = 'Stop'
 $root = Get-Item -LiteralPath $PackageDirectory
@@ -67,6 +70,66 @@ Assert-ReviewedPackageHashes $before @{
     'LJEQ-ApoComponent.cat'=$ExpectedCatalogSha256
     'ljeq_apo_com_trial.dll'=$ExpectedDllSha256
 }
+# Strict x64 PE comparison for this specific lab build. Only the PE checksum,
+# certificate directory entry, terminal certificate table and its zero alignment
+# padding may differ. This is NOT an Authenticode hash or signature verifier.
+# Any other transformation requires separate review, not automatic acceptance.
+function Get-ApoPeLayout([byte[]]$Bytes,[bool]$Signed) {
+    if ($Bytes.Length -lt 512 -or $Bytes.Length -gt 50MB -or [BitConverter]::ToUInt16($Bytes,0) -ne 0x5a4d) { throw 'Invalid APO PE.' }
+    $pe = [BitConverter]::ToInt32($Bytes,60)
+    if ($pe -lt 64 -or $pe -gt ($Bytes.Length-264) -or [BitConverter]::ToUInt32($Bytes,$pe) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($Bytes,$pe+4) -ne 0x8664 -or
+        [BitConverter]::ToUInt16($Bytes,$pe+20) -lt 240 -or
+        [BitConverter]::ToUInt16($Bytes,$pe+24) -ne 0x20b -or
+        [BitConverter]::ToUInt32($Bytes,$pe+132) -lt 5) { throw 'Expected x64 PE32+ APO.' }
+    $security = $pe+168
+    $offset = [long][BitConverter]::ToUInt32($Bytes,$security)
+    $length = [long][BitConverter]::ToUInt32($Bytes,$security+4)
+    if ($Signed) {
+        if ($offset -lt ($pe+264) -or ($offset % 8) -ne 0 -or $length -lt 8 -or
+            ($offset+$length) -ne $Bytes.Length) { throw 'Expected terminal PE certificate table.' }
+    } elseif ($offset -ne 0 -or $length -ne 0) { throw 'Expected unsigned tested APO.' }
+    [pscustomobject]@{Checksum=$pe+88;Security=$security;CertificateOffset=$offset}
+}
+function Assert-ApoSignedPayload([byte[]]$Unsigned,[byte[]]$Returned) {
+    $u = Get-ApoPeLayout $Unsigned $false
+    $r = Get-ApoPeLayout $Returned $true
+    if ($u.Checksum -ne $r.Checksum -or $u.Security -ne $r.Security -or
+        $r.CertificateOffset -lt $Unsigned.Length -or $r.CertificateOffset -gt ($Unsigned.Length+7)) {
+        throw 'Returned APO payload layout differs.'
+    }
+    # Compare hashes of exact prefix bytes after clearing only the fields
+    # that signing changes. Do not alter the source or returned files.
+    $left = [byte[]]($Unsigned.Clone())
+    $right = New-Object byte[] $Unsigned.Length
+    [Array]::Copy($Returned,$right,$Unsigned.Length)
+    [Array]::Clear($left,$u.Checksum,4)
+    [Array]::Clear($left,$u.Security,8)
+    [Array]::Clear($right,$u.Checksum,4)
+    [Array]::Clear($right,$u.Security,8)
+    for ($i=$Unsigned.Length; $i -lt $r.CertificateOffset; $i++) {
+        if ($Returned[$i] -ne 0) { throw 'Returned APO padding differs.' }
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        if ([Convert]::ToBase64String($sha.ComputeHash($left)) -cne [Convert]::ToBase64String($sha.ComputeHash($right))) {
+            throw 'Returned APO payload differs from tested binary.'
+        }
+    } finally { $sha.Dispose() }
+}
+$unsignedItem = Get-Item -LiteralPath $TestedUnsignedDll
+if ($unsignedItem.PSIsContainer -or ($unsignedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $unsignedItem.Length -le 0 -or $unsignedItem.Length -gt 50MB -or $dll[0].Length -gt 50MB) { throw 'Invalid reviewed DLL size or path.' }
+$unsignedBytes = [IO.File]::ReadAllBytes($unsignedItem.FullName)
+$returnedBytes = [IO.File]::ReadAllBytes($dll[0].FullName)
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    if ([BitConverter]::ToString($sha.ComputeHash($unsignedBytes)).Replace('-','') -ine $ExpectedUnsignedDllSha256 -or
+        [BitConverter]::ToString($sha.ComputeHash($returnedBytes)).Replace('-','') -ine $ExpectedDllSha256) {
+        throw 'Reviewed DLL bytes differ from independent pins.'
+    }
+} finally { $sha.Dispose() }
+Assert-ApoSignedPayload $unsignedBytes $returnedBytes
 # Narrow, pure declaration check; this is not a full INF parser or signature test.
 # InfVerif and independent signature checks remain mandatory.
 function Assert-ApoInfDeclarations([string[]]$Lines,[string]$CatalogName) {

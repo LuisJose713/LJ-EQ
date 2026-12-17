@@ -187,6 +187,26 @@ jobs:
           $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ApoInfDeclarations'},$false))
           if ($helper.Count -ne 1) { throw 'Missing unique INF declaration helper' }
           . ([scriptblock]::Create($helper[0].Extent.Text))
+          foreach ($helperName in @('Get-ApoPeLayout','Assert-ApoSignedPayload')) {
+            $peHelper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $helperName},$false))
+            if ($peHelper.Count -ne 1) { throw "Missing PE comparison helper: $helperName" }
+            . ([scriptblock]::Create($peHelper[0].Extent.Text))
+          }
+          $unsigned = [IO.File]::ReadAllBytes((Resolve-Path 'apo-qa/Release/ljeq_apo_com_trial.dll').Path)
+          $layout = Get-ApoPeLayout $unsigned $false
+          $aligned = [int]([Math]::Ceiling($unsigned.Length/8.0)*8)
+          $returned = New-Object byte[] ($aligned+16)
+          [Array]::Copy($unsigned,$returned,$unsigned.Length)
+          [Array]::Copy([BitConverter]::GetBytes([uint32]$aligned),0,$returned,$layout.Security,4)
+          [Array]::Copy([BitConverter]::GetBytes([uint32]16),0,$returned,($layout.Security+4),4)
+          $returned[$layout.Checksum] = $returned[$layout.Checksum] -bxor 1
+          # Mock certificate bytes are deliberately not a valid signature.
+          Assert-ApoSignedPayload $unsigned $returned
+          $changed = [byte[]]($returned.Clone())
+          $changed[($unsigned.Length-1)] = $changed[($unsigned.Length-1)] -bxor 1
+          $failure=$null
+          try { Assert-ApoSignedPayload $unsigned $changed } catch { $failure=$_.Exception.Message }
+          if ($failure -ne 'Returned APO payload differs from tested binary.') { throw "Changed PE payload accepted: $failure" }
           $name = 'LJEQ-ApoComponent.cat'
           $original = @(Get-Content -LiteralPath 'native/windows/LJEQ-ApoComponent.inf')
           Assert-ApoInfDeclarations $original $name

@@ -11,29 +11,35 @@ if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true') { throw 'Run only on 
 # Reuse the same pinned SDK/WDK trust rules as the existing lab builder.
 # Discovery is read-only by default. Provision missing tools only by request.
 . (Join-Path $PSScriptRoot 'native\windows\ensure-wdk-tools.ps1')
-if ([bool]$InfVerif -ne [bool]$Inf2Cat) { throw 'Provide both tool paths or neither.' }
-if ($InstallMissingTools -and $InfVerif) { throw 'Choose explicit paths or automatic provisioning, not both.' }
-if (-not $InfVerif) {
-    if ($InstallMissingTools) {
-        $state = Ensure-LjeqKitTools
-        $InfVerif = $state.InfVerif
-        $Inf2Cat = $state.Inf2Cat
-    } else {
-        $InfVerif = Find-LjeqKitTool 'infverif.exe'
-        $Inf2Cat = Find-LjeqKitTool 'inf2cat.exe'
+function Resolve-SubmissionTools([string]$InfVerif,[string]$Inf2Cat,[bool]$InstallMissingTools) {
+    if ([bool]$InfVerif -ne [bool]$Inf2Cat) { throw 'Provide both tool paths or neither.' }
+    if ($InstallMissingTools -and $InfVerif) { throw 'Choose explicit paths or automatic provisioning, not both.' }
+    if (-not $InfVerif) {
+        if ($InstallMissingTools) {
+            $state = Ensure-LjeqKitTools
+            $InfVerif = $state.InfVerif
+            $Inf2Cat = $state.Inf2Cat
+        } else {
+            $InfVerif = Find-LjeqKitTool 'infverif.exe'
+            $Inf2Cat = Find-LjeqKitTool 'inf2cat.exe'
+        }
     }
-}
-foreach ($tool in @(@{Path=$InfVerif;Name='infverif.exe'},@{Path=$Inf2Cat;Name='inf2cat.exe'})) {
-    if (-not $tool.Path) { throw "Missing verified tool: $($tool.Name). Use -InstallMissingTools only on the developer PC." }
-    $item = Get-Item -LiteralPath $tool.Path
-    if ($item.PSIsContainer -or $item.Name -ine $tool.Name -or
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        -not (Test-LjeqInstalledTool $item.FullName $true)) {
-        throw "Untrusted or incompatible tool: $($tool.Name)"
+    foreach ($tool in @(@{Path=$InfVerif;Name='infverif.exe'},@{Path=$Inf2Cat;Name='inf2cat.exe'})) {
+        if (-not $tool.Path) { throw "Missing verified tool: $($tool.Name). Use -InstallMissingTools only on the developer PC." }
+        $item = Get-Item -LiteralPath $tool.Path
+        if ($item.PSIsContainer -or $item.Name -ine $tool.Name -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            -not (Test-LjeqInstalledTool $item.FullName $true)) {
+            throw "Untrusted or incompatible tool: $($tool.Name)"
+        }
+        if ($tool.Name -eq 'infverif.exe') { $InfVerif = $item.FullName }
+        else { $Inf2Cat = $item.FullName }
     }
-    if ($tool.Name -eq 'infverif.exe') { $InfVerif = $item.FullName }
-    else { $Inf2Cat = $item.FullName }
+    return [pscustomobject]@{InfVerif=$InfVerif;Inf2Cat=$Inf2Cat}
 }
+$tools = Resolve-SubmissionTools $InfVerif $Inf2Cat ([bool]$InstallMissingTools)
+$InfVerif = $tools.InfVerif
+$Inf2Cat = $tools.Inf2Cat
 function Get-CleanRevision {
     $revision = (& git -C $PSScriptRoot rev-parse HEAD | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { throw 'Cannot identify source revision.' }

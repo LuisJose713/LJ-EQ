@@ -32,9 +32,10 @@ function Assert-CabMemberPaths([string]$Path,[string[]]$Names) {
         $stream.Position = 16
         $offset = $reader.ReadUInt32()
         $stream.Position = 26
+        $folders = $reader.ReadUInt16()
         $count = $reader.ReadUInt16()
         $flags = $reader.ReadUInt16()
-        if ($count -ne $Names.Count -or ($flags -band 3) -or $offset -lt 36 -or $offset -gt ($stream.Length-16)) {
+        if (-not $folders -or $count -ne $Names.Count -or $flags -ne 0 -or $offset -lt 36 -or $offset -gt ($stream.Length-16)) {
             throw 'Unexpected CAB file table.'
         }
         $stream.Position = $offset

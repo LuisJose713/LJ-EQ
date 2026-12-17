@@ -1,5 +1,6 @@
 #include <ljeq/console_layout.hpp>
 #include <ljeq/dpi_geometry.hpp>
+#include <ljeq/system_usage.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -24,6 +25,7 @@ void verify(ConsoleLayout c){
     check(c.enabled()==(c.width>=900&&c.height>=610));
     if(!c.enabled()){
         const auto p=c.panel();
+        check(!c.system_usage().w);
         check(p.x==0&&p.y==0&&p.w==c.width&&p.h==c.height);
         std::vector<ConsoleRect> controls{c.view(0),c.view(1),c.history(0),c.history(1)};
         if(!c.graphic){group(p,controls);check(!c.lane(0,16).w);return;}
@@ -48,8 +50,11 @@ void verify(ConsoleLayout c){
     check(b.y+b.h+c.metric_height()==p.y+p.h&&b.y-p.y>=240);
     check(f.y+f.h==c.height&&f.x==c.rail()&&f.w+f.x==c.width);
     check(c.meters()==c.show_meters);
-    std::vector<ConsoleRect> foot{c.route(),c.test(),c.gain(),c.status(),c.preamp()};
+    std::vector<ConsoleRect> foot{c.route(),c.test(),c.gain(),c.preamp()};
     if(c.meters()){foot.push_back(c.meter());check(c.meter().w>=240);}
+    const auto usage=c.system_usage();
+    check(usage.w==310&&usage.y==c.height-25);
+    foot.push_back(usage);
     group(f,foot);
     check(c.gain().w>=130&&c.status().w>=570);
     std::vector<ConsoleRect> nav;
@@ -88,7 +93,13 @@ void verify(ConsoleLayout c){
 }
 } // namespace
 int main(){
-    for(int w:{420,899,900,991,992,1099,1100,1199,1200,1264,1279,1280,1366,1440,1600,1920,2560,3840,7680})
+    check(system_cpu_percent({0,0,0},{50,80,20})==50);
+    check(system_cpu_percent({0,0,0},{100,100,0})==0);
+    check(system_cpu_percent({0,0,0},{0,50,50})==100);
+    check(system_cpu_percent({1,2,3},{1,2,3})==-1);
+    check(system_cpu_percent({1,2,3},{0,3,4})==-1);
+    check(system_cpu_percent({0,0,0},{10,9,20})==-1);
+    for(int w:{420,899,900,991,992,1099,1100,1199,1200,1264,1279,1280,1359,1360,1366,1440,1600,1920,2560,3840,7680})
         for(int h:{240,609,610,649,650,672,697,698,700,759,760,820,849,850,1080,2160,4320})
             for(bool meters:{false,true})for(bool graphic:{false,true})verify({w,h,meters,graphic});
     for(int w=420;w<=900;++w)for(int h:{240,280,341,342,609})verify({w,h,false,true});

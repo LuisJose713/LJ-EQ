@@ -129,6 +129,11 @@ struct ConsoleLayout {
         const int x=meters()?meter().x+meter().w+22:rail()+302;
         return {x,footer().y+32,preamp().x-x-12,28};
     }
+    // The bottom row is dedicated to system indicators; the compact EQ
+    // remains unchanged. The old status text is retained offscreen.
+    constexpr ConsoleRect system_usage()const noexcept{
+        return enabled()?ConsoleRect{rail()+16,height-25,310,22}:ConsoleRect{};
+    }
     constexpr ConsoleRect status()const noexcept{return {rail()+16,height-25,width-rail()-228,22};}
 };
 }

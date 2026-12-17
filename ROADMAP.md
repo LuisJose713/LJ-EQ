@@ -16,6 +16,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [ ] Expand resource/continuity measurements, without changing the DSP, presets or currently working external route.
 - [x] Avoid redundant synchronous moves of ordinary child controls at unchanged physical geometry; preserve explicit native combo dropdown sizing. Add real Win32 child geometry/move-message regression test. CI and physical flicker acceptance pending.
 - [x] Set final child visibility directly during layout, avoiding transient exposure of menu-only controls and overlapping Q/slope editors; verify hidden controls receive no show notifications on repeated layout. CI and physical acceptance pending.
+- [x] Replace the old bottom-row audio/editing text with battery/AC, system CPU and RAM indicators in all full-console sizes. Preserve hidden status/hint state and expose it via Audio > Estado del audio y edición; keep compact EQ unchanged. No new timer or worker; geometry and CPU-delta tests added. CI and real-display acceptance pending.
 - [ ] UI-only resize/paint regression fixes, isolated from audio behavior.
 - [ ] Clean installer/upgrade/rollback and long-running Windows device-change acceptance.
 

@@ -13,6 +13,7 @@
 #include <dwmapi.h>
 #include "studio_render.hpp"
 #include "child_layout.hpp"
+#include "system_usage.hpp"
 #include "default_output.hpp"
 #include "apo_link.hpp"
 #include "dependency_install.hpp"
@@ -86,7 +87,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
@@ -499,6 +500,9 @@ struct App {
     const wchar_t* monitor_label=L"Buscando salida";
     bool minimized=false;
     unsigned long long minimized_live_visual_ticks_skipped=0;
+    studio_ui::SystemUsageSampler system_usage_sampler;
+    studio_ui::SystemUsage system_usage;
+    ULONGLONG next_system_usage=0;
     ULONGLONG startup_deadline=0;
     std::string output_guid;
     std::wstring output_id;
@@ -587,7 +591,7 @@ bool install_main_menu(HWND hwnd,App& a){
     bool ok=file&&audio&&tools&&config&&help;
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
-        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -784,7 +788,7 @@ void install_tooltips(HWND hwnd,App& a){
     add(a.dynamic_button,L"Abrir los controles de ecualización dinámica.");
     add(a.view_buttons[0],L"Mostrar la curva paramétrica.");
     add(a.view_buttons[1],L"Mostrar los faders de las bandas.");
-    add(a.route,L"Configurar la ruta de audio.");
+    add(a.route,L"Configurar la ruta de audio. Consulta Audio → Estado del audio y edición para ver los mensajes detallados.");
     add(a.count,L"Seleccionar el número de bandas.");
     add(a.kind,L"Seleccionar el tipo de filtro.");
     add(a.preset,L"Seleccionar un perfil de ecualización.");
@@ -1226,7 +1230,7 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
         studio_ui::show_child_if_changed(a.history_buttons[i],r.w!=0);
     }
     if(!c.enabled())return;
-    const auto filter=c.filter(),preamp=c.preamp(),status=c.status();
+    const auto filter=c.filter(),preamp=c.preamp();
     const auto profile=c.profile(),count=c.count();
     place(a.preset,profile.x,profile.y,profile.w,440,true);
     place(a.count,count.x,count.y,count.w,440,true);
@@ -1240,8 +1244,7 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     }
     HWND commands[]={a.enabled,a.solo_button,a.domain_button,a.channel_button,a.headroom,a.flat};
     for(unsigned i=0;i<std::size(commands);++i)put(commands[i],c.command(i));
-    put(a.bypass,c.bypass());put(a.gain_slider,c.gain());put(a.preamp,preamp);put(a.status,status);
-    place(a.edit_hint,c.width-196,status.y,184,22);
+    put(a.bypass,c.bypass());put(a.gain_slider,c.gain());put(a.preamp,preamp);
 }
 // SetMenu changes the client height and can synchronously send WM_SIZE.
 // Keep the native menu and its keyboard bindings alive while the EQ panel fills
@@ -1290,11 +1293,11 @@ void layout(HWND hwnd,App& a){
     // Set the final visibility directly. Do not expose menu-only controls
     // or the unused overlapping Q/slope editor even for a single resize.
     const bool bell=a.model.draft().bands[a.selected].kind==LJEQ_BELL;
-    for(auto h:{a.phase,a.dynamic_button,a.load,a.update,a.labels[0],a.labels[5]})
+    for(auto h:{a.phase,a.dynamic_button,a.load,a.update,a.labels[0],a.labels[5],a.status,a.edit_hint})
         studio_ui::show_child_if_changed(h,false);
     for(auto h:{a.q,a.labels[3]})studio_ui::show_child_if_changed(h,!compact&&bell);
     for(auto h:{a.slope,a.labels[4]})studio_ui::show_child_if_changed(h,!compact&&!bell);
-    for(auto h:{a.count,a.kind,a.hz,a.gain,a.preamp,a.enabled,a.bypass,a.edit_hint,a.headroom,a.domain_button,a.channel_button,a.solo_button,a.flat,a.status,a.preset,a.gain_slider,a.save,a.test,a.route,a.stereo,a.labels[1],a.labels[2]})
+    for(auto h:{a.count,a.kind,a.hz,a.gain,a.preamp,a.enabled,a.bypass,a.headroom,a.domain_button,a.channel_button,a.solo_button,a.flat,a.preset,a.gain_slider,a.save,a.test,a.route,a.stereo,a.labels[1],a.labels[2]})
         studio_ui::show_child_if_changed(h,!compact);
     // Both sizes use the same native tabs and history commands. Enter the
     // compact panel on Curva and restore the full console's own tab on exit.
@@ -1627,7 +1630,28 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     caption(scope,g.x+4,f.y+9,pre.x+pre.w-g.x-4,muted);
     frame(pre,a.preamp);caption(L"dB",pre.x+pre.w+5,pre.y+4,28,muted);
     box(f.x,f.y+71,f.w,1,grid);
-    box(c.status().x-7,c.status().y+8,3,7,graph_source_color(a));
+    const auto usage=c.system_usage();
+    if(usage.w){
+        wchar_t bat[32]{},cpu[24]{},ram[24]{};
+        const auto& u=a.system_usage;
+        if(u.battery==-2)wcscpy_s(bat,L"Sin batería");
+        else if(u.battery<0)wcscpy_s(bat,L"Bat —");
+        else swprintf_s(bat,L"Bat %d%%%ls",u.battery,u.ac==1?L" AC":L"");
+        if(u.cpu<0)wcscpy_s(cpu,L"CPU —");else swprintf_s(cpu,L"CPU %d%%",u.cpu);
+        if(u.ram<0)wcscpy_s(ram,L"RAM —");else swprintf_s(ram,L"RAM %d%%",u.ram);
+        // Small monochrome symbols, drawn with the same primitives on GDI
+        // and Direct2D. No fonts, image resources or animated controls.
+        const int x=usage.x,y=usage.y+5;
+        box(x,y+1,14,9,muted);box(x+1,y+2,12,7,panel);box(x+14,y+3,2,5,muted);
+        if(u.battery>=0)box(x+2,y+3,10*u.battery/100,5,muted);
+        caption(bat,x+21,usage.y+2,88,muted);
+        box(x+113,y,11,11,muted);box(x+115,y+2,7,7,panel);
+        for(int i=0;i<3;++i){box(x+111,y+2+3*i,2,1,muted);box(x+124,y+2+3*i,2,1,muted);}
+        caption(cpu,x+132,usage.y+2,68,muted);
+        box(x+205,y+2,15,8,muted);box(x+206,y+3,13,4,panel);
+        for(int i=0;i<4;++i)box(x+207+3*i,y+7,1,3,muted);
+        caption(ram,x+227,usage.y+2,83,muted);
+    }
 }
 void metric_value(wchar_t (&buf)[32],bool valid,double value){
     if(!valid||std::isnan(value)||value==INFINITY)wcscpy_s(buf,L"—");
@@ -2969,6 +2993,22 @@ void signal_tick(HWND hwnd,App& a){
     else set_text_if_changed(a.status,L"Prueba PCM interna | 48 kHz estéreo | Sin salida física");
     InvalidateRect(hwnd,nullptr,FALSE);
 }
+// Sample only the visible full-console footer, at most once every two
+// seconds. The existing UI timer remains unchanged; no sampler thread.
+void system_usage_tick(HWND hwnd,App& a){
+    if(a.minimized||!IsWindowVisible(hwnd)||IsIconic(hwnd))return;
+    const auto now=GetTickCount64();
+    if(now<a.next_system_usage)return;
+    a.next_system_usage=now+2000;
+    const auto r=studio(hwnd).console().system_usage();
+    if(!r.w){a.system_usage_sampler.reset();a.system_usage={};return;}
+    const auto next=a.system_usage_sampler.sample();
+    if(next==a.system_usage)return;
+    a.system_usage=next;
+    const auto d=dpi(hwnd);
+    RECT dirty{d.px(r.x-2),d.px(r.y),d.px(r.x+r.w),d.px(r.y+r.h)};
+    InvalidateRect(hwnd,&dirty,FALSE);
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
     auto* a=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -3006,6 +3046,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const bool minimized=wp==SIZE_MINIMIZED;
             if(a->minimized!=minimized){
                 a->minimized=minimized;
+                a->system_usage_sampler.reset();a->system_usage={};a->next_system_usage=0;
                 a->monitor.set_analysis_enabled(!minimized);
                 if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
                 if(minimized){
@@ -3082,7 +3123,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CANCELMODE:finish_graph_drag(hwnd,*a);return 0;
     case WM_PAINT:paint(hwnd,*a);return 0;
     case WM_TIMER:
-        if(wp==system_timer){monitor_tick(hwnd,*a);if(!a->minimized)update_tick(*a);return 0;}
+        if(wp==system_timer){monitor_tick(hwnd,*a);if(!a->minimized){update_tick(*a);system_usage_tick(hwnd,*a);}return 0;}
         if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}
         if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a))SetWindowTextW(a->status,L"Falló el guardado automático | Guarda un perfil manualmente");return 0;}
         break;
@@ -3284,6 +3325,15 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(id==spectrum_advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_spectrum_advice(hwnd,*a);return 0;}
         if(id==advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_audio_advice(hwnd,*a);return 0;}
+        if(id==status_details_cmd&&lp==0){
+            wchar_t status[1024]{},hint[256]{};
+            GetWindowTextW(a->status,status,1024);GetWindowTextW(a->edit_hint,hint,256);
+            std::wstring details=status;
+            if(*hint){details+=L"\n\nEdición: ";details+=hint;}
+            if(a->curve_valid&&a->curve_readout.valid&&a->curve_readout.peak_db>0.5)
+                details+=L"\n\nRiesgo de saturación: baja Preamp o reduce los realces.";
+            studio_ui::message(hwnd,L"Estado del audio y edición",details.c_str(),L"Entendido");return 0;
+        }
         if(id==copy_diagnostics_cmd&&lp==0){
             SetWindowTextW(a->status,copy_engine_diagnostic(hwnd,*a)?L"Diagnóstico técnico copiado · sin datos personales":L"No se pudo copiar el diagnóstico");return 0;
         }

@@ -692,6 +692,19 @@ bool system_test(GetFactory get){
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==HRESULT_FROM_WIN32(ERROR_BUSY)&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // The same revision with different static settings must also block an
+    // advanced write. Preserve both the foreign snapshot and advanced value.
+    wire::StereoMessage same_revision{};
+    ok=read_profile_property(store.Get(),primary_wire,same_revision)==S_OK&&same_revision.sequence==10&&ok;
+    same_revision.first.preamp_db=-4;
+    ok=write_profile_property(store.Get(),primary_wire,same_revision)==S_OK&&ok;
+    auto different_advanced=advanced;different_advanced.peak_guard=false;
+    ok=unified.publish_advanced(device.Get(),48000,2,different_advanced)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&ok;
+    AdvancedProfile unchanged_advanced{};
+    ok=read_advanced_property(store.Get(),primary_wire,48000,unchanged_advanced)==S_OK&&unchanged_advanced.peak_guard&&ok;
+    wire::StereoMessage unchanged_static{};
+    ok=read_profile_property(store.Get(),primary_wire,unchanged_static)==S_OK&&unchanged_static.sequence==10&&
+        unchanged_static.first.preamp_db==-4&&ok;
     // A foreign revision change invalidates the queue's ownership evidence.
     m.sequence=11;
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;

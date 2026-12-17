@@ -84,7 +84,7 @@ public:
             wire::StereoMessage current{};
             const auto status=startup_profile(store,id,rate,channels,current);
             if(status!=S_OK)return FAILED(status)?status:E_UNEXPECTED;
-            if(current.sequence!=publisher.confirmed_revision())return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+            if(!publisher.matches_confirmed(current))return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
             return publish_advanced_property(store,id,rate,candidate);
         });
         if(FAILED(hr))publisher.release_writer();

@@ -93,6 +93,14 @@ public:
         if(wire::valid_endpoint(endpoint)){length=endpoint.size();std::copy(endpoint.begin(),endpoint.end(),id.begin());}
     }
     uint64_t confirmed_revision()const noexcept{return confirmed;}
+    // A revision number alone is not proof of ownership: another writer
+    // can replace the profile with different bytes at the same revision.
+    bool matches_confirmed(const wire::StereoMessage& current) const noexcept {
+        if(!confirmed||current.sequence!=confirmed||!baseline_known||!baseline_size)return false;
+        wire::StereoBytes actual{};
+        const auto n=wire::encode_stereo(current.domain,current.first,current.second,current.sequence,actual);
+        return n==baseline_size&&std::equal(actual.begin(),actual.begin()+n,baseline.begin());
+    }
     HRESULT publish(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
                     const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
         if(!store||!length)return E_INVALIDARG;
@@ -177,6 +185,7 @@ public:
     EndpointProfilePublisher(const EndpointProfilePublisher&)=delete;
     EndpointProfilePublisher& operator=(const EndpointProfilePublisher&)=delete;
     uint64_t confirmed_revision()const noexcept{return publisher.confirmed_revision();}
+    bool matches_confirmed(const wire::StereoMessage& current)const noexcept{return publisher.matches_confirmed(current);}
     void release_writer()noexcept{lease.release();}
     // Share the same endpoint validation and cooperative lease across all
     // CAPX writes. Call only on the single-owner non-RT control thread.

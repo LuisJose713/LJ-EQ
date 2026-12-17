@@ -61,7 +61,21 @@ $section = ''; $requests = @(); $attributes = @()
 $sectionCounts = @{'SignatureAttributes'=0;'SignatureAttributes.PETrust'=0}
 foreach ($line in Get-Content -LiteralPath $inf[0].FullName) {
     $line = ($line -split ';',2)[0].Trim()
-    if ($line -match '^\[([^\]]+)\]
+    if ($line -match '^\[([^\]]+)\]$') {
+        $section = $Matches[1]
+        if ($sectionCounts.ContainsKey($section)) { $sectionCounts[$section]++ }
+        continue
+    }
+    if (-not $line) { continue }
+    if ($section -ieq 'SignatureAttributes') { $requests += $line }
+    if ($section -ieq 'SignatureAttributes.PETrust') { $attributes += $line }
+}
+if ($sectionCounts['SignatureAttributes'] -ne 1 -or $sectionCounts['SignatureAttributes.PETrust'] -ne 1 -or
+    $requests.Count -ne 1 -or $requests[0] -notmatch '^ljeq_apo_com_trial\.dll\s*=\s*SignatureAttributes\.PETrust$' -or
+    $attributes.Count -ne 1 -or $attributes[0] -notmatch '^PETrust\s*=\s*true$') {
+    throw 'Expected one explicit PETrust request for the native DLL.'
+}
+& $verify /w $inf[0].FullName
 if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
 & $sign verify /kp /v $cat[0].FullName
 if ($LASTEXITCODE -ne 0) { throw "Catalog verification failed: $LASTEXITCODE" }
@@ -69,9 +83,8 @@ foreach ($f in @($inf[0], $dll[0])) {
     & $sign verify /kp /v /c $cat[0].FullName $f.FullName
     if ($LASTEXITCODE -ne 0) { throw "Catalog member verification failed: $($f.Name)" }
 }
-# SignTool without catalog selection verifies embedded signatures. Require
-# this independently of catalog membership; /ph displays page-hash details.
-# /pa is ordinary Authenticode, NOT a PETrust/HLK certification test.
+# Independently verify the embedded DLL signatures, not only catalog membership.
+# Ordinary Authenticode and page-hash details do not certify PETrust/HLK.
 & $sign verify /pa /all /ph /v $dll[0].FullName
 if ($LASTEXITCODE -ne 0) { throw "Embedded DLL signature verification failed: $LASTEXITCODE" }
 $after = @(Get-ChildItem -LiteralPath $root.FullName -Force)
@@ -86,51 +99,4 @@ foreach ($f in $after) {
 $after | ForEach-Object { [pscustomobject]@{Name=$_.Name;SHA256=$before[$_.Name]} } | Format-Table -AutoSize
 Write-Output 'Package syntax, catalog membership and embedded Authenticode checks passed.'
 Write-Output 'PETrust requested but NOT certified by this check; verify the Microsoft returned signature, certification evidence and protected-audio acceptance separately.'
-Write-Output 'NOT deployment approval: OEM compatibility, Microsoft signing/HLK requirements, RT residency, rollback and physical playback remain separate gates.'
-) {
-        $section = $Matches[1]
-        if ($sectionCounts.ContainsKey($section)) { $sectionCounts[$section]++ }
-        continue
-    }
-    if (-not $line) { continue }
-    if ($section -ieq 'SignatureAttributes') { $requests += $line }
-    if ($section -ieq 'SignatureAttributes.PETrust') { $attributes += $line }
-}
-if ($sectionCounts['SignatureAttributes'] -ne 1 -or $sectionCounts['SignatureAttributes.PETrust'] -ne 1 -or
-    $requests.Count -ne 1 -or $requests[0] -notmatch '^ljeq_apo_com_trial\.dll\s*=\s*SignatureAttributes\.PETrust
-if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
-& $sign verify /kp /v $cat[0].FullName
-if ($LASTEXITCODE -ne 0) { throw "Catalog verification failed: $LASTEXITCODE" }
-foreach ($f in @($inf[0], $dll[0])) {
-    & $sign verify /kp /v /c $cat[0].FullName $f.FullName
-    if ($LASTEXITCODE -ne 0) { throw "Catalog member verification failed: $($f.Name)" }
-}
-$files | ForEach-Object { Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 } | Format-Table -AutoSize
-Write-Output 'Package syntax and catalog checks passed for this narrow package layout.'
-Write-Output 'NOT deployment approval: OEM compatibility, Microsoft signing/HLK requirements, RT residency, rollback and physical playback remain separate gates.'
- -or
-    $attributes.Count -ne 1 -or $attributes[0] -notmatch '^PETrust\s*=\s*true
-if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
-& $sign verify /kp /v $cat[0].FullName
-if ($LASTEXITCODE -ne 0) { throw "Catalog verification failed: $LASTEXITCODE" }
-foreach ($f in @($inf[0], $dll[0])) {
-    & $sign verify /kp /v /c $cat[0].FullName $f.FullName
-    if ($LASTEXITCODE -ne 0) { throw "Catalog member verification failed: $($f.Name)" }
-}
-$files | ForEach-Object { Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 } | Format-Table -AutoSize
-Write-Output 'Package syntax and catalog checks passed for this narrow package layout.'
-Write-Output 'NOT deployment approval: OEM compatibility, Microsoft signing/HLK requirements, RT residency, rollback and physical playback remain separate gates.'
-) {
-    throw 'Expected one explicit PETrust request for the native DLL.'
-}
-& $verify /w $inf[0].FullName
-if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
-& $sign verify /kp /v $cat[0].FullName
-if ($LASTEXITCODE -ne 0) { throw "Catalog verification failed: $LASTEXITCODE" }
-foreach ($f in @($inf[0], $dll[0])) {
-    & $sign verify /kp /v /c $cat[0].FullName $f.FullName
-    if ($LASTEXITCODE -ne 0) { throw "Catalog member verification failed: $($f.Name)" }
-}
-$files | ForEach-Object { Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 } | Format-Table -AutoSize
-Write-Output 'Package syntax and catalog checks passed for this narrow package layout.'
 Write-Output 'NOT deployment approval: OEM compatibility, Microsoft signing/HLK requirements, RT residency, rollback and physical playback remain separate gates.'

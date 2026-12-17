@@ -188,6 +188,20 @@ jobs:
           Assert-Invalid ($original -replace '^ljeq_apo_com_trial\.dll=SignatureAttributes\.PETrust$','other.dll=SignatureAttributes.PETrust') 'Expected one explicit PETrust'
           Assert-Invalid ($original + @('[SignatureAttributes.PETrust]','PETrust=true')) 'Expected one explicit PETrust'
           Assert-Invalid ($original | Where-Object { $_ -ne 'PETrust=true' }) 'Expected one explicit PETrust'
+          $templateHelper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ApoComponentTemplate'},$false))
+          if ($templateHelper.Count -ne 1) { throw 'Missing unique template helper' }
+          . ([scriptblock]::Create($templateHelper[0].Extent.Text))
+          Assert-ApoComponentTemplate $original $original
+          Assert-ApoComponentTemplate ($original -replace '^DriverVer=.*','DriverVer=12/17/2026,0.6.6.0') $original
+          function Assert-TemplateRejected([string[]]$Lines,[string]$Expected) {
+            $failure = $null
+            try { Assert-ApoComponentTemplate $Lines $original } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$Expected*") { throw "Unexpected template policy result: $failure" }
+          }
+          Assert-TemplateRejected ($original -replace '^Class=AudioProcessingObject$','Class=Extension') 'Component INF differs'
+          Assert-TemplateRejected ($original -replace '^DriverVer=.*','DriverVer=invalid') 'Invalid component DriverVer'
+          Assert-TemplateRejected ($original + @('[Other]','AddReg=Foreign')) 'Component INF differs'
+
       - name: Verify rollback baseline integrity with synthetic files
         shell: pwsh
         run: |

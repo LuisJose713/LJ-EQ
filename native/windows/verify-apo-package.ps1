@@ -72,7 +72,27 @@ function Assert-ApoInfDeclarations([string[]]$Lines,[string]$CatalogName) {
         throw 'Expected one explicit PETrust request for the native DLL.'
     }
 }
-Assert-ApoInfDeclarations @(Get-Content -LiteralPath $inf[0].FullName) $cat[0].Name
+# Restrict this lab gate to the exact reviewed component template. Only
+# the stamped DriverVer may differ; a signed foreign INF is not equivalent.
+function Assert-ApoComponentTemplate([string[]]$Actual,[string[]]$Template) {
+    if ($Actual.Count -ne $Template.Count) { throw 'Component INF differs from reviewed template.' }
+    $stamps = 0
+    for ($i=0; $i -lt $Template.Count; $i++) {
+        if ($Template[$i] -cmatch '^DriverVer=') {
+            $stamps++
+            if ($Actual[$i] -cnotmatch '^DriverVer=\d{2}/\d{2}/\d{4},\d{1,5}\.\d{1,5}\.\d{1,5}\.0$') {
+                throw 'Invalid component DriverVer.'
+            }
+        } elseif ($Actual[$i] -cne $Template[$i]) {
+            throw 'Component INF differs from reviewed template.'
+        }
+    }
+    if ($stamps -ne 1) { throw 'Invalid reviewed component template.' }
+}
+$actualLines = @(Get-Content -LiteralPath $inf[0].FullName)
+Assert-ApoInfDeclarations $actualLines $cat[0].Name
+Assert-ApoComponentTemplate $actualLines @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'LJEQ-ApoComponent.inf'))
+
 & $verify /w $inf[0].FullName
 if ($LASTEXITCODE -ne 0) { throw "InfVerif failed: $LASTEXITCODE" }
 & $sign verify /kp /v $cat[0].FullName

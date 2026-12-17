@@ -1,6 +1,7 @@
 #pragma once
 #include "profile_dialog.hpp"
 #include <ljeq/system_profile.hpp>
+#include <cstdint>
 
 namespace studio_ui {
 // Use the exact endpoint GUID, not its mutable friendly name. Keep these
@@ -12,4 +13,43 @@ inline std::filesystem::path device_profile_path(const std::filesystem::path& se
     filename+=L".ljeq";
     return session.parent_path()/filename;
 }
+
+// Read-only preflight for automatic selection. Missing, corrupt or
+// incompatible files leave the caller's current profile untouched. This
+// helper never rewrites a primary, promotes a backup or publishes audio.
+inline Recovery read_automatic_device_profile(const std::filesystem::path& session,
+    std::string_view guid,unsigned rate,unsigned channels,ljeq::AdvancedProfile& output){
+    if(channels!=1&&channels!=2)return Recovery::incompatible;
+    const auto path=device_profile_path(session,guid);
+    if(path.empty())return Recovery::unavailable;
+    ljeq::AdvancedProfile candidate{};
+    const auto result=recover_advanced_profile(path,rate,candidate);
+    if(result!=Recovery::primary&&result!=Recovery::backup)return result;
+    // The external route cannot process dynamic EQ; split needs stereo.
+    if((candidate.domain&&channels!=2)||candidate.dynamic_enabled())return Recovery::incompatible;
+    output=candidate;
+    return result;
+}
+
+// Policy only; no runtime caller or automatic audio changes yet.
+// Pass the canonical path for an independently verified physical endpoint.
+// Only stable, authorized observations may trigger one lookup. Temporary
+// missing metadata or a same-endpoint format refresh must not reapply a
+// saved curve over a user's unsaved edits.
+class AutomaticDeviceProfileGate {
+    std::filesystem::path attempted_,pending_;
+    std::uint64_t pending_since_=0;
+public:
+    static constexpr std::uint64_t settle_ms=500;
+    void reset(){attempted_.clear();pending_.clear();pending_since_=0;}
+    bool observe(bool enabled,bool eligible,const std::filesystem::path& identity,std::uint64_t now){
+        if(!enabled){reset();return false;}
+        if(!eligible||identity.empty()||identity==attempted_){pending_.clear();return false;}
+        if(identity!=pending_||now<pending_since_){
+            pending_=identity;pending_since_=now;return false;
+        }
+        if(now-pending_since_<settle_ms)return false;
+        attempted_=identity;pending_.clear();return true;
+    }
+};
 }

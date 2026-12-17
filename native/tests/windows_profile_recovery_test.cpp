@@ -108,5 +108,28 @@ int main(){
     check(recover_profile(d2,48000,out,selected)==Recovery::primary&&out.bands[3].gain_db==24);
     check(save_profile(d1,"damaged")&&recover_profile(d1,48000,out,selected)==Recovery::backup&&out.bands[3].gain_db==0);
     check(recover_profile(d2,48000,out,selected)==Recovery::primary&&out.bands[3].gain_db==24);
-    std::cout<<"OK: legacy and stereo recovery, downgrade prevention, damaged-file preservation, failed writes and unknown formats\n";
+    // Automatic lookup is read-only, including when using a backup.
+    constexpr std::string_view g1="{abcdef01-1234-5678-9abc-def012345678}",g2="{abcdef02-1234-5678-9abc-def012345678}";
+    constexpr std::string_view missing_guid="{abcdef03-1234-5678-9abc-def012345678}";
+    const auto before_automatic=count_files();
+    ljeq::AdvancedProfile automatic{};
+    check(read_automatic_device_profile(path,g2,48000,2,automatic)==Recovery::primary&&automatic.first.bands[3].gain_db==24);
+    check(read_automatic_device_profile(path,missing_guid,48000,2,automatic)==Recovery::missing&&automatic.first.bands[3].gain_db==24);
+    check(read_automatic_device_profile(path,"../invalid",48000,2,automatic)==Recovery::unavailable&&automatic.first.bands[3].gain_db==24);
+    check(read_automatic_device_profile(path,g1,48000,2,automatic)==Recovery::backup&&automatic.first.bands[3].gain_db==0);
+    check(read_profile_bytes(d1,raw)&&raw=="damaged"&&count_files()==before_automatic);
+    check(save_profile_protected(d2,stereo2,48000,true));
+    check(read_automatic_device_profile(path,g2,48000,1,automatic)==Recovery::incompatible&&automatic.domain==0);
+    check(read_automatic_device_profile(path,g2,48000,2,automatic)==Recovery::primary&&automatic.domain==LJEQ_EQ_MS);
+    AutomaticDeviceProfileGate gate;
+    check(!gate.observe(false,true,d1,0)&&!gate.observe(false,true,d1,1000));
+    check(!gate.observe(true,true,d1,1000)&&!gate.observe(true,true,d1,1499));
+    check(gate.observe(true,true,d1,1500)&&!gate.observe(true,true,d1,5000));
+    check(!gate.observe(true,false,{},5100)&&!gate.observe(true,true,d1,6000));
+    check(!gate.observe(true,true,d2,6100)&&!gate.observe(true,false,d2,6500));
+    check(!gate.observe(true,true,d2,6700)&&!gate.observe(true,true,d2,7199));
+    check(gate.observe(true,true,d2,7200)&&!gate.observe(true,true,d2,8000));
+    check(!gate.observe(true,true,d1,8100)&&gate.observe(true,true,d1,8600));
+    check(!gate.observe(false,true,d1,9000)&&!gate.observe(true,true,d1,9100)&&gate.observe(true,true,d1,9600));
+    std::cout<<"OK: profile recovery, isolated read-only device lookup and automatic selection policy\n";
 }

@@ -61,6 +61,8 @@ class UserStore final:public IAudioSystemEffectsPropertyStore {
 public:
     bool writable=false;
     HRESULT open_result=S_OK;
+    unsigned reads_until_change=0;
+    ljeq::wire::StereoMessage replacement{};
     explicit UserStore(IPropertyStore* p):store(p){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -80,6 +82,10 @@ public:
             // client must release it and never report a valid store.
             if(SUCCEEDED(open_result)&&store)store.CopyTo(out);
             return open_result;
+        }
+        if(access==STGM_READ&&reads_until_change&&!--reads_until_change){
+            const auto hr=ljeq::windows::write_profile_property(store.Get(),primary_wire,replacement);
+            if(hr!=S_OK)return hr;
         }
         return store?store.CopyTo(out):HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     }
@@ -680,6 +686,22 @@ bool system_test(GetFactory get){
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     primary->set_flow_result(S_OK);
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Modify the static snapshot at the advanced store open, retaining its
+    // revision. The current lock must fall back to neutral, not mix profiles.
+    ljeq::wire::StereoMessage saved_startup{};
+    ok=read_profile_property(store.Get(),primary_wire,saved_startup)==S_OK&&ok;
+    user_store->replacement=saved_startup;
+    user_store->replacement.first.preamp_db=-4;
+    user_store->reads_until_change=2;
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    ok=user_store->reads_until_change==0&&ok;
+    ljeq::wire::StereoMessage observed_startup{};
+    ok=read_profile_property(store.Get(),primary_wire,observed_startup)==S_OK&&
+        observed_startup.sequence==saved_startup.sequence&&observed_startup.first.preamp_db==-4&&ok;
+    ok=write_profile_property(store.Get(),primary_wire,saved_startup)==S_OK&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     for(const HRESULT unavailable:{E_ACCESSDENIED,S_FALSE,HRESULT_FROM_WIN32(ERROR_NOT_FOUND)}){

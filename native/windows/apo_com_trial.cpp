@@ -256,6 +256,21 @@ public:
         if(system_host&&context.capx&&startup_sequence){
             ljeq::windows::AdvancedProfile candidate{};
             if(ljeq::windows::startup_advanced(context.endpoint.Get(),context.endpoint_id,a.format.rate,candidate)==S_OK)advanced=candidate;
+            // CAPX stores static and advanced settings separately. Recheck
+            // the exact static snapshot after reading advanced settings;
+            // a concurrent edit or endpoint loss must not start a mixed
+            // configuration. This is best-effort, not an atomic snapshot.
+            ljeq::wire::StereoMessage current{};
+            ljeq::wire::StereoBytes expected{},actual{};
+            const auto n=ljeq::wire::encode_stereo(domain,settings,second,startup_sequence,expected);
+            const auto status=ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,
+                a.format.rate,a.format.channels,current);
+            const auto size=status==S_OK?ljeq::wire::encode_stereo(current.domain,current.first,current.second,current.sequence,actual):0;
+            if(!n||size!=n||!std::equal(expected.begin(),expected.begin()+n,actual.begin())){
+                advanced={};
+                hr=neutral_retry();
+                if(FAILED(hr))return hr;
+            }
         }
         int32_t advanced_status=LJEQ_OK;
         if(system_host?advanced.peak_guard:peak_guard)

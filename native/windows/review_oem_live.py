@@ -7,6 +7,7 @@ import json
 import re
 import zipfile
 from pathlib import Path
+from plan_oem_apo import plan
 
 GUID = re.compile(r'\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}', re.I)
 KEYS = {13: 'streameffectclsid', 14: 'modeeffectclsid', 15: 'endpointeffectclsid'}
@@ -17,7 +18,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def compare(raw, report, group, expected_sha256, expected_endpoint):
+def compare(raw, report, group, expected_sha256, expected_endpoint, hardware_id):
     require(0 < len(raw) <= 4 * 1024 * 1024 and 0 < len(report) <= 1024 * 1024,
             'review input outside bounds')
     require(re.fullmatch(r'[0-9a-f]{64}', expected_sha256, re.I) and
@@ -30,6 +31,15 @@ def compare(raw, report, group, expected_sha256, expected_endpoint):
     require(len(endpoints) == 1 and endpoints[0].casefold() == expected_endpoint.casefold(),
             'different or ambiguous preflight endpoint')
     require(group in ('SysCustomizedFx', 'SysCustomizedFx_4'), 'unreviewed group')
+    # Re-run the narrow model/installation review against the exact same
+    # INF bytes. A matching digest and endpoint alone do not bind a model.
+    candidate = plan(raw, hardware_id)
+    require(candidate['render_group'] == group, 'different reviewed render group')
+    hardware = re.findall(r'^Hardware ID: (.+)$', report, re.M)
+    require(hardware and len(hardware) <= 64 and
+            len({item.casefold() for item in hardware}) == len(hardware) and
+            hardware_id.casefold() in {item.casefold() for item in hardware},
+            'hardware ID missing or ambiguous in preflight')
     text = raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'cp1252')
     sections = {}
     current = None
@@ -109,6 +119,7 @@ if __name__ == '__main__':
     p.add_argument('--group', required=True)
     p.add_argument('--expected-sha256', required=True, help='OEM INF digest from the prior backup review')
     p.add_argument('--endpoint', required=True, help='Exact previously reviewed render MMDevice ID')
+    p.add_argument('--hardware-id', required=True, help='Exact Realtek model hardware ID from the backup review')
     args = p.parse_args()
     try:
         require(args.preflight.stat().st_size <= 1024 * 1024, 'preflight exceeds bound')
@@ -116,6 +127,6 @@ if __name__ == '__main__':
             entries = [i for i in archive.infolist() if i.filename == args.entry and not i.is_dir()]
             require(len(entries) == 1 and 0 < entries[0].file_size <= 4 * 1024 * 1024, 'ambiguous or oversized INF entry')
             raw = archive.read(entries[0])
-        print(json.dumps(compare(raw, args.preflight.read_text(encoding='utf-8-sig'), args.group, args.expected_sha256, args.endpoint), indent=2))
+        print(json.dumps(compare(raw, args.preflight.read_text(encoding='utf-8-sig'), args.group, args.expected_sha256, args.endpoint, args.hardware_id), indent=2))
     except (OSError, ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError) as exc:
         p.exit(2, f'BLOCKED: {exc}\n')

@@ -27,8 +27,8 @@ private:
     unsigned long long last_store_ms_=0;
     // Bound config reloads while dragging; these are publication intervals,
     // not an audio-engine latency guarantee.
-    static constexpr auto write_interval=std::chrono::milliseconds(50);
-    static constexpr auto renotify_interval=std::chrono::milliseconds(100);
+    static constexpr auto write_interval=std::chrono::milliseconds(70);
+    static constexpr auto renotify_interval=std::chrono::milliseconds(200);
     static constexpr char filename[]="LJ-EQ-Studio.txt";
     static constexpr std::string_view legacy_hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
     static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: pre-mix post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
@@ -110,7 +110,7 @@ private:
             std::string data;
             data.swap(pending);
             const auto submitted_at=queued_at;
-            const bool priority=urgent;urgent=false;writing=true;
+            urgent=false;writing=true;
             const bool same=data==published;
             lock.unlock();
             bool ok=false,rewritten=false;
@@ -120,7 +120,7 @@ private:
             }catch(...){ok=false;}
             lock.lock();
             if(ok){
-                published=std::move(data);notify_again=notify_again||rewritten||priority;
+                published=std::move(data);notify_again=notify_again||rewritten;
                 last_store_ms_=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-submitted_at).count());
             }else published.clear();
             writing=false;

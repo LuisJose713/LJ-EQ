@@ -25,10 +25,13 @@ private:
     bool notify_again=false;
     std::chrono::steady_clock::time_point queued_at{};
     unsigned long long last_store_ms_=0;
+    unsigned last_store_retries_=0;
     // Bound config reloads while dragging; these are publication intervals,
     // not an audio-engine latency guarantee.
     static constexpr auto write_interval=std::chrono::milliseconds(70);
     static constexpr auto renotify_interval=std::chrono::milliseconds(200);
+    static constexpr auto transient_retry_interval=std::chrono::milliseconds(25);
+    static constexpr unsigned transient_retry_limit=3;
     static constexpr char filename[]="LJ-EQ-Studio.txt";
     static constexpr std::string_view legacy_hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
     static constexpr std::string_view hook="\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: pre-mix post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
@@ -114,11 +117,27 @@ private:
             const bool same=data==published;
             lock.unlock();
             bool ok=false,rewritten=false;
+            unsigned retries=0;
             try{
                 ok=same&&verify_profile(data);
-                if(!ok){rewritten=true;ok=owned()&&save_profile(directory/filename,data)&&verify_profile(data);}
+                while(!ok){
+                    // A temporary reader/antivirus can block the atomic rename.
+                    // Never wait for the seconds-scale recovery budget for
+                    // a brief contention; ownership is checked on each attempt.
+                    if(!owned())break;
+                    rewritten=true;
+                    ok=save_profile(directory/filename,data)&&verify_profile(data);
+                    if(ok||retries==transient_retry_limit)break;
+                    lock.lock();
+                    const bool superseded=changed.wait_for(lock,transient_retry_interval,
+                        [&]{return closing||!pending.empty();});
+                    lock.unlock();
+                    if(superseded)break;
+                    ++retries;
+                }
             }catch(...){ok=false;}
             lock.lock();
+            last_store_retries_=retries;
             if(ok){
                 published=std::move(data);notify_again=notify_again||rewritten;
                 last_store_ms_=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-submitted_at).count());
@@ -266,6 +285,7 @@ public:
     }
     WriteState state(){std::lock_guard lock(mutex);return result;}
     unsigned long long last_store_ms(){std::lock_guard lock(mutex);return last_store_ms_;}
+    unsigned last_store_retries(){std::lock_guard lock(mutex);return last_store_retries_;}
     bool neutral(){
         if(!linked_)return true;
         enqueue(std::string(ljeq::system_profile_header),true);

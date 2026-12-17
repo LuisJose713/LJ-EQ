@@ -1,9 +1,19 @@
 # REVIEW ONLY: collect exact active render-device evidence and stage an
 # unsigned component if trusted WDK tools are installed. No device writes.
 [CmdletBinding()]
-param()
+param([switch]$ValidateFirst)
 $ErrorActionPreference = 'Stop'
-$build = Join-Path $PSScriptRoot 'native-installer-build\Release'
+$testedSource = $null
+if ($ValidateFirst) {
+    $testedSource = (& git -C $PSScriptRoot rev-parse HEAD | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $testedSource -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { throw 'No se pudo identificar el commit.' }
+    $changes = @(& git -C $PSScriptRoot status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'La revision requiere archivos versionados sin cambios locales.' }
+    & (Join-Path $PSScriptRoot 'Validar-apo-propio.ps1')
+    $build = Join-Path $PSScriptRoot 'native-apo-local-build\Release'
+} else {
+    $build = Join-Path $PSScriptRoot 'native-installer-build\Release'
+}
 $preflight = Join-Path $build 'ljeq_apo_preflight.exe'
 $dll = Join-Path $build 'ljeq_apo_com_trial.dll'
 foreach ($file in @($preflight,$dll)) {
@@ -11,9 +21,27 @@ foreach ($file in @($preflight,$dll)) {
         throw 'Primero ejecuta Crear-native-installer.cmd.'
     }
 }
+$testedHashes = @{}
+if ($ValidateFirst) {
+    foreach ($file in @($preflight,$dll)) {
+        $testedHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+    }
+}
+function Assert-ReviewInputs {
+    if (-not $ValidateFirst) { return }
+    $actual = (& git -C $PSScriptRoot rev-parse HEAD | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actual -cne $testedSource) { throw 'El commit cambio durante la validacion.' }
+    $changes = @(& git -C $PSScriptRoot status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'El codigo versionado cambio durante la validacion.' }
+    foreach ($file in @($preflight,$dll)) {
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $testedHashes[$file]) { throw 'Un binario cambio durante la revision.' }
+    }
+}
+Assert-ReviewInputs
 function Read-Preflight {
     $lines = @(& $preflight)
     $code = $LASTEXITCODE
+    if ($code -eq 5) { throw 'Cambio la salida o el formato durante la revision. Repite con la salida fija.' }
     if ($code -notin @(0,3,4)) { throw "Preflight no utilizable (exit $code)." }
     $ids = @($lines | ForEach-Object {
         if ($_ -match '^Endpoint: (\{0\.0\.0\.00000000\}\.\{[0-9A-Fa-f-]{36}\})$') { $Matches[1] }
@@ -122,8 +150,11 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     $source = & git -C $PSScriptRoot rev-parse HEAD 2>$null
     if ($LASTEXITCODE -ne 0) { $source = 'unknown' }
 }
+Assert-ReviewInputs
 $status = @(
     'REVIEW ONLY - NOT INSTALLABLE',
+    "Combined local native validation: $ValidateFirst",
+    "Preflight SHA256: $((Get-FileHash -LiteralPath $preflight -Algorithm SHA256).Hash)",
     "Current source checkout: $source (does not establish binary provenance)",
     "Native DLL SHA256: $((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash)",
     "Preflight exit: $($first.Code)",

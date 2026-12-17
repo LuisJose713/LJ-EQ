@@ -47,11 +47,17 @@
 ; in the candidate store rather than assuming Windows merges properties.
 ; No SFX or MFX CLSID was declared by the reviewed inbox INF.
 ; This does not establish the absence of runtime or future effects.
-; HKR,"FX\0",%PKEY_FX_Association%,,%KSNODETYPE_SPEAKER%
+; Root association omitted in this CAPX candidate: Microsoft's CAPX
+; inbox migration example moves it to the context. Verify the selection
+; semantics of this specific USB/EFX configuration before staging.
 ; HKR,"FX\0",%PKEY_ItemNameDisplay%,,%OriginalFxName%
 ; HKR,"FX\0",%PKEY_SFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
 ; HKR,"FX\0",%PKEY_MFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
 ; HKR,"FX\0",%PKEY_Composite_EFX%,%REG_MULTI_SZ%,%SystemCLSID%
+; Software EFX streaming candidate: DEFAULT is the only permitted EFX
+; mode. This is conditional on the software endpoint mix being upstream
+; of hardware, not merely discovery-only registration.
+; HKR,"FX\0",%PKEY_EFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
 ;
 ; CAPX declaration candidate: Microsoft's documented inbox APO reuse
 ; example explicitly creates an empty User store under the context.
@@ -62,20 +68,19 @@
 ; HKR,"FX\0\%ProfileContext%",%PKEY_FX_Association%,,%KSNODETYPE_SPEAKER%
 ; HKR,"FX\0\%ProfileContext%\User",,,
 ;
-; UNRESOLVED: validate root FX association versus context-scoped
-; association against the Windows 11 CAPX rules before emitting an INF.
-; Microsoft forbids mixing legacy custom effect settings and CAPX
-; custom settings for one endpoint. Root registration metadata is not
-; a substitute for the context. Its inbox reuse example moves the
-; association into the context; do not assume both associations work
-; together for this separate EFX/USB extension without validation.
+; UNRESOLVED: confirm the context-only association with the separate
+; root registration metadata for this USB EFX extension in Windows.
+; Microsoft forbids mixing legacy custom settings with CAPX custom
+; settings on the same endpoint. Keep metadata separate from custom
+; settings; never add a duplicate legacy association as a workaround.
 ; Verify the desktop editor's access with the documented IMMDevice
 ; activation API and any applicable app capability/identity requirements.
 ; Do not use private registry writes, ACL edits or elevation as a fix.
 ;
 ; No FX wildcard, capture category, EP/MSEP modification, legacy slot
-; deletion, SFX/MFX class, or offload claim. EFX streaming modes are not
-; inferred from the inbox SFX/MFX modes.
+; deletion, SFX/MFX class, or offload claim. DEFAULT for software EFX
+; is derived from the documented EFX mode rule, not inferred from the
+; inbox SFX/MFX mode list.
 ;
 ; [Strings]
 ; Provider="LJ-EQ"
@@ -89,6 +94,7 @@
 ; PKEY_Composite_EFX="{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},15"
 ; PKEY_SFX_Streaming="{D3993A3F-99C2-4402-B5EC-A92A0367664B},5"
 ; PKEY_MFX_Streaming="{D3993A3F-99C2-4402-B5EC-A92A0367664B},6"
+; PKEY_EFX_Streaming="{D3993A3F-99C2-4402-B5EC-A92A0367664B},7"
 ; REG_MULTI_SZ=0x00010000
 ; DefaultMode="{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
 ; OriginalFxName="Microsoft Audio Home Theater Effects"

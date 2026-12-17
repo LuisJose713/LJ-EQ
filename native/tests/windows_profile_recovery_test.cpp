@@ -1,4 +1,5 @@
 #include "../windows/profile_dialog.hpp"
+#include "../windows/device_profile.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace studio_ui;
@@ -96,5 +97,16 @@ int main(){
     check(save_profile_protected(stereo_path,stereo2,48000));
     check(read_profile_bytes(profile_backup(stereo_path),raw)&&raw==stereo1);
     check(read_profile_bytes(stereo_path,raw)&&raw==stereo2);
+    // Exact case-insensitive GUID identity, no name collisions or path traversal.
+    const auto d1=device_profile_path(path,"{ABCDEF01-1234-5678-9ABC-DEF012345678}");
+    const auto d2=device_profile_path(path,"{ABCDEF02-1234-5678-9ABC-DEF012345678}");
+    check(!d1.empty()&&!d2.empty()&&d1!=d2&&d1!=path&&d1.parent_path()==dir);
+    check(d1==device_profile_path(path,"{abcdef01-1234-5678-9abc-def012345678}"));
+    check(device_profile_path(path,"../invalid").empty()&&device_profile_path({},"{abcdef01-1234-5678-9abc-def012345678}").empty());
+    check(save_profile_protected(d1,first,48000)&&save_profile_protected(d2,second,48000));
+    check(recover_profile(d1,48000,out,selected)==Recovery::primary&&out.bands[3].gain_db==0);
+    check(recover_profile(d2,48000,out,selected)==Recovery::primary&&out.bands[3].gain_db==24);
+    check(save_profile(d1,"damaged")&&recover_profile(d1,48000,out,selected)==Recovery::backup&&out.bands[3].gain_db==0);
+    check(recover_profile(d2,48000,out,selected)==Recovery::primary&&out.bands[3].gain_db==24);
     std::cout<<"OK: legacy and stereo recovery, downgrade prevention, damaged-file preservation, failed writes and unknown formats\n";
 }

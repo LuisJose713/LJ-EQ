@@ -57,6 +57,7 @@
 #include <ljeq/spectrum_advisor.hpp>
 #include <limits>
 #include "profile_dialog.hpp"
+#include "device_profile.hpp"
 #include "hifi_workspace_window.hpp"
 #include <array>
 #include <string>
@@ -83,7 +84,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
@@ -581,6 +582,7 @@ bool install_main_menu(HWND hwnd,App& a){
           config=group(root,L"&Configuración"),help=group(root,L"A&yuda");
     bool ok=file&&audio&&tools&&config&&help;
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
+        item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
@@ -2179,6 +2181,64 @@ void profile_file(HWND hwnd,App& a,bool save){
         SetWindowTextW(a.status,message.c_str());
     }catch(const std::exception&){SetWindowTextW(a.status,L"Error al gestionar el perfil");}
 }
+// Explicit commands only. No change to automatic switching, publication,
+// autosave or device drivers. Recheck the endpoint after modal UI and disk reads.
+bool device_profile_available(App& a,const studio_ui::DefaultReading& m){
+    return a.background_services&&!a.native_lab&&!a.live.active()&&!a.session.running()&&
+        a.monitor.running()&&m.endpoint_ready&&!m.cable&&!m.id.empty()&&!m.name.empty()&&
+        ljeq::endpoint_guid(m.guid)&&ljeq::deployment::output_format(m.rate,m.channels).supported()&&
+        m.id==a.output_id&&m.guid==a.output_guid&&m.rate==a.live_rate&&m.channels==a.output_channels&&
+        ljeq::deployment::allow_external_profile(m.native)&&a.apo.linked()&&!a.solo&&!a.audio_probe;
+}
+void device_profile_command(HWND hwnd,App& a,bool save){
+    try{
+        const auto m=a.monitor.read();
+        if(!device_profile_available(a,m)){
+            SetWindowTextW(a.status,L"Selecciona una salida física compatible y vinculada antes de gestionar su perfil");return;
+        }
+        const auto path=studio_ui::device_profile_path(a.session_path,m.guid);
+        if(path.empty()){SetWindowTextW(a.status,L"Almacenamiento de perfiles no disponible");return;}
+        const auto unchanged=[&]{
+            const auto current=a.monitor.read();
+            return device_profile_available(a,current)&&current.id==m.id&&current.guid==m.guid&&
+                current.rate==m.rate&&current.channels==m.channels;
+        };
+        ljeq::AdvancedProfile p{};
+        const auto recovery=studio_ui::recover_advanced_profile(path,m.rate,p);
+        if(save){
+            if(a.domain&&m.channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una salida estéreo");return;}
+            if(recovery==studio_ui::Recovery::unavailable||recovery==studio_ui::Recovery::incompatible){
+                SetWindowTextW(a.status,L"Perfil de dispositivo ilegible; archivos conservados");return;
+            }
+            if(recovery!=studio_ui::Recovery::missing&&studio_ui::message(hwnd,L"Perfil de dispositivo",
+                (L"¿Reemplazar el perfil guardado de "+m.name+L"? Se conservará una copia de seguridad.").c_str(),
+                L"Guardar",L"Cancelar",true)!=IDYES)return;
+            if(!unchanged()){SetWindowTextW(a.status,L"Cambió la salida; guardado cancelado");return;}
+            const auto raw=ljeq::AdvancedProfileCodec::encode(advanced(a),m.rate);
+            SetWindowTextW(a.status,studio_ui::save_profile_protected(path,raw,m.rate,true)?
+                L"Perfil de esta salida guardado":L"No se pudo guardar el perfil de esta salida");
+            return;
+        }
+        if(recovery!=studio_ui::Recovery::primary&&recovery!=studio_ui::Recovery::backup){
+            SetWindowTextW(a.status,L"No hay un perfil válido guardado para esta salida; EQ conservado");return;
+        }
+        if(p.domain&&m.channels!=2){SetWindowTextW(a.status,L"El perfil requiere una salida estéreo");return;}
+        if(studio_ui::message(hwnd,L"Perfil de dispositivo",
+            (std::wstring(recovery==studio_ui::Recovery::backup?L"Se recuperó una copia válida de ":L"Cargar perfil de ")+m.name+
+             L". Baja el volumen físico antes de aplicar una curva diferente.").c_str(),
+            L"Cargar",L"Cancelar",true)!=IDYES)return;
+        if(!unchanged()){SetWindowTextW(a.status,L"Cambió la salida; carga cancelada");return;}
+        if(a.session_dirty&&!save_session(a)){SetWindowTextW(a.status,L"No se pudo guardar la sesión actual");return;}
+        if(!unchanged()){SetWindowTextW(a.status,L"Cambió la salida; carga cancelada");return;}
+        const auto before=snapshot(a);
+        EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,
+            p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
+        if(!restore(a,next)){SetWindowTextW(a.status,L"Perfil incompatible; EQ conservado");return;}
+        a.history.record(before);a.active_preset=0;a.saved_name=L"Perfil de dispositivo";
+        refresh(hwnd,a);
+        SetWindowTextW(a.status,recovery==studio_ui::Recovery::backup?L"Copia de dispositivo recuperada":L"Perfil de esta salida cargado");
+    }catch(...){SetWindowTextW(a.status,L"No se pudo gestionar el perfil de dispositivo");}
+}
 void start_default(App& a){
     if(!a.background_services||a.live.active()||a.session.running()||GetTickCount64()<a.startup_deadline)return;
     a.monitor.set_analysis_enabled(!a.minimized);
@@ -3457,6 +3517,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
         else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
+        else if((id==device_save_cmd||id==device_load_cmd)&&lp==0)device_profile_command(hwnd,*a,id==device_save_cmd);
         else if(id==count_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
             const auto before=snapshot(*a);

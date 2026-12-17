@@ -29,10 +29,12 @@ HRESULT protected_audio_policy() noexcept {
     return ljeq::windows::protected_audio_policy_result(status,bytes,disabled);
 }
 void report(std::wostream& out,const wchar_t* label,HRESULT hr){out<<label<<L": 0x"<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill(L'0')<<static_cast<unsigned long>(hr)<<std::dec<<L"\n";}
-ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpoint,bool* isolated=nullptr){
+ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpoint,bool* isolated=nullptr,
+                                     std::vector<ljeq::deployment::FxSlotSnapshot>* snapshot=nullptr){
     using namespace ljeq::deployment;
     Inventory result;
     if(isolated)*isolated=false;
+    if(snapshot)snapshot->clear();
     constexpr std::wstring_view prefix=L"{0.0.0.00000000}.";
     if(endpoint.size()!=prefix.size()+38||!endpoint.starts_with(prefix)||
        !ljeq::effects::guid_text(endpoint.substr(prefix.size()))){result.complete=false;return result;}
@@ -49,11 +51,16 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
         std::array<wchar_t,4096> data{};DWORD bytes=sizeof(data),type=0;
         const auto rc=RegQueryValueExW(raw,name.c_str(),nullptr,&type,reinterpret_cast<BYTE*>(data.data()),&bytes);
         auto* endpoint_status=slot.id==7?&legacy_endpoint:slot.id==15?&composite_endpoint:nullptr;
-        if(rc==ERROR_FILE_NOT_FOUND){if(endpoint_status)*endpoint_status=SlotRead::absent;result.record(SlotRead::absent);continue;}
+        if(rc==ERROR_FILE_NOT_FOUND){
+            if(snapshot)snapshot->push_back({slot.id,SlotRead::absent,{}});
+            if(endpoint_status)*endpoint_status=SlotRead::absent;result.record(SlotRead::absent);continue;
+        }
         if(rc!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(data)||bytes%sizeof(wchar_t)){
+            if(snapshot)snapshot->push_back({slot.id,SlotRead::unknown,{}});
             result.record(SlotRead::unknown);continue;
         }
         const auto values=std::span(data).first(bytes/sizeof(wchar_t));
+        if(snapshot)snapshot->push_back({slot.id,SlotRead::present,std::vector<wchar_t>(values.begin(),values.end())});
         result.record(SlotRead::present,values,slot.composite);
         if(endpoint_status&&ljeq::effects::valid_list(values,slot.composite)){
             *endpoint_status=SlotRead::present;
@@ -387,7 +394,8 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     if(interface_known)out<<L"Connected MEDIA interface (present/enabled, exact match): "<<connected_interface<<L"\n";
     else out<<L"Connected MEDIA interface unresolved; do not infer endpoint topology or deployment scope.\n";
     out<<L"Connected interface evidence is advisory, not authorization to install an extension.\n";
-    const auto fx=inventory(out,id);
+    std::vector<ljeq::deployment::FxSlotSnapshot> fx_snapshot;
+    const auto fx=inventory(out,id,nullptr,&fx_snapshot);
     out<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     ljeq::WaveFormat mix{};
     bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported,mix);
@@ -419,6 +427,20 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
                 lab_candidate=false;out<<L"Connected MEDIA interface changed during review. Discard this report and retry.\n";return 5;
             }
         }
+        // Re-read the full ordered FX evidence after slow CAPX and PnP
+        // inspection, not just the endpoint ID or effect counts. Detect
+        // a new competing stage, reordering, or a changed slot status.
+        std::vector<ljeq::deployment::FxSlotSnapshot> final_fx;
+        std::wostringstream ignored;
+        const auto final_inventory=inventory(ignored,id,nullptr,&final_fx);
+        if(final_inventory.complete!=fx.complete||
+            !ljeq::deployment::same_fx_snapshot(fx_snapshot,final_fx)||
+            protected_audio_policy()!=protection||
+            (lab_candidate&&ljeq::windows::verify_native_lab_endpoint(id)!=S_OK)||
+            !current_render_endpoint(enumerator.Get(),id)){
+            lab_candidate=false;out<<L"FX inventory, audio protection or endpoint changed during review. Discard this report and retry.\n";return 5;
+        }
+        out<<L"FX slot evidence and audio protection rechecked (read-only).\n";
         out<<L"Default active render endpoint revalidated after inspection.\n";
         return code;
     };

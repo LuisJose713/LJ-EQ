@@ -7,6 +7,19 @@ namespace ljeq::deployment {
 // A read-only inventory, NOT authorization to install. Even an empty legacy
 // inventory does not rule out CAPX/OEM effects elsewhere in the driver package.
 enum class SlotRead { absent, present, unknown };
+// Exact ordered read-only evidence, including absent versus empty slots.
+// Identical snapshots reduce stale review risk but do not establish
+// an atomic transaction or authorize any change to the endpoint.
+struct FxSlotSnapshot {
+    unsigned id=0;
+    SlotRead status=SlotRead::unknown;
+    std::vector<wchar_t> data;
+    bool operator==(const FxSlotSnapshot&)const=default;
+};
+inline bool same_fx_snapshot(std::span<const FxSlotSnapshot> before,
+                             std::span<const FxSlotSnapshot> after) noexcept {
+    return before.size()==after.size()&&std::equal(before.begin(),before.end(),after.begin());
+}
 enum class Decision { inspect_failed, unsupported_format, existing_effects, unprovisioned, candidate_only };
 struct Inventory {
     bool complete=true,native=false,foreign=false;

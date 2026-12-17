@@ -7,6 +7,20 @@ int main(){
     constexpr wchar_t own[]=L"{4E3B829F-02FA-4B9D-B8E3-546623F1F96C}";
     constexpr wchar_t other[]=L"{00000000-1111-2222-3333-444444444444}";
     constexpr wchar_t mixed[]=L"{4E3B829F-02FA-4B9D-B8E3-546623F1F96C}\0{00000000-1111-2222-3333-444444444444}\0";
+    const std::vector<FxSlotSnapshot> initial_fx{
+        {7,SlotRead::absent,{}},{15,SlotRead::present,std::vector<wchar_t>(std::begin(mixed),std::end(mixed))}};
+    check(same_fx_snapshot(initial_fx,initial_fx));
+    auto observed_fx=initial_fx;
+    observed_fx[0].status=SlotRead::unknown;
+    check(!same_fx_snapshot(initial_fx,observed_fx));
+    observed_fx=initial_fx;observed_fx[0].status=SlotRead::present;
+    check(!same_fx_snapshot(initial_fx,observed_fx));
+    observed_fx=initial_fx;observed_fx[1].data[1]=L'0';
+    check(!same_fx_snapshot(initial_fx,observed_fx));
+    observed_fx=initial_fx;std::swap(observed_fx[0],observed_fx[1]);
+    check(!same_fx_snapshot(initial_fx,observed_fx));
+    observed_fx=initial_fx;observed_fx.pop_back();
+    check(!same_fx_snapshot(initial_fx,observed_fx));
     Inventory i;check(i.assess(true,true,true)==Decision::unprovisioned);
     i.record(SlotRead::absent);i.record(SlotRead::present,own);
     check(i.native&&!i.foreign&&i.complete&&i.effects==1);

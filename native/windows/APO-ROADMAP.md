@@ -261,3 +261,23 @@ lab guard, not before it. Reject incomplete success HRESULTs for endpoint
 and mix discovery. This is best-effort read-only evidence, not an atomic
 installation/authorization check. No writes, driver changes or audio-path
 changes. Windows CI and physical validation pending.
+
+
+## Private-use native deployment: signing decision and remaining gates (2026-12-17)
+
+The owner needs a personal Windows equalizer, not retail Windows Update distribution. Microsoft documents that test-only attestation can process PETrust and DRM levels, requires an EV certificate for submission, and does not establish Windows Certification or hardware compatibility. HLK/WHCP remains the recommended certification route for a final certified product. Do not assume that a PETrust request in the INF, self-signed development catalog, or ordinary successful Authenticode verification proves protected-audio acceptance.
+
+Official references:
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-attestation
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-signatureattributes-section
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-validate
+
+Acceptance order (all steps must be evidenced separately):
+1. Freeze the exact tested source and build identity; validate x64 lab DLL and INF using the existing developer scripts. The current private self-signed package is development-only and not accepted as a production signing result.
+2. For a personal test, obtain authorized Hardware Dev Center access and eligible EV submission identity; request the applicable signing attributes through the documented attestation path, if eligible. No credentials, key export, submission, certificate purchase or security-policy changes in CI. A returned signed package is still only a test candidate.
+3. Retain independently reviewed SHA-256 pins of the returned INF, CAT and DLL, plus submission identity, signature evidence and source provenance. Run verify-apo-package.ps1 with ExpectedInfSha256, ExpectedCatalogSha256 and ExpectedDllSha256 from that retained record; do not regenerate expected pins from the candidate being checked. Review the returned Microsoft signature separately. The verifier does not authorize deployment or certify PETrust.
+4. Independently review the exact active hardware, OEM extension authorization, ordered effect chains, endpoint topology and CAPX provisioning. Preparar-integracion-native.ps1 saves original and rechecked preflight reports and INF-SHA256SUMS.txt. Incomplete inventory, shared-group impact, legacy overlap and missing authorized extension remain blockers. Never modify or replace an OEM-signed INF in place.
+5. Prove protected-audio loading, real PCM effect execution, neutralization, restart, reconnect, latency and rollback on the intended device with existing Windows protections intact. Only then wire native-first fallback and automate installation on supported hardware. No claim of universal support from synthetic Actions tests.
+
+Evidence checkpoint: Actions #165 (50092303264) succeeded at 49a7cb8, including synthetic package hash and OEM file-integrity checks. The later routing recheck needs its own CI result. Neither run submits to Microsoft, installs a driver or demonstrates real audible processing. The external route remains the working fallback.

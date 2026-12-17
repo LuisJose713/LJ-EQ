@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/native-apo-tests.yml'
+      - 'native/windows/APO-ROADMAP.md'
       - 'native/windows/apo_*'
       - 'native/windows/review-apo-rollback.ps1'
       - 'native/windows/plan_oem_apo.py'

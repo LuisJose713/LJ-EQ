@@ -100,6 +100,8 @@ class Engine {
     std::array<std::array<double,max_history>,max_channels> history{};
     std::size_t head=0,filled=0,history_size=0,replay_pos=0,replay_pending=0;
     static constexpr std::size_t replay_per_frame=4;
+    bool adaptive_replay=false;
+    std::size_t replay_limit=replay_per_frame;
     void advance(std::size_t& pos) const noexcept {if(++pos==history_size)pos=0;}
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
@@ -126,11 +128,23 @@ public:
     double min_gain() const noexcept {return block_min_gain;}
     double end_gain() const noexcept {return use_guard?guard.current_gain():use_lookahead?lookahead.current_gain():limiter.current_gain();}
     bool transitioning() const noexcept {return changing;}
+    // Quiescent opt-in for the isolated native host only. A replay frame
+    // costs one cascade per channel. Preserve the existing worst-case
+    // stage-evaluation budget, cap history catch-up at eight frames, and
+    // retain the full history and crossfade. No per-sample coefficient work.
+    void enable_adaptive_replay() noexcept {adaptive_replay=true;}
+    static std::size_t adaptive_replay_limit(const Prepared& p,std::size_t ch) noexcept {
+        if(ch<1||ch>max_channels||p.count<5||p.count>max_bands||!p.valid_domain(ch))return replay_per_frame;
+        const std::size_t stages=p.count+(ch==2?(p.domain==EqDomain::linked?p.count:p.second_count):0);
+        return std::min<std::size_t>(8,replay_per_frame*max_bands*ch/stages);
+    }
     // Returns false during warmup or fade; caller coalesces pending changes.
-    // No bulk history replay here: at most four historical frames per live frame.
+    // Bounded history replay: four historical frames by default; the
+    // opt-in native policy budgets up to eight for smaller cascades.
     bool transition(const Prepared& p) noexcept {
         if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||!p.valid_domain(channels)||p.count<5||p.count>max_bands)return false;
         next={};next.p=p;fade=0;
+        replay_limit=adaptive_replay?adaptive_replay_limit(p,channels):replay_per_frame;
         if(p.same_filters(current.p)){
             next.z1=current.z1;next.z2=current.z2;replay_pending=0;
         }else {replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;}
@@ -141,7 +155,7 @@ public:
         bool over=false;block_min_gain=1;
         for(std::size_t f=0;f<frames;++f){
             if(changing){
-                for(std::size_t j=0;j<replay_per_frame&&replay_pending;++j){
+                for(std::size_t j=0;j<replay_limit&&replay_pending;++j){
                     double ignored_l=0,ignored_r=0;
                     next.pair(history[0][replay_pos],channels==2?history[1][replay_pos]:history[0][replay_pos],channels,ignored_l,ignored_r);
                     advance(replay_pos);--replay_pending;

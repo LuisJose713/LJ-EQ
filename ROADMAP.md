@@ -29,6 +29,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [ ] Document repair/rollback and detailed long-running Windows device-change acceptance. Follow [Reliability acceptance](docs/RELIABILITY-ACCEPTANCE.md). General owner acceptance recorded; no formal rollback test or release inferred.
 
 ## 0.7 Native Audio Engine
+- [x] Prepare resident native APO adaptive history replay: up to eight historical frames for smaller cascades, full-history/20 ms crossfade preserved, unchanged maximum full-cascade stage-evaluation budget. Ordinary Studio/cable path retains four. Exact-frame/reference PCM tests; CI and physical CPU-deadline validation pending.
 - [x] Add session-only native control timing and superseded-edit counts to diagnostics, plus a deterministic warmed-DSP band-edit completion budget across four sample rates. No change to audio processing or transition duration; CI pending.
 - [x] Laboratory CAPX control responsiveness: 30 ms static write budget (was 70 ms), deadline-driven worker wait and newest-edit coalescing after endpoint verification. Preserve 250 ms failure backoff and the DSP transition. Windows CI and physical host latency verification pending; no native activation.
 - [x] Native DSP and sixteen live bands, +/-24 dB

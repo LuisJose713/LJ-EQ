@@ -91,6 +91,7 @@ public:
     double end_gain() const noexcept {return engine.end_gain();}
     // Select before the first live submission, with both threads quiescent.
     void enable_latest() noexcept {latest_mode=true;}
+    void enable_native_adaptive_replay() noexcept {engine.enable_adaptive_replay();}
     bool submit(const Prepared& p) noexcept {if(latest_mode){latest.push(p);return true;}return queue.push(p);}
     std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
     void initialize_playback(PlaybackControl& state,const PlaybackPacket& initial) noexcept {

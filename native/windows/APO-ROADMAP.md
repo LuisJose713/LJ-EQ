@@ -239,3 +239,15 @@ A warmed isolated DSP fixture records frames to the completed band-edit
 revision at 44.1/48/96/192 kHz, bounded by history replay, existing crossfade
 and block rounding. Neither measurement includes physical notification,
 endpoint buffering or audible output. CI pending.
+
+## Native resident-host adaptive history catch-up
+The opt-in resident APO latest-control path budgets four to eight historical
+frames per live frame by the actual linked/split cascade sizes. The bound
+remains four full 16-band cascades per channel per live frame; full 16-band
+stereo stays at four. Ordinary Studio/cable builds retain the default four.
+The complete 40 ms history and 20 ms smooth crossfade are preserved. The
+8-band linked example has a theoretical ~25.7 ms warmed PCM completion
+instead of ~33.3 ms, before endpoint and notification delays. Exact-frame,
+reference-waveform and block-partition tests cover 5/8/12/16 bands, linked,
+L/R and M/S across four rates. This bounds stage evaluations, not actual
+CPU time or physical host deadlines; CI and real device evidence required.

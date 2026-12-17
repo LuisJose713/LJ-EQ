@@ -206,7 +206,14 @@ int32_t ljeq_latency_frames(ljeq_engine* e,uint32_t* frames){
     *frames=static_cast<uint32_t>(e->control.latency_frames());return LJEQ_OK;
 }
 int32_t ljeq_enable_latest_control(ljeq_engine* e){
-    if(!e||e->playback)return LJEQ_INVALID;e->control.enable_latest();return LJEQ_OK;
+    if(!e||e->playback)return LJEQ_INVALID;
+    e->control.enable_latest();
+#if defined(LJEQ_APO_RESIDENT_ENGINE)
+    // Only the experimental resident APO DLL, never the ordinary shared
+    // Studio/cable DSP build. The latest-control call is quiescent.
+    e->control.enable_native_adaptive_replay();
+#endif
+    return LJEQ_OK;
 }
 int32_t ljeq_submit(ljeq_engine* e,const ljeq_settings_v1* s){
     return ljeq_submit_revision(e,s,0);

@@ -51,11 +51,27 @@ def plan(raw, hardware_id):
             name = name.strip().lower()
             require(name not in strings, 'ambiguous Strings key')
             strings[name] = value.strip().strip('"')
-    prefix = r'HKR,InterfaceSetting\SysCustomizedFx\FX\0'
-    chain_prefix = prefix + ',%PKEY_CompositeFX_EndpointEffectClsid%,%REG_MULTI_SZ%,'
+    # Recognize the reviewed Realtek layouts explicitly. A shared render
+    # configuration can cover many outputs; a match is never authority
+    # to change all those endpoints. Capture paths are never candidates.
     lines = sections.get('intcazaudmodeladdreg', [])
-    chains = [line for line in lines if line.lower().startswith(chain_prefix.lower())]
-    require(len(chains) == 1, 'expected one render endpoint composite chain')
+    matches = []
+    for group in ('SysCustomizedFx', 'SysCustomizedFx_4'):
+        prefix = rf'HKR,InterfaceSetting\{group}\FX\0'
+        chain_prefix = prefix + ',%PKEY_CompositeFX_EndpointEffectClsid%,%REG_MULTI_SZ%,'
+        for line in lines:
+            if line.lower().startswith(chain_prefix.lower()):
+                matches.append((group, prefix, chain_prefix, line))
+    require(len(matches) == 1, 'expected one reviewed render endpoint composite chain')
+    group, prefix, chain_prefix, chain_line = matches[0]
+    chains = [chain_line]
+    # Enumerate every topology that references this group, rather than
+    # treating a shared group as a single physical endpoint.
+    topology = re.compile(r'^HKR,InterfaceSetting,([^,]+),0x10008,"' + re.escape(group) + r'"$', re.I)
+    render_topologies = [m.group(1) for line in lines if (m := topology.fullmatch(line))]
+    if group == 'SysCustomizedFx_4':
+        require(render_topologies, 'shared render group lacks reviewed topology mapping')
+    require(len({item.casefold() for item in render_topologies}) == len(render_topologies), 'duplicate render topology mapping')
     require(strings.get('pkey_compositefx_endpointeffectclsid', '').lower() == '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15', 'wrong EFX property key')
     require(strings.get('reg_multi_sz', '').lower() == '0x00010000', 'wrong list type')
     chain = []
@@ -71,6 +87,8 @@ def plan(raw, hardware_id):
     review = {'status': 'REVIEW_ONLY_NOT_INSTALLABLE', 'oem_sha256': hashlib.sha256(raw).hexdigest(),
             'hardware_id': hardware_id, 'install_section': install,
             'render_addreg_section': 'IntcAzAudModelAddReg',
+            'render_group': group, 'render_topologies': render_topologies,
+            'shared_render_group': len(render_topologies) > 1,
             'original_efx_chain': chain, 'proposed_efx_chain': chain + [NATIVE],
             'replace_render_line': {'before': chains[0], 'after': chains[0] + ',' + NATIVE},
             'add_render_context_line': prefix + '\\' + CONTEXT + ',%PKEY_FX_Association%,,%KSNODETYPE_ANY%',
@@ -78,7 +96,7 @@ def plan(raw, hardware_id):
             'add_component_section': component,
             'add_component_line': 'AddComponent = LJEQAPO,,LJEQAPO_Install',
             'component_registration': ['[LJEQAPO_Install]', 'ComponentIDs = VEN_LJEQ&CID_LAB_APO', 'Description = "LJ-EQ Native Audio Engine"'],
-            'blockers': ['Verify actual endpoint topology and full current FX chain, including SFX/MFX/offload.', 'Confirm OEM approval, CAPX user context provisioning and access.', 'Produce separate supported extension and signed component packages; validate WDK and rollback.', 'Run physical 16-band playback acceptance. Do not install this review plan.']}
+            'blockers': ['Verify actual endpoint topology and full current FX chain, including SFX/MFX/offload. A shared render group may affect other outputs.', 'Confirm OEM approval, CAPX user context provisioning and access.', 'Produce separate supported extension and signed component packages; validate WDK and rollback.', 'Run physical 16-band playback acceptance. Do not install this review plan.']}
     review['review_patch'] = extension_review_patch(text, review)
     return review
 

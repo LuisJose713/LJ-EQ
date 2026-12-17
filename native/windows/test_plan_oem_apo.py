@@ -3,7 +3,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from plan_oem_apo import review_backup
+from plan_oem_apo import plan, review_backup
 from test_oem_review_patch import ReviewPatchTests
 
 HARDWARE = r'INTELAUDIO\FUNC_01&VEN_10EC&DEV_1234&SUBSYS_12345678'
@@ -68,6 +68,34 @@ class BackupReview(unittest.TestCase):
         self.assertIn('+' + candidate['add_render_context_line'], patch)
         self.assertIn('+' + candidate['add_render_user_store_line'], patch)
         self.assertIn('+' + candidate['add_component_line'], patch)
+
+    def test_numbered_render_group_is_review_only(self):
+        numbered = BASE.replace('SysCustomizedFx', 'SysCustomizedFx_4').replace(
+            '[IntcAzAudModelAddReg]',
+            '[IntcAzAudModelAddReg]\n'
+            'HKR,InterfaceSetting,PrimaryLineOutTopo,0x10008,"SysCustomizedFx_4"\n'
+            'HKR,InterfaceSetting,FrontPanelHeadphoneTopo,0x10008,"SysCustomizedFx_4"')
+        capture = r'HKR,InterfaceSetting\SysRecCustomizedFx_4\FX\0,%PKEY_CompositeFX_EndpointEffectClsid%,%REG_MULTI_SZ%,%OEM_EFX%'
+        numbered = numbered.replace('[Strings]', capture + '\n[Strings]')
+        candidate = plan(numbered.encode(), HARDWARE)
+        self.assertEqual(candidate['render_group'], 'SysCustomizedFx_4')
+        self.assertEqual(candidate['render_topologies'], ['PrimaryLineOutTopo', 'FrontPanelHeadphoneTopo'])
+        self.assertTrue(candidate['shared_render_group'])
+        self.assertEqual(candidate['status'], 'REVIEW_ONLY_NOT_INSTALLABLE')
+        self.assertNotIn('+' + capture, candidate['review_patch'])
+        self.assertIn(r'SysCustomizedFx_4\FX\0', candidate['add_render_context_line'])
+        with self.assertRaises(ValueError):
+            plan(BASE.replace('SysCustomizedFx', 'SysCustomizedFx_4').encode(), HARDWARE)
+        # Multiple reviewed output groups remain ambiguous.
+        original = r'HKR,InterfaceSetting\SysCustomizedFx\FX\0,%PKEY_CompositeFX_EndpointEffectClsid%,%REG_MULTI_SZ%,%OEM_EFX%'
+        with self.assertRaises(ValueError):
+            plan(numbered.replace('[Strings]', original + '\n[Strings]').encode(), HARDWARE)
+
+    def test_duplicate_extension_id_stays_blocked(self):
+        result = self.review([('other.inf', OTHER),
+                              ('older.inf', OTHER + '\n; older package')])
+        self.assertEqual(result['status'], 'BLOCKED_AMBIGUOUS')
+        self.assertIsNone(result['candidate'])
 
     def test_conflicting_extension_is_blocked(self):
         result = self.review([('other.inf', OTHER + '\nHKR,FX, %PKEY_CompositeFX_EndpointEffectClsid%,0x10000,x')])

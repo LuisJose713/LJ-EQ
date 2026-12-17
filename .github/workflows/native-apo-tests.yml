@@ -79,7 +79,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           $pdb = Get-Item -LiteralPath 'apo-qa/Release/ljeq_apo_com_trial.pdb'
           if ($pdb.PSIsContainer -or $pdb.Length -le 0) { throw 'Missing Release APO symbols' }
-          Get-FileHash -LiteralPath $pdb.FullName -Algorithm SHA256
+          $dll = (Resolve-Path 'apo-qa/Release/ljeq_apo_com_trial.dll').Path
+          $hashes = Get-FileHash -LiteralPath @($dll,$pdb.FullName) -Algorithm SHA256
+          $hashes | Format-Table -AutoSize
+          $hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ljeq-tested-build.json') -Encoding UTF8
       - name: Verify DSP, IPC, CAPX, editor and routing policy
         shell: pwsh
         run: |
@@ -102,6 +105,11 @@ jobs:
           $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
           & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
           if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
+          $pins = @(Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ljeq-tested-build.json') -Raw | ConvertFrom-Json)
+          if ($pins.Count -ne 2) { throw 'Missing tested artifact hashes' }
+          foreach ($pin in $pins) {
+            if ((Get-FileHash -LiteralPath $pin.Path -Algorithm SHA256).Hash -ine $pin.Hash) { throw 'Tested APO artifact changed' }
+          }
           Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
       - name: Verify local diagnostic entry points without changing runner audio
         shell: pwsh

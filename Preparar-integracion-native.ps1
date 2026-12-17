@@ -1,14 +1,19 @@
 # REVIEW ONLY: collect exact active render-device evidence and stage an
 # unsigned component if trusted WDK tools are installed. No device writes.
 [CmdletBinding()]
-param([switch]$ValidateFirst)
+param([switch]$ValidateFirst,[switch]$NoInstallTools)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'native\windows\ensure-wdk-tools.ps1')
 $testedSource = $null
 if ($ValidateFirst) {
     $testedSource = (& git -C $PSScriptRoot rev-parse HEAD | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $testedSource -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') { throw 'No se pudo identificar el commit.' }
     $changes = @(& git -C $PSScriptRoot status --porcelain --untracked-files=no)
     if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'La revision requiere archivos versionados sin cambios locales.' }
+    # Explicit development workflow: provision only missing compatible tools.
+    # Ordinary read-only review remains download-free; -NoInstallTools also
+    # permits an offline lab build without changing the developer toolchain.
+    if (-not $NoInstallTools) { $null = Ensure-LjeqKitTools }
     & (Join-Path $PSScriptRoot 'Validar-apo-propio.ps1')
     $build = Join-Path $PSScriptRoot 'native-apo-local-build\Release'
 } else {
@@ -79,20 +84,6 @@ function Resolve-Media([string]$Endpoint) {
     }
     throw 'No se encontro ancestro MEDIA verificable.'
 }
-function Find-MicrosoftTool([string]$Name) {
-    $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10'
-    $roots = @((Join-Path $kits 'bin'),(Join-Path $kits 'tools')) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
-    if (-not $roots) { return $null }
-    foreach ($item in @(Get-ChildItem -LiteralPath $roots -Recurse -File -Filter $Name -ErrorAction SilentlyContinue |
-            Where-Object { $_.Directory.Name -in @('x64','x86') } | Sort-Object FullName -Descending)) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-        $sig = Get-AuthenticodeSignature -LiteralPath $item.FullName
-        if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
-            return $item.FullName
-        }
-    }
-    return $null
-}
 function Copy-ReviewInf([string]$Name,[string]$Destination) {
     if ($Name -notmatch '^[A-Za-z0-9_.-]+\.inf$') { throw 'INF no valido.' }
     $item = Get-Item -LiteralPath (Join-Path (Join-Path $env:windir 'INF') $Name)
@@ -135,8 +126,8 @@ if ($first.Endpoint -cne $after.Endpoint -or $media.InstanceId -ine $recheck.Ins
     'INVALIDATED: endpoint or driver changed during review.' | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt')
     throw 'La salida o el controlador cambio durante la revision. Reintenta.'
 }
-$verify = Find-MicrosoftTool 'infverif.exe'
-$catTool = Find-MicrosoftTool 'inf2cat.exe'
+$verify = Find-LjeqKitTool 'infverif.exe'
+$catTool = Find-LjeqKitTool 'inf2cat.exe'
 $component = 'Not generated: trusted WDK tools unavailable.'
 if ($verify -and $catTool) {
     try {

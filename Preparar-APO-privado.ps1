@@ -5,20 +5,17 @@ param(
     [string]$CertificateThumbprint,
     [string]$InfVerif,
     [string]$Inf2Cat,
-    [string]$SignTool
+    [string]$SignTool,
+    [switch]$NoInstallTools
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'native\windows\ensure-wdk-tools.ps1')
 function Require-MicrosoftTool([string]$Explicit,[string]$Name) {
     $paths = @()
     if ($Explicit) { $paths = @($Explicit) }
     else {
-        $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
-        $roots = @((Join-Path $kits 'bin'),(Join-Path $kits 'tools')) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
-        if ($roots) {
-            $paths = @(Get-ChildItem -LiteralPath $roots -Recurse -File -Filter $Name |
-                Where-Object { $_.Directory.Name -in @('x64','x86') } |
-                Sort-Object FullName -Descending | ForEach-Object FullName)
-        }
+        $found = Find-LjeqKitTool $Name
+        if ($found) { $paths = @($found) }
     }
     foreach ($path in $paths) {
         $item = Get-Item -LiteralPath $path
@@ -43,6 +40,7 @@ function Assert-PrivateSigner([string]$Path,[string]$Thumbprint) {
     }
 }
 if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true') { throw 'La clave privada debe crearse solo en el PC del propietario.' }
+if (-not $NoInstallTools -and -not ($InfVerif -or $Inf2Cat -or $SignTool)) { $null = Ensure-LjeqKitTools }
 $verify = Require-MicrosoftTool $InfVerif 'infverif.exe'
 $catTool = Require-MicrosoftTool $Inf2Cat 'inf2cat.exe'
 $sign = Require-MicrosoftTool $SignTool 'signtool.exe'

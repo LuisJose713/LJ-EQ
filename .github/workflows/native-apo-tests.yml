@@ -30,6 +30,8 @@ on:
       - 'Comprobar-APO-local.ps1'
       - 'Comprobar-APO-local.cmd'
       - 'Preparar-APO-privado.ps1'
+      - 'Preparar-integracion-native.ps1'
+      - 'native/windows/ensure-wdk-tools.ps1'
       - 'native/windows/*apo-package.ps1'
       - 'native/src/**'
       - 'native/include/**'
@@ -42,6 +44,7 @@ on:
       - 'Validar-apo-propio.ps1'
       - 'Comprobar-APO-local.*'
       - 'Preparar-APO-privado.ps1'
+      - 'Preparar-integracion-native.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -98,11 +101,37 @@ jobs:
         run: |
           & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
           if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
-          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1')) {
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1')) {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
           }
+          # Pure fixture: sourcing never downloads; stub discovery and installer.
+          . ./native/windows/ensure-wdk-tools.ps1
+          $script:installedKits = @()
+          $script:sdkReady = $false
+          $script:wdkReady = $false
+          function Get-LjeqKitState {
+            [pscustomobject]@{SdkReady=$script:sdkReady; SignTool='sign'; InfVerif=if($script:wdkReady){'verif'}; Inf2Cat=if($script:wdkReady){'cat'}}
+          }
+          function Install-LjeqMicrosoftKit([string]$Kit) {
+            $script:installedKits += $Kit
+            if ($Kit -eq 'SDK') {$script:sdkReady=$true} else {$script:wdkReady=$true}
+          }
+          $state = Ensure-LjeqKitTools
+          if (($script:installedKits -join ',') -ne 'SDK,WDK' -or -not $state.Inf2Cat) { throw 'Kit order regression' }
+          $script:installedKits = @()
+          $null = Ensure-LjeqKitTools
+          if ($script:installedKits.Count) { throw 'Unnecessary reinstall' }
+          $script:wdkReady = $false
+          $null = Ensure-LjeqKitTools
+          if (($script:installedKits -join ',') -ne 'WDK') { throw 'Existing SDK was not reused' }
+          $script:sdkReady = $false
+          $script:installedKits = @()
+          function Install-LjeqMicrosoftKit([string]$Kit) { $script:installedKits += $Kit }
+          $failed = $false
+          try { $null = Ensure-LjeqKitTools } catch { $failed = $true }
+          if (-not $failed -or ($script:installedKits -join ',') -ne 'SDK') { throw 'Missing SDK must block WDK' }
           exit 0
       - name: Verify read-only OEM backup planning
         shell: pwsh

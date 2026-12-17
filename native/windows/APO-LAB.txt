@@ -38,3 +38,14 @@ The diagnostic can also initialize a non-persistent shared audio client
 without starting playback, to read the effect types Windows reports for
 that session. This may be unavailable on older Windows or busy devices.
 No effect states, volumes, driver settings or system defaults are changed.
+
+Automatic developer prerequisites:
+  .\Preparar-integracion-native.ps1 -ValidateFirst
+Checks the Microsoft SDK/WDK 26100 tools for Visual Studio 2022. Missing
+kits are downloaded from the official Microsoft 26100.6584 links, with
+Authenticode verification before launching the installers. Accept UAC
+if requested; no automatic reboot. Existing compatible kits are reused.
+Use -NoInstallTools for an offline review/build. No audio driver installation,
+certificate trust changes or APO registration. The ordinary Studio installer
+and runtime do not download developer kits. Private-signing preparation also
+uses the helper unless explicit tool paths or -NoInstallTools are supplied.

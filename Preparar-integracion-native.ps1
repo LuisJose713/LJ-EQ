@@ -80,9 +80,10 @@ function Resolve-Media([string]$Endpoint) {
     throw 'No se encontro ancestro MEDIA verificable.'
 }
 function Find-MicrosoftTool([string]$Name) {
-    $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin'
-    if (-not (Test-Path -LiteralPath $kits)) { return $null }
-    foreach ($item in @(Get-ChildItem -LiteralPath $kits -Recurse -File -Filter $Name -ErrorAction SilentlyContinue |
+    $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10'
+    $roots = @((Join-Path $kits 'bin'),(Join-Path $kits 'tools')) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+    if (-not $roots) { return $null }
+    foreach ($item in @(Get-ChildItem -LiteralPath $roots -Recurse -File -Filter $Name -ErrorAction SilentlyContinue |
             Where-Object { $_.Directory.Name -in @('x64','x86') } | Sort-Object FullName -Descending)) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         $sig = Get-AuthenticodeSignature -LiteralPath $item.FullName

@@ -12,9 +12,10 @@ function Require-MicrosoftTool([string]$Explicit,[string]$Name) {
     $paths = @()
     if ($Explicit) { $paths = @($Explicit) }
     else {
-        $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-        if (Test-Path -LiteralPath $kits) {
-            $paths = @(Get-ChildItem -LiteralPath $kits -Recurse -File -Filter $Name |
+        $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10'
+        $roots = @((Join-Path $kits 'bin'),(Join-Path $kits 'tools')) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+        if ($roots) {
+            $paths = @(Get-ChildItem -LiteralPath $roots -Recurse -File -Filter $Name |
                 Where-Object { $_.Directory.Name -in @('x64','x86') } |
                 Sort-Object FullName -Descending | ForEach-Object FullName)
         }

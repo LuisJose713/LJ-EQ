@@ -265,7 +265,7 @@ jobs:
           $tokens = $null; $errors = $null
           $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-integracion-native.ps1').Path,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { throw "Invalid integration review: $errors" }
-          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies','Assert-StablePreflight')) {
+          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies','Assert-StablePreflight','Get-ReviewArtifactHash','Get-CombinedSubmissionPins')) {
             $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
             if ($helper.Count -ne 1) { throw "Missing review helper: $name" }
             . ([scriptblock]::Create($helper[0].Extent.Text))
@@ -309,6 +309,24 @@ jobs:
               $rejected = $_.Exception.Message -eq 'Inventario INF cambio durante la revision.'
             }
             if (-not $rejected) { throw 'Unexpected INF accepted' }
+            $component = Join-Path $root 'component'
+            New-Item -ItemType Directory -Path $component | Out-Null
+            foreach ($name in @('LJEQ-ApoComponent.inf','LJEQ-ApoComponent.cat','ljeq_apo_com_trial.dll','ljeq_apo_com_trial.pdb')) {
+              [IO.File]::WriteAllText((Join-Path $component $name),'synthetic only')
+            }
+            $dll = Join-Path $component 'ljeq_apo_com_trial.dll'
+            $pdb = Join-Path $component 'ljeq_apo_com_trial.pdb'
+            $dllHash = Get-ReviewArtifactHash $dll 50MB
+            $pdbHash = Get-ReviewArtifactHash $pdb 256MB
+            $pins = Get-CombinedSubmissionPins $component $pdb $dllHash $pdbHash
+            if ($pins.Count -ne 4 -or $pins.Dll -ne $dllHash -or $pins.Pdb -ne $pdbHash) { throw 'Combined review pin regression' }
+            foreach ($target in @($dll,$pdb)) {
+              [IO.File]::WriteAllText($target,'changed')
+              $rejected = $false
+              try { $null = Get-CombinedSubmissionPins $component $pdb $dllHash $pdbHash } catch { $rejected = $_.Exception.Message -like 'Submission differs*' }
+              if (-not $rejected) { throw 'Changed tested artifact accepted' }
+              [IO.File]::WriteAllText($target,'synthetic only')
+            }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force
           }

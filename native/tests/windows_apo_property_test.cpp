@@ -154,6 +154,12 @@ void test_advanced_ownership_during_read(std::u16string_view endpoint,const ljeq
     check(verify()==conflict);
 }
 int main(){
+    // Pure command dispatch: listing can never be mistaken for lab admission.
+    check(preflight_mode(1)==PreflightMode::inspect_default);
+    check(preflight_mode(2,"--lab-ready")==PreflightMode::lab_ready);
+    check(preflight_mode(2,"--list-render")==PreflightMode::list_render);
+    check(preflight_mode(2,"--install")==PreflightMode::invalid);
+    check(preflight_mode(3,"--list-render")==PreflightMode::invalid);
     // Pure policy fixtures: no registry reads or changes in CI.
     check(protected_audio_policy_result(ERROR_FILE_NOT_FOUND,0,0)==S_OK);
     check(protected_audio_policy_result(ERROR_SUCCESS,sizeof(DWORD),0)==S_OK);

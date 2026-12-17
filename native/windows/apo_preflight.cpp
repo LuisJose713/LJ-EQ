@@ -522,3 +522,72 @@ ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(){
     catch(...){result.code=2;out<<L"Preflight aborted. No changes made.\n";}
     result.detail=out.str();return result;
 }
+
+int ljeq::windows::inspect_render_candidates(std::wostream& out){
+    using Microsoft::WRL::ComPtr;
+    const auto initialized=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(FAILED(initialized)){report(out,L"COM",initialized);return 2;}
+    struct Apartment{~Apartment(){CoUninitialize();}} apartment;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    auto hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(enumerator.GetAddressOf()));
+    if(hr!=S_OK||!enumerator){report(out,L"Enumerator",hr==S_OK?E_UNEXPECTED:require_complete(hr));return 2;}
+    ComPtr<IMMDeviceCollection> devices;
+    hr=enumerator->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,devices.GetAddressOf());
+    if(hr!=S_OK||!devices){report(out,L"Render enumeration",hr==S_OK?E_UNEXPECTED:require_complete(hr));return 2;}
+    UINT count=0;hr=devices->GetCount(&count);
+    if(hr!=S_OK||count>256){report(out,L"Render count",hr==S_OK?E_INVALIDARG:require_complete(hr));return 2;}
+    out<<L"READ-ONLY RENDER INVENTORY - NOT DEPLOYMENT APPROVAL\n";
+    report(out,L"Protected audio test override check",protected_audio_policy());
+    bool complete=true;
+    unsigned inspected=0;
+    std::vector<std::wstring> seen;
+    for(UINT i=0;i<count;++i){
+        ComPtr<IMMDevice> device;
+        hr=devices->Item(i,device.GetAddressOf());
+        if(hr!=S_OK||!device){complete=false;continue;}
+        LPWSTR raw=nullptr;hr=device->GetId(&raw);
+        struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{raw};
+        if(hr!=S_OK||!raw||!*raw){complete=false;continue;}
+        const std::wstring id(raw);
+        if(std::find(seen.begin(),seen.end(),id)!=seen.end()||
+            verify_startup_endpoint(device.Get(),id)!=S_OK){complete=false;continue;}
+        seen.push_back(id);
+        std::wostringstream detail;
+        detail<<L"Endpoint: "<<id<<L"\n";
+        ComPtr<IPropertyStore> properties;
+        if(device->OpenPropertyStore(STGM_READ,properties.GetAddressOf())==S_OK&&properties){
+            PropertyValue name;
+            if(properties->GetValue(PKEY_Device_FriendlyName,&name.value)==S_OK&&
+                name.value.vt==VT_LPWSTR&&name.value.pwszVal)
+                detail<<L"Name: "<<name.value.pwszVal<<L"\n";
+        }
+        std::vector<deployment::FxSlotSnapshot> before,after;
+        const auto fx=inventory(detail,id,nullptr,&before);
+        WaveFormat mix{};bool supported=false;
+        const bool format_known=inspect_format(detail,device.Get(),supported,mix,false);
+        ComPtr<IPropertyStore> capx;
+        const auto capx_status=open_user_profile_store(device.Get(),STGM_READ,capx.GetAddressOf());
+        report(detail,L"LJ-EQ CAPX user store read",capx_status);
+        std::wostringstream ignored;
+        WaveFormat final_mix{};bool final_supported=false;
+        const bool final_known=inspect_format(ignored,device.Get(),final_supported,final_mix,false);
+        const auto final_fx=inventory(ignored,id,nullptr,&after);
+        if(verify_startup_endpoint(device.Get(),id)!=S_OK||
+            final_known!=format_known||final_supported!=supported||
+            (format_known&&final_mix!=mix)||fx.complete!=final_fx.complete||
+            !deployment::same_fx_snapshot(before,after)){
+            complete=false;out<<L"Endpoint changed during inventory; discard its row: "<<id<<L"\n";continue;
+        }
+        detail<<L"Default multimedia render at check: "<<(current_render_endpoint(enumerator.Get(),id)?L"yes":L"no or unavailable")<<L"\n";
+        detail<<L"Mix format supported: "<<(format_known?(supported?L"yes":L"no"):L"unknown")<<L"\n";
+        detail<<L"FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"\n";
+        detail<<L"Independent endpoint review: "<<
+            (!fx.complete||!format_known?L"insufficient evidence":
+             !supported?L"unsupported mix":
+             fx.native_count||fx.external_eq_count||fx.foreign?L"existing effects require review":
+             L"no effects detected in inspected slots; provisioning and full review still required")<<L"\n\n";
+        out<<detail.str();++inspected;
+    }
+    out<<L"Inspected "<<inspected<<L" of "<<count<<L" active render endpoints. No streams initialized or settings changed.\n";
+    return complete?0:5;
+}

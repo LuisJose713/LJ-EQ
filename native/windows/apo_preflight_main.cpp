@@ -3,8 +3,11 @@
 #include <string_view>
 int main(int argc,char** argv){
     try{
-        const bool lab=argc==2&&std::string_view(argv[1])=="--lab-ready";
-        if(argc!=1&&!lab){std::wcerr<<L"Unknown argument. No changes made.\n";return 64;}
+        using namespace ljeq::windows;
+        const auto mode=preflight_mode(argc,argc==2?std::string_view(argv[1]):std::string_view{});
+        if(mode==PreflightMode::invalid){std::wcerr<<L"Unknown argument. No changes made.\n";return 64;}
+        if(mode==PreflightMode::list_render)return inspect_render_candidates(std::wcout);
+        const bool lab=mode==PreflightMode::lab_ready;
         const auto r=ljeq::windows::inspect_native_audio();
         std::wcout<<r.detail;
         return r.code==0&&lab&&!r.lab_candidate?6:r.code;

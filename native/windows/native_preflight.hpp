@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <string_view>
+#include <ostream>
 #include <windows.h>
 namespace ljeq::windows {
 struct NativePreflightReport {
@@ -12,6 +13,17 @@ struct NativePreflightReport {
 // Code 0 only means the profile store was readable, not playback readiness.
 // Code 5 invalidates stale endpoint/format evidence, including failed CAPX reads.
 NativePreflightReport inspect_native_audio();
+// Separate inventory of active render endpoints. No stream initialization,
+// default-device change, CAPX write or admission to native processing.
+int inspect_render_candidates(std::wostream& out);
+enum class PreflightMode { inspect_default, lab_ready, list_render, invalid };
+inline PreflightMode preflight_mode(int argc,std::string_view option={}) noexcept {
+    if(argc==1)return PreflightMode::inspect_default;
+    if(argc!=2)return PreflightMode::invalid;
+    if(option=="--lab-ready")return PreflightMode::lab_ready;
+    if(option=="--list-render")return PreflightMode::list_render;
+    return PreflightMode::invalid;
+}
 // Classify the read-only protected-audio test override query. An absent
 // override is normal; an enabled, malformed or unreadable one blocks lab
 // admission. This does not prove the current audio process is protected.

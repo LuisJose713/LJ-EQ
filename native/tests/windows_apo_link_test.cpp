@@ -92,6 +92,18 @@ int main() try {
         check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header+"# transient contention",
               "worker recovers temporary file sharing conflict without GUI retry");
     }
+    // Drain the preceding fallback notification, then keep edits arriving
+    // faster than the fallback interval. It must still notify while dragging.
+    const auto idle_until=std::chrono::steady_clock::now()+std::chrono::milliseconds(350);
+    std::this_thread::sleep_until(idle_until);
+    const auto before_notifications=link.notifications();
+    const auto drag_until=std::chrono::steady_clock::now()+std::chrono::milliseconds(900);
+    unsigned edit=0;
+    while(std::chrono::steady_clock::now()<drag_until){
+        link.publish(header+"# continuous edit "+std::to_string(++edit));
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    check(link.notifications()>before_notifications,"fallback watcher notification not starved by continuous edits");
     link.publish(header+"# next edit");
     check(link.neutral()&&read(profile)==header,"neutral wins before a route switch");
     write(root,original);

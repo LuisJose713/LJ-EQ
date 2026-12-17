@@ -1,6 +1,7 @@
 #pragma once
 #include "profile_dialog.hpp"
 #include <ljeq/system_profile.hpp>
+#include <ljeq/apo_factory_defaults.hpp>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -14,7 +15,7 @@ public:
     enum class WriteState { idle, pending, applied, failed };
 private:
     std::filesystem::path directory;
-    bool linked_=false,pre_hook_=false,legacy_hook_=false;
+    bool linked_=false,pre_hook_=false,legacy_hook_=false,factory_defaults_=false;
     std::mutex mutex;
     std::condition_variable changed;
     std::thread writer;
@@ -46,6 +47,15 @@ private:
         text.resize(static_cast<std::size_t>(size.QuadPart));DWORD n=0;
         return ReadFile(h,text.data(),static_cast<DWORD>(text.size()),&n,nullptr)&&n==text.size()&&
             text.find('\0')==std::string::npos&&!text.starts_with("\xff\xfe")&&!text.starts_with("\xfe\xff");
+    }
+    static bool read_regular(const std::filesystem::path& path,std::string& text){
+        const auto h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return false;
+        BY_HANDLE_FILE_INFORMATION info{};
+        const bool ok=GetFileType(h)==FILE_TYPE_DISK&&GetFileInformationByHandle(h,&info)&&
+            !(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&read_handle(h,text);
+        CloseHandle(h);return ok;
     }
     bool owned() const {
         std::ifstream file(directory/filename,std::ios::binary);
@@ -137,7 +147,7 @@ public:
         if(writer.joinable())writer.join();
     }
     void discover(){
-        linked_=false;pre_hook_=false;legacy_hook_=false;
+        linked_=false;pre_hook_=false;legacy_hook_=false;factory_defaults_=false;
         if(directory.empty())directory=config_directory();
         if(directory.empty())return;
         const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
@@ -147,12 +157,50 @@ public:
             return;
         }
         std::string text;const bool ok=read_handle(file,text);CloseHandle(file);
-        if(ok){linked_=includes_profile(text)&&owned();legacy_hook_=text.find(legacy_hook)!=text.npos;pre_hook_=text.find(hook)!=text.npos||text.find(extra_pre_hook)!=text.npos;}
+        if(ok){
+            linked_=includes_profile(text)&&owned();legacy_hook_=text.find(legacy_hook)!=text.npos;
+            pre_hook_=text.find(hook)!=text.npos||text.find(extra_pre_hook)!=text.npos;
+            std::string example;
+            factory_defaults_=read_regular(directory/L"example.txt",example)&&ljeq::apo_factory::stock_configuration(text,example);
+        }
     }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     const std::filesystem::path& config_path()const noexcept{return directory;}
     bool linked()const noexcept{return linked_;}
     bool supports_pre_mix()const noexcept{return linked_&&pre_hook_;}
+    bool factory_defaults()const noexcept{return factory_defaults_;}
+    // Explicit consent only: removing stock attenuation can increase volume.
+    // Lock both inputs against writers, retain a no-overwrite backup and
+    // atomically replace only an exact stock root. Never edit example.txt.
+    bool neutralize_factory(){
+        if(directory.empty())return false;
+        const auto root=directory/L"config.txt",example_path=directory/L"example.txt";
+        const auto backup=directory/L"config.LJ-EQ-factory-original.txt";
+        struct Handle{HANDLE h;~Handle(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}};
+        Handle root_file{CreateFileW(root.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+        Handle example_file{CreateFileW(example_path.c_str(),GENERIC_READ,FILE_SHARE_READ,
+            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+        const auto regular=[](HANDLE h){
+            BY_HANDLE_FILE_INFORMATION info{};
+            return h!=INVALID_HANDLE_VALUE&&GetFileType(h)==FILE_TYPE_DISK&&GetFileInformationByHandle(h,&info)&&
+                !(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+        };
+        std::string original,example;
+        if(!regular(root_file.h)||!regular(example_file.h)||!read_handle(root_file.h,original)||
+           !read_handle(example_file.h,example))return false;
+        const auto replacement=ljeq::apo_factory::neutralized(original,example);
+        if(!replacement)return false;
+        std::string saved;
+        if(!save_profile(backup,original,false)&&(!read_regular(backup,saved)||saved!=original))return false;
+        // A concurrent rename is not excluded by FILE_SHARE_DELETE. Recheck
+        // the path before replacement; never overwrite a detected change.
+        std::string current;
+        if(!read_regular(root,current)||current!=original)return false;
+        if(!save_profile(root,*replacement)||!read_regular(root,current)||current!=*replacement)return false;
+        factory_defaults_=false;
+        return true;
+    }
     DWORD write_access(bool root)const {
         if(directory.empty())return ERROR_PATH_NOT_FOUND;
         const auto path=directory/(root?L"config.txt":L"LJ-EQ-Studio.txt");
@@ -206,7 +254,7 @@ public:
         return ok;
     }
     // Automatic mode: use an already installed engine and preserve existing configuration.
-    bool connect_existing(){discover();if(linked_&&(!legacy_hook_||pre_hook_))return true;if(installed())connect();return linked_;}
+    bool connect_existing(){discover();if(linked_&&(!legacy_hook_||pre_hook_))return true;if(installed()){connect();discover();}return linked_;}
     void publish(std::string data,bool priority=false){
         if(!linked_||data.empty())return;
         enqueue(std::move(data),priority);

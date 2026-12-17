@@ -601,6 +601,19 @@ bool system_test(GetFactory get){
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_OK&&ok;
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_FALSE&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    // A provisioned CAPX store may temporarily become unavailable. Reject
+    // partial COM success as well as hard failures; playback must stay flat
+    // with zero added delay, and the original profile must recover on relock.
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    for(const HRESULT unavailable:{E_ACCESSDENIED,S_FALSE,HRESULT_FROM_WIN32(ERROR_NOT_FOUND)}){
+        user_store->open_result=unavailable;
+        ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+        ok=cfg->UnlockForProcess()==S_OK&&ok;
+        user_store->open_result=S_OK;
+        ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+        ok=cfg->UnlockForProcess()==S_OK&&ok;
+    }
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
     // A changed advanced property cannot change an active stream's delay.
     advanced.peak_guard=false;advanced.bands[0].enabled=0;
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==S_OK&&ok;

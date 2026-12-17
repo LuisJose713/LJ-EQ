@@ -200,6 +200,37 @@ bool worker_test(){
     const auto final=worker.snapshot();
     if(worker.submit(48000,2,0,first,second))return false;
     if(final.running||final.requested!=500||final.stored!=500||!final.revision||final.revision>500||final.status!=S_OK)return false;
+    // Deterministically hold the resolver while a newer band edit arrives.
+    // The first committed revision must be the latest complete edit, not
+    // an obsolete one followed by a second write. Bound every wait, even
+    // when the fixture fails, so destruction cannot hang the CI runner.
+    {
+        ApoControlWorker coalesced(primary_id);
+        auto entered=std::make_shared<std::atomic<bool>>(false);
+        auto release=std::make_shared<std::atomic<bool>>(false);
+        if(!coalesced.start([resolver,entered,release](ComPtr<IMMDevice>& out) mutable ->HRESULT{
+            entered->store(true);
+            const auto until=GetTickCount64()+5000;
+            while(!release->load()&&GetTickCount64()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(!release->load())return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            return resolver(out);
+        }))return false;
+        auto old_edit=first;old_edit.bands[3].gain_db=-3;
+        if(!coalesced.submit(48000,2,0,old_edit,second)){release->store(true);return false;}
+        const auto until=GetTickCount64()+5000;
+        while(!entered->load()&&GetTickCount64()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        auto new_edit=old_edit;new_edit.bands[3].gain_db=-9;
+        const bool admitted=entered->load()&&coalesced.submit(48000,2,0,new_edit,second);
+        release->store(true);
+        if(!admitted)return false;
+        auto current=coalesced.snapshot();
+        const auto done=GetTickCount64()+5000;
+        while(current.running&&current.stored!=2&&GetTickCount64()<done){
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));current=coalesced.snapshot();
+        }
+        coalesced.request_stop();coalesced.join();
+        if(!current.running||current.requested!=2||current.stored!=2||current.revision!=1||current.status!=S_OK)return false;
+    }
     // A failed resolver or different endpoint permanently ends this generation.
     // No system device, no actual write. The next submit must be rejected.
     auto fail_closed=[&](ApoControlWorker::Resolver resolve,HRESULT expected){
@@ -467,19 +498,20 @@ bool system_test(GetFactory get){
     notify->HandleNotification(&n);ok=measure(-19,-19)&&ok;
     m.first.preamp_db=-6;m.second.preamp_db=-3;
     ok=queue.enqueue(48000,2,LJEQ_EQ_LR,m.first,m.second)&&ok;
-    ok=queue.pump(device.Get(),1069)==S_FALSE&&queue.has_pending()&&ok;
-    ok=queue.pump(device.Get(),1070)==S_OK&&queue.stored_ticket()==501&&queue.stored_revision()==6&&ok;
+    ok=queue.wait_ms(1000)==30&&queue.wait_ms(1029)==1&&queue.wait_ms(999)==30&&ok;
+    ok=queue.pump(device.Get(),1029)==S_FALSE&&queue.has_pending()&&ok;
+    ok=queue.wait_ms(1030)==0&&queue.pump(device.Get(),1030)==S_OK&&queue.stored_ticket()==501&&queue.stored_revision()==6&&ok;
     notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
     // Denied writes fail without touching the stored revision.
     user_store->writable=false;
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
-    ok=queue.pump(device.Get(),1140)==E_ACCESSDENIED&&!queue.has_pending()&&queue.stored_ticket()==501&&ok;
+    ok=queue.pump(device.Get(),1060)==E_ACCESSDENIED&&!queue.has_pending()&&queue.stored_ticket()==501&&ok;
     user_store->writable=true;
     user_store->open_result=S_FALSE;
     ComPtr<IPropertyStore> incomplete;
     ok=open_user_profile_store(device.Get(),STGM_READ,incomplete.GetAddressOf())==E_UNEXPECTED&&!incomplete&&ok;
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
-    ok=queue.pump(device.Get(),1210)==E_UNEXPECTED&&!queue.has_pending()&&queue.stored_revision()==6&&ok;
+    ok=queue.pump(device.Get(),1090)==E_UNEXPECTED&&!queue.has_pending()&&queue.stored_revision()==6&&ok;
     user_store->open_result=S_OK;
     ok=queue.enqueue(48000,2,0,m.first,m.second)&&ok;
     queue.cancel();
@@ -501,6 +533,7 @@ bool system_test(GetFactory get){
     ok=waiting.pump(device.Get(),2000)==HRESULT_FROM_WIN32(ERROR_BUSY)&&waiting.has_pending()&&ok;
     m.first.preamp_db=-10;
     ok=waiting.enqueue(48000,2,0,m.first,m.second)&&ok;
+    ok=waiting.wait_ms(2000)==250&&waiting.wait_ms(2249)==1&&ok;
     ok=waiting.pump(device.Get(),2070)==S_FALSE&&waiting.has_pending()&&ok;
     ok=waiting.pump(device.Get(),2250)==HRESULT_FROM_WIN32(ERROR_BUSY)&&waiting.has_pending()&&ok;
     blocker.release();

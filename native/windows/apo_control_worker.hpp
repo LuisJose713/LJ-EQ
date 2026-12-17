@@ -55,7 +55,7 @@ private:
                     std::optional<AdvancedEdit> advanced;
                     {
                         std::unique_lock lock(mutex);
-                        if(queue.has_pending())wake.wait_for(lock,std::chrono::milliseconds(10),[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
+                        if(queue.has_pending())wake.wait_for(lock,std::chrono::milliseconds(queue.wait_ms(GetTickCount64())),[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
                         else wake.wait(lock,[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
                         if(stopping)break;
                         edit=std::exchange(mailbox,std::nullopt);
@@ -71,9 +71,19 @@ private:
                     device.Reset();
                     const auto resolved=resolver(device);
                     HRESULT result=resolved;
+                    // The endpoint/format check may take longer than an
+                    // entire drag interval. Consume the newest static edit
+                    // that arrived during that check, before committing.
+                    // Advanced transactions remain separately serialized.
+                    std::optional<Edit> newer;
                     {
                         std::lock_guard lock(mutex);
                         if(stopping)break;
+                        if(!advanced&&resolved==S_OK&&device)newer=std::exchange(mailbox,std::nullopt);
+                    }
+                    if(newer){
+                        if(!queue.enqueue(newer->rate,newer->channels,newer->domain,newer->first,newer->second)){terminal=E_INVALIDARG;break;}
+                        active_ticket=newer->ticket;
                     }
                     if(resolved==S_OK&&device)result=advanced?
                         queue.publish_advanced(device.Get(),advanced->rate,advanced->channels,advanced->value):

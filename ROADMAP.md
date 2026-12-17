@@ -29,6 +29,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [ ] Document repair/rollback and detailed long-running Windows device-change acceptance. Follow [Reliability acceptance](docs/RELIABILITY-ACCEPTANCE.md). General owner acceptance recorded; no formal rollback test or release inferred.
 
 ## 0.7 Native Audio Engine
+- [x] Laboratory CAPX control responsiveness: 30 ms static write budget (was 70 ms), deadline-driven worker wait and newest-edit coalescing after endpoint verification. Preserve 250 ms failure backoff and the DSP transition. Windows CI and physical host latency verification pending; no native activation.
 - [x] Native DSP and sixteen live bands, +/-24 dB
 - [x] Local COM PCM host, revision tracking and control transport tests
 - [ ] Windows system-effect initialization and endpoint-scoped profile delivery: bounded endpoint envelope and separate accepted/processed revision snapshots implemented; same-logon Windows pipe now carries endpoint-bound snapshots and processed status; CAPX user-property store bridge and v3 context parser added; quiescent system-host startup/relock loads and validates persisted profile with flat fallback; experimental CAPX notifications submit newer validated profiles to the DSP, serialized with non-RT lifecycle; CI, latest-only static mailbox (CI pending), dynamic control delivery, provisioned store and installed host integration pending

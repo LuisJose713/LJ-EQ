@@ -217,3 +217,14 @@ The owner requires native APO when operational, with Equalizer APO as fallback. 
 
 ### Default-endpoint write admission
 The isolated Studio native route checks the read-only endpoint guard before resolving the current default multimedia render endpoint. After mix-format validation it resolves the default again and verifies the exact CAPX endpoint identity and active state before passing the original verified device to the property publisher. A mismatch terminates authorization rather than writing to a previously selected output. This is a best-effort race reduction, not an atomic Windows endpoint/write transaction. No driver registration, fallback policy or production authorization is changed. Hardware validation remains required.
+
+## 0.7 — Native band-control latency (laboratory)
+Reduce the static CAPX write interval from 70 to 30 ms, keep the 250 ms
+transient retry and three-attempt budget, and wait on the exact remaining
+control deadline instead of periodic 10 ms polling. Coalesce static edits
+that arrive while endpoint/format verification is running, before the
+property write. A blocked-resolver fixture checks that the newer band edit
+is the first confirmed revision. The existing 20 ms DSP crossfade and
+endpoint validation are unchanged. Stored revision is not audible latency;
+measure physical host delivery before any installed activation. No driver,
+installer, external APO timing or stable tag changes. Windows CI pending.

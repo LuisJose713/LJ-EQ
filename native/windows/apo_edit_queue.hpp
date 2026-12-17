@@ -19,7 +19,8 @@ class ApoEditQueue {
     unsigned attempts=0;
     bool attempted=false;
     HRESULT last=E_PENDING;
-    static constexpr uint64_t interval_ms=70,retry_ms=250;
+    // Laboratory CAPX control budget; external Equalizer APO is unchanged.
+    static constexpr uint64_t interval_ms=30,retry_ms=250;
     static constexpr unsigned max_attempts=3;
     static bool transient(HRESULT hr) noexcept {
         return hr==HRESULT_FROM_WIN32(ERROR_BUSY)||hr==HRESULT_FROM_WIN32(ERROR_RETRY)||
@@ -52,6 +53,15 @@ public:
     // S_OK only means stored/readback verified, never audible processing.
     bool due(uint64_t now)const noexcept {
         return pending&&(!attempted||(now>=last_attempt&&now-last_attempt>=(attempts?retry_ms:interval_ms)));
+    }
+    // Sleep until the actual eligibility deadline, not a periodic poll.
+    // Called only by the non-RT owner. Clock rollback cannot bypass backoff.
+    uint64_t wait_ms(uint64_t now)const noexcept {
+        if(!pending||!attempted)return 0;
+        const auto interval=attempts?retry_ms:interval_ms;
+        if(now<last_attempt)return interval;
+        const auto elapsed=now-last_attempt;
+        return elapsed>=interval?0:interval-elapsed;
     }
     HRESULT pump(IMMDevice* device,uint64_t now) noexcept {
         if(!due(now))return S_FALSE;

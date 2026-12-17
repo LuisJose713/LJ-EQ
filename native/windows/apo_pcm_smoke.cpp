@@ -592,6 +592,13 @@ bool system_test(GetFactory get){
     advanced_blocker.release();
     ok=publish_endpoint_advanced(foreign.Get(),primary_id,48000,advanced)==E_INVALIDARG&&ok;
     ok=publish_endpoint_advanced(capture.Get(),primary_id,48000,advanced)==E_INVALIDARG&&ok;
+    // Populated outputs with partial COM success are not authoritative.
+    primary->set_id_result(S_FALSE);
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==E_UNEXPECTED&&ok;
+    primary->set_id_result(S_OK);
+    primary->set_state_result(S_FALSE);
+    ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==E_UNEXPECTED&&ok;
+    primary->set_state_result(S_OK);
     primary->set_state(DEVICE_STATE_UNPLUGGED);
     ok=publish_endpoint_advanced(device.Get(),primary_id,48000,advanced)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
     primary->set_state(DEVICE_STATE_ACTIVE);

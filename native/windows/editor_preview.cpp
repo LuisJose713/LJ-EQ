@@ -2732,13 +2732,13 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nMinimized cable UI ticks skipped (session): "+std::to_wstring(a.minimized_live_visual_ticks_skipped);
         // On-demand process-only resource evidence. No sampler, timers,
         // audio-worker changes, persistent log or system-wide enumeration.
-        PROCESS_MEMORY_COUNTERS_EX memory{};
-        memory.cb=sizeof(memory);
-        if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),sizeof(memory))){
+        PROCESS_MEMORY_COUNTERS_EX process_memory{};
+        process_memory.cb=sizeof(process_memory);
+        if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process_memory),sizeof(process_memory))){
             report+=L"\r\nStudio working set / peak / private commit KiB: "+
-                std::to_wstring(memory.WorkingSetSize/1024)+L" / "+
-                std::to_wstring(memory.PeakWorkingSetSize/1024)+L" / "+
-                std::to_wstring(memory.PrivateUsage/1024);
+                std::to_wstring(process_memory.WorkingSetSize/1024)+L" / "+
+                std::to_wstring(process_memory.PeakWorkingSetSize/1024)+L" / "+
+                std::to_wstring(process_memory.PrivateUsage/1024);
         }else report+=L"\r\nStudio memory counters: unavailable";
         FILETIME created{},exited{},kernel{},user{};
         if(GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user)){

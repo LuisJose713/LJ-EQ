@@ -1,4 +1,5 @@
 #include "../windows/editor_window.hpp"
+#include "../windows/child_layout.hpp"
 #include "../windows/studio_theme.hpp"
 #include "../windows/profile_dialog.hpp"
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -77,6 +78,26 @@ void select(HWND hwnd,int id,int index){
     check(SendMessageW(control,CB_SETCURSEL,index,0)==index,"combo selection");
     SendMessageW(hwnd,WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(control));
 }
+LRESULT CALLBACK count_child_moves(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
+    if(msg==WM_WINDOWPOSCHANGING)++*reinterpret_cast<unsigned*>(data);
+    return DefSubclassProc(h,msg,wp,lp);
+}
+void check_child_layout(HWND parent){
+    const auto child=CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,parent,nullptr,GetModuleHandleW(nullptr),nullptr);
+    check(child!=nullptr,"create isolated child layout fixture");
+    unsigned moves=0;
+    struct Cleanup{HWND h;~Cleanup(){DestroyWindow(h);}} cleanup{child};
+    check(SetWindowSubclass(child,count_child_moves,1,reinterpret_cast<DWORD_PTR>(&moves))!=FALSE,"observe child window moves");
+    check(studio_ui::place_child_pixels(child,12,18,70,22),"initial placement");
+    RECT r{};check(GetWindowRect(child,&r)!=FALSE&&r.right-r.left==70&&r.bottom-r.top==22,"initial geometry");
+    POINT pos{r.left,r.top};
+    check(ScreenToClient(parent,&pos)!=FALSE&&pos.x==12&&pos.y==18,"initial position");
+    const auto before=moves;
+    check(studio_ui::place_child_pixels(child,12,18,70,22)&&moves==before,"same geometry avoids redundant move");
+    check(studio_ui::place_child_pixels(child,12,18,83,22)&&moves>before,"real resize still moves child");
+    check(GetWindowRect(child,&r)!=FALSE&&r.right-r.left==83,"resized geometry");
+    RemoveWindowSubclass(child,count_child_moves,1);
+}
 void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     KillTimer(nullptr,timer);
     HWND window=nullptr;
@@ -90,6 +111,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         RECT full_bounds{0,0,MulDiv(1100,initial_dpi,96),MulDiv(720,initial_dpi,96)};
         AdjustWindowRectExForDpi(&full_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,initial_dpi);
         SetWindowPos(window,nullptr,0,0,full_bounds.right-full_bounds.left,full_bounds.bottom-full_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        check_child_layout(window);
         auto menu=GetMenu(window);
         check(menu&&GetMenuItemCount(menu)==5,"five top-level menus");
         HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);

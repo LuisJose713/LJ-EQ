@@ -12,6 +12,7 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include "studio_render.hpp"
+#include "child_layout.hpp"
 #include "default_output.hpp"
 #include "apo_link.hpp"
 #include "dependency_install.hpp"
@@ -669,8 +670,9 @@ HWND control(HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,UIN
     return h;
 }
 ljeq::DpiGeometry dpi(HWND hwnd){return {GetDpiForWindow(hwnd)};}
-void place(HWND h,int x,int y,int w,int height){
-    const auto d=dpi(GetParent(h));MoveWindow(h,d.px(x),d.px(y),d.px(x+w)-d.px(x),d.px(y+height)-d.px(y),TRUE);
+void place(HWND h,int x,int y,int w,int height,bool dropdown=false){
+    const auto d=dpi(GetParent(h));
+    studio_ui::place_child_pixels(h,d.px(x),d.px(y),d.px(x+w)-d.px(x),d.px(y+height)-d.px(y),dropdown);
 }
 // Keep native ComboBox keyboard/accessibility and popup behavior; paint the
 // closed face ourselves so Windows cannot show a white themed arrow.
@@ -1226,11 +1228,11 @@ void place_console(App& a,const ljeq::ConsoleLayout& c){
     if(!c.enabled())return;
     const auto filter=c.filter(),preamp=c.preamp(),status=c.status();
     const auto profile=c.profile(),count=c.count();
-    place(a.preset,profile.x,profile.y,profile.w,440);
-    place(a.count,count.x,count.y,count.w,440);
+    place(a.preset,profile.x,profile.y,profile.w,440,true);
+    place(a.count,count.x,count.y,count.w,440,true);
     put(a.save,c.save());put(a.stereo,c.stereo());
     put(a.route,c.route());put(a.test,c.test());
-    place(a.kind,filter.x,filter.y,filter.w,160);
+    place(a.kind,filter.x,filter.y,filter.w,160,true);
     ShowWindow(a.labels[0],SW_HIDE);
     HWND fields[]={a.hz,a.gain,a.q,a.slope};
     for(unsigned i=0;i<4;++i){

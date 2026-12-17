@@ -14,6 +14,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [x] Skip cable-route visual snapshots, status formatting and repaint requests while minimized; preserve playback worker, timer cadence and fault handling. Expose skipped UI ticks in diagnostics; Windows CI and physical minimize/restore/continuity acceptance pending.
 - [x] Add on-demand Studio-process working set, peak working set, private commit, cumulative user/kernel CPU time and monotonic sample timestamp to Copy engine diagnostic; no periodic sampler. Counters exclude the system audio engine and external APO host. Windows CI and real-device acceptance required.
 - [ ] Expand resource/continuity measurements, without changing the DSP, presets or currently working external route.
+- [x] Avoid redundant synchronous moves of ordinary child controls at unchanged physical geometry; preserve explicit native combo dropdown sizing. Add real Win32 child geometry/move-message regression test. CI and physical flicker acceptance pending.
 - [ ] UI-only resize/paint regression fixes, isolated from audio behavior.
 - [ ] Clean installer/upgrade/rollback and long-running Windows device-change acceptance.
 

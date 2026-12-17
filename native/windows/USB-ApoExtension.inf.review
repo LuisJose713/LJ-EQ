@@ -53,13 +53,25 @@
 ; HKR,"FX\0",%PKEY_MFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
 ; HKR,"FX\0",%PKEY_Composite_EFX%,%REG_MULTI_SZ%,%SystemCLSID%
 ;
-; CAPX association must be scoped too. User store provisioning must be
-; validated in the Windows host. An empty User subkey alone is not proof
-; that the OS creates an accessible CAPX store. A future reviewed seed
-; property, if needed, must not be the profile or advanced snapshot key:
-; those are endpoint-bound and cannot be serialized into a static INF.
+; CAPX declaration candidate: Microsoft's documented inbox APO reuse
+; example explicitly creates an empty User store under the context.
+; Adapt its category to SPEAKER, not ANY. No seed settings are needed in
+; the design: endpoint-bound profile/advanced values are written only
+; after runtime endpoint validation. Store creation is not proof of
+; app/host read-write access or correct association selection.
 ; HKR,"FX\0\%ProfileContext%",%PKEY_FX_Association%,,%KSNODETYPE_SPEAKER%
-; <UNRESOLVED_USER_STORE_PROVISIONING>
+; HKR,"FX\0\%ProfileContext%\User",,,
+;
+; UNRESOLVED: validate root FX association versus context-scoped
+; association against the Windows 11 CAPX rules before emitting an INF.
+; Microsoft forbids mixing legacy custom effect settings and CAPX
+; custom settings for one endpoint. Root registration metadata is not
+; a substitute for the context. Its inbox reuse example moves the
+; association into the context; do not assume both associations work
+; together for this separate EFX/USB extension without validation.
+; Verify the desktop editor's access with the documented IMMDevice
+; activation API and any applicable app capability/identity requirements.
+; Do not use private registry writes, ACL edits or elevation as a fix.
 ;
 ; No FX wildcard, capture category, EP/MSEP modification, legacy slot
 ; deletion, SFX/MFX class, or offload claim. EFX streaming modes are not

@@ -192,8 +192,12 @@ public:
         out.Reset();
         Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
         auto hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(enumerator.GetAddressOf()));
-        if(FAILED(hr)||!enumerator)return FAILED(hr)?hr:E_UNEXPECTED;
-        return enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,out.GetAddressOf());
+        if(hr!=S_OK||!enumerator)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+        Device candidate;
+        hr=enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,candidate.GetAddressOf());
+        if(hr!=S_OK||!candidate)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+        out=std::move(candidate);
+        return S_OK;
     }
 };
 }

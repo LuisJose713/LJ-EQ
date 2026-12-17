@@ -23,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <iostream>
+#include <stdexcept>
 #include <new>
 #if defined(_M_X64)
 #include <xmmintrin.h>
@@ -328,6 +329,16 @@ bool worker_test(){
     return fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return E_ACCESSDENIED;},E_ACCESSDENIED)&&
         fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return S_OK;},E_UNEXPECTED)&&
         fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return S_FALSE;},E_UNEXPECTED)&&
+        // A partially successful resolver returning a real pointer must
+        // never permit CAPX publication, even if the device itself is valid.
+        fail_closed([resolver](ComPtr<IMMDevice>& out) mutable ->HRESULT{
+            const auto hr=resolver(out);return hr==S_OK?S_FALSE:hr;
+        },E_UNEXPECTED)&&
+        // Transient STORE failures may retry; a failed route resolution
+        // must instead invalidate the entire authorization generation.
+        fail_closed([](ComPtr<IMMDevice>&)->HRESULT{return HRESULT_FROM_WIN32(ERROR_BUSY);},
+            HRESULT_FROM_WIN32(ERROR_BUSY))&&
+        fail_closed([](ComPtr<IMMDevice>&)->HRESULT{throw std::runtime_error("synthetic resolver failure");},E_FAIL)&&
         fail_closed([](ComPtr<IMMDevice>& out)->HRESULT{
             out.Attach(new(std::nothrow) Endpoint(foreign_id));return out?S_OK:E_OUTOFMEMORY;
         },E_INVALIDARG);

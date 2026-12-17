@@ -2,6 +2,7 @@
 Never writes an INF, registers an APO, or authorizes deployment.
 """
 import argparse
+import hashlib
 import json
 import re
 import zipfile
@@ -16,9 +17,18 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def compare(raw, report, group):
+def compare(raw, report, group, expected_sha256, expected_endpoint):
     require(0 < len(raw) <= 4 * 1024 * 1024 and 0 < len(report) <= 1024 * 1024,
             'review input outside bounds')
+    require(re.fullmatch(r'[0-9a-f]{64}', expected_sha256, re.I) and
+            hashlib.sha256(raw).hexdigest() == expected_sha256.casefold(),
+            'OEM INF digest differs from reviewed candidate')
+    require(re.fullmatch(r'\{0\.0\.0\.00000000\}\.' + GUID.pattern, expected_endpoint, re.I),
+            'exact render endpoint required')
+    report = '\n'.join(report.splitlines())
+    endpoints = re.findall(r'^Endpoint: (.+)$', report, re.M)
+    require(len(endpoints) == 1 and endpoints[0].casefold() == expected_endpoint.casefold(),
+            'different or ambiguous preflight endpoint')
     require(group in ('SysCustomizedFx', 'SysCustomizedFx_4'), 'unreviewed group')
     text = raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'cp1252')
     sections = {}
@@ -60,8 +70,10 @@ def compare(raw, report, group):
             values.append(value)
         require(len(set(values)) == len(values), 'duplicate OEM FX CLSID')
         declared[slot] = values
-    require('Legacy FX inventory complete: yes;' in report and
-            'Default active render endpoint revalidated after inspection.' in report,
+    inventories = re.findall(r'^Legacy FX inventory complete: (.+)$', report, re.M)
+    require(len(inventories) == 1 and inventories[0].startswith('yes;') and
+            report.splitlines().count('Default active render endpoint revalidated after inspection.') == 1 and
+            not re.search(r'(?im)^.*(?:discard this report|invalidated:|preflight aborted).*$' , report),
             'incomplete or stale preflight')
     links = re.findall(r'^Connected MEDIA interface \(present/enabled, exact match\): (.+)$', report, re.M)
     require(len(links) == 1 and links[0].startswith('\\\\?\\'), 'exact MEDIA link not recorded')
@@ -95,6 +107,8 @@ if __name__ == '__main__':
     p.add_argument('entry', help='exact previously reviewed archive INF entry')
     p.add_argument('preflight', type=Path)
     p.add_argument('--group', required=True)
+    p.add_argument('--expected-sha256', required=True, help='OEM INF digest from the prior backup review')
+    p.add_argument('--endpoint', required=True, help='Exact previously reviewed render MMDevice ID')
     args = p.parse_args()
     try:
         require(args.preflight.stat().st_size <= 1024 * 1024, 'preflight exceeds bound')
@@ -102,6 +116,6 @@ if __name__ == '__main__':
             entries = [i for i in archive.infolist() if i.filename == args.entry and not i.is_dir()]
             require(len(entries) == 1 and 0 < entries[0].file_size <= 4 * 1024 * 1024, 'ambiguous or oversized INF entry')
             raw = archive.read(entries[0])
-        print(json.dumps(compare(raw, args.preflight.read_text(encoding='utf-8-sig'), args.group), indent=2))
+        print(json.dumps(compare(raw, args.preflight.read_text(encoding='utf-8-sig'), args.group, args.expected_sha256, args.endpoint), indent=2))
     except (OSError, ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError) as exc:
         p.exit(2, f'BLOCKED: {exc}\n')

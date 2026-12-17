@@ -1,10 +1,12 @@
 """Synthetic backup tests: no OEM files, device installation or signing."""
+import hashlib
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from plan_oem_apo import plan, review_backup, reconcile_pnp_snapshot
 from test_oem_review_patch import ReviewPatchTests
+from review_oem_live import compare
 
 HARDWARE = r'INTELAUDIO\FUNC_01&VEN_10EC&DEV_1234&SUBSYS_12345678'
 BASE = r'''
@@ -146,6 +148,41 @@ class BackupReview(unittest.TestCase):
     def test_nonmatching_device_is_not_candidate(self):
         result = self.review([('other.inf', OTHER.replace(HARDWARE, HARDWARE+'9'))])
         self.assertEqual(len(result['matching_infs']), 1)
+
+
+class LiveReview(unittest.TestCase):
+    def test_binding_and_stale_reports(self):
+        group = 'SysCustomizedFx_4'
+        endpoint = '{0.0.0.00000000}.{11111111-1111-1111-1111-111111111111}'
+        guid = '{22222222-2222-2222-2222-222222222222}'
+        lines = ['[IntcAzAudModelAddReg]',
+                 f'HKR,InterfaceSetting,SpeakerTopo,0x10008,"{group}"']
+        strings = ['[Strings]', 'REG_MULTI_SZ=0x00010000', f'FX="{guid}"']
+        for slot, key in ((13, 'Stream'), (14, 'Mode'), (15, 'Endpoint')):
+            token = f'PKEY_CompositeFX_{key}EffectClsid'
+            lines.append(rf'HKR,InterfaceSetting\{group}\FX\0,%{token}%,%REG_MULTI_SZ%,%FX%')
+            strings.append(f'{token}="{{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}},{slot}"')
+        raw = '\n'.join(lines + strings).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        report = '\n'.join([f'Endpoint: {endpoint}',
+                            r'Connected MEDIA interface (present/enabled, exact match): \\?\synthetic\SpeakerTopo',
+                            'Legacy FX inventory complete: yes; native: no; other effects: yes',
+                            *[f'FX slot {slot}: {guid}' for slot in (13, 14, 15)],
+                            'Default active render endpoint revalidated after inspection.'])
+        result = compare(raw, report, group, digest, endpoint)
+        self.assertTrue(all(result['ordered_slot_matches'].values()))
+        self.assertFalse(result['installation_authorized'])
+        with self.assertRaisesRegex(ValueError, 'digest differs'):
+            compare(raw + b'\n', report, group, digest, endpoint)
+        with self.assertRaisesRegex(ValueError, 'ambiguous preflight endpoint'):
+            compare(raw, report + '\nEndpoint: ' + endpoint, group, digest, endpoint)
+        with self.assertRaisesRegex(ValueError, 'ambiguous preflight endpoint'):
+            compare(raw, report.replace(endpoint, endpoint.replace('1111', '3333')), group, digest, endpoint)
+        for invalid in (report + '\nDefault active render endpoint revalidated after inspection.',
+                        report + '\nDefault endpoint changed. Discard this report and retry.',
+                        report + '\nLegacy FX inventory complete: no; native: no; other effects: no'):
+            with self.assertRaisesRegex(ValueError, 'incomplete or stale'):
+                compare(raw, invalid, group, digest, endpoint)
 
 
 if __name__ == '__main__':

@@ -31,7 +31,23 @@ inline Recovery read_automatic_device_profile(const std::filesystem::path& sessi
     return result;
 }
 
-// Policy only; no runtime caller or automatic audio changes yet.
+// Independent, default-off preference; legacy preferences stay readable.
+inline std::filesystem::path automatic_device_preference_path(std::filesystem::path session){
+    if(!session.empty())session+=L".automatic-device-profile";
+    return session;
+}
+inline bool automatic_device_preference(const std::filesystem::path& session){
+    try{
+        std::string raw;
+        const auto path=automatic_device_preference_path(session);
+        return !path.empty()&&read_profile_bytes(path,raw)&&raw=="LJEQ-AUTO-DEVICE-1\n1\n";
+    }catch(...){return false;}
+}
+inline bool save_automatic_device_preference(const std::filesystem::path& session,bool enabled){
+    try{return save_profile(automatic_device_preference_path(session),enabled?"LJEQ-AUTO-DEVICE-1\n1\n":"LJEQ-AUTO-DEVICE-1\n0\n");}
+    catch(...){return false;}
+}
+
 // Pass the canonical path for an independently verified physical endpoint.
 // Only stable, authorized observations may trigger one lookup. Temporary
 // missing metadata or a same-endpoint format refresh must not reapply a
@@ -42,6 +58,10 @@ class AutomaticDeviceProfileGate {
 public:
     static constexpr std::uint64_t settle_ms=500;
     void reset(){attempted_.clear();pending_.clear();pending_since_=0;}
+    void suspend(){pending_.clear();pending_since_=0;}
+    bool resolved(const std::filesystem::path& identity)const{return !identity.empty()&&identity==attempted_;}
+    // User gestures take precedence over automatic lookup.
+    void keep_current(const std::filesystem::path& identity){if(!identity.empty()){attempted_=identity;suspend();}}
     bool observe(bool enabled,bool eligible,const std::filesystem::path& identity,std::uint64_t now){
         if(!enabled){reset();return false;}
         if(!eligible||identity.empty()||identity==attempted_){pending_.clear();return false;}

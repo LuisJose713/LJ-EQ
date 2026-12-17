@@ -87,7 +87,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339,auto_device_profile_cmd=6340;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
@@ -466,6 +466,9 @@ struct App {
     std::filesystem::path session_path;
     Shortcuts shortcuts=default_shortcuts();
     Preferences preferences;
+    bool auto_device_profiles=false;
+    studio_ui::AutomaticDeviceProfileGate auto_device_gate;
+    const wchar_t* auto_device_result=L"No automatic selection yet";
     bool uniform_bands=true;
     bool advisor_visible=true;
     ljeq::WorkspaceVisibility workspace_view;
@@ -598,6 +601,8 @@ bool install_main_menu(HWND hwnd,App& a){
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
         (!a.advisor_visible||(item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
+    if(ok)ok=AppendMenuW(audio,MF_STRING|(a.auto_device_profiles?MF_CHECKED:0)|
+        (a.background_services&&!a.native_lab?0:MF_GRAYED),auto_device_profile_cmd,L"Cargar perfil por dispositivo automáticamente")!=FALSE;
     if(ok){
         auto crossfeed=group(audio,L"Crossfeed · Audífonos");ok=crossfeed!=nullptr;
         const wchar_t* names[]={L"Suave",L"Moderado",L"Intenso"};
@@ -1021,6 +1026,26 @@ void observe_external_recovery(App& a,ULONGLONG now){
         a.profile_retry_outstanding=false;a.system_dirty=true;
     }
 }
+// Only a verified physical endpoint with the external effect in a usable
+// stage may participate. This does not authorize any installation or driver change.
+bool automatic_device_eligible(App& a,const studio_ui::DefaultReading& m){
+    using E=studio_ui::EndpointEffect;
+    return a.auto_device_profiles&&a.background_services&&!a.native_lab&&!a.live.active()&&!a.session.running()&&
+        !a.dependency.running()&&a.apo.linked()&&a.monitor.running()&&m.endpoint_ready&&!m.cable&&!m.id.empty()&&!m.name.empty()&&
+        ljeq::endpoint_guid(m.guid)&&ljeq::deployment::output_format(m.rate,m.channels).supported()&&
+        m.id==a.output_id&&m.guid==a.output_guid&&m.rate==a.live_rate&&m.channels==a.output_channels&&
+        ljeq::deployment::allow_external_profile(m.native)&&ljeq::deployment::allow_external_profile(a.output_native)&&
+        ((m.effect==E::post_mix&&a.output_stage==ljeq::ApoStage::post_mix)||
+         (m.effect==E::pre_mix&&a.apo.supports_pre_mix()&&a.output_stage==ljeq::ApoStage::pre_mix));
+}
+void keep_current_device_curve(App& a){
+    if(!a.auto_device_profiles||!a.session_ready||!a.monitor.running())return;
+    const auto current=a.monitor.read();
+    if(current.id==a.output_id&&current.guid==a.output_guid&&!current.cable&&ljeq::endpoint_guid(current.guid)){
+        a.auto_device_gate.keep_current(studio_ui::device_profile_path(a.session_path,current.guid));
+        a.auto_device_result=L"Current curve retained after explicit action";
+    }
+}
 void submit_system_profile(App& a,bool priority=false){
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.native_lab){
@@ -1054,6 +1079,13 @@ void submit_system_profile(App& a,bool priority=false){
     }
     observe_external_recovery(a,GetTickCount64());
     if(!a.profile_recovery.allowed(GetTickCount64()))return;
+    if(automatic_device_eligible(a,current)){
+        const auto identity=studio_ui::device_profile_path(a.session_path,current.guid);
+        // Keep the previous endpoint-scoped file during the short settling
+        // period, instead of writing the previous device's curve to this one.
+        // The existing publisher still handles every normal edit after lookup.
+        if(!identity.empty()&&!a.auto_device_gate.resolved(identity))return;
+    }
     auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -1077,6 +1109,7 @@ void cancel_audio_probe(App& a){
     a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
 }
 void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
+    keep_current_device_curve(a);
     cancel_audio_probe(a);
     a.system_dirty=true;
     submit_system_profile(a);
@@ -2420,8 +2453,46 @@ bool audition_available(App& a,const studio_ui::DefaultReading& m){
         (m.effect==E::pre_mix?(a.apo.supports_pre_mix()&&a.output_stage==ljeq::ApoStage::pre_mix):
                              a.output_stage==ljeq::ApoStage::post_mix);
 }
+void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,ULONGLONG now){
+    if(!a.auto_device_profiles)return;
+    if(!automatic_device_eligible(a,m)){a.auto_device_gate.suspend();return;}
+    try{
+        const auto identity=studio_ui::device_profile_path(a.session_path,m.guid);
+        if(identity.empty()||a.auto_device_gate.resolved(identity))return;
+        if(a.dragging||GetCapture()||a.typing_group||a.gain_tracking||a.band_tracking>=0||
+           a.dial_tracking>=0||a.menu_loop_active||!IsWindowEnabled(hwnd)||a.solo||a.audio_probe||
+           a.profile_recovery.exhausted()){
+            a.auto_device_gate.keep_current(identity);
+            a.auto_device_result=L"Current curve retained during interaction or recovery";
+            a.system_dirty=true;return;
+        }
+        if(!a.auto_device_gate.observe(true,true,identity,now))return;
+        a.system_dirty=true;
+        ljeq::AdvancedProfile p{};
+        const auto recovery=studio_ui::read_automatic_device_profile(a.session_path,m.guid,m.rate,m.channels,p);
+        if(recovery!=studio_ui::Recovery::primary&&recovery!=studio_ui::Recovery::backup){
+            a.auto_device_result=recovery==studio_ui::Recovery::missing?L"No saved profile; current curve retained":L"Invalid or incompatible profile; current curve retained";
+            return;
+        }
+        const auto same=[&]{
+            const auto current=a.monitor.read();
+            return automatic_device_eligible(a,current)&&current.id==m.id&&current.guid==m.guid&&
+                current.rate==m.rate&&current.channels==m.channels&&current.effect==m.effect;
+        };
+        if(!same()||(a.session_dirty&&!save_session(a))||!same()){
+            a.auto_device_result=L"Output changed or session save failed; current curve retained";return;
+        }
+        const auto before=snapshot(a);
+        EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,
+            p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
+        if(!restore(a,next)){a.auto_device_result=L"Profile rejected; current curve retained";return;}
+        a.history.record(before);a.active_preset=0;a.saved_name=L"Perfil de dispositivo";
+        refresh(hwnd,a);
+        a.auto_device_result=recovery==studio_ui::Recovery::backup?L"Saved backup selected":L"Saved device profile selected";
+    }catch(...){a.auto_device_result=L"Automatic lookup failed; current curve retained";}
+}
 void monitor_tick(HWND hwnd,App& a){
-    if(!a.background_services||a.dependency_prompt)return;
+    if(!a.background_services||a.dependency_prompt){a.auto_device_gate.suspend();return;}
     const bool audio_busy=a.live.active()||a.session.running()||!IsWindowEnabled(a.test);
     const auto now=GetTickCount64();
     if(now<a.startup_deadline)return;
@@ -2439,10 +2510,11 @@ void monitor_tick(HWND hwnd,App& a){
         a.profile_recovery.reset();a.profile_retry_outstanding=false;
     }
 #endif
-    if(audio_busy)return;
+    if(audio_busy){a.auto_device_gate.suspend();return;}
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
+        a.auto_device_gate.suspend();
         // Drop stale meter and spectrum readings during a monitor retry, even without a GUID.
         if(a.reading.running||a.spectrum_display||a.frozen_spectrum||a.display_rate||!a.display_output.empty()){
             clear_spectrum_hold(hwnd,a);a.reading={};a.display_rate=0;a.display_output.clear();
@@ -2596,6 +2668,7 @@ void monitor_tick(HWND hwnd,App& a){
         a.auto_enroll.start(hwnd,guid);
     }
 #endif
+    automatic_device_tick(hwnd,a,m,now);
     submit_system_profile(a);
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
@@ -2756,6 +2829,8 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal recovery exhausted: ";report+=a.profile_recovery.exhausted()?L"yes":L"no";
         report+=L"\r\nExternal recovery wait ms: "+std::to_wstring(a.profile_recovery.wait_ms(GetTickCount64()));
         report+=L"\r\nExternal recovery observed failures / recovered / manual requests: "+std::to_wstring(a.recovery_failures)+L" / "+std::to_wstring(a.recovery_successes)+L" / "+std::to_wstring(a.recovery_manual_requests);
+        report+=L"\r\nAutomatic device profiles: ";report+=a.auto_device_profiles?L"enabled":L"disabled";
+        report+=L"\r\nAutomatic device selection: ";report+=a.auto_device_result;
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
@@ -3325,6 +3400,21 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(id==spectrum_advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_spectrum_advice(hwnd,*a);return 0;}
         if(id==advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_audio_advice(hwnd,*a);return 0;}
+        if(id==auto_device_profile_cmd&&lp==0){
+            if(!a->background_services||a->native_lab)return 0;
+            const bool enable=!a->auto_device_profiles;
+            if(enable&&studio_ui::message(hwnd,L"Perfiles automáticos por dispositivo",
+                L"Al cambiar a una salida compatible se cargará su perfil guardado. La curva puede cambiar el volumen: baja el volumen físico antes de conectar otro equipo. Si no hay perfil válido, se conserva la curva actual. No se sobrescriben perfiles de dispositivo. La salida actual no cambia al activar esta opción.",
+                L"Activar",L"Cancelar",true)!=IDYES)return 0;
+            if(!studio_ui::save_automatic_device_preference(a->session_path,enable)){
+                studio_ui::message(hwnd,L"Perfiles automáticos",L"No se pudo guardar la preferencia; no se cambió la configuración.",L"Entendido");return 0;
+            }
+            a->auto_device_profiles=enable;a->auto_device_gate.reset();
+            if(enable)keep_current_device_curve(*a);
+            a->auto_device_result=enable?L"Enabled for subsequent verified device changes":L"Disabled by user";
+            a->system_dirty=true;install_main_menu(hwnd,*a);
+            return 0;
+        }
         if(id==status_details_cmd&&lp==0){
             wchar_t status[1024]{},hint[256]{};
             GetWindowTextW(a->status,status,1024);GetWindowTextW(a->edit_hint,hint,256);
@@ -3703,6 +3793,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.startup_deadline=login_start?GetTickCount64()+3000:0;
     app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
+    app.auto_device_profiles=background_services&&!app.native_lab&&studio_ui::automatic_device_preference(session_path);
     app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);
     app.workspace_view=load_workspace_view(session_path);
     app.advisor_visible=load_advisor_visibility(session_path);

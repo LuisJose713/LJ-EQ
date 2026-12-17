@@ -131,5 +131,17 @@ int main(){
     check(gate.observe(true,true,d2,7200)&&!gate.observe(true,true,d2,8000));
     check(!gate.observe(true,true,d1,8100)&&gate.observe(true,true,d1,8600));
     check(!gate.observe(false,true,d1,9000)&&!gate.observe(true,true,d1,9100)&&gate.observe(true,true,d1,9600));
+    // Independent preference: missing/invalid files never opt in.
+    check(!automatic_device_preference(path));
+    check(save_automatic_device_preference(path,true)&&automatic_device_preference(path));
+    check(save_automatic_device_preference(path,false)&&!automatic_device_preference(path));
+    check(save_profile(automatic_device_preference_path(path),"invalid")&&!automatic_device_preference(path));
+    check(!save_automatic_device_preference({},true));
+    gate.reset();
+    check(!gate.observe(true,true,d1,0)&&!gate.resolved(d1));
+    gate.keep_current(d1);
+    check(gate.resolved(d1)&&!gate.observe(true,true,d1,1000));
+    check(!gate.observe(true,true,d2,1100));gate.suspend();
+    check(!gate.observe(true,true,d2,2000)&&gate.observe(true,true,d2,2500)&&gate.resolved(d2));
     std::cout<<"OK: profile recovery, isolated read-only device lookup and automatic selection policy\n";
 }

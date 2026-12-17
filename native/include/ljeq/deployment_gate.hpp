@@ -197,6 +197,15 @@ inline RuntimeEngine runtime_engine(const RuntimeEvidence& e) noexcept {
     if(e.external_usable&&e.native_neutral_or_absent)return RuntimeEngine::external;
     return RuntimeEngine::passthrough;
 }
+// A user-authorized Studio trial may resume the already linked external
+// route only after the native writer is quiescent and the current physical
+// output independently reports absence. This does not neutralize a live
+// native effect, alter registration or authorize a new installation.
+inline bool resume_external_after_native_failure(bool consent,bool fault,bool worker_stopped,
+    bool same_current_output,NativePresence current,NativePresence rechecked,bool external_eligible) noexcept {
+    return consent&&fault&&worker_stopped&&same_current_output&&external_eligible&&
+        allow_external_profile(current)&&allow_external_profile(rechecked);
+}
 // Stable user-facing reason codes, independent of translated UI text.
 inline const wchar_t* native_unavailable_text(NativeUnavailable r) noexcept {
     switch(r){

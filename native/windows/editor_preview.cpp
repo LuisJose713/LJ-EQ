@@ -498,6 +498,8 @@ struct App {
     ULONGLONG native_retry=0;
     std::unique_ptr<ljeq::windows::StudioNativeRoute> native_route;
     bool native_lab_failed=false;
+    bool native_trial_fallback_consent=false;
+    std::wstring native_fallback_notice;
 #endif
     bool background_services=true,system_dirty=true,native_lab=false;
     const wchar_t* monitor_label=L"Buscando salida";
@@ -2376,7 +2378,8 @@ void native_status_dialog(HWND hwnd,App& a){
             if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
                 L"Solo se escribirá el perfil CAPX de la salida actual, si sigue siendo compatible y no tiene otros APO detectados. "
                 L"Los cambios pueden persistir después de cerrar. Usa volumen bajo y activa Bypass antes de terminar. "
-                L"Para regresar al modo normal, cierra y vuelve a abrir Studio. No se instala ni elimina ningún controlador.",
+                L"Si falla la ruta nativa, Studio podrá recuperar Equalizer APO sin reiniciar solamente en una salida donde el APO propio no esté registrado y el respaldo ya esté disponible. "
+                L"Si no es seguro, detendrá el control y conservará el aviso. No se instala ni elimina ningún controlador.",
                 L"Probar",L"Cancelar",true)!=IDYES)return;
             const auto m=a.monitor.read();
             if(a.native_lab||a.live.active()||a.session.running()||a.dependency.running()||a.dependency_prompt||
@@ -2410,6 +2413,7 @@ void native_status_dialog(HWND hwnd,App& a){
                     a.system_dirty=true;return;
                 }
                 a.native_route=std::move(route);a.native_lab=true;a.native_lab_failed=false;
+                a.native_trial_fallback_consent=true;a.native_fallback_notice.clear();
                 a.system_dirty=true;
                 set_text_if_changed(a.status,L"APO propio · prueba aislada · verificando perfil CAPX");
                 InvalidateRect(hwnd,nullptr,FALSE);
@@ -2650,6 +2654,40 @@ void monitor_tick(HWND hwnd,App& a){
                 a.system_dirty=true;
             }catch(...){a.native_lab_failed=true;}
         }
+        if(a.native_route&&a.native_lab_failed&&a.native_trial_fallback_consent){
+            const auto stopped=a.native_route->snapshot();
+            const auto current=a.monitor.read();
+            const bool same=current.id==m.id&&current.guid==m.guid&&
+                current.rate==m.rate&&current.channels==m.channels&&current.effect==m.effect&&
+                current.endpoint_ready&&current.native==m.native&&!current.cable;
+            // Recheck registration only after a terminal worker failure and
+            // a viable, already linked external route. Never re-enable a
+            // possibly live native stage or force enrollment as recovery.
+            if(!stopped.running&&same&&normal_engine_selection(a,current).engine==ljeq::deployment::RuntimeEngine::external){
+                using namespace ljeq::deployment;
+                const auto fresh=studio_ui::native_presence(current.guid);
+                const auto latest=a.monitor.read();
+                const bool unchanged=latest.id==current.id&&latest.guid==current.guid&&
+                    latest.rate==current.rate&&latest.channels==current.channels&&
+                    latest.effect==current.effect&&latest.native==current.native&&
+                    latest.endpoint_ready&&!latest.cable;
+                if(resume_external_after_native_failure(a.native_trial_fallback_consent,true,true,
+                    unchanged,current.native,fresh,true)){
+                    // Keep the stopped route for its diagnostic snapshot.
+                    // No join on the GUI thread, no native writes after this.
+                    a.native_fallback_notice=L"Fallo de ruta nativa; retomando Equalizer APO";
+                    if(FAILED(stopped.status)&&stopped.status!=HRESULT_FROM_WIN32(ERROR_CANCELLED))
+                        a.native_fallback_notice+=L" (HRESULT "+std::to_wstring(static_cast<unsigned long>(stopped.status))+L")";
+                    a.native_lab=false;a.native_trial_fallback_consent=false;
+                    a.profile_recovery.reset();a.profile_retry_outstanding=false;
+                    a.next_profile_retry=0;a.next_apo_discovery=0;a.system_dirty=true;
+                    // The next normal monitor tick revalidates before
+                    // submitting. Do not claim the profile is already stored.
+                    set_text_if_changed(a.status,a.native_fallback_notice.c_str());
+                    return;
+                }
+            }
+        }
         submit_system_profile(a);
         if(a.minimized)return; // CAPX control stays active without loopback or repaint.
         publish_reading(a,m.audio);
@@ -2694,6 +2732,11 @@ void monitor_tick(HWND hwnd,App& a){
             status+=L" · Respaldo: Equalizer APO";
         else status+=L" · Respaldo no disponible o bloqueado";
     }
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    if(!a.native_fallback_notice.empty()){
+        status+=L" · ";status+=a.native_fallback_notice;
+    }
+#endif
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
@@ -2882,6 +2925,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nResource sample monotonic ms: "+std::to_wstring(GetTickCount64());
         report+=L"\r\nResource counters exclude the Windows audio engine and external APO host.";
 #ifdef LJEQ_NATIVE_PREFLIGHT
+        if(!a.native_fallback_notice.empty())report+=L"\r\nLast native recovery: "+a.native_fallback_notice;
         if(a.native_route){
             const auto n=a.native_route->snapshot();
             report+=L"\r\nNative requested / stored / revision: "+std::to_wstring(n.requested)+L" / "+std::to_wstring(n.stored)+L" / "+std::to_wstring(n.revision);

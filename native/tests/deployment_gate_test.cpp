@@ -140,5 +140,13 @@ int main(){
     check(runtime_selection({true,false,true,true,false},NativePresence::present).reason==NativeUnavailable::fault);
     check(runtime_selection({false,false,false,true,false},NativePresence::present).reason==NativeUnavailable::not_authorized);
     check(runtime_selection({true,false,false,true,false},NativePresence::present).reason==NativeUnavailable::processing_unverified);
+    // Recovery may not resume on an unknown/present native chain,
+    // a stale output, an outstanding writer or absent user consent.
+    for(auto current:{NativePresence::unknown,NativePresence::absent_in_inspected_slots,NativePresence::present})
+        for(auto fresh:{NativePresence::unknown,NativePresence::absent_in_inspected_slots,NativePresence::present})
+            for(unsigned mask=0;mask<32;++mask)
+                check(resume_external_after_native_failure(bool(mask&1),bool(mask&2),bool(mask&4),
+                    bool(mask&8),current,fresh,bool(mask&16))==
+                    (mask==31&&allow_external_profile(current)&&allow_external_profile(fresh)));
     std::cout<<"OK: existing effects preserved, unknown values block, no implicit installation authorization\n";
 }

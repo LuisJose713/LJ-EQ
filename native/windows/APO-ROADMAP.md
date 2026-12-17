@@ -335,3 +335,19 @@ References:
 - https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-ddinstall-interfaces-section
 
 Retain the owner's actual endpoint, hardware ID and full INF privately, not in the repository. Do not ask for the already supplied inventory again. No source/runtime changes, package generation, deployment or CI rerun is needed for this evidence checkpoint.
+
+
+### USB connector category evidence — owner local inventory
+
+The owner built and ran `--list-topology` at 663d177; 36 of 36 endpoint identity/state rows were inspected. Some historical or unavailable endpoints did not expose parent or connector data, so this is not a complete hardware topology proof.
+
+The two active USB headset render/capture endpoints have the same exact PnP immediate parent and connected adapter topology identifier. Their connected adapter parts have different local identifiers and different pin-category GUIDs: KSNODETYPE_SPEAKER (render) versus KSNODETYPE_HEADSET (capture). Both endpoint association property values are wildcard GUIDs; they are not suitable render-only selectors. Microsoft's documented IPart::GetSubType contract explicitly returns the driver-assigned pin category for a connector, so this evidence is stronger than a guessed endpoint name or form factor. Local IDs are not assumed to be KS pin factory indices. No direct KS property request was performed.
+
+Design implication: review a category-specific SPEAKER association for this device's exact hardware ID and shared topology, never a generic USB class or wildcard association. Preserve existing MSFX/MSEP semantics; independently confirm the category at the hardware end of the intended path and scope to all matching pins before treating this as an installable configuration. Unavailable historical siblings, current external EQ references, absent CAPX provisioning and enabled protected-audio override remain unresolved. Do not interpret different categories as proof that capture is unaffected after installation.
+
+No more repeated inventory or standalone DSP compilation is required solely to establish these observed categories. The next gating decision is an authorized isolated deployment environment and applicable signature/extension provisioning, not weakening the existing admission policy. Retain the detailed owner report privately. Actions #177 is pending at the inspected revision; local compilation of the new topology CLI succeeded.
+
+References:
+- https://learn.microsoft.com/en-us/windows/win32/api/devicetopology/nf-devicetopology-ipart-getsubtype
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/pin-category-property

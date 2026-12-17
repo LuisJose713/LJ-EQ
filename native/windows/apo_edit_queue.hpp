@@ -81,13 +81,17 @@ public:
         if(!valid_advanced(candidate,rate)||(channels!=1&&channels!=2))return E_INVALIDARG;
         if(!publisher.confirmed_revision())return E_UNEXPECTED;
         const auto hr=publisher.with_user_store(device,[&](IPropertyStore* store,std::u16string_view id) noexcept {
-            const auto verify=[&]() noexcept {return publisher.verify_endpoint(device);};
-            const auto result=with_confirmed_profile(store,id,rate,channels,
-                [&](const wire::StereoMessage& current) noexcept {return publisher.matches_confirmed(current);},
-                [&]() noexcept {return publish_advanced_property_checked(store,id,rate,candidate,verify);});
-            // The final static readback may also block across route loss.
-            if(result!=S_OK&&result!=S_FALSE)return result;
-            const auto verified=verify();return verified==S_OK?result:verified;
+            // Check ownership immediately before mutation (after reading the
+            // old advanced value) and after exact advanced readback. Finish
+            // each guard with endpoint validation because static reads can
+            // block across a disconnect. This is not a CAPX atomic CAS.
+            const auto verify=[&]() noexcept {
+                const auto owned=verify_confirmed_profile(store,id,rate,channels,
+                    [&](const wire::StereoMessage& current) noexcept {return publisher.matches_confirmed(current);});
+                return owned==S_OK?publisher.verify_endpoint(device):owned;
+            };
+            const auto initial=verify();if(initial!=S_OK)return initial;
+            return publish_advanced_property_checked(store,id,rate,candidate,verify);
         });
         if(FAILED(hr))publisher.release_writer();
         return hr;

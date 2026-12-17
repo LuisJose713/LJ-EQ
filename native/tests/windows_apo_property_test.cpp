@@ -7,6 +7,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <atomic>
+#include <functional>
 using namespace ljeq;
 using namespace ljeq::windows;
 void check(bool ok){if(!ok)throw std::runtime_error("CAPX property regression");}
@@ -17,6 +18,7 @@ class FaultStore final:public IPropertyStore {
     Microsoft::WRL::ComPtr<IPropertyStore> inner;
 public:
     bool fail_set=false,fail_commit=false;
+    std::function<void()> on_advanced_read;
     explicit FaultStore(IPropertyStore* store):inner(store){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -27,7 +29,10 @@ public:
     ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE GetCount(DWORD* count) override{return inner->GetCount(count);}
     HRESULT STDMETHODCALLTYPE GetAt(DWORD index,PROPERTYKEY* key) override{return inner->GetAt(index,key);}
-    HRESULT STDMETHODCALLTYPE GetValue(REFPROPERTYKEY key,PROPVARIANT* value) override{return inner->GetValue(key,value);}
+    HRESULT STDMETHODCALLTYPE GetValue(REFPROPERTYKEY key,PROPVARIANT* value) override {
+        if(key.fmtid==advanced_key.fmtid&&key.pid==advanced_key.pid&&on_advanced_read)on_advanced_read();
+        return inner->GetValue(key,value);
+    }
     HRESULT STDMETHODCALLTYPE SetValue(REFPROPERTYKEY key,REFPROPVARIANT value) override {
         if(fail_set){fail_set=false;return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);}
         return inner->SetValue(key,value);
@@ -113,6 +118,40 @@ void test_advanced_route_loss(std::u16string_view endpoint){
     desired.peak_guard=false;
     check(publish_advanced_property(memory.Get(),endpoint,48000,desired)==S_OK);
     check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_OK&&!observed.peak_guard);
+}
+void test_advanced_ownership_during_read(std::u16string_view endpoint,const ljeq_settings_v1& settings){
+    Microsoft::WRL::ComPtr<IPropertyStore> memory,fixture;
+    check(PSCreateMemoryPropertyStore(IID_PPV_ARGS(memory.GetAddressOf()))==S_OK);
+    auto* fault=new FaultStore(memory.Get());fixture.Attach(fault);
+    ProfilePublisher writer(endpoint);
+    check(writer.publish(memory.Get(),48000,2,0,settings,settings)==S_OK);
+    wire::StereoMessage saved{};
+    check(read_profile_property(memory.Get(),endpoint,saved)==S_OK);
+    auto changed=saved;changed.first.preamp_db=-5;
+    const auto verify=[&]() noexcept {
+        return verify_confirmed_profile(fixture.Get(),endpoint,48000,2,
+            [&](const wire::StereoMessage& current) noexcept {return writer.matches_confirmed(current);});
+    };
+    AdvancedProfile desired{},observed{};desired.peak_guard=true;
+    const auto conflict=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    check(verify()==S_OK);
+    // Foreign static edit arrives during the first advanced read: do not
+    // persist advanced settings against a different static snapshot.
+    unsigned reads=0;
+    fault->on_advanced_read=[&]{if(++reads==1)check(write_profile_property(memory.Get(),endpoint,changed)==S_OK);};
+    check(publish_advanced_property_checked(fixture.Get(),endpoint,48000,desired,verify)==conflict);
+    check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_FALSE);
+    check(write_profile_property(memory.Get(),endpoint,saved)==S_OK);
+    // A change during readback is ambiguous persistence, not confirmed
+    // success and not permission to overwrite the newer static profile.
+    reads=0;
+    fault->on_advanced_read=[&]{if(++reads==2)check(write_profile_property(memory.Get(),endpoint,changed)==S_OK);};
+    check(publish_advanced_property_checked(fixture.Get(),endpoint,48000,desired,verify)==conflict);
+    fault->on_advanced_read={};
+    check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_OK&&observed.peak_guard);
+    wire::StereoMessage actual{};
+    check(read_profile_property(memory.Get(),endpoint,actual)==S_OK&&actual.sequence==saved.sequence&&actual.first.preamp_db==-5);
+    check(verify()==conflict);
 }
 int main(){
     // Pure policy fixtures: no registry reads or changes in CI.
@@ -242,6 +281,7 @@ int main(){
     test_ambiguous_write(endpoint,next);
     test_route_loss_during_write(endpoint,next);
     test_advanced_route_loss(endpoint);
+    test_advanced_ownership_during_read(endpoint,next);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

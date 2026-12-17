@@ -263,14 +263,19 @@ inline HRESULT startup_profile(IPropertyStore* store,std::u16string_view endpoin
 // A post-commit mismatch is an ambiguous outcome: stop the writer, do
 // not report success or attempt to roll back another writer's settings.
 // CAPX does not expose a cross-property atomic compare-and-swap.
+template<class Matches>
+HRESULT verify_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsigned rate,unsigned channels,
+                                 Matches&& matches) noexcept {
+    wire::StereoMessage current{};
+    const auto hr=startup_profile(store,id,rate,channels,current);
+    if(hr!=S_OK)return FAILED(hr)?hr:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    return matches(current)?S_OK:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+}
 template<class Matches,class Action>
 HRESULT with_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsigned rate,unsigned channels,
                                Matches&& matches,Action&& action) noexcept {
     const auto verify=[&]() noexcept {
-        wire::StereoMessage current{};
-        const auto hr=startup_profile(store,id,rate,channels,current);
-        if(hr!=S_OK)return FAILED(hr)?hr:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-        return matches(current)?S_OK:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+        return verify_confirmed_profile(store,id,rate,channels,matches);
     };
     auto hr=verify();if(hr!=S_OK)return hr;
     const auto result=action();

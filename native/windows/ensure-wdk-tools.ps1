@@ -57,6 +57,104 @@ function Test-LjeqInf2CatFallback([string]$Status,[string]$Subject,[string]$Sign
         $Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)' -and
         $Compatible -and $TrustedVerifier -and $VerifyExit -eq 0)
 }
+# Read-only proof from the exact official Microsoft WDK NuGet release.
+# No extracted tools, certificate-store changes, or Windows policy changes.
+function Get-LjeqWdkEvidencePath {
+    Join-Path $env:LOCALAPPDATA 'LJ-EQ Studio\ToolEvidence\microsoft.windows.wdk.x64.10.0.26100.6584.nupkg'
+}
+function Get-LjeqVerifiedInf2CatHashes {
+    $package = Get-LjeqWdkEvidencePath
+    if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { return }
+    $dotnet = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'dotnet\dotnet.exe'
+    if (-not (Test-LjeqMicrosoftExecutable $dotnet)) { throw 'Falta dotnet.exe de Microsoft con firma valida para verificar el paquete WDK.' }
+    $file = Get-Item -LiteralPath $package
+    if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0 -or $file.Length -gt 256MB) { throw 'Paquete WDK fuera de los limites esperados.' }
+    $stream = [IO.File]::Open($package,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $packageHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        $stream.Position = 0
+        if ($script:LjeqWdkEvidenceHash -eq $packageHash -and $script:LjeqWdkInf2CatHashes) { return $script:LjeqWdkInf2CatHashes }
+        $PSNativeCommandUseErrorActionPreference = $false
+        $old = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $lines = @(& $dotnet nuget verify $package --all --certificate-fingerprint '5A2901D6ADA3D18260B9C6DFE2133C95D74B9EEF6AE0E5DC334C8454D1477DF4' --certificate-fingerprint '566A31882BE208BE4422F7CFD66ED09F5D4524A5994F50CCC8B05EC0528C1353' 2>&1)
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $old }
+        if ($code -ne 0 -or ($lines -join ' ') -match '(?i)\bNU3\d{3}\b|\bwarning\b|\berror\b') {
+            $lines | ForEach-Object { Write-Host $_ }
+            throw "La firma NuGet no se verifico sin advertencias (exit $code)."
+        }
+        Add-Type -AssemblyName System.IO.Compression
+        $archive = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
+        try {
+            $manifest = @($archive.Entries | Where-Object { $_.FullName -ieq 'Microsoft.Windows.WDK.x64.nuspec' })
+            if ($manifest.Count -ne 1 -or $manifest[0].Length -gt 65536) { throw 'Identidad del paquete WDK no verificable.' }
+            $ms = $manifest[0].Open()
+            try {
+                $settings = New-Object System.Xml.XmlReaderSettings
+                $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+                $settings.XmlResolver = $null
+                $reader = [System.Xml.XmlReader]::Create($ms,$settings)
+                try {
+                    $xml = New-Object System.Xml.XmlDocument
+                    $xml.XmlResolver = $null
+                    $xml.Load($reader)
+                    $id = $xml.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='id']")
+                    $version = $xml.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='version']")
+                    if ($id.InnerText -ine 'Microsoft.Windows.WDK.x64' -or $version.InnerText -ne '10.0.26100.6584') { throw 'Identidad WDK incorrecta.' }
+                } finally { $reader.Dispose() }
+            } finally { $ms.Dispose() }
+            $hashes = @{}
+            foreach ($entry in $archive.Entries) {
+                if ($entry.FullName -notmatch '(?i)(?:^|/)(x86|x64)/inf2cat\.exe$') { continue }
+                $arch = $Matches[1].ToLowerInvariant()
+                if ($hashes.ContainsKey($arch) -or $entry.Length -le 0 -or $entry.Length -gt 32MB) { throw 'Inf2Cat ambiguo en el paquete oficial.' }
+                $es = $entry.Open()
+                try { $hashes[$arch] = (Get-FileHash -InputStream $es -Algorithm SHA256).Hash }
+                finally { $es.Dispose() }
+            }
+            if (-not $hashes.Count) { throw 'Paquete oficial verificado, pero no contiene Inf2Cat en una ruta reconocida.' }
+            $script:LjeqWdkEvidenceHash = $packageHash
+            $script:LjeqWdkInf2CatHashes = $hashes
+            Write-Host "Paquete oficial WDK 26100.6584 verificado. SHA256: $packageHash"
+            return $hashes
+        } finally { $archive.Dispose() }
+    } finally { $stream.Dispose() }
+}
+function Initialize-LjeqWdkEvidence {
+    if ($env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true') { throw 'No se descargan paquetes WDK en CI.' }
+    $package = Get-LjeqWdkEvidencePath
+    if (-not (Test-Path -LiteralPath $package -PathType Leaf)) {
+        $directory = Split-Path -Parent $package
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        $temp = Join-Path $directory ([guid]::NewGuid().ToString('N') + '.download')
+        try {
+            Write-Host 'Descargando evidencia oficial firmada WDK desde NuGet (aprox. 106 MB)...'
+            Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.x64/10.0.26100.6584/microsoft.windows.wdk.x64.10.0.26100.6584.nupkg' -OutFile $temp -UseBasicParsing -TimeoutSec 300 -MaximumRedirection 3 -ErrorAction Stop
+            if ((Get-Item -LiteralPath $temp).Length -gt 256MB) { throw 'Descarga WDK excede limite.' }
+            Move-Item -LiteralPath $temp -Destination $package -ErrorAction Stop
+        } finally {
+            if (Test-Path -LiteralPath $temp -PathType Leaf) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    $hashes = Get-LjeqVerifiedInf2CatHashes
+    if (-not $hashes) { throw 'No se pudo verificar el contenido oficial de Inf2Cat.' }
+}
+function Test-LjeqExactWdkTool([string]$Path,[bool]$Explain) {
+    try {
+        $file = Get-Item -LiteralPath $Path
+        if ($file.Name -ine 'inf2cat.exe' -or $file.Directory.Name -notin @('x86','x64')) { return $false }
+        $hashes = Get-LjeqVerifiedInf2CatHashes
+        if (-not $hashes -or -not $hashes.ContainsKey($file.Directory.Name.ToLowerInvariant())) { return $false }
+        $match = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ceq $hashes[$file.Directory.Name.ToLowerInvariant()]
+        if ($Explain -or $match) { Write-Host "Inf2Cat coincide con paquete oficial firmado: $match" }
+        return $match
+    } catch {
+        if ($Explain) { Write-Host "Evidencia WDK: $($_.Exception.Message)" }
+        return $false
+    }
+}
 function Test-LjeqInstalledTool([string]$Path,[bool]$Explain=$false) {
     if (Test-LjeqMicrosoftExecutable $Path) { return $true }
     try {
@@ -80,13 +178,23 @@ function Test-LjeqInstalledTool([string]$Path,[bool]$Explain=$false) {
         # Prevent PowerShell 7 native-error preference from hiding the
         # verifier output; decide exclusively by the actual exit code.
         $PSNativeCommandUseErrorActionPreference = $false
-        $lines = @(& $verifier verify /pa /all /v $file.FullName 2>&1)
-        $code = $LASTEXITCODE
+        $old = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $lines = @(& $verifier verify /pa /all /v $file.FullName 2>&1)
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $old }
         if ($Explain -or $code -ne 0) {
             Write-Host "Inf2Cat independent Authenticode verification (exit $code):"
             $lines | ForEach-Object { Write-Host $_ }
         }
-        return (Test-LjeqInf2CatFallback ([string]$sig.Status) $sig.SignerCertificate.Subject ([string]$sig.SignatureType) $family $true $code)
+        if (Test-LjeqInf2CatFallback ([string]$sig.Status) $sig.SignerCertificate.Subject ([string]$sig.SignatureType) $family $true $code) { return $true }
+        $details = $lines -join ' '
+        if ($code -eq 1 -and $details -match '(?i)terminated in a root certificate which is not trusted|0x800b0109' -and
+            $details -notmatch '(?i)revoked|hash mismatch|0x800b010c|0x80096010') {
+            return (Test-LjeqExactWdkTool $file.FullName $Explain)
+        }
+        return $false
     } catch {
         if ($Explain) { Write-Host "Inf2Cat verification error: $($_.Exception.Message)" }
         return $false
@@ -167,6 +275,14 @@ function Ensure-LjeqKitTools {
         foreach ($name in @('infverif.exe','inf2cat.exe')) {
             $existing = @(Get-LjeqToolEvidence $name | Where-Object Compatible)
             if ($existing.Count -and -not @($existing | Where-Object Trusted).Count) {
+                if ($name -eq 'inf2cat.exe') {
+                    Initialize-LjeqWdkEvidence
+                    $state = Get-LjeqKitState
+                    if ($state.InfVerif -and $state.Inf2Cat) {
+                        Write-Host 'SDK/WDK verificados con evidencia oficial. No se registra ningun APO.'
+                        return $state
+                    }
+                }
                 Show-LjeqKitDiagnostics
                 throw "Herramienta $name encontrada pero no confiable. No se ejecutara ni se reinstalara automaticamente."
             }

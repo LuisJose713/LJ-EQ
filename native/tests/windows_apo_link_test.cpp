@@ -75,6 +75,23 @@ int main() try {
     const auto final_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(link.state()==studio_ui::ApoLink::WriteState::pending&&std::chrono::steady_clock::now()<final_deadline)std::this_thread::sleep_for(std::chrono::milliseconds(5));
     check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header+"# priority final edit","final edit delivered and read back");
+    // A reader without FILE_SHARE_DELETE briefly blocks atomic replacement.
+    // Recovery must occur inside the worker, without the GUI retry timer.
+    {
+        struct ReadLock {
+            HANDLE h;
+            ~ReadLock(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+        } held{CreateFileW(profile.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr)};
+        check(held.h!=INVALID_HANDLE_VALUE,"open transient contention fixture");
+        link.publish(header+"# transient contention",true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(35));
+        CloseHandle(held.h);held.h=INVALID_HANDLE_VALUE;
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        while(link.state()==studio_ui::ApoLink::WriteState::pending&&std::chrono::steady_clock::now()<until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(link.state()==studio_ui::ApoLink::WriteState::applied&&read(profile)==header+"# transient contention",
+              "worker recovers temporary file sharing conflict without GUI retry");
+    }
     link.publish(header+"# next edit");
     check(link.neutral()&&read(profile)==header,"neutral wins before a route switch");
     write(root,original);

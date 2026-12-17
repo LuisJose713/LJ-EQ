@@ -96,10 +96,11 @@ class Endpoint final:public IMMDevice,public IMMEndpoint {
     EDataFlow direction;
     ComPtr<IAudioSystemEffectsPropertyStore> capx_store;
     DWORD state=DEVICE_STATE_ACTIVE;
-    HRESULT id_result=S_OK,state_result=S_OK;
+    HRESULT id_result=S_OK,state_result=S_OK,flow_result=S_OK;
 public:
     void set_id_result(HRESULT result){id_result=result;}
     void set_state_result(HRESULT result){state_result=result;}
+    void set_flow_result(HRESULT result){flow_result=result;}
     void provision(IAudioSystemEffectsPropertyStore* store){capx_store=store;}
     void set_state(DWORD next){state=next;}
     Endpoint(const wchar_t* id,EDataFlow flow=eRender):id(id),direction(flow){}
@@ -129,12 +130,13 @@ public:
         std::memcpy(copy,id,size);*out=copy;return id_result;
     }
     HRESULT STDMETHODCALLTYPE GetState(DWORD* out) override{if(!out)return E_POINTER;*out=state;return state_result;}
-    HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* flow) override{if(!flow)return E_POINTER;*flow=direction;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* flow) override{if(!flow)return E_POINTER;*flow=direction;return flow_result;}
 };
 class Collection final:public IMMDeviceCollection {
     std::atomic<ULONG> refs{1};
     ComPtr<IMMDevice> device;
 public:
+    HRESULT count_result=S_OK,item_result=S_OK;
     explicit Collection(IMMDevice* d):device(d){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -143,10 +145,11 @@ public:
     }
     ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
     ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
-    HRESULT STDMETHODCALLTYPE GetCount(UINT* out) override{if(!out)return E_POINTER;*out=device?1:0;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetCount(UINT* out) override{if(!out)return E_POINTER;*out=device?1:0;return count_result;}
     HRESULT STDMETHODCALLTYPE Item(UINT i,IMMDevice** out) override{
         if(!out)return E_POINTER;*out=nullptr;if(i||!device)return E_INVALIDARG;
-        return device.CopyTo(out);
+        const auto hr=device.CopyTo(out);
+        return hr==S_OK?item_result:hr;
     }
 };
 // Worker owns its synthetic endpoint and memory store in its own COM apartment.
@@ -352,6 +355,21 @@ bool system_test(GetFactory get){
     init.pDeviceCollection=wrong.Get();
     if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_INVALIDARG)return false;
     init.pDeviceCollection=collection.Get();
+    auto* simulated_collection=static_cast<Collection*>(collection.Get());
+    // Partial COM outputs must not initialize the system object. Failed
+    // initialization must remain retryable with a valid device collection.
+    simulated_collection->count_result=S_FALSE;
+    if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_UNEXPECTED)return false;
+    simulated_collection->count_result=S_OK;
+    simulated_collection->item_result=S_FALSE;
+    if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_UNEXPECTED)return false;
+    simulated_collection->item_result=S_OK;
+    primary->set_flow_result(S_FALSE);
+    if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_UNEXPECTED)return false;
+    primary->set_flow_result(S_OK);
+    primary->set_id_result(S_FALSE);
+    if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=E_UNEXPECTED)return false;
+    primary->set_id_result(S_OK);
     if(apo->Initialize(sizeof(init),reinterpret_cast<BYTE*>(&init))!=S_OK)return false;
     LPGUID ids=nullptr;UINT count=0;
     const auto list_hr=effects->GetEffectsList(&ids,&count,nullptr);

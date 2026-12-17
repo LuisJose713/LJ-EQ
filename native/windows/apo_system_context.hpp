@@ -36,18 +36,25 @@ inline HRESULT system_context(UINT32 size,const BYTE* bytes,SystemContext& out){
         collection=data.pDeviceCollection;
     }
     if(!collection)return E_INVALIDARG;
+    // Required COM outputs are authoritative only on complete S_OK.
+    const auto complete=[](HRESULT hr) noexcept {return FAILED(hr)?hr:E_UNEXPECTED;};
     UINT count=0;auto hr=collection->GetCount(&count);
-    if(FAILED(hr)||!count)return FAILED(hr)?hr:E_INVALIDARG;
+    if(hr!=S_OK)return complete(hr);
+    if(!count)return E_INVALIDARG;
     Microsoft::WRL::ComPtr<IMMDevice> endpoint;
     hr=collection->Item(count-1,endpoint.GetAddressOf());
-    if(FAILED(hr)||!endpoint)return FAILED(hr)?hr:E_INVALIDARG;
+    if(hr!=S_OK)return complete(hr);
+    if(!endpoint)return E_INVALIDARG;
     Microsoft::WRL::ComPtr<IMMEndpoint> direction;
-    hr=endpoint.As(&direction);if(FAILED(hr))return hr;
+    hr=endpoint.As(&direction);if(hr!=S_OK)return complete(hr);
+    if(!direction)return E_UNEXPECTED;
     EDataFlow flow=eAll;hr=direction->GetDataFlow(&flow);
-    if(FAILED(hr)||flow!=eRender)return FAILED(hr)?hr:E_INVALIDARG;
+    if(hr!=S_OK)return complete(hr);
+    if(flow!=eRender)return E_INVALIDARG;
     LPWSTR raw=nullptr;hr=endpoint->GetId(&raw);
     struct Free {LPWSTR value;~Free(){CoTaskMemFree(value);}} owner{raw};
-    if(FAILED(hr)||!raw||!*raw)return FAILED(hr)?hr:E_INVALIDARG;
+    if(hr!=S_OK)return complete(hr);
+    if(!raw||!*raw)return E_INVALIDARG;
     try{next.endpoint_id=raw;next.endpoint=std::move(endpoint);out=std::move(next);}
     catch(...){return E_OUTOFMEMORY;}
     return S_OK;

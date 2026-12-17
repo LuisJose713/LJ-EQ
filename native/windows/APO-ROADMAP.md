@@ -228,3 +228,14 @@ is the first confirmed revision. The existing 20 ms DSP crossfade and
 endpoint validation are unchanged. Stored revision is not audible latency;
 measure physical host delivery before any installed activation. No driver,
 installer, external APO timing or stable tag changes. Windows CI pending.
+
+## Native control latency evidence
+Session-local worker counters distinguish confirmed static writes from
+superseded tickets and record last/maximum accepted-submit-to-verified-store
+microseconds, plus resolver and commit durations for the final successful
+attempt. Coalescing may occur during a resolver call, so these durations
+are not additive. No audio-callback instrumentation, timer or persistent log.
+A warmed isolated DSP fixture records frames to the completed band-edit
+revision at 44.1/48/96/192 kHz, bounded by history replay, existing crossfade
+and block rounding. Neither measurement includes physical notification,
+endpoint buffering or audible output. CI pending.

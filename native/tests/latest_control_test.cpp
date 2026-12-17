@@ -42,6 +42,24 @@ int main(){
         for(uint64_t seq=10001;seq<=10200;++seq)check(effect.submit(flat,seq)==LJEQ_OK);
         for(unsigned block=0;block<60;++block)check(effect.process(std::span(input).first(2*frames),std::span(output).first(2*frames),frames).status==LJEQ_OK);
         check(effect.processed_revision(rev)==LJEQ_OK&&rev==10200);
+        // Fully warmed, isolated native DSP: measure PCM frames from a
+        // submitted band edit to its completed revision, not wall time or
+        // device latency. Preserve 40 ms history and the smooth 20 ms fade.
+        auto changed=flat;changed.bands[3].gain_db=-9;
+        check(effect.submit(changed,10201)==LJEQ_OK);
+        const unsigned small=rate/1000;
+        unsigned processed_frames=0;
+        do{
+            check(effect.process(std::span(input).first(2*small),std::span(output).first(2*small),small).status==LJEQ_OK);
+            processed_frames+=small;
+            check(effect.processed_revision(rev)==LJEQ_OK);
+        }while(rev!=10201&&processed_frames<rate/20);
+        // A full history drains at a net three historical frames per live
+        // frame; include the complete fade and one block of rounding.
+        const unsigned budget=(rate/25+2)/3+rate/50+small;
+        check(rev==10201&&processed_frames<=budget);
+        std::cout<<"Native isolated band edit "<<rate<<" Hz: "<<processed_frames
+                 <<" PCM frames to completed revision ("<<1000.0*processed_frames/rate<<" ms of PCM)\n";
     }
     std::cout<<"OK: coherent concurrent mailbox, 10000 edits per rate, split PCM and reset retention\n";
 }

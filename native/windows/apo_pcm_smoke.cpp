@@ -181,7 +181,10 @@ bool worker_test(){
     while(state.stored!=500&&state.running&&GetTickCount64()<deadline){
         std::this_thread::sleep_for(std::chrono::milliseconds(10));state=worker.snapshot();
     }
-    if(!state.running||state.stored!=500||state.status!=S_OK)return false;
+    if(!state.running||state.stored!=500||state.status!=S_OK||!state.confirmed_writes||
+       state.confirmed_writes+state.superseded_edits!=500||
+       state.last_submit_to_store_us>state.max_submit_to_store_us||
+       state.last_commit_us>state.last_submit_to_store_us)return false;
     advanced.peak_guard=true;
     advanced.bands[0]={sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-40.,-9.,5.,100.};
     auto invalid=advanced;invalid.ceiling=1;
@@ -229,7 +232,10 @@ bool worker_test(){
             std::this_thread::sleep_for(std::chrono::milliseconds(1));current=coalesced.snapshot();
         }
         coalesced.request_stop();coalesced.join();
-        if(!current.running||current.requested!=2||current.stored!=2||current.revision!=1||current.status!=S_OK)return false;
+        if(!current.running||current.requested!=2||current.stored!=2||current.revision!=1||current.status!=S_OK||
+           current.confirmed_writes!=1||current.superseded_edits!=1||
+           current.last_submit_to_store_us!=current.max_submit_to_store_us||
+           current.last_commit_us>current.last_submit_to_store_us)return false;
     }
     // A failed resolver or different endpoint permanently ends this generation.
     // No system device, no actual write. The next submit must be rejected.
@@ -246,7 +252,8 @@ bool worker_test(){
         // Restart the same worker with a fresh synthetic authorized resolver.
         if(!guarded.start(resolver))return false;
         const auto fresh=guarded.snapshot();
-        if(!fresh.running||fresh.requested||fresh.stored||fresh.revision||fresh.status!=E_PENDING)return false;
+        if(!fresh.running||fresh.requested||fresh.stored||fresh.revision||fresh.status!=E_PENDING||
+           fresh.confirmed_writes||fresh.superseded_edits||fresh.max_submit_to_store_us)return false;
         if(!guarded.submit(48000,2,0,first,second))return false;
         const auto recovery_deadline=GetTickCount64()+5000;
         auto recovered=guarded.snapshot();

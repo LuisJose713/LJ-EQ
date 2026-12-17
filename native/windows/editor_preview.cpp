@@ -2857,6 +2857,12 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
             const auto n=a.native_route->snapshot();
             report+=L"\r\nNative requested / stored / revision: "+std::to_wstring(n.requested)+L" / "+std::to_wstring(n.stored)+L" / "+std::to_wstring(n.revision);
             report+=L"\r\nNative HRESULT: "+std::to_wstring(static_cast<unsigned long>(n.status));
+            report+=L"\r\nNative static confirmed writes / superseded edits: "+std::to_wstring(n.confirmed_writes)+L" / "+std::to_wstring(n.superseded_edits);
+            if(n.confirmed_writes){
+                report+=L"\r\nNative submit-to-confirmed-store last / max us: "+std::to_wstring(n.last_submit_to_store_us)+L" / "+std::to_wstring(n.max_submit_to_store_us);
+                report+=L"\r\nNative last successful attempt resolver / commit us: "+std::to_wstring(n.last_resolve_us)+L" / "+std::to_wstring(n.last_commit_us);
+                report+=L"\r\nResolver may begin before the final coalesced edit. These durations are not additive or audible latency.";
+            }else report+=L"\r\nNative control latency: no confirmed static write";
         }
 #endif
         report+=L"\r\nStored revisions are not physical listening verification.\r\n";

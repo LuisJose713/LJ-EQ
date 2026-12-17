@@ -20,6 +20,34 @@ struct TempConfig {
 };
 }
 int main(){
+    // Factory example cleanup must preserve both the original backup and
+    // any configuration that differs from the known vendor defaults.
+    {
+        TempConfig stock;
+        const auto root=stock.path/L"config.txt",example=stock.path/L"example.txt";
+        const auto backup=stock.path/L"config.LJ-EQ-factory-original.txt";
+        const auto raw=std::string(ljeq::apo_factory::stock_root);
+        const auto demo=ljeq::apo_factory::stock_example();
+        write(root,raw);write(example,demo);
+        studio_ui::ApoLink defaults(stock.path);
+        defaults.discover();check(defaults.factory_defaults(),"recognize stock root and exact example");
+        check(defaults.connect_existing(),"link stock root");
+        const auto linked=read(root);
+        check(defaults.factory_defaults(),"recognize linked stock root");
+        check(defaults.neutralize_factory(),"neutralize stock example with backup");
+        check(read(backup)==linked&&read(example)==demo,"preserve original root and example");
+        const auto cleaned=read(root);
+        check(cleaned.starts_with("# Preamp: -6 dB\n# Include: example.txt")&&
+              cleaned.ends_with("Include: LJ-EQ-Studio.txt\r\n"),"neutralize only stock preamp and example include");
+        defaults.discover();check(defaults.linked()&&!defaults.factory_defaults(),"cleaned root remains linked");
+        check(!defaults.neutralize_factory()&&read(root)==cleaned,"cleanup is idempotent");
+        write(root,linked+"\nPreamp: -3 dB\n");
+        defaults.discover();check(!defaults.factory_defaults()&&!defaults.neutralize_factory(),"do not change custom root");
+        write(root,linked);write(example,demo+"\nFilter: ON PK Fc 1000 Hz Gain 3 dB Q 1\n");
+        defaults.discover();check(!defaults.factory_defaults()&&!defaults.neutralize_factory()&&read(root)==linked,"do not change custom example");
+        write(example,demo);write(backup,"other backup");
+        check(!defaults.neutralize_factory()&&read(root)==linked&&read(backup)=="other backup","never overwrite conflicting backup");
+    }
     TempConfig config;
     const auto root=config.path/L"config.txt",profile=config.path/L"LJ-EQ-Studio.txt";
     const std::string original="Preamp: -1 dB\r\n# existing settings";

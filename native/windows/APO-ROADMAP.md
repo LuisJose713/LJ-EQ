@@ -312,3 +312,26 @@ Microsoft references:
 - https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
 
 Next action with actual hardware: run the existing read-only local check; record the exact result. A disposable test environment and separately authorized deployment review are needed for an installed private test. No further synthetic CI is required solely to revisit the already-qualified signing helpers.
+
+
+### USB Audio 2.0 isolated-device integration review (2026-12-17)
+
+Actions #176 (50130367098) passed at c77bef9486f763377bc013731608d11e6361994455cc5fcfaf7203a1340c1319. The owner also compiled the local preflight, enumerated three active render devices and provided the exact USB device's PnP inventory and original inbox INF text. The standalone local COM and PCM fixtures passed (2 CTest cases, all 16 bands, 60 format/alias/block cases). These are separate from installed audio graph execution.
+
+A USB headset using Microsoft's inbox `usbaudio2.inf` is the preferred device-specific review candidate instead of modifying the complex Realtek OEM chain. The observed headset has two legacy external EQ references, no known native CLSID, no CAPX store, no detected software components and no installed extension listed by PnPUtil. The driver uses a shared `msft_topo` interface, generic `MSEP\0` / `MSFX\0` associations and separate wave registration for both render and capture. The observed default render mix is compatible. None of this establishes that all effects are absent or that capture shares no affected configuration. The owner's audio-protection override is nonzero; existing lab admission must continue to block. Do not change it or treat it as deployment authorization.
+
+USB review design, not a deployable INF:
+- Preserve the Microsoft base INF, service, driver binary, generic USB matching rules and original endpoint properties. Do not alter the shared inbox INF or copy the Realtek-specific template.
+- A future independently authorized extension must match the exact USB device/interface hardware ID, not the USB audio class. Use the existing verified KSCATEGORY_AUDIO reference string only after confirming its scope; a shared interface is not a single endpoint.
+- Microsoft documents FX association matching by the hardware-side KS pin category. A specific FX store can take precedence over inbox MSFX; it is not automatically merged. Never use a wildcard association for this review. Require actual hardware-side render pin category evidence and review all render/capture siblings (including disabled endpoints); preserve the inbox properties and verify that no capture association is affected. Friendly name, default device or a headset form factor alone is insufficient.
+- Review the separate component identity, EFX registration, CAPX context and user-store provisioning against the component INF and SDK documentation. Use no inferred processing mode, no unverified category GUID, no legacy slot replacement and no installable extension while evidence is missing.
+- Before an installed test, require independently authorized test environment, compatible signed packages, rollback baseline for the selected device and a plan for preserving the working external EQ. Do not attempt to run both EQs in series or change the daily-use PC's protected-audio policy. Confirm real audio and capture isolation separately. Keep Realtek unchanged.
+
+References:
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/usb-2-0-audio-drivers
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/pin-category-property
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/windows-11-apis-for-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-ddinstall-interfaces-section
+
+Retain the owner's actual endpoint, hardware ID and full INF privately, not in the repository. Do not ask for the already supplied inventory again. No source/runtime changes, package generation, deployment or CI rerun is needed for this evidence checkpoint.

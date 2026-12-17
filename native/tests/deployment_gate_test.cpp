@@ -23,6 +23,17 @@ int main(){
     constexpr wchar_t oem[]=L"{00000000-1111-2222-3333-444444444444}\0{11111111-2222-3333-4444-555555555555}\0";
     constexpr wchar_t repeated[]=L"{00000000-1111-2222-3333-444444444444}\0{00000000-1111-2222-3333-444444444444}\0";
     constexpr wchar_t empty[]={0,0};
+    constexpr wchar_t own_composite[]=L"{4E3B829F-02FA-4B9D-B8E3-546623F1F96C}\0";
+    Inventory isolated;isolated.record(SlotRead::present,own_composite,true);
+    check(isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::present,own_composite));
+    check(!isolated_endpoint_chain(isolated,SlotRead::present,SlotRead::present,own_composite));
+    check(!isolated_endpoint_chain(isolated,SlotRead::unknown,SlotRead::present,own_composite));
+    check(!isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::absent,empty));
+    check(!isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::present,empty));
+    check(!isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::present,mixed));
+    check(!isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::present,own));
+    isolated.record(SlotRead::present,other);
+    check(!isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::present,own_composite));
     auto plan=plan_endpoint_chain(SlotRead::absent,SlotRead::present,oem);
     check(plan.status==ChainStatus::candidate_only&&plan.original.size()==2&&plan.proposed.size()==3);
     check(plan.proposed[0]==plan.original[0]&&plan.proposed[1]==plan.original[1]&&Inventory::is_native(plan.proposed[2]));

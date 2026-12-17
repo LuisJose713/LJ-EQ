@@ -29,10 +29,13 @@ HRESULT protected_audio_policy() noexcept {
     return ljeq::windows::protected_audio_policy_result(status,bytes,disabled);
 }
 void report(std::wostream& out,const wchar_t* label,HRESULT hr){out<<label<<L": 0x"<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill(L'0')<<static_cast<unsigned long>(hr)<<std::dec<<L"\n";}
-ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpoint){
+ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpoint,bool* isolated=nullptr){
     using namespace ljeq::deployment;
     Inventory result;
-    if(endpoint.size()<38||!ljeq::effects::guid_text(endpoint.substr(endpoint.size()-38))){result.complete=false;return result;}
+    if(isolated)*isolated=false;
+    constexpr std::wstring_view prefix=L"{0.0.0.00000000}.";
+    if(endpoint.size()!=prefix.size()+38||!endpoint.starts_with(prefix)||
+       !ljeq::effects::guid_text(endpoint.substr(prefix.size()))){result.complete=false;return result;}
     const auto key=std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\")+std::wstring(endpoint.substr(endpoint.size()-38))+L"\\FxProperties";
     HKEY raw=nullptr;
     const auto status=RegOpenKeyExW(HKEY_LOCAL_MACHINE,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&raw);
@@ -58,6 +61,7 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
         }
         ljeq::effects::for_each(values,slot.composite,[&](std::wstring_view id){out<<L"FX slot "<<slot.id<<L": "<<id<<(Inventory::is_native(id)?L" (LJ-EQ)":Inventory::is_external_eq(id)?L" (Equalizer APO class ID)":L" (unclassified effect)")<<L"\n";});
     }
+    if(isolated)*isolated=isolated_endpoint_chain(result,legacy_endpoint,composite_endpoint,endpoint_chain);
     unsigned own_in_endpoint=0;
     if(composite_endpoint==SlotRead::present)ljeq::effects::for_each(endpoint_chain,true,[&](std::wstring_view id){if(Inventory::is_native(id))++own_in_endpoint;});
     if(result.complete){
@@ -474,8 +478,9 @@ HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
         const auto protection=protected_audio_policy();
         if(protection!=S_OK)return protection;
         std::wostringstream ignored;
-        const auto fx=inventory(ignored,endpoint);
-        if(!fx.complete||fx.native_count!=1||fx.foreign||fx.external_eq_count)
+        bool isolated=false;
+        (void)inventory(ignored,endpoint,&isolated);
+        if(!isolated)
             return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
         const auto key=std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\")+
             std::wstring(endpoint.substr(endpoint.size()-38))+L"\\FxProperties";

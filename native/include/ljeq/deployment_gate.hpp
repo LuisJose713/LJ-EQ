@@ -81,6 +81,15 @@ inline ChainPlan plan_endpoint_chain(SlotRead legacy,SlotRead composite,std::spa
     plan.status=ChainStatus::candidate_only;
     return plan;
 }
+// The isolated EFX lab must have exactly one native effect in the expected
+// composite endpoint slot, not merely a native CLSID somewhere in the inventory.
+inline bool isolated_endpoint_chain(const Inventory& i,SlotRead legacy,SlotRead composite,
+                                    std::span<const wchar_t> data) noexcept {
+    if(!i.complete||!i.native||i.native_count!=1||i.effects!=1||i.foreign||i.external_eq_count||
+       legacy!=SlotRead::absent||composite!=SlotRead::present||data.size()>4096)return false;
+    unsigned count=0;bool own=false;
+    return effects::for_each(data,true,[&](std::wstring_view id){++count;own=Inventory::is_native(id);})&&count==1&&own;
+}
 // Before a hypothetical rollback, compare the entire current ordered chain.
 // Never roll back over a third party's later configuration changes.
 inline bool can_restore_chain(const ChainPlan& plan,std::span<const std::wstring> current) noexcept {

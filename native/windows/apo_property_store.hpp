@@ -103,6 +103,11 @@ public:
     }
     HRESULT publish(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
                     const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+        return publish_checked(store,rate,channels,domain,first,second,[]() noexcept {return S_OK;});
+    }
+    template<class Verify>
+    HRESULT publish_checked(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
+                            const ljeq_settings_v1& first,const ljeq_settings_v1& second,Verify&& verify) noexcept {
         if(!store||!length)return E_INVALIDARG;
         const std::u16string_view endpoint{id.data(),length};
         Prepared a{},b{};
@@ -131,6 +136,9 @@ public:
         wire::StereoBytes expected{},actual{};
         const auto n=wire::encode_stereo(domain,first,second,candidate.sequence,expected);
         if(!n)return E_INVALIDARG;
+        // A device may disappear while reading the previous profile.
+        // Reject before reserving a revision or touching the store.
+        hr=require_complete(verify());if(hr!=S_OK)return hr;
         baseline=observed;baseline_size=observed_size;baseline_known=true;
         last_write=expected;last_write_size=n;
         attempted=candidate.sequence;
@@ -139,6 +147,9 @@ public:
         hr=read_profile_property(store,endpoint,readback);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
         const auto m=wire::encode_stereo(readback.domain,readback.first,readback.second,readback.sequence,actual);
         if(n!=m||!std::equal(expected.begin(),expected.begin()+n,actual.begin()))return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+        // The write may have persisted even if the endpoint is gone.
+        // Retain attempted evidence but do not confirm a lost route.
+        hr=require_complete(verify());if(hr!=S_OK)return hr;
         baseline=expected;baseline_size=n;
         confirmed=candidate.sequence;return S_OK;
     }
@@ -226,9 +237,13 @@ public:
     }
     HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
                     const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
-        return with_user_store(endpoint,[&](IPropertyStore* store,std::u16string_view) noexcept {
-            return publisher.publish(store,rate,channels,domain,first,second);
+        const auto hr=with_user_store(endpoint,[&](IPropertyStore* store,std::u16string_view) noexcept {
+            return publisher.publish_checked(store,rate,channels,domain,first,second,
+                [&]() noexcept {return verify_startup_endpoint(endpoint,expected);});
         });
+        if(hr==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)||hr==E_UNEXPECTED||hr==E_INVALIDARG)
+            lease.release();
+        return hr;
     }
 };
 // Startup/relock occurs off the realtime thread. Never activate a damaged or

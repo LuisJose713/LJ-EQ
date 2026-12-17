@@ -64,6 +64,28 @@ void test_ambiguous_write(std::u16string_view endpoint,const ljeq_settings_v1& s
         check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==4&&current.first.preamp_db==-3);
     }
 }
+void test_route_loss_during_write(std::u16string_view endpoint,const ljeq_settings_v1& settings){
+    Microsoft::WRL::ComPtr<IPropertyStore> memory;
+    check(PSCreateMemoryPropertyStore(IID_PPV_ARGS(memory.GetAddressOf()))==S_OK);
+    ProfilePublisher writer(endpoint);
+    check(writer.publish(memory.Get(),48000,2,0,settings,settings)==S_OK&&writer.confirmed_revision()==1);
+    auto changed=settings;changed.preamp_db=-7;
+    const auto disconnected=HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+    unsigned calls=0;
+    check(writer.publish_checked(memory.Get(),48000,2,0,changed,changed,[&]() noexcept {
+        ++calls;return disconnected;
+    })==disconnected&&calls==1&&writer.confirmed_revision()==1);
+    wire::StereoMessage stored{};
+    check(read_profile_property(memory.Get(),endpoint,stored)==S_OK&&stored.sequence==1);
+    calls=0;
+    check(writer.publish_checked(memory.Get(),48000,2,0,changed,changed,[&]() noexcept {
+        return ++calls==1?S_OK:disconnected;
+    })==disconnected&&calls==2&&writer.confirmed_revision()==1);
+    check(read_profile_property(memory.Get(),endpoint,stored)==S_OK&&stored.sequence==2&&stored.first.preamp_db==-7);
+    // Only a newly authorized session should resume after route loss.
+    ProfilePublisher fresh(endpoint);
+    check(fresh.publish(memory.Get(),48000,2,0,changed,changed)==S_OK&&fresh.confirmed_revision()==3);
+}
 int main(){
     // Pure policy fixtures: no registry reads or changes in CI.
     check(protected_audio_policy_result(ERROR_FILE_NOT_FOUND,0,0)==S_OK);
@@ -190,6 +212,7 @@ int main(){
     check(restarted.confirmed_revision()==12);
     check(read_profile_property(empty_store.Get(),endpoint,out)==S_FALSE);
     test_ambiguous_write(endpoint,next);
+    test_route_loss_during_write(endpoint,next);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

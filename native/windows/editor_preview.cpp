@@ -496,6 +496,7 @@ struct App {
     bool background_services=true,system_dirty=true,native_lab=false;
     const wchar_t* monitor_label=L"Buscando salida";
     bool minimized=false;
+    unsigned long long minimized_live_visual_ticks_skipped=0;
     ULONGLONG startup_deadline=0;
     std::string output_guid;
     std::wstring output_id;
@@ -2727,6 +2728,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
+        report+=L"\r\nMinimized cable UI ticks skipped (session): "+std::to_wstring(a.minimized_live_visual_ticks_skipped);
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(a.native_route){
             const auto n=a.native_route->snapshot();
@@ -2888,6 +2890,10 @@ void signal_tick(HWND hwnd,App& a){
         finish_route(hwnd,a,text);return;
     }
     if(a.live.active()){
+        // The live worker owns playback and continuity supervision. Keep the
+        // timer and failure handling, but skip hidden-window meter snapshots,
+        // status formatting and repaint requests. Restore resumes on the next tick.
+        if(a.minimized){++a.minimized_live_visual_ticks_skipped;return;}
         publish_reading(a,a.live.read());
         if(a.live.status()==LR::State::playing){
             const auto& meter=a.reading.meter.audio.audio;

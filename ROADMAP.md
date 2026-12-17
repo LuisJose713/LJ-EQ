@@ -11,6 +11,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [x] Explicit per-endpoint profile save/load with canonical GUID filenames, validated backup recovery and endpoint revalidation before application; Windows CI and physical acceptance required.
 - [ ] Opt-in automatic selection of saved device profiles, with explicit fallback and safe endpoint-switch behavior; leave existing auto-output behavior unchanged until manual isolation is validated.
 - [x] Expose external recovery budget and observed outcomes; inspect already completed failures before new edits; explicit current-profile retry without stream restart or driver mutation. Windows CI and physical acceptance pending.
+- [x] Skip cable-route visual snapshots, status formatting and repaint requests while minimized; preserve playback worker, timer cadence and fault handling. Expose skipped UI ticks in diagnostics; Windows CI and physical minimize/restore/continuity acceptance pending.
 - [ ] Expand resource/continuity measurements, without changing the DSP, presets or currently working external route.
 - [ ] UI-only resize/paint regression fixes, isolated from audio behavior.
 - [ ] Clean installer/upgrade/rollback and long-running Windows device-change acceptance.

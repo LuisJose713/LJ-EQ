@@ -2370,6 +2370,8 @@ void native_status_dialog(HWND hwnd,App& a){
         const bool candidate=a.native_report->code==0&&a.native_report->lab_candidate;
         auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nMotor de respaldo: Equalizer APO.\r\n"
             L"El instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n");
+        const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,current);
+        if(!stages.empty())detail+=L"Última comprobación: "+stages+L"\r\n\r\n";
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
         if(candidate&&!a.native_lab){
             detail+=L"\r\n\r\nSalida candidata para prueba aislada CAPX. No demuestra firma, instalación correcta ni audición. La prueba no instala el APO.";
@@ -2925,6 +2927,10 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nResource sample monotonic ms: "+std::to_wstring(GetTickCount64());
         report+=L"\r\nResource counters exclude the Windows audio engine and external APO host.";
 #ifdef LJEQ_NATIVE_PREFLIGHT
+        if(a.native_report&&!a.live.active()&&!a.session.running()){
+            const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,m.id);
+            if(!stages.empty())report+=L"\r\nLast native preflight (historical read-only evidence): "+stages;
+        }
         if(!a.native_fallback_notice.empty())report+=L"\r\nLast native recovery: "+a.native_fallback_notice;
         if(a.native_route){
             const auto n=a.native_route->snapshot();

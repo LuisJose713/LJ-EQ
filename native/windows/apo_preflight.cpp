@@ -366,7 +366,9 @@ bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view e
     if(verified)*verified=std::move(current);
     return true;
 }
-int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
+int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
+    auto& endpoint_id=result.endpoint;
+    auto& lab_candidate=result.lab_candidate;
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(out,L"COM",hr);return 2;}
     struct Apartment{~Apartment(){CoUninitialize();}} apartment;
     ComPtr<IMMDeviceEnumerator> enumerator;ComPtr<IMMDevice> endpoint;
@@ -380,6 +382,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     std::wstring_view id(raw);endpoint_id.assign(id);
     out<<L"Endpoint: "<<id<<L"\n";
     const auto protection=protected_audio_policy();
+    result.protection=protection;
     report(out,L"Protected audio test override check",protection);
     if(protection!=S_OK)out<<L"Protected audio policy is overridden or unverified; native lab admission blocked. No policy changes made.\n";
     if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed or is inactive. Retry preflight.\n";return 5;}
@@ -445,7 +448,9 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
         return code;
     };
     ComPtr<IPropertyStore> store;
-    hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());report(out,L"LJ-EQ CAPX user store read",hr);
+    hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());
+    result.capx=hr==S_OK&&!store?E_UNEXPECTED:hr;
+    report(out,L"LJ-EQ CAPX user store read",result.capx);
     using ljeq::deployment::Decision;
     const auto decision=driver_known?fx.assess(format_known,supported,hr==S_OK&&bool(store)):Decision::inspect_failed;
     const wchar_t* reason=L"candidate only; no authorization";
@@ -470,6 +475,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     const std::u16string_view wire_id{key.data(),id.size()};
     hr= supported?ljeq::windows::startup_profile(store.Get(),wire_id,mix.rate,mix.channels,profile):
         ljeq::windows::read_profile_property(store.Get(),wire_id,profile);
+    result.profile=hr;
     report(out,L"Profile read",hr);
     const bool static_valid=hr==S_OK&&supported;
     if(hr==S_OK)out<<L"Stored profile revision: "<<profile.sequence<<L"; compatible with current mix: "<<(static_valid?L"yes":L"not established")<<L"\n";
@@ -488,6 +494,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
         else out<<L"Advanced profile invalid or inaccessible; advanced effects remain disabled at startup.\n";
     }else out<<L"Advanced effects not eligible at this format lock without a valid compatible static profile.\n";
     const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
+    result.guard=guard;
     report(out,L"Isolated native lab endpoint guard",guard);
     lab_candidate=driver_known&&format_known&&supported&&protection==S_OK&&guard==S_OK;
     if(const auto code=finish(0);code!=0)return code;
@@ -518,7 +525,7 @@ HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
 ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(){
     NativePreflightReport result;
     std::wostringstream out;
-    try{result.code=inspect(out,result.endpoint,result.lab_candidate);}
+    try{result.code=inspect(out,result);}
     catch(...){result.code=2;out<<L"Preflight aborted. No changes made.\n";}
     result.detail=out.str();return result;
 }

@@ -162,6 +162,20 @@ int main(){
     check(preflight_mode(3,"--list-topology")==PreflightMode::invalid);
     check(preflight_mode(2,"--install")==PreflightMode::invalid);
     check(preflight_mode(3,"--list-render")==PreflightMode::invalid);
+    // Structured error details without leaking device identity or claiming
+    // that skipped stages, stale reports or successful reads prove playback.
+    NativePreflightReport review;
+    review.endpoint=L"fixture";
+    check(preflight_stage_summary(review,L"fixture").empty());
+    review.protection=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    review.capx=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    auto summary=preflight_stage_summary(review,L"fixture");
+    check(summary.find(L"0x80070032")!=std::wstring::npos&&summary.find(L"0x80070490")!=std::wstring::npos);
+    check(summary.find(L"Perfil")==std::wstring::npos&&summary.find(L"fixture")==std::wstring::npos);
+    check(preflight_stage_summary(review,L"other").empty());
+    review.code=5;check(preflight_stage_summary(review,L"fixture").empty());
+    review.code=0;review.protection=S_OK;review.capx=S_OK;review.profile=S_FALSE;
+    check(preflight_stage_summary(review,L"fixture").find(L"sin perfil")!=std::wstring::npos);
     // Pure policy fixtures: no registry reads or changes in CI.
     check(protected_audio_policy_result(ERROR_FILE_NOT_FOUND,0,0)==S_OK);
     check(protected_audio_policy_result(ERROR_SUCCESS,sizeof(DWORD),0)==S_OK);

@@ -8,7 +8,31 @@ struct NativePreflightReport {
     int code=2;
     bool lab_candidate=false; // read-only readiness, never proof of playback
     std::wstring endpoint,detail;
+    // Separate stage results: E_PENDING means not evaluated, not failure.
+    HRESULT protection=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING;
 };
+// Report only completed stages and never attribute stale evidence to a
+// different output. A successful read is not proof of audible processing.
+inline std::wstring preflight_stage_summary(const NativePreflightReport& r,std::wstring_view current){
+    if(r.code==5||current.empty()||r.endpoint!=current)return {};
+    std::wstring result;
+    const auto add=[&](const wchar_t* name,HRESULT hr){
+        if(hr==E_PENDING)return;
+        if(!result.empty())result+=L" | ";
+        result+=name;result+=L": ";
+        if(hr==S_OK){result+=L"OK";return;}
+        if(hr==S_FALSE){result+=L"sin perfil";return;}
+        constexpr wchar_t hex[]=L"0123456789ABCDEF";
+        result+=L"0x";
+        const auto bits=static_cast<unsigned long>(hr);
+        for(int shift=28;shift>=0;shift-=4)result+=hex[(bits>>shift)&15];
+    };
+    add(L"Protección de audio",r.protection);
+    add(L"CAPX",r.capx);
+    add(L"Perfil",r.profile);
+    add(L"Validación aislada",r.guard);
+    return result;
+}
 // Read-only, off the real-time and UI threads. Own COM apartment.
 // Code 0 only means the profile store was readable, not playback readiness.
 // Code 5 invalidates stale endpoint/format evidence, including failed CAPX reads.

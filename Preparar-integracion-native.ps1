@@ -85,12 +85,34 @@ function Resolve-Media([string]$Endpoint) {
     }
     throw 'No se encontro ancestro MEDIA verificable.'
 }
+function Get-ReviewInfHash([string]$Path) {
+    $item = Get-Item -LiteralPath $Path
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $item.Length -le 0 -or $item.Length -gt 8MB) { throw 'INF fuera del limite de revision.' }
+    return (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+}
+function Assert-ReviewInfCopies([string]$OriginalDirectory,[string]$CopyDirectory,[hashtable]$Expected) {
+    $copies = @(Get-ChildItem -LiteralPath $CopyDirectory -Force)
+    if ($copies.Count -ne $Expected.Count -or -not $Expected.Count) { throw 'Inventario INF cambio durante la revision.' }
+    foreach ($file in $copies) {
+        if ($file.Name -notmatch '^[A-Za-z0-9_.-]+\.inf$' -or -not $Expected.ContainsKey($file.Name) -or
+            (Get-ReviewInfHash $file.FullName) -ine $Expected[$file.Name] -or
+            (Get-ReviewInfHash (Join-Path $OriginalDirectory $file.Name)) -ine $Expected[$file.Name]) {
+            throw "INF cambio durante la revision: $($file.Name)"
+        }
+    }
+}
+$reviewInfHashes = @{}
 function Copy-ReviewInf([string]$Name,[string]$Destination) {
     if ($Name -notmatch '^[A-Za-z0-9_.-]+\.inf$') { throw 'INF no valido.' }
     $item = Get-Item -LiteralPath (Join-Path (Join-Path $env:windir 'INF') $Name)
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $item.Length -le 0 -or $item.Length -gt 8MB) { throw 'INF fuera del limite de revision.' }
-    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $Destination $Name)
+    $hash = Get-ReviewInfHash $item.FullName
+    $copy = Join-Path $Destination $Name
+    Copy-Item -LiteralPath $item.FullName -Destination $copy
+    if ((Get-ReviewInfHash $copy) -ine $hash) { throw 'La copia INF no coincide con el original.' }
+    $reviewInfHashes[$Name] = $hash
 }
 $first = Read-Preflight
 $media = Resolve-Media $first.Endpoint
@@ -144,6 +166,17 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     if ($LASTEXITCODE -ne 0) { $source = 'unknown' }
 }
 Assert-ReviewInputs
+# Verify both the reviewed copies and the currently installed INF bytes.
+# A successful comparison does not prove complete extension inventory.
+try {
+    Assert-ReviewInfCopies (Join-Path $env:windir 'INF') $infDir.FullName $reviewInfHashes
+} catch {
+    'INVALIDATED: INF evidence changed during review.' | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt')
+    throw
+}
+$reviewInfHashes.GetEnumerator() | Sort-Object Name | ForEach-Object {
+    "$($_.Value)  $($_.Name)"
+} | Set-Content -LiteralPath (Join-Path $root.FullName 'INF-SHA256SUMS.txt') -Encoding UTF8
 $status = @(
     'REVIEW ONLY - NOT INSTALLABLE',
     "Combined local native validation: $ValidateFirst",
@@ -154,6 +187,7 @@ $status = @(
     "PnP matching drivers exit: $driverCode",
     "PnP interfaces exit: $interfaceCode",
     "Named INF copies complete: $infComplete",
+    'Copied INF hashes revalidated against original files; see INF-SHA256SUMS.txt.',
     $component,
     'PnP inventory is not proof of complete installed extensions or endpoint-to-interface binding.',
     'Device-specific extension, production signing, rollback and physical playback acceptance remain required.'

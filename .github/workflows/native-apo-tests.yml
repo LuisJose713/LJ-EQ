@@ -223,6 +223,47 @@ jobs:
           }
           if (-not $rejected) { throw 'Incomplete reviewed package accepted' }
 
+      - name: Verify integration review INF copies without device access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-integracion-native.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid integration review: $errors" }
+          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies')) {
+            $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
+            if ($helper.Count -ne 1) { throw "Missing review helper: $name" }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('ljeq-inf-' + [guid]::NewGuid().ToString('N'))
+          $original = Join-Path $root 'original'
+          $copy = Join-Path $root 'copy'
+          New-Item -ItemType Directory -Path $original,$copy -Force | Out-Null
+          try {
+            $source = Join-Path $original 'oem1.inf'
+            $snapshot = Join-Path $copy 'oem1.inf'
+            [IO.File]::WriteAllText($source,'synthetic INF')
+            Copy-Item -LiteralPath $source -Destination $snapshot
+            $pins = @{'oem1.inf'=(Get-ReviewInfHash $source)}
+            Assert-ReviewInfCopies $original $copy $pins
+            foreach ($target in @($source,$snapshot)) {
+              [IO.File]::WriteAllText($target,'changed INF')
+              $rejected = $false
+              try { Assert-ReviewInfCopies $original $copy $pins } catch {
+                $rejected = $_.Exception.Message -like 'INF cambio durante la revision:*'
+              }
+              if (-not $rejected) { throw "Changed INF accepted: $target" }
+              [IO.File]::WriteAllText($target,'synthetic INF')
+            }
+            [IO.File]::WriteAllText((Join-Path $copy 'oem2.inf'),'extra INF')
+            $rejected = $false
+            try { Assert-ReviewInfCopies $original $copy $pins } catch {
+              $rejected = $_.Exception.Message -eq 'Inventario INF cambio durante la revision.'
+            }
+            if (-not $rejected) { throw 'Unexpected INF accepted' }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
       - name: Verify rollback baseline integrity with synthetic files
         shell: pwsh
         run: |

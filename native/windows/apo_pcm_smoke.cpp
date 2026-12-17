@@ -456,6 +456,18 @@ bool system_test(GetFactory get){
     p.endpoint=device.Get();p.propertyKey.pid++;
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     p.propertyKey=profile_key;
+    // A valid packet must still be ignored when notification metadata
+    // refers to another context or a non-user store.
+    p.propertyStoreContext=GUID{};
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    p.propertyStoreContext=profile_context;
+    const auto original_type=p.propertyStoreType;
+    p.propertyStoreType=static_cast<decltype(p.propertyStoreType)>(0x7fffffff);
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    p.propertyStoreType=original_type;
+    p.propertyStore=nullptr;
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    p.propertyStore=store.Get();
     // A returned pointer or populated state alone is not a complete
     // COM result. The same valid packet must not alter PCM until the
     // notification's endpoint is fully confirmed and active.
@@ -469,12 +481,24 @@ bool system_test(GetFactory get){
     notification_endpoint->set_state(DEVICE_STATE_UNPLUGGED);
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     notification_endpoint->set_state(DEVICE_STATE_ACTIVE);
+    notification_endpoint->set_flow_result(S_FALSE);
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    notification_endpoint->set_flow_result(S_OK);
     p.endpoint=capture.Get(); // same textual ID, but an input, not a render device
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     p.endpoint=device.Get();
     notify->HandleNotification(&n);ok=measure(-6,-3)&&ok;
     m.sequence=2;m.domain=0;m.first.preamp_db=-9;
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+    // Changed content at the already accepted sequence must not alter
+    // running audio. A malformed property must also leave it unchanged.
+    m.first.preamp_db=-12;
+    ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
+    notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+    PropertyValue malformed_live;
+    ok=InitPropVariantFromString(L"invalid live profile",&malformed_live.value)==S_OK&&ok;
+    ok=store->SetValue(profile_key,malformed_live.value)==S_OK&&store->Commit()==S_OK&&ok;
     notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
     m.sequence=1;m.first.preamp_db=-12;
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;

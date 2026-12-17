@@ -4,6 +4,7 @@
 #include "precision_dial_control.hpp"
 #include "startup_preferences.hpp"
 #include <windows.h>
+#include <psapi.h>
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <iterator>
@@ -2729,6 +2730,23 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
         report+=L"\r\nMinimized cable UI ticks skipped (session): "+std::to_wstring(a.minimized_live_visual_ticks_skipped);
+        // On-demand process-only resource evidence. No sampler, timers,
+        // audio-worker changes, persistent log or system-wide enumeration.
+        PROCESS_MEMORY_COUNTERS_EX memory{};
+        memory.cb=sizeof(memory);
+        if(K32GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),sizeof(memory))){
+            report+=L"\r\nStudio working set / peak / private commit KiB: "+
+                std::to_wstring(memory.WorkingSetSize/1024)+L" / "+
+                std::to_wstring(memory.PeakWorkingSetSize/1024)+L" / "+
+                std::to_wstring(memory.PrivateUsage/1024);
+        }else report+=L"\r\nStudio memory counters: unavailable";
+        FILETIME created{},exited{},kernel{},user{};
+        if(GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user)){
+            const auto ticks=[](const FILETIME& t){ULARGE_INTEGER n{};n.LowPart=t.dwLowDateTime;n.HighPart=t.dwHighDateTime;return n.QuadPart;};
+            report+=L"\r\nStudio CPU time user / kernel ms: "+std::to_wstring(ticks(user)/10000)+L" / "+std::to_wstring(ticks(kernel)/10000);
+        }else report+=L"\r\nStudio CPU time: unavailable";
+        report+=L"\r\nResource sample monotonic ms: "+std::to_wstring(GetTickCount64());
+        report+=L"\r\nResource counters exclude the Windows audio engine and external APO host.";
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(a.native_route){
             const auto n=a.native_route->snapshot();

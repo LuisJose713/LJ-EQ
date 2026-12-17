@@ -2637,6 +2637,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal profile authorized: ";report+=ljeq::deployment::allow_external_profile(m.native)?L"yes":L"no";
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
         report+=L"\r\nExternal last queue-to-store ms (not audible latency): "+std::to_wstring(a.apo.last_store_ms());
+        report+=L"\r\nExternal last store quick retries: "+std::to_wstring(a.apo.last_store_retries());
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";

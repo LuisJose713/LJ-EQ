@@ -76,14 +76,14 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
 // application may be using the endpoint. Do not retry in the audio callback.
 void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFORMATEX* format){
     const auto hr=client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_NOPERSIST,1000000,0,format,nullptr);
-    if(FAILED(hr)){report(out,L"Shared stream effect discovery unavailable",hr);return;}
+    if(hr!=S_OK){report(out,L"Shared stream effect discovery unavailable",ljeq::windows::require_complete(hr));return;}
     ComPtr<IAudioEffectsManager> manager;
     auto status=client->GetService(IID_PPV_ARGS(manager.GetAddressOf()));
-    if(FAILED(status)||!manager){report(out,L"Windows audio effects service unavailable",FAILED(status)?status:E_UNEXPECTED);return;}
+    if(status!=S_OK||!manager){report(out,L"Windows audio effects service unavailable",status==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(status));return;}
     AUDIO_EFFECT* raw=nullptr;UINT32 count=0;
     status=manager->GetAudioEffects(&raw,&count);
     struct Free{AUDIO_EFFECT* p;~Free(){CoTaskMemFree(p);}} owner{raw};
-    if(FAILED(status)){report(out,L"Stream effect discovery",status);return;}
+    if(status!=S_OK){report(out,L"Stream effect discovery",ljeq::windows::require_complete(status));return;}
     if(count>1024||(count&&!raw)){out<<L"Stream effect inventory invalid or exceeds bound.\n";return;}
     out<<L"Shared stream reported effect types: "<<count<<L"\n";
     for(UINT32 i=0;i<count;++i){
@@ -281,7 +281,7 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
        !ljeq::effects::guid_text(endpoint_id.substr(endpoint_id.size()-38)))return false;
     std::wstring expected(prefix);expected.append(endpoint_id);
     ljeq::windows::PropertyValue value;
-    if(endpoint_properties&&SUCCEEDED(endpoint_properties->GetValue(PKEY_Device_InstanceId,&value.value))&&
+    if(endpoint_properties&&endpoint_properties->GetValue(PKEY_Device_InstanceId,&value.value)==S_OK&&
        value.value.vt==VT_LPWSTR&&value.value.pwszVal&&*value.value.pwszVal){
         if(CompareStringOrdinal(expected.c_str(),-1,value.value.pwszVal,-1,TRUE)!=CSTR_EQUAL){
             out<<L"PnP property conflicts with endpoint identity; review required.\n";return false;
@@ -310,16 +310,17 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
             out<<L"PnP MEDIA ancestor depth: "<<depth<<L" (candidate, not an installation target)\n";
             const bool ids=print_device_property(out,node,DEVPKEY_Device_HardwareIds,L"Hardware ID",true);
             const bool inf=print_device_property(out,node,DEVPKEY_Device_DriverInfPath,L"Driver INF",false);
-            (void)print_device_property(out,node,DEVPKEY_Device_DriverVersion,L"Driver version",false);
+            const bool version=print_device_property(out,node,DEVPKEY_Device_DriverVersion,L"Driver version",false);
             (void)print_device_property(out,node,DEVPKEY_Device_DriverProvider,L"Driver provider",false);
             (void)print_device_property(out,node,DEVPKEY_Device_MatchingDeviceId,L"Matching hardware ID",false);
-            (void)print_device_property(out,node,DEVPKEY_Device_DriverInfSection,L"Driver INF section",false);
+            const bool section=print_device_property(out,node,DEVPKEY_Device_DriverInfSection,L"Driver INF section",false);
             std::array<wchar_t,MAX_DEVICE_ID_LEN> media{};
             if(CM_Get_Device_IDW(node,media.data(),static_cast<ULONG>(media.size()),0)==CR_SUCCESS&&media[0])
                 media_id.assign(media.data());
             const bool children=inspect_components(out,node,endpoint_node);
-            if(!ids||!inf||!children)out<<L"Incomplete driver identity or component inventory; do not generate an extension INF.\n";
-            return ids&&inf&&children;
+            const bool complete=ids&&inf&&version&&section&&children&&!media_id.empty();
+            if(!complete)out<<L"Incomplete driver identity or component inventory; do not generate an extension INF.\n";
+            return complete;
         }
         DEVINST parent=0;
         if(CM_Get_Parent(&parent,node,0)!=CR_SUCCESS||parent==node)break;
@@ -351,20 +352,20 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     struct Apartment{~Apartment(){CoUninitialize();}} apartment;
     ComPtr<IMMDeviceEnumerator> enumerator;ComPtr<IMMDevice> endpoint;
     hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(enumerator.GetAddressOf()));
-    if(FAILED(hr)){report(out,L"Enumerator",hr);return 2;}
+    if(hr!=S_OK||!enumerator){report(out,L"Enumerator",hr==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(hr));return 2;}
     hr=enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,endpoint.GetAddressOf());
-    if(FAILED(hr)){report(out,L"Default render endpoint",hr);return 2;}
+    if(hr!=S_OK||!endpoint){report(out,L"Default render endpoint",hr==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(hr));return 2;}
     LPWSTR raw=nullptr;hr=endpoint->GetId(&raw);
     struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{raw};
-    if(FAILED(hr)||!raw){report(out,L"Endpoint ID",hr);return 2;}
+    if(hr!=S_OK||!raw||!*raw){report(out,L"Endpoint ID",hr==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(hr));return 2;}
     std::wstring_view id(raw);endpoint_id.assign(id);
     out<<L"Endpoint: "<<id<<L"\n";
     if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed or is inactive. Retry preflight.\n";return 5;}
     ComPtr<IPropertyStore> properties;
-    if(SUCCEEDED(endpoint->OpenPropertyStore(STGM_READ,properties.GetAddressOf()))){
+    if(endpoint->OpenPropertyStore(STGM_READ,properties.GetAddressOf())==S_OK&&properties){
         ljeq::windows::PropertyValue value;
-        if(SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName,&value.value))&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)out<<L"Name: "<<value.value.pwszVal<<L"\n";
-    }
+        if(properties->GetValue(PKEY_Device_FriendlyName,&value.value)==S_OK&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)out<<L"Name: "<<value.value.pwszVal<<L"\n";
+    }else properties.Reset();
     std::wstring media_id,connected_interface;
     const bool driver_known=inspect_driver(out,properties.Get(),id,media_id);
     const bool interface_known=driver_known&&read_connected_interface(out,endpoint.Get(),media_id,connected_interface);

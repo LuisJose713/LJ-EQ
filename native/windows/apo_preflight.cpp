@@ -11,6 +11,8 @@
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <audioclient.h>
+#include <devicetopology.h>
+#include "endpoint_interface_match.hpp"
 #include <cfgmgr32.h>
 #include <initguid.h>
 #include <devpkey.h>
@@ -171,7 +173,52 @@ bool inspect_components(std::wostream& out,DEVINST parent,DEVINST endpoint){
     out<<L"Component inventory is not proof of all installed extensions or active effects.\n";
     return complete;
 }
-bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::wstring_view endpoint_id){
+// Resolve the documented DeviceTopology connection, then require an exact
+// present and enabled interface on the already identified MEDIA devnode.
+// DeviceTopology identifiers are opaque; never construct a link from a
+// friendly name, GUID suffix, or an arbitrary enabled interface.
+bool read_connected_interface(IMMDevice* endpoint,std::wstring media_id,std::wstring& verified){
+    verified.clear();
+    if(!endpoint||media_id.empty()||media_id.size()>=MAX_DEVICE_ID_LEN)return false;
+    ComPtr<IDeviceTopology> topology;
+    if(endpoint->Activate(__uuidof(IDeviceTopology),CLSCTX_ALL,nullptr,
+        reinterpret_cast<void**>(topology.GetAddressOf()))!=S_OK||!topology)return false;
+    UINT count=0;
+    if(topology->GetConnectorCount(&count)!=S_OK||count!=1)return false;
+    ComPtr<IConnector> connector;
+    if(topology->GetConnector(0,connector.GetAddressOf())!=S_OK||!connector)return false;
+    BOOL connected=FALSE;
+    if(connector->IsConnected(&connected)!=S_OK||!connected)return false;
+    LPWSTR raw=nullptr;
+    const auto hr=connector->GetDeviceIdConnectedTo(&raw);
+    struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{raw};
+    if(hr!=S_OK||!raw)return false;
+    const std::wstring_view link(raw);
+    if(link.empty()||link.size()>4096)return false;
+    GUID category{};DEVPROPTYPE type=0;ULONG bytes=sizeof(category);
+    if(CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_ClassGuid,&type,
+        reinterpret_cast<PBYTE>(&category),&bytes,0)!=CR_SUCCESS||
+        type!=DEVPROP_TYPE_GUID||bytes!=sizeof(category))return false;
+    // Retry only the documented size/list race, with a strict buffer bound.
+    for(unsigned attempt=0;attempt<3;++attempt){
+        ULONG chars=0;
+        if(CM_Get_Device_Interface_List_SizeW(&chars,&category,media_id.data(),
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT)!=CR_SUCCESS||!chars||chars>65536)return false;
+        std::vector<wchar_t> links(chars);
+        const auto rc=CM_Get_Device_Interface_ListW(&category,media_id.data(),links.data(),
+            chars,CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+        if(rc==CR_BUFFER_SMALL)continue;
+        if(rc!=CR_SUCCESS||!ljeq::windows::unique_interface_link(links,link))return false;
+        DEVPROP_BOOLEAN enabled=DEVPROP_FALSE;type=0;bytes=sizeof(enabled);
+        if(CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_Enabled,&type,
+            reinterpret_cast<PBYTE>(&enabled),&bytes,0)!=CR_SUCCESS||
+            type!=DEVPROP_TYPE_BOOLEAN||bytes!=sizeof(enabled)||enabled!=DEVPROP_TRUE)return false;
+        verified.assign(link);return true;
+    }
+    return false;
+}
+bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::wstring_view endpoint_id,std::wstring& media_id){
+    media_id.clear();
     // Resolve the actual software devnode, not a matching friendly name.
     // Some endpoints omit PKEY_Device_InstanceId. The SWD candidate must
     // exist in the live PnP tree and round-trip to the same instance ID.
@@ -213,6 +260,9 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
             (void)print_device_property(out,node,DEVPKEY_Device_DriverProvider,L"Driver provider",false);
             (void)print_device_property(out,node,DEVPKEY_Device_MatchingDeviceId,L"Matching hardware ID",false);
             (void)print_device_property(out,node,DEVPKEY_Device_DriverInfSection,L"Driver INF section",false);
+            std::array<wchar_t,MAX_DEVICE_ID_LEN> media{};
+            if(CM_Get_Device_IDW(node,media.data(),static_cast<ULONG>(media.size()),0)==CR_SUCCESS&&media[0])
+                media_id.assign(media.data());
             const bool children=inspect_components(out,node,endpoint_node);
             if(!ids||!inf||!children)out<<L"Incomplete driver identity or component inventory; do not generate an extension INF.\n";
             return ids&&inf&&children;
@@ -261,7 +311,12 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
         ljeq::windows::PropertyValue value;
         if(SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName,&value.value))&&value.value.vt==VT_LPWSTR&&value.value.pwszVal)out<<L"Name: "<<value.value.pwszVal<<L"\n";
     }
-    const bool driver_known=inspect_driver(out,properties.Get(),id);
+    std::wstring media_id,connected_interface;
+    const bool driver_known=inspect_driver(out,properties.Get(),id,media_id);
+    const bool interface_known=driver_known&&read_connected_interface(endpoint.Get(),media_id,connected_interface);
+    if(interface_known)out<<L"Connected MEDIA interface (present/enabled, exact match): "<<connected_interface<<L"\n";
+    else out<<L"Connected MEDIA interface unresolved; do not infer endpoint topology or deployment scope.\n";
+    out<<L"Connected interface evidence is advisory, not authorization to install an extension.\n";
     const auto fx=inventory(out,id);
     out<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     ljeq::WaveFormat mix{};
@@ -283,6 +338,14 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
             if(!inspect_format(ignored,current.Get(),compatible,actual,false)||!compatible||actual!=mix||
                !current_render_endpoint(enumerator.Get(),id)){
                 lab_candidate=false;out<<L"Default endpoint or shared mix changed during review. Discard this report and retry.\n";return 5;
+            }
+        }
+        if(interface_known){
+            std::wstring actual;
+            if(!read_connected_interface(current.Get(),media_id,actual)||
+                CompareStringOrdinal(actual.c_str(),-1,connected_interface.c_str(),-1,TRUE)!=CSTR_EQUAL||
+                !current_render_endpoint(enumerator.Get(),id)){
+                lab_candidate=false;out<<L"Connected MEDIA interface changed during review. Discard this report and retry.\n";return 5;
             }
         }
         out<<L"Default active render endpoint revalidated after inspection.\n";

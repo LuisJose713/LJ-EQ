@@ -1,4 +1,5 @@
 #include "../windows/apo_property_store.hpp"
+#include "../windows/endpoint_interface_match.hpp"
 #include <ljeq/direct_effect.hpp>
 #include <iostream>
 #include <cmath>
@@ -8,6 +9,20 @@ using namespace ljeq;
 using namespace ljeq::windows;
 void check(bool ok){if(!ok)throw std::runtime_error("CAPX property regression");}
 int main(){
+    // Synthetic symbolic links: exact, case-insensitive, one enabled-list
+    // entry, never a suffix/friendly name match or malformed MULTI_SZ.
+    constexpr wchar_t links[]=L"DeviceA\\RearLineOutTopoSST\0DeviceA\\RearLineOutTopoSST3\0";
+    constexpr wchar_t duplicate[]=L"DeviceA\\RearLineOutTopoSST\0devicea\\rearlineouttoposst\0";
+    constexpr wchar_t malformed[]={L'A',L'\0'};
+    check(unique_interface_link(links,L"devicea\\rearlineouttoposst"));
+    check(unique_interface_link(links,L"DeviceA\\RearLineOutTopoSST3"));
+    check(!unique_interface_link(links,L"RearLineOutTopoSST"));
+    check(!unique_interface_link(links,L"DeviceB\\RearLineOutTopoSST"));
+    check(!unique_interface_link(links,L"DeviceA\\RearLineOutTopo"));
+    check(!unique_interface_link(duplicate,L"DeviceA\\RearLineOutTopoSST"));
+    check(!unique_interface_link(malformed,L"A"));
+    check(!unique_interface_link(links,L""));
+
     check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)));
     struct Apartment {~Apartment(){CoUninitialize();}} apartment;
     Microsoft::WRL::ComPtr<IPropertyStore> store;

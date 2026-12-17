@@ -83,6 +83,11 @@ class ProfilePublisher {
     std::array<char16_t,wire::endpoint_limit> id{};
     std::size_t length=0;
     uint64_t attempted=0,confirmed=0;
+    // Remember the exact last observed snapshot and our most recent write
+    // attempt. An ambiguous commit may have persisted either one.
+    wire::StereoBytes baseline{},last_write{};
+    std::size_t baseline_size=0,last_write_size=0;
+    bool baseline_known=false;
 public:
     explicit ProfilePublisher(std::u16string_view endpoint) noexcept {
         if(wire::valid_endpoint(endpoint)){length=endpoint.size();std::copy(endpoint.begin(),endpoint.end(),id.begin());}
@@ -103,18 +108,30 @@ public:
         // as lost authorization, not permission to silently recreate it.
         if(confirmed&&(hr==S_FALSE||previous.sequence<confirmed))
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+        wire::StereoBytes observed{};
+        const auto observed_size=hr==S_OK?wire::encode_stereo(previous.domain,previous.first,previous.second,previous.sequence,observed):0;
+        if(hr==S_OK&&!observed_size)return E_INVALIDARG;
+        const auto matches=[&](const wire::StereoBytes& bytes,std::size_t size) noexcept {
+            return size==observed_size&&std::equal(observed.begin(),observed.begin()+observed_size,bytes.begin());
+        };
+        if(baseline_known&&!matches(baseline,baseline_size)&&
+           !(last_write_size&&matches(last_write,last_write_size)))
+            return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         const auto floor=std::max<uint64_t>(attempted,hr==S_OK?previous.sequence:0);
         if(floor==std::numeric_limits<uint64_t>::max())return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
         const wire::StereoMessage candidate{floor+1,domain,first,second};
         wire::StereoBytes expected{},actual{};
         const auto n=wire::encode_stereo(domain,first,second,candidate.sequence,expected);
         if(!n)return E_INVALIDARG;
+        baseline=observed;baseline_size=observed_size;baseline_known=true;
+        last_write=expected;last_write_size=n;
         attempted=candidate.sequence;
         hr=write_profile_property(store,endpoint,candidate);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
         wire::StereoMessage readback{};
         hr=read_profile_property(store,endpoint,readback);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
         const auto m=wire::encode_stereo(readback.domain,readback.first,readback.second,readback.sequence,actual);
         if(n!=m||!std::equal(expected.begin(),expected.begin()+n,actual.begin()))return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+        baseline=expected;baseline_size=n;
         confirmed=candidate.sequence;return S_OK;
     }
 };

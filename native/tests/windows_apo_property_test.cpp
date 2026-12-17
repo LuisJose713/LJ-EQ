@@ -91,6 +91,18 @@ int main(){
     l=r=0;for(unsigned i=0;i<480;++i){l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
     check(effect.processed_revision(revision)==LJEQ_OK&&revision==12);
     check(std::abs(10*std::log10(l/in)+12)<.02&&std::abs(10*std::log10(r/in)+12)<.02);
+    // An older writer must not overwrite the newer writer's confirmed
+    // snapshot, even when the persisted revision increased normally.
+    check(publisher.publish(store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    check(publisher.confirmed_revision()==11);
+    check(read_profile_property(store.Get(),endpoint,out)==S_OK&&out.sequence==12);
+    auto altered=out;altered.first.bands[3].gain_db=-3;
+    check(write_profile_property(store.Get(),endpoint,altered)==S_OK);
+    check(restarted.publish(store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    check(read_profile_property(store.Get(),endpoint,out)==S_OK&&out.sequence==12&&out.first.bands[3].gain_db==-3);
+    // A new writer generation can explicitly start from the changed value.
+    ProfilePublisher reauthorized(endpoint);
+    check(reauthorized.publish(store.Get(),48000,2,0,next,next)==S_OK&&reauthorized.confirmed_revision()==13);
     // A store rollback/reset during an existing writer generation must
     // not be overwritten, even when its contents are otherwise valid.
     check(write_profile_property(store.Get(),endpoint,m)==S_OK);

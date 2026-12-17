@@ -230,10 +230,23 @@ jobs:
           $tokens = $null; $errors = $null
           $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-integracion-native.ps1').Path,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { throw "Invalid integration review: $errors" }
-          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies')) {
+          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies','Assert-StablePreflight')) {
             $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
             if ($helper.Count -ne 1) { throw "Missing review helper: $name" }
             . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $first = [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}','Stored profile revision: 1')}
+          $same = [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}','Stored profile revision: 2')}
+          Assert-StablePreflight $first $same
+          foreach ($changed in @(
+            [pscustomobject]@{Endpoint='other';Code=3;Lines=$same.Lines},
+            [pscustomobject]@{Endpoint='synthetic';Code=4;Lines=$same.Lines},
+            [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 96000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}')},
+            [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {B}','FX slot 15: {A}')}
+          )) {
+            $rejected = $false
+            try { Assert-StablePreflight $first $changed } catch { $rejected = $_.Exception.Message -like '*changed*' }
+            if (-not $rejected) { throw 'Changed routing evidence accepted' }
           }
           $root = Join-Path $env:RUNNER_TEMP ('ljeq-inf-' + [guid]::NewGuid().ToString('N'))
           $original = Join-Path $root 'original'

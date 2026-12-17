@@ -55,6 +55,20 @@ function Read-Preflight {
     if ($ids.Count -ne 1) { throw 'No se pudo verificar la salida.' }
     [pscustomobject]@{ Endpoint = $ids[0]; Code = $code; Lines = $lines }
 }
+# Compare only stable routing evidence, not transient active stream effects
+# or the current editable CAPX profile. Preserve ordered FX slot rows.
+function Assert-StablePreflight($First,$Last) {
+    if ($First.Endpoint -cne $Last.Endpoint -or $First.Code -ne $Last.Code) {
+        throw 'Endpoint or preflight result changed.'
+    }
+    $pattern = '^(Mix: |Mix format supported: |FX slot |Legacy FX inventory complete: |Connected MEDIA interface |Protected audio test override check|Driver INF: |Driver INF section: |Driver version: |Hardware ID: )'
+    $before = @($First.Lines | Where-Object { $_ -cmatch $pattern })
+    $after = @($Last.Lines | Where-Object { $_ -cmatch $pattern })
+    if (-not $before.Count -or $before.Count -ne $after.Count) { throw 'Routing evidence changed.' }
+    for ($i=0; $i -lt $before.Count; $i++) {
+        if ($before[$i] -cne $after[$i]) { throw 'Routing evidence changed.' }
+    }
+}
 function Read-DeviceValue([string]$Id,[string]$Key) {
     (Get-PnpDeviceProperty -InstanceId $Id -KeyName $Key -ErrorAction Stop).Data
 }
@@ -141,14 +155,6 @@ else {
         catch { $infComplete = $false; Write-Warning "No se pudo copiar $name para revision." }
     }
 }
-$after = Read-Preflight
-$recheck = Resolve-Media $after.Endpoint
-if ($first.Endpoint -cne $after.Endpoint -or $media.InstanceId -ine $recheck.InstanceId -or
-    $media.Inf -ine $recheck.Inf -or $media.DriverVersion -ne $recheck.DriverVersion -or
-    $media.InfSection -ne $recheck.InfSection -or ($media.HardwareIds -join '|') -ne ($recheck.HardwareIds -join '|')) {
-    'INVALIDATED: endpoint or driver changed during review.' | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt')
-    throw 'La salida o el controlador cambio durante la revision. Reintenta.'
-}
 $verify = Find-LjeqKitTool 'infverif.exe'
 $catTool = Find-LjeqKitTool 'inf2cat.exe'
 $component = 'Not generated: trusted WDK tools unavailable.'
@@ -166,6 +172,22 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     if ($LASTEXITCODE -ne 0) { $source = 'unknown' }
 }
 Assert-ReviewInputs
+# Repeat routing inspection after staging, not only before a potentially
+# long WDK operation. Invalidate the evidence if either snapshot differs.
+try {
+    $after = Read-Preflight
+    Assert-StablePreflight $first $after
+    $recheck = Resolve-Media $after.Endpoint
+    if ($media.InstanceId -ine $recheck.InstanceId -or $media.Inf -ine $recheck.Inf -or
+        $media.DriverVersion -cne $recheck.DriverVersion -or $media.InfSection -cne $recheck.InfSection -or
+        $media.Provider -cne $recheck.Provider -or ($media.HardwareIds -join '|') -cne ($recheck.HardwareIds -join '|')) {
+        throw 'Media identity changed.'
+    }
+} catch {
+    'INVALIDATED: endpoint or driver changed during review.' | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt')
+    throw
+}
+$after.Lines | Set-Content -LiteralPath (Join-Path $root.FullName 'preflight-recheck.txt') -Encoding UTF8
 # Verify both the reviewed copies and the currently installed INF bytes.
 # A successful comparison does not prove complete extension inventory.
 try {
@@ -187,6 +209,7 @@ $status = @(
     "PnP matching drivers exit: $driverCode",
     "PnP interfaces exit: $interfaceCode",
     "Named INF copies complete: $infComplete",
+    'Routing evidence revalidated after staging; see preflight-recheck.txt.',
     'Copied INF hashes revalidated against original files; see INF-SHA256SUMS.txt.',
     $component,
     'PnP inventory is not proof of complete installed extensions or endpoint-to-interface binding.',

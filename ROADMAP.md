@@ -4,6 +4,15 @@ Configuration/settings UI is intentionally last. Preserve existing profiles,
 automatic default-output behavior and the working backend until native playback
 is verified. Do not label an unregistered local test as a finished system effect.
 
+## 0.6.6 Reliability (incremental; version metadata unchanged until acceptance)
+- [x] Preserve the 0.6.5 stable reference and its 40 ms publication / 100 ms fallback notification intervals.
+- [x] Add bounded, session-only external publication diagnostics: real rewrite duration and peak, coalesced submissions, unchanged readbacks, unsuccessful worker cycles, quick retries and watcher notification results. No persistent logs or new worker; Windows CI and physical acceptance required.
+- [ ] Validate the stable baseline and each increment with Windows tests and real-device audio checks.
+- [ ] Device-specific opt-in profile persistence with protected backups, explicit fallback and safe endpoint-switch behavior.
+- [ ] Expand recovery evidence and resource/continuity measurements, without changing the DSP, presets or currently working external route.
+- [ ] UI-only resize/paint regression fixes, isolated from audio behavior.
+- [ ] Clean installer/upgrade/rollback and long-running Windows device-change acceptance.
+
 ## 0.7 Native Audio Engine
 - [x] Native DSP and sixteen live bands, +/-24 dB
 - [x] Local COM PCM host, revision tracking and control transport tests

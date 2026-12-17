@@ -2638,6 +2638,12 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
         report+=L"\r\nExternal last queue-to-store ms (not audible latency): "+std::to_wstring(a.apo.last_store_ms());
         report+=L"\r\nExternal last store quick retries: "+std::to_wstring(a.apo.last_store_retries());
+        const auto external_stats=a.apo.diagnostics();
+        report+=L"\r\nExternal session submitted / coalesced: "+std::to_wstring(external_stats.submitted)+L" / "+std::to_wstring(external_stats.coalesced);
+        report+=L"\r\nExternal session rewritten / verified unchanged / unsuccessful cycles: "+std::to_wstring(external_stats.rewrites)+L" / "+std::to_wstring(external_stats.verified_only)+L" / "+std::to_wstring(external_stats.unsuccessful_cycles);
+        report+=L"\r\nExternal last / max actual rewrite ms (not audible latency): "+std::to_wstring(external_stats.last_rewrite_ms)+L" / "+std::to_wstring(external_stats.max_rewrite_ms);
+        report+=L"\r\nExternal session quick retries: "+std::to_wstring(external_stats.quick_retries);
+        report+=L"\r\nExternal session watcher notifications OK / failed: "+std::to_wstring(external_stats.notifications)+L" / "+std::to_wstring(external_stats.notification_failures);
         report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";

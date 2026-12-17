@@ -106,6 +106,17 @@ int main() try {
     check(link.notifications()>before_notifications,"fallback watcher notification not starved by continuous edits");
     link.publish(header+"# next edit");
     check(link.neutral()&&read(profile)==header,"neutral wins before a route switch");
+    const auto before_verify=link.diagnostics();
+    check(before_verify.rewrites>0&&before_verify.notifications>0,"diagnostics count real rewrites and watcher notifications");
+    check(before_verify.submitted==before_verify.coalesced+before_verify.rewrites+before_verify.verified_only+before_verify.unsuccessful_cycles,
+          "every accepted publication accounted for after drain");
+    check(before_verify.max_rewrite_ms>=before_verify.last_rewrite_ms,"peak rewrite duration includes latest");
+    check(link.neutral(),"verify unchanged managed profile");
+    const auto after_verify=link.diagnostics();
+    check(after_verify.verified_only==before_verify.verified_only+1&&after_verify.rewrites==before_verify.rewrites,
+          "unchanged recovery check is not a rewrite");
+    check(after_verify.last_rewrite_ms==before_verify.last_rewrite_ms&&after_verify.max_rewrite_ms==before_verify.max_rewrite_ms,
+          "unchanged verification does not mask actual publication timing");
     write(root,original);
     link.discover();check(!link.linked(),"detect removed configuration include");
     check(link.connect_existing()&&read(root)==hooked,"restore removed hook once");

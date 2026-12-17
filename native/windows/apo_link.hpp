@@ -13,6 +13,13 @@ namespace studio_ui {
 class ApoLink {
 public:
     enum class WriteState { idle, pending, applied, failed };
+    // Session-only counters; snapshots are coherent under the existing writer mutex.
+    // File publication/readback is not evidence of physical DSP processing.
+    struct Diagnostics {
+        unsigned long long submitted=0,coalesced=0,rewrites=0,verified_only=0,unsuccessful_cycles=0;
+        unsigned long long quick_retries=0,notification_failures=0,last_rewrite_ms=0,max_rewrite_ms=0;
+        unsigned long long notifications=0;
+    };
 private:
     std::filesystem::path directory;
     bool linked_=false,pre_hook_=false,legacy_hook_=false,factory_defaults_=false;
@@ -27,6 +34,7 @@ private:
     unsigned long long last_store_ms_=0;
     unsigned last_store_retries_=0;
     unsigned long long notifications_=0;
+    Diagnostics diagnostics_{};
     // Bound config reloads while dragging; these are publication intervals,
     // not an audio-engine latency guarantee.
     static constexpr auto write_interval=std::chrono::milliseconds(40);
@@ -111,6 +119,7 @@ private:
                 notify_again=false;
                 lock.unlock();const bool notified=notify_profile();lock.lock();
                 if(notified)++notifications_;
+                else ++diagnostics_.notification_failures;
                 continue;
             }
             if(!closing&&(pending.empty()||(!urgent&&now<next_write))){
@@ -148,11 +157,17 @@ private:
             }catch(...){ok=false;}
             lock.lock();
             last_store_retries_=retries;
+            diagnostics_.quick_retries+=retries;
             if(ok){
                 published=std::move(data);
                 if(rewritten&&!notify_again){notify_again=true;notify_due=Clock::now()+renotify_interval;}
                 last_store_ms_=static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-submitted_at).count());
-            }else published.clear();
+                if(rewritten){
+                    ++diagnostics_.rewrites;
+                    diagnostics_.last_rewrite_ms=last_store_ms_;
+                    diagnostics_.max_rewrite_ms=std::max(diagnostics_.max_rewrite_ms,last_store_ms_);
+                }else ++diagnostics_.verified_only;
+            }else{published.clear();++diagnostics_.unsuccessful_cycles;}
             writing=false;
             if(pending.empty())result=ok?WriteState::applied:WriteState::failed;
             next_write=Clock::now()+write_interval;
@@ -165,6 +180,8 @@ private:
             try{writer=std::thread([this]{write_changes();});}
             catch(const std::system_error&){result=WriteState::failed;return;}
         }
+        ++diagnostics_.submitted;
+        if(!pending.empty())++diagnostics_.coalesced;
         pending=std::move(data);queued_at=std::chrono::steady_clock::now();urgent=urgent||priority;result=WriteState::pending;
         changed.notify_one();
     }
@@ -298,6 +315,7 @@ public:
     unsigned long long last_store_ms(){std::lock_guard lock(mutex);return last_store_ms_;}
     unsigned last_store_retries(){std::lock_guard lock(mutex);return last_store_retries_;}
     unsigned long long notifications(){std::lock_guard lock(mutex);return notifications_;}
+    Diagnostics diagnostics(){std::lock_guard lock(mutex);auto snapshot=diagnostics_;snapshot.notifications=notifications_;return snapshot;}
     bool neutral(){
         if(!linked_)return true;
         enqueue(std::string(ljeq::system_profile_header),true);

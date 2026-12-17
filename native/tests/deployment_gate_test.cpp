@@ -124,5 +124,21 @@ int main(){
     check(runtime_engine(runtime)==RuntimeEngine::passthrough);
     runtime.native_fault=false;runtime.native_authorized=false;
     check(runtime_engine(runtime)==RuntimeEngine::passthrough);
+    // Native-first selection and explanatory fallback. Exercise every
+    // combination, including contradictory presence/neutrality evidence.
+    for(auto presence:{NativePresence::unknown,NativePresence::absent_in_inspected_slots,NativePresence::present})
+        for(unsigned mask=0;mask<32;++mask){
+            RuntimeEvidence e{bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8),bool(mask&16)};
+            const auto result=runtime_selection(e,presence);
+            const bool native=presence==NativePresence::present&&e.native_authorized&&e.native_processing_current&&!e.native_fault;
+            const bool external=!native&&presence!=NativePresence::unknown&&e.external_usable&&e.native_neutral_or_absent;
+            check(result.engine==(native?RuntimeEngine::native:external?RuntimeEngine::external:RuntimeEngine::passthrough));
+            check((result.reason==NativeUnavailable::none)==native);
+            if(presence==NativePresence::unknown)check(result.reason==NativeUnavailable::inventory_unknown);
+        }
+    check(runtime_selection({false,false,false,true,true},NativePresence::absent_in_inspected_slots).reason==NativeUnavailable::not_registered);
+    check(runtime_selection({true,false,true,true,false},NativePresence::present).reason==NativeUnavailable::fault);
+    check(runtime_selection({false,false,false,true,false},NativePresence::present).reason==NativeUnavailable::not_authorized);
+    check(runtime_selection({true,false,false,true,false},NativePresence::present).reason==NativeUnavailable::processing_unverified);
     std::cout<<"OK: existing effects preserved, unknown values block, no implicit installation authorization\n";
 }

@@ -173,12 +173,40 @@ struct RuntimeEvidence {
     bool external_usable=false;
     bool native_neutral_or_absent=false;
 };
+enum class NativeUnavailable { none, not_registered, inventory_unknown, not_authorized, fault, processing_unverified };
+struct RuntimeSelection {
+    RuntimeEngine engine;
+    NativeUnavailable reason;
+};
+inline RuntimeSelection runtime_selection(const RuntimeEvidence& e,NativePresence presence) noexcept {
+    // Unknown registration is not proof of absence, even when a caller
+    // supplies inconsistent neutral/absent evidence. A verified healthy
+    // native route also needs current evidence that its effect is present.
+    if(presence==NativePresence::present&&e.native_authorized&&e.native_processing_current&&!e.native_fault)
+        return {RuntimeEngine::native,NativeUnavailable::none};
+    const auto reason=presence==NativePresence::unknown?NativeUnavailable::inventory_unknown:
+        e.native_fault?NativeUnavailable::fault:
+        presence==NativePresence::absent_in_inspected_slots?NativeUnavailable::not_registered:
+        !e.native_authorized?NativeUnavailable::not_authorized:NativeUnavailable::processing_unverified;
+    const bool safe_external=e.external_usable&&e.native_neutral_or_absent&&presence!=NativePresence::unknown;
+    return {safe_external?RuntimeEngine::external:RuntimeEngine::passthrough,reason};
+}
 inline RuntimeEngine runtime_engine(const RuntimeEvidence& e) noexcept {
-    if(e.native_authorized&&e.native_processing_current&&!e.native_fault)
-        return RuntimeEngine::native;
-    // Do not stack filters on a native engine whose state is uncertain.
-    // A verified neutral/absent native stage is required for external fallback.
+    // Retain the original evidence-only interface for existing callers.
+    if(e.native_authorized&&e.native_processing_current&&!e.native_fault)return RuntimeEngine::native;
     if(e.external_usable&&e.native_neutral_or_absent)return RuntimeEngine::external;
     return RuntimeEngine::passthrough;
+}
+// Stable user-facing reason codes, independent of translated UI text.
+inline const wchar_t* native_unavailable_text(NativeUnavailable r) noexcept {
+    switch(r){
+    case NativeUnavailable::none:return L"LJ-EQ Native";
+    case NativeUnavailable::not_registered:return L"LJ-EQ Native no registrado";
+    case NativeUnavailable::inventory_unknown:return L"LJ-EQ Native: inventario sin confirmar";
+    case NativeUnavailable::not_authorized:return L"LJ-EQ Native: activación no autorizada";
+    case NativeUnavailable::fault:return L"LJ-EQ Native: error de control";
+    case NativeUnavailable::processing_unverified:return L"LJ-EQ Native: procesamiento sin verificar";
+    }
+    return L"LJ-EQ Native no disponible";
 }
 }

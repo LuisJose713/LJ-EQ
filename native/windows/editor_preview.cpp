@@ -2491,6 +2491,20 @@ void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,U
         a.auto_device_result=recovery==studio_ui::Recovery::backup?L"Saved backup selected":L"Saved device profile selected";
     }catch(...){a.auto_device_result=L"Automatic lookup failed; current curve retained";}
 }
+// Normal Studio has no production native handoff evidence yet. Reflect
+// the actual existing external route admission, never infer playback from
+// a detected CLSID, a CAPX write, or a successful monitor.
+ljeq::deployment::RuntimeSelection normal_engine_selection(App& a,const studio_ui::DefaultReading& m){
+    using namespace ljeq::deployment;
+    using E=studio_ui::EndpointEffect;
+    using W=studio_ui::ApoLink::WriteState;
+    const bool eligible=m.endpoint_ready&&!m.id.empty()&&!m.name.empty()&&!m.cable&&
+        ljeq::endpoint_guid(m.guid)&&output_format(m.rate,m.channels).supported()&&
+        (!a.domain||m.channels==2)&&a.apo.linked()&&!a.profile_recovery.exhausted()&&
+        a.apo.state()!=W::failed&&
+        (m.effect==E::post_mix||(m.effect==E::pre_mix&&a.apo.supports_pre_mix()));
+    return runtime_selection({false,false,false,eligible,allow_external_profile(m.native)},m.native);
+}
 void monitor_tick(HWND hwnd,App& a){
     if(!a.background_services||a.dependency_prompt){a.auto_device_gate.suspend();return;}
     const bool audio_busy=a.live.active()||a.session.running()||!IsWindowEnabled(a.test);
@@ -2643,7 +2657,7 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.native_route){
             const auto state=a.native_route->snapshot();
             if(a.native_lab_failed||!state.running){
-                status+=L" · Ruta detenida; verifica registro, contexto y efectos. Reabre Studio.";
+                status+=L" · Error de LJ-EQ Native · Respaldo bloqueado: neutralización no verificada. Reabre Studio.";
                 status+=L" · HRESULT "+std::to_wstring(static_cast<unsigned long>(state.status));
             }else if(state.stored&&state.stored==state.requested)
                 status+=L" · Perfil CAPX guardado · Audición sin verificar";
@@ -2672,7 +2686,14 @@ void monitor_tick(HWND hwnd,App& a){
     submit_system_profile(a);
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
+    const auto selection=normal_engine_selection(a,m);
     std::wstring status=L"Salida de Windows";
+    if(identified&&!m.cable){
+        status+=L" · ";status+=ljeq::deployment::native_unavailable_text(selection.reason);
+        if(selection.engine==ljeq::deployment::RuntimeEngine::external)
+            status+=L" · Respaldo: Equalizer APO";
+        else status+=L" · Respaldo no disponible o bloqueado";
+    }
     if(!m.name.empty())status+=L" · "+m.name;
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
@@ -2805,6 +2826,14 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nAutomatic enrollment: ";report+=a.auto_enroll.status();
         report+=L"\r\nAutomatic enrollment exit code: "+std::to_wstring(a.auto_enroll.exit_code);
 #endif
+        report+=L"\r\nPreferred engine: LJ-EQ Native";
+        if(!a.native_lab&&!a.live.active()&&!a.session.running()){
+            const auto selection=normal_engine_selection(a,m);
+            report+=L"\r\nNative availability: ";report+=ljeq::deployment::native_unavailable_text(selection.reason);
+            report+=L"\r\nFallback route: ";
+            report+=selection.engine==ljeq::deployment::RuntimeEngine::external?
+                L"Equalizer APO eligible; audible processing not verified":L"unavailable or blocked; no automatic effect changes";
+        }
         report+=L"\r\nExternal configuration present: ";report+=a.apo.installed()?L"yes":L"no";
         report+=L"\r\nStock external demo attenuation detected: ";report+=a.apo.factory_defaults()?L"yes":L"no (custom settings may still exist)";
         const auto diagnostic_eq=advanced(a);

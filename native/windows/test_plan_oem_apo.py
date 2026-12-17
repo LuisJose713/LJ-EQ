@@ -117,6 +117,13 @@ class BackupReview(unittest.TestCase):
                 reconcile_pnp_snapshot(rows, altered, HARDWARE)
         with self.assertRaises(ValueError):
             reconcile_pnp_snapshot(rows[:1], report, HARDWARE)
+        # All installed packages are present, but an outranked matching
+        # package is missing. A partial backup is not a complete review.
+        with self.assertRaisesRegex(ValueError, 'matching driver inventory differs'):
+            reconcile_pnp_snapshot(rows[:2], report, HARDWARE)
+        # The inverse mismatch must also be rejected.
+        with self.assertRaisesRegex(ValueError, 'matching driver inventory differs'):
+            reconcile_pnp_snapshot(rows, header + '\n'.join(blocks[:2]), HARDWARE)
 
     def test_duplicate_extension_id_stays_blocked(self):
         result = self.review([('other.inf', OTHER),

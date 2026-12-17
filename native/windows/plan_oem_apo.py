@@ -141,6 +141,9 @@ def reconcile_pnp_snapshot(rows, report, hardware_id):
         require(name not in by_name, 'duplicate published INF basename')
         by_name[name] = row
     require(installed <= by_name.keys() and installed <= records.keys(), 'installed INF missing from backup or report')
+    # The report describes every matching package, not just installed ones.
+    # Missing even a noninstalled candidate can conceal an OEM conflict.
+    require(records.keys() == by_name.keys(), 'matching driver inventory differs from backup')
     eligible = []
     excluded = []
     for name, row in by_name.items():

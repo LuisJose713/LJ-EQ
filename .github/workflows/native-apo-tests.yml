@@ -33,6 +33,8 @@ on:
       - 'Comprobar-APO-local.cmd'
       - 'Preparar-APO-privado.ps1'
       - 'Preparar-integracion-native.ps1'
+      - 'Preparar-extension-USB.ps1'
+      - 'native/windows/USB-ApoExtension.inf.template'
       - 'native/windows/ensure-wdk-tools.ps1'
       - 'native/windows/*apo-package.ps1'
       - 'native/windows/prepare-apo-submission.ps1'
@@ -405,6 +407,33 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force
           }
+      - name: Verify USB extension candidate scope without device access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-extension-USB.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid USB extension script: $errors" }
+          foreach ($name in @('Render-UsbExtension','Get-UsbReviewMedia')) {
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
+            if ($helper.Count -ne 1) { throw 'Missing review helper' }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $template=Get-Content -LiteralPath 'native/windows/USB-ApoExtension.inf.template' -Raw
+          $id='USB\VID_1234&PID_5678&REV_0001&MI_00'
+          $inf=Render-UsbExtension $template $id '12/17/2026,0.6.5.0'
+          if (-not $inf.Contains($id) -or $inf.Contains('@EXACT_HARDWARE_ID@') -or $inf -match 'KSNODETYPE_ANY|KSNODETYPE_HEADSET|USB\\Class_|DisableProtectedAudioDG|HKLM|HKCR|DelReg') { throw 'Unsafe USB extension scope' }
+          $media=[pscustomobject]@{Inf='usbaudio2.inf';InstanceId='USB\VID_1234&PID_5678&MI_00\synthetic';HardwareIds=@($id);InfSection='test';DriverVersion='1.0'}
+          if ((Get-UsbReviewMedia $media $id) -ne $media.InstanceId) { throw 'Review identity mismatch' }
+          foreach ($bad in @('USB\Class_01','USB\VID_1234&PID_5678&MI_00','USB\VID_1234&PID_5678&REV_0001&MI_00,extra')) {
+            $failed=$false
+            try { $null=Render-UsbExtension $template $bad '12/17/2026,0.6.5.0' } catch { $failed=$true }
+            if (-not $failed) { throw 'Broad or injected ID accepted' }
+          }
+          $media.Inf='oem99.inf'
+          $failed=$false
+          try { $null=Get-UsbReviewMedia $media $id } catch { $failed=$true }
+          if (-not $failed) { throw 'Non-inbox driver accepted' }
       - name: Verify unsigned CAB preparation with synthetic members
         shell: pwsh
         run: |

@@ -1,6 +1,13 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 cd /d "%~dp0"
+set "LJEQ_BUILD_ONLY="
+if /i "%~1"=="--build-only" set "LJEQ_BUILD_ONLY=1"
+if not "%~1"=="" if not defined LJEQ_BUILD_ONLY (
+  echo Usage: Crear-native-installer.cmd [--build-only]
+  exit /b 1
+)
+if not "%~2"=="" exit /b 1
 where cmake >nul 2>&1 || (echo Open Developer PowerShell for Visual Studio first. & exit /b 1)
 where cpack >nul 2>&1 || (echo CPack is required. & exit /b 1)
 where ctest >nul 2>&1 || (echo CTest is required. & exit /b 1)
@@ -24,14 +31,34 @@ cmake --build native-installer-build --config Release --parallel
 if errorlevel 1 exit /b 1
 ctest --test-dir native-installer-build -C Release --output-on-failure --no-tests=error
 if errorlevel 1 exit /b 1
-cpack --config native-installer-build\CPackConfig.cmake -C Release -G NSIS -D "CPACK_NSIS_EXECUTABLE=%LJEQ_MAKENSIS%" -B "%CD%\native-packages"
+rem Package in a fresh staging directory so an older Setup is never launched.
+set "LJEQ_VERSION="
+set /p LJEQ_VERSION=<native\VERSION
+if not defined LJEQ_VERSION exit /b 1
+set "LJEQ_PACKAGE_NAME=LJ-EQ-Studio-%LJEQ_VERSION%-x64-Setup-UNSIGNED.exe"
+set "LJEQ_PACKAGE_DIR=%CD%\native-packages"
+set "LJEQ_SETUP=%LJEQ_PACKAGE_DIR%\%LJEQ_PACKAGE_NAME%"
+set "LJEQ_STAGE=%LJEQ_PACKAGE_DIR%\stage-%RANDOM%-%RANDOM%-%RANDOM%"
+mkdir "%LJEQ_STAGE%"
+if errorlevel 1 exit /b 1
+cpack --config native-installer-build\CPackConfig.cmake -C Release -G NSIS -D "CPACK_NSIS_EXECUTABLE=%LJEQ_MAKENSIS%" -B "%LJEQ_STAGE%"
 if errorlevel 1 (
   echo Installer creation failed. Review CPack errors above.
   exit /b 1
 )
+if not exist "%LJEQ_STAGE%\%LJEQ_PACKAGE_NAME%" (
+  echo Expected new Setup was not generated. No installer will be launched.
+  exit /b 1
+)
+for %%I in ("%LJEQ_STAGE%\%LJEQ_PACKAGE_NAME%") do if %%~zI EQU 0 exit /b 1
+move /y "%LJEQ_STAGE%\%LJEQ_PACKAGE_NAME%" "%LJEQ_SETUP%" >nul
+if errorlevel 1 exit /b 1
+if not exist "%LJEQ_SETUP%" exit /b 1
+rmdir /s /q "%LJEQ_STAGE%"
+
 echo.
 echo Instalador generado en "%CD%\native-packages".
-echo Ejecuta LJ-EQ-Studio-*-x64-Setup-UNSIGNED.exe y acepta el aviso UAC.
+echo Setup: "%LJEQ_SETUP%"
 echo Destino predeterminado: "%ProgramFiles%\LJ-EQ Studio".
 echo Incluye acceso desde Inicio, acceso directo opcional y desinstalador.
 echo Ofrece instalar Equalizer APO si falta; requiere confirmacion del usuario.
@@ -39,6 +66,19 @@ echo No registra el APO propio ni sustituye motores existentes automaticamente.
 echo El instalador no tiene firma digital. Verifica en Windows antes de distribuir.
 echo APO propio compilado y pruebas locales completadas en native-installer-build\Release.
 echo El DLL experimental NO se instala ni registra en salidas fisicas.
+if defined LJEQ_BUILD_ONLY (
+  echo Modo build-only: no se abre el instalador.
+  exit /b 0
+)
+echo.
+echo Abriendo el instalador recien generado. Acepta el aviso UAC y completa la instalacion.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "try { $p = Start-Process -FilePath $env:LJEQ_SETUP -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { Write-Error $_; exit 1 }"
+set "LJEQ_SETUP_EXIT=%ERRORLEVEL%"
+if not "%LJEQ_SETUP_EXIT%"=="0" (
+  echo El instalador no termino correctamente. Codigo: %LJEQ_SETUP_EXIT%.
+  exit /b %LJEQ_SETUP_EXIT%
+)
+echo Instalador finalizado correctamente.
 exit /b 0
 
 :ensure_nsis

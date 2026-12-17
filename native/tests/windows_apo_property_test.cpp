@@ -91,6 +91,25 @@ int main(){
     l=r=0;for(unsigned i=0;i<480;++i){l+=double(y[2*i])*y[2*i];r+=double(y[2*i+1])*y[2*i+1];}
     check(effect.processed_revision(revision)==LJEQ_OK&&revision==12);
     check(std::abs(10*std::log10(l/in)+12)<.02&&std::abs(10*std::log10(r/in)+12)<.02);
+    // Detect a static change during the advanced transaction, without
+    // trying to undo that change or reporting the transaction as confirmed.
+    wire::StereoMessage saved{};
+    check(read_profile_property(store.Get(),endpoint,saved)==S_OK&&saved.sequence==12);
+    unsigned actions=0;
+    const auto matches=[&](const wire::StereoMessage& current) noexcept {return restarted.matches_confirmed(current);};
+    check(with_confirmed_profile(store.Get(),endpoint,48000,2,matches,[&]() noexcept {
+        ++actions;return S_FALSE;
+    })==S_FALSE&&actions==1);
+    auto changed=saved;changed.first.preamp_db=-4;
+    check(with_confirmed_profile(store.Get(),endpoint,48000,2,matches,[&]() noexcept {
+        ++actions;return write_profile_property(store.Get(),endpoint,changed);
+    })==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&actions==2);
+    check(with_confirmed_profile(store.Get(),endpoint,48000,2,matches,[&]() noexcept {
+        ++actions;return S_OK;
+    })==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&actions==2);
+    wire::StereoMessage observed{};
+    check(read_profile_property(store.Get(),endpoint,observed)==S_OK&&observed.sequence==12&&observed.first.preamp_db==-4);
+    check(write_profile_property(store.Get(),endpoint,saved)==S_OK);
     // An older writer must not overwrite the newer writer's confirmed
     // snapshot, even when the persisted revision increased normally.
     check(publisher.publish(store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));

@@ -81,11 +81,9 @@ public:
         if(!valid_advanced(candidate,rate)||(channels!=1&&channels!=2))return E_INVALIDARG;
         if(!publisher.confirmed_revision())return E_UNEXPECTED;
         const auto hr=publisher.with_user_store(device,[&](IPropertyStore* store,std::u16string_view id) noexcept {
-            wire::StereoMessage current{};
-            const auto status=startup_profile(store,id,rate,channels,current);
-            if(status!=S_OK)return FAILED(status)?status:E_UNEXPECTED;
-            if(!publisher.matches_confirmed(current))return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-            return publish_advanced_property(store,id,rate,candidate);
+            return with_confirmed_profile(store,id,rate,channels,
+                [&](const wire::StereoMessage& current) noexcept {return publisher.matches_confirmed(current);},
+                [&]() noexcept {return publish_advanced_property(store,id,rate,candidate);});
         });
         if(FAILED(hr))publisher.release_writer();
         return hr;

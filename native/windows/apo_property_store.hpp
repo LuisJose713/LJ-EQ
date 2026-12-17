@@ -234,6 +234,24 @@ inline HRESULT startup_profile(IPropertyStore* store,std::u16string_view endpoin
        (next.domain&&!EditorModel::coefficients(next.second,rate,b)))return E_INVALIDARG;
     candidate=next;return S_OK;
 }
+// Check static ownership on both sides of an advanced transaction.
+// A post-commit mismatch is an ambiguous outcome: stop the writer, do
+// not report success or attempt to roll back another writer's settings.
+// CAPX does not expose a cross-property atomic compare-and-swap.
+template<class Matches,class Action>
+HRESULT with_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsigned rate,unsigned channels,
+                               Matches&& matches,Action&& action) noexcept {
+    const auto verify=[&]() noexcept {
+        wire::StereoMessage current{};
+        const auto hr=startup_profile(store,id,rate,channels,current);
+        if(hr!=S_OK)return FAILED(hr)?hr:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+        return matches(current)?S_OK:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    };
+    auto hr=verify();if(hr!=S_OK)return hr;
+    const auto result=action();
+    if(result!=S_OK&&result!=S_FALSE)return require_complete(result);
+    hr=verify();return hr==S_OK?result:hr;
+}
 inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
     if(id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
     // Windows wchar_t is UTF-16; copy code units without aliasing or allocation.

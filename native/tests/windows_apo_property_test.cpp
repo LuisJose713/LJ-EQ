@@ -6,9 +6,64 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <atomic>
 using namespace ljeq;
 using namespace ljeq::windows;
 void check(bool ok){if(!ok)throw std::runtime_error("CAPX property regression");}
+// Fault injection over a memory-only store: no real endpoint or registry.
+// SetValue can fail before persistence; Commit can fail after persistence.
+class FaultStore final:public IPropertyStore {
+    std::atomic<ULONG> refs{1};
+    Microsoft::WRL::ComPtr<IPropertyStore> inner;
+public:
+    bool fail_set=false,fail_commit=false;
+    explicit FaultStore(IPropertyStore* store):inner(store){}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
+        if(!out)return E_POINTER;*out=nullptr;
+        if(iid!=__uuidof(IUnknown)&&iid!=__uuidof(IPropertyStore))return E_NOINTERFACE;
+        *out=static_cast<IPropertyStore*>(this);AddRef();return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override{auto n=--refs;if(!n)delete this;return n;}
+    HRESULT STDMETHODCALLTYPE GetCount(DWORD* count) override{return inner->GetCount(count);}
+    HRESULT STDMETHODCALLTYPE GetAt(DWORD index,PROPERTYKEY* key) override{return inner->GetAt(index,key);}
+    HRESULT STDMETHODCALLTYPE GetValue(REFPROPERTYKEY key,PROPVARIANT* value) override{return inner->GetValue(key,value);}
+    HRESULT STDMETHODCALLTYPE SetValue(REFPROPERTYKEY key,REFPROPVARIANT value) override {
+        if(fail_set){fail_set=false;return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);}
+        return inner->SetValue(key,value);
+    }
+    HRESULT STDMETHODCALLTYPE Commit() override {
+        const auto hr=inner->Commit();
+        if(hr==S_OK&&fail_commit){fail_commit=false;return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);}
+        return hr;
+    }
+};
+void test_ambiguous_write(std::u16string_view endpoint,const ljeq_settings_v1& settings){
+    for(bool persisted:{false,true}){
+        Microsoft::WRL::ComPtr<IPropertyStore> memory,fixture;
+        check(PSCreateMemoryPropertyStore(IID_PPV_ARGS(memory.GetAddressOf()))==S_OK);
+        auto* fault=new FaultStore(memory.Get());fixture.Attach(fault);
+        ProfilePublisher writer(endpoint);
+        check(writer.publish(fixture.Get(),48000,2,0,settings,settings)==S_OK&&writer.confirmed_revision()==1);
+        auto changed=settings;changed.preamp_db=-6;
+        fault->fail_set=!persisted;fault->fail_commit=persisted;
+        check(writer.publish(fixture.Get(),48000,2,0,changed,changed)==HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+        check(writer.confirmed_revision()==1);
+        wire::StereoMessage current{};
+        check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==(persisted?2u:1u));
+        check(writer.publish(fixture.Get(),48000,2,0,changed,changed)==S_OK&&writer.confirmed_revision()==3);
+        check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==3&&current.first.preamp_db==-6);
+        // An unrelated change after an ambiguous commit is not our retry.
+        fault->fail_commit=true;changed.preamp_db=-9;
+        check(writer.publish(fixture.Get(),48000,2,0,changed,changed)==HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+        check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==4);
+        current.first.preamp_db=-3;
+        check(write_profile_property(memory.Get(),endpoint,current)==S_OK);
+        check(writer.publish(fixture.Get(),48000,2,0,changed,changed)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+        check(writer.confirmed_revision()==3);
+        check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==4&&current.first.preamp_db==-3);
+    }
+}
 int main(){
     // Pure policy fixtures: no registry reads or changes in CI.
     check(protected_audio_policy_result(ERROR_FILE_NOT_FOUND,0,0)==S_OK);
@@ -134,6 +189,7 @@ int main(){
     check(restarted.publish(empty_store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
     check(restarted.confirmed_revision()==12);
     check(read_profile_property(empty_store.Get(),endpoint,out)==S_FALSE);
+    test_ambiguous_write(endpoint,next);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

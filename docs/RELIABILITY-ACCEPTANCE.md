@@ -94,6 +94,36 @@ CPU total del sistema. Working set, pico y private commit son métricas del
 proceso Studio; no incluyen el proceso de audio de Windows ni el APO externo.
 No establecer límites de aceptación sin mediciones reales comparables.
 
+### Comparación visible/minimizado sin muestreador permanente
+
+Usa el mismo dispositivo, pista o lista, curva, volumen, alimentación y plan
+de energía en ambos intervalos. Desactiva la selección automática si no
+forma parte de la prueba. Espera un minuto tras cada cambio de visibilidad.
+
+Para cada intervalo de cinco minutos, toma el diagnóstico al inicio y al
+final. Para el intervalo minimizado, toma la primera muestra inmediatamente
+antes de minimizar y la segunda inmediatamente después de restaurar;
+anota ambos tiempos de transición. No abras Studio durante el intervalo.
+Estas muestras incluyen el coste de las transiciones y no son una medición
+pura del estado minimizado. Repite tres veces, alternando el orden.
+
+| Estado / repetición | Delta monotónico (ms) | Delta CPU usuario + kernel (ms) | CPU equivalente a un núcleo (%) | Working set inicio/fin | Private commit inicio/fin | Incidencias audibles |
+|---|---|---|---|---|---|---|
+| Visible | | | | | | |
+| Minimizado | | | | | | |
+
+Descarta y repite un intervalo si Studio se reinicia, el delta monotónico
+no es positivo o un contador acumulativo disminuye. Compara la mediana
+de CPU de los tres intervalos por estado; conserva también las muestras
+individuales. No interpretes el pico acumulado de working set como pico
+del intervalo. Para investigar crecimiento de memoria, conserva muestras
+de private commit durante la prueba prolongada de 30 minutos.
+
+Registra si el equipo estaba conectado a CA o batería. El porcentaje de
+batería y los tiempos de CPU no miden vatios ni julios del proceso; deja
+energía como no medida si no dispones de instrumentación comparable.
+No cambies el plan de energía ni instales herramientas para esta prueba.
+
 ## 4. Reparación y regreso a la estable
 
 Si una actualización falla, conserva diagnósticos y los perfiles actuales

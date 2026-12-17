@@ -4,7 +4,12 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][string]$SignTool,
-    [Parameter(Mandatory)][string]$InfVerif
+    [Parameter(Mandatory)][string]$InfVerif,
+    # Independently retained hashes of the exact reviewed returned package.
+    # Never generate these from the directory being verified in this invocation.
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedInfSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedCatalogSha256,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedDllSha256
 )
 $ErrorActionPreference = 'Stop'
 $root = Get-Item -LiteralPath $PackageDirectory
@@ -43,6 +48,25 @@ if ($inf.Count -ne 1 -or $cat.Count -ne 1 -or $dll.Count -ne 1 -or
 # verification; it is not a security boundary against concurrent hostile writes.
 $before = @{}
 foreach ($f in $files) { $before[$f.Name] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash }
+# Independent identity check, not a substitute for trusted signatures.
+function Assert-ReviewedPackageHashes([hashtable]$Actual,[hashtable]$Expected) {
+    $names = @('LJEQ-ApoComponent.inf','LJEQ-ApoComponent.cat','ljeq_apo_com_trial.dll')
+    if ($Actual.Count -ne $names.Count -or $Expected.Count -ne $names.Count) {
+        throw 'Unexpected reviewed package hash count.'
+    }
+    foreach ($name in $names) {
+        if (-not $Actual.ContainsKey($name) -or -not $Expected.ContainsKey($name) -or
+            $Expected[$name] -notmatch '^[0-9A-Fa-f]{64}$' -or
+            $Actual[$name] -ine $Expected[$name]) {
+            throw "Reviewed package SHA256 mismatch: $name"
+        }
+    }
+}
+Assert-ReviewedPackageHashes $before @{
+    'LJEQ-ApoComponent.inf'=$ExpectedInfSha256
+    'LJEQ-ApoComponent.cat'=$ExpectedCatalogSha256
+    'ljeq_apo_com_trial.dll'=$ExpectedDllSha256
+}
 # Narrow, pure declaration check; this is not a full INF parser or signature test.
 # InfVerif and independent signature checks remain mandatory.
 function Assert-ApoInfDeclarations([string[]]$Lines,[string]$CatalogName) {
@@ -115,6 +139,6 @@ foreach ($f in $after) {
     }
 }
 $after | ForEach-Object { [pscustomobject]@{Name=$_.Name;SHA256=$before[$_.Name]} } | Format-Table -AutoSize
-Write-Output 'Package syntax, catalog membership and embedded Authenticode checks passed.'
+Write-Output 'Reviewed package hashes, syntax, catalog membership and embedded Authenticode checks passed.'
 Write-Output 'PETrust requested but NOT certified by this check; verify the Microsoft returned signature, certification evidence and protected-audio acceptance separately.'
 Write-Output 'NOT deployment approval: OEM compatibility, Microsoft signing/HLK requirements, RT residency, rollback and physical playback remain separate gates.'

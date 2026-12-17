@@ -201,6 +201,27 @@ jobs:
           Assert-TemplateRejected ($original -replace '^Class=AudioProcessingObject$','Class=Extension') 'Component INF differs'
           Assert-TemplateRejected ($original -replace '^DriverVer=.*','DriverVer=invalid') 'Invalid component DriverVer'
           Assert-TemplateRejected ($original + @('[Other]','AddReg=Foreign')) 'Component INF differs'
+          $hashHelper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ReviewedPackageHashes'},$false))
+          if ($hashHelper.Count -ne 1) { throw 'Missing unique reviewed hash helper' }
+          . ([scriptblock]::Create($hashHelper[0].Extent.Text))
+          $pins = @{'LJEQ-ApoComponent.inf'=('A'*64);'LJEQ-ApoComponent.cat'=('B'*64);'ljeq_apo_com_trial.dll'=('C'*64)}
+          Assert-ReviewedPackageHashes $pins ($pins.Clone())
+          foreach ($filename in @($pins.Keys)) {
+            $changed = $pins.Clone()
+            $changed[$filename] = 'D'*64
+            $rejected = $false
+            try { Assert-ReviewedPackageHashes $changed $pins } catch {
+              $rejected = $_.Exception.Message -like 'Reviewed package SHA256 mismatch:*'
+            }
+            if (-not $rejected) { throw "Changed reviewed package member accepted: $filename" }
+          }
+          $missing = $pins.Clone()
+          $missing.Remove('LJEQ-ApoComponent.cat')
+          $rejected = $false
+          try { Assert-ReviewedPackageHashes $pins $missing } catch {
+            $rejected = $_.Exception.Message -eq 'Unexpected reviewed package hash count.'
+          }
+          if (-not $rejected) { throw 'Incomplete reviewed package accepted' }
 
       - name: Verify rollback baseline integrity with synthetic files
         shell: pwsh

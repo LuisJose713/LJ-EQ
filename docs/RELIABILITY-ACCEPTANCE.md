@@ -5,8 +5,22 @@ La versión de archivo sigue siendo 0.6.5 durante el desarrollo. El tag
 La validación automática del commit `9e57f981b0cf5def1b4a9da6c13a278769ff6075eec29f7c7d38874b6e420d57` terminó correctamente
 (run [49960169150](https://github.com/LuisJose713/LJ-EQ/actions/runs/49960169150)).
 El propietario informó que las mejoras anteriores, incluida la barra inferior,
-funcionaban en su PC. Eso no certifica automáticamente los perfiles automáticos,
-el instalador ni una prueba física prolongada.
+funcionaban en su PC. El CI posterior de cambios rápidos también aprobó
+([49961244907](https://github.com/LuisJose713/LJ-EQ/actions/runs/49961244907)).
+
+### Evidencia local — 2026-12-16
+
+El propietario compartió el resultado de Developer PowerShell:
+
+- CTest: **97/97 aprobadas**, 0 fallos, 49.03 segundos.
+- CPack/NSIS: generado `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe`.
+- Instalador: «Instalador finalizado correctamente».
+
+Esto documenta compilación/pruebas locales, generación del paquete e instalación
+con salida exitosa. No se proporcionaron el SHA local exacto ni el hash del
+Setup. Todavía no confirma la conservación de los perfiles, la selección
+automática audible, reparación/regreso a la estable ni las mediciones físicas
+prolongadas. No se ha publicado el instalador ni cambiado la versión.
 
 ## 1. Preparación y actualización
 

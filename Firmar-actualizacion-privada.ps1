@@ -70,7 +70,7 @@ if (!$signTool) { throw 'Open Developer PowerShell for Visual Studio with the Wi
 if ($TimestampUrl -and $TimestampUrl -notmatch '^https://[^/\s]+(?:/[^ \s]*)?$') { throw 'Timestamp URL must be HTTPS.' }
 $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'native/VERSION') -Raw).Trim()
 if ($version -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$') { throw 'Invalid version.' }
-& (Join-Path $PSScriptRoot 'Crear-native-installer.cmd')
+& (Join-Path $PSScriptRoot 'Crear-native-installer.cmd') --build-only
 if ($LASTEXITCODE -ne 0) { throw 'Build or tests failed.' }
 $unsigned = Join-Path $PSScriptRoot "native-packages\LJ-EQ-Studio-$version-x64-Setup-UNSIGNED.exe"
 $dir = Join-Path $state "releases\$version"

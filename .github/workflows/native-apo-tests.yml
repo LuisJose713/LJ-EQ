@@ -312,6 +312,37 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force
           }
+      - name: Verify local diagnostic artifact evidence without device access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Comprobar-APO-local.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw 'Invalid local QA script' }
+          foreach ($helperName in @('Get-LocalApoEvidence','Assert-LocalApoEvidence')) {
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $helperName},$false))
+            if ($helper.Count -ne 1) { throw "Missing evidence helper: $helperName" }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $root=Join-Path $env:RUNNER_TEMP ('ljeq-local-evidence-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            foreach ($name in @('ljeq_apo_preflight.exe','ljeq_apo_com_trial.dll','ljeq_apo_com_trial.pdb')) {
+              [IO.File]::WriteAllText((Join-Path $root $name),'synthetic only')
+            }
+            $before=Get-LocalApoEvidence $root
+            Assert-LocalApoEvidence $before (Get-LocalApoEvidence $root)
+            [IO.File]::AppendAllText((Join-Path $root 'ljeq_apo_com_trial.dll'),'changed')
+            $failed=$false
+            try { Assert-LocalApoEvidence $before (Get-LocalApoEvidence $root) } catch {
+              $failed=$_.Exception.Message -like '*ljeq_apo_com_trial.dll*'
+            }
+            if (-not $failed) { throw 'Changed artifact accepted' }
+            Remove-Item -LiteralPath (Join-Path $root 'ljeq_apo_com_trial.pdb')
+            $failed=$false
+            try { $null=Get-LocalApoEvidence $root } catch { $failed=$true }
+            if (-not $failed) { throw 'Missing symbols accepted' }
+          } finally { Remove-Item -LiteralPath $root -Recurse -Force }
       - name: Verify submission tool discovery without provisioning
         shell: pwsh
         run: |

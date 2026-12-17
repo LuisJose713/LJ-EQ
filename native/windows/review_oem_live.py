@@ -1,0 +1,107 @@
+"""Developer-only comparison of an OEM INF and a saved native preflight.
+Never writes an INF, registers an APO, or authorizes deployment.
+"""
+import argparse
+import json
+import re
+import zipfile
+from pathlib import Path
+
+GUID = re.compile(r'\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}', re.I)
+KEYS = {13: 'streameffectclsid', 14: 'modeeffectclsid', 15: 'endpointeffectclsid'}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def compare(raw, report, group):
+    require(0 < len(raw) <= 4 * 1024 * 1024 and 0 < len(report) <= 1024 * 1024,
+            'review input outside bounds')
+    require(group in ('SysCustomizedFx', 'SysCustomizedFx_4'), 'unreviewed group')
+    text = raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'cp1252')
+    sections = {}
+    current = None
+    for line in text.splitlines():
+        line = line.split(';', 1)[0].strip()
+        if line.startswith('[') and line.endswith(']'):
+            current = line[1:-1].casefold()
+            require(current not in sections, 'duplicate INF section')
+            sections[current] = []
+        elif line and current is not None:
+            sections[current].append(line)
+    strings = {}
+    for line in sections.get('strings', []):
+        if '=' in line:
+            k, v = line.split('=', 1)
+            k = k.strip().casefold()
+            require(k not in strings, 'duplicate string')
+            strings[k] = v.strip().strip('"')
+    lines = sections.get('intcazaudmodeladdreg', [])
+    prefix = rf'HKR,InterfaceSetting\{group}\FX\0'.casefold()
+    mapping = re.compile(r'^HKR,InterfaceSetting,([^,]+),0x10008,"' + re.escape(group) + r'"$', re.I)
+    topologies = [m[1] for line in lines if (m := mapping.fullmatch(line))]
+    require(topologies and len({v.casefold() for v in topologies}) == len(topologies), 'missing or duplicate topology mapping')
+    declared = {}
+    for slot, key in KEYS.items():
+        token = 'pkey_compositefx_' + key
+        require(strings.get(token, '').casefold() == '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},' + str(slot), 'wrong FX key')
+        require(strings.get('reg_multi_sz', '').casefold() == '0x00010000', 'wrong FX list type')
+        start = prefix + ',%' + token + '%,%reg_multi_sz%,'
+        rows = [line[len(start):] for line in lines if line.casefold().startswith(start)]
+        require(len(rows) == 1, 'missing or ambiguous OEM FX chain')
+        values = []
+        for item in rows[0].split(','):
+            item = item.strip()
+            require(item.startswith('%') and item.endswith('%'), 'unknown FX token')
+            value = strings.get(item[1:-1].casefold(), '').casefold()
+            require(GUID.fullmatch(value), 'unresolved FX CLSID')
+            values.append(value)
+        require(len(set(values)) == len(values), 'duplicate OEM FX CLSID')
+        declared[slot] = values
+    require('Legacy FX inventory complete: yes;' in report and
+            'Default active render endpoint revalidated after inspection.' in report,
+            'incomplete or stale preflight')
+    links = re.findall(r'^Connected MEDIA interface \(present/enabled, exact match\): (.+)$', report, re.M)
+    require(len(links) == 1 and links[0].startswith('\\\\?\\'), 'exact MEDIA link not recorded')
+    topology = links[0].rsplit('\\', 1)[-1].strip()
+    require(topology.casefold() in {v.casefold() for v in topologies}, 'topology outside reviewed group')
+    live = {}
+    for line in report.splitlines():
+        if not line.startswith('FX slot '):
+            continue
+        m = re.fullmatch(r'FX slot (\d+): (\{[^}]+\})(?: \([^)]*\))?', line)
+        require(m and GUID.fullmatch(m[2]), 'malformed live FX slot')
+        live.setdefault(int(m[1]), []).append(m[2].casefold())
+    matches = {slot: live.get(slot, []) == chain for slot, chain in declared.items()}
+    legacy = sorted(set(live) & {1, 2, 5, 6, 7})
+    blockers = ['signed OEM-authorized deployment and physical acceptance not established',
+                'offload, capture and other endpoints not validated by this comparison']
+    if not all(matches.values()):
+        blockers.append('live composite chain differs from OEM declaration')
+    if legacy:
+        blockers.append('legacy FX overlap; preserve current route')
+    if len(topologies) > 1:
+        blockers.append('shared render group; scope exceeds selected endpoint')
+    return {'status': 'REVIEW_ONLY_NOT_INSTALLABLE', 'topology': topology,
+            'declared_topology_count': len(topologies), 'ordered_slot_matches': matches,
+            'legacy_slots_present': legacy, 'blockers': blockers, 'installation_authorized': False}
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('backup', type=Path)
+    p.add_argument('entry', help='exact previously reviewed archive INF entry')
+    p.add_argument('preflight', type=Path)
+    p.add_argument('--group', required=True)
+    args = p.parse_args()
+    try:
+        require(args.preflight.stat().st_size <= 1024 * 1024, 'preflight exceeds bound')
+        with zipfile.ZipFile(args.backup) as archive:
+            entries = [i for i in archive.infolist() if i.filename == args.entry and not i.is_dir()]
+            require(len(entries) == 1 and 0 < entries[0].file_size <= 4 * 1024 * 1024, 'ambiguous or oversized INF entry')
+            raw = archive.read(entries[0])
+        print(json.dumps(compare(raw, args.preflight.read_text(encoding='utf-8-sig'), args.group), indent=2))
+    except (OSError, ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError) as exc:
+        p.exit(2, f'BLOCKED: {exc}\n')

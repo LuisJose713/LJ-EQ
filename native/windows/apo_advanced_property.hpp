@@ -133,12 +133,18 @@ inline HRESULT publish_endpoint_advanced(IMMDevice* endpoint,std::wstring_view i
     return publish_advanced_property(store.Get(),expected,rate,candidate);
 }
 inline HRESULT startup_advanced(IMMDevice* endpoint,std::wstring_view id,unsigned rate,AdvancedProfile& out) noexcept {
-    if(id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
+    const auto verified=verify_startup_endpoint(endpoint,id);
+    if(verified!=S_OK)return verified;
     std::array<char16_t,wire::endpoint_limit> key{};
     for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
     Microsoft::WRL::ComPtr<IPropertyStore> store;
-    const auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
-    if(hr!=S_OK||!store)return FAILED(hr)?hr:E_UNEXPECTED;
-    return read_advanced_property(store.Get(),{key.data(),id.size()},rate,out);
+    auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
+    if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    AdvancedProfile next{};
+    hr=read_advanced_property(store.Get(),{key.data(),id.size()},rate,next);
+    if(hr!=S_OK)return hr;
+    hr=verify_startup_endpoint(endpoint,id);
+    if(hr!=S_OK)return hr;
+    out=next;return S_OK;
 }
 }

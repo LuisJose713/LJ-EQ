@@ -670,6 +670,18 @@ bool system_test(GetFactory get){
     // partial COM success as well as hard failures; playback must stay flat
     // with zero added delay, and the original profile must recover on relock.
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Startup must remain neutral for a stale or partially verified render
+    // endpoint, even if the provisioned profile itself is still readable.
+    primary->set_state(DEVICE_STATE_UNPLUGGED);
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    primary->set_state(DEVICE_STATE_ACTIVE);
+    primary->set_flow_result(S_FALSE);
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
+    primary->set_flow_result(S_OK);
+    ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+    ok=cfg->UnlockForProcess()==S_OK&&ok;
     for(const HRESULT unavailable:{E_ACCESSDENIED,S_FALSE,HRESULT_FROM_WIN32(ERROR_NOT_FOUND)}){
         user_store->open_result=unavailable;
         ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;

@@ -252,16 +252,40 @@ HRESULT with_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsi
     if(result!=S_OK&&result!=S_FALSE)return require_complete(result);
     hr=verify();return hr==S_OK?result:hr;
 }
+// A system APO can be relocked after its original endpoint changes state.
+// Reconfirm identity and direction on the non-realtime startup path.
+inline HRESULT verify_startup_endpoint(IMMDevice* endpoint,std::wstring_view id) noexcept {
+    if(!endpoint||id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
+    LPWSTR raw=nullptr;const auto hr=endpoint->GetId(&raw);
+    struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} owner{raw};
+    if(hr!=S_OK||!raw)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    if(id!=raw)return E_INVALIDARG;
+    DWORD state=0;auto status=endpoint->GetState(&state);
+    if(status!=S_OK)return require_complete(status);
+    if(state!=DEVICE_STATE_ACTIVE)return HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+    Microsoft::WRL::ComPtr<IMMEndpoint> direction;
+    status=endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()));
+    if(status!=S_OK||!direction)return status==S_OK?E_UNEXPECTED:require_complete(status);
+    EDataFlow flow=eAll;status=direction->GetDataFlow(&flow);
+    if(status!=S_OK)return require_complete(status);
+    return flow==eRender?S_OK:E_INVALIDARG;
+}
 inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
-    if(id.empty()||id.size()>wire::endpoint_limit)return E_INVALIDARG;
+    const auto verified=verify_startup_endpoint(endpoint,id);
+    if(verified!=S_OK)return verified;
     // Windows wchar_t is UTF-16; copy code units without aliasing or allocation.
     static_assert(sizeof(wchar_t)==sizeof(char16_t));
     std::array<char16_t,wire::endpoint_limit> key{};
     for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
     Microsoft::WRL::ComPtr<IPropertyStore> store;
     auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
-    if(FAILED(hr)||!store)return FAILED(hr)?hr:E_UNEXPECTED;
-    return startup_profile(store.Get(),{key.data(),id.size()},rate,channels,candidate);
+    if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    wire::StereoMessage next{};
+    hr=startup_profile(store.Get(),{key.data(),id.size()},rate,channels,next);
+    if(hr!=S_OK)return hr;
+    hr=verify_startup_endpoint(endpoint,id);
+    if(hr!=S_OK)return hr;
+    candidate=next;return S_OK;
 }
 
 // Validate and submit on the serialized, non-RT control path. Busy leaves

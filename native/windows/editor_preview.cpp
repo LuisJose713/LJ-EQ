@@ -481,7 +481,7 @@ struct App {
     studio_ui::AutoDeviceEnroll auto_enroll;
 #endif
     ljeq::RecoveryBudget profile_recovery;
-    bool profile_retry_outstanding=false,dependency_offered=false,dependency_prompt=false;
+    bool profile_retry_outstanding=false,dependency_offered=false,dependency_prompt=false,factory_offer_shown=false;
     studio_ui::UpdateCheck updates;
 #ifdef LJEQ_NATIVE_PREFLIGHT
     std::future<ljeq::windows::NativePreflightReport> native_scan;
@@ -2368,6 +2368,35 @@ void monitor_tick(HWND hwnd,App& a){
         // Also recover a previously published profile after external changes.
         if(a.apo.linked())a.system_dirty=true;
     }
+    // Stock demo attenuation is unrelated to the user's Studio profile.
+    // Offer one reversible cleanup, with a volume warning, never during
+    // background startup, a drag, an elevated setup, or native trial.
+    if(!a.native_lab&&!a.minimized&&!a.dragging&&!a.factory_offer_shown&&
+       IsWindowEnabled(hwnd)&&m.endpoint_ready&&!m.cable&&!m.id.empty()&&
+       ljeq::deployment::allow_external_profile(m.native)&&a.apo.linked()&&
+       a.apo.factory_defaults()&&!a.dependency.running()
+#ifdef LJEQ_AUTO_DEVICE_ENROLL
+       &&!a.auto_enroll.running()
+#endif
+       ){
+        a.factory_offer_shown=true;a.dependency_prompt=true;
+        struct PromptGuard{bool& flag;~PromptGuard(){flag=false;}} guard{a.dependency_prompt};
+        if(studio_ui::message(hwnd,L"Configuración de sonido de fábrica",
+            L"Equalizer APO conserva el ejemplo original: -6 dB y dos filtros de graves ajenos a Studio. "
+            L"Pueden alterar la curva y el volumen. Baja el volumen físico antes de continuar. "
+            L"Studio puede desactivarlos en todas las salidas gestionadas por Equalizer APO y guardar una copia de seguridad. "
+            L"No cambiará perfiles personalizados ni controladores.",
+            L"Corregir",L"Conservar",true)==IDYES){
+            const auto current=a.monitor.read();
+            if(current.id==m.id&&current.endpoint_ready&&!current.cable&&
+               ljeq::deployment::allow_external_profile(current.native)&&a.apo.neutralize_factory()){
+                a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;
+            }else{
+                studio_ui::message(hwnd,L"Configuración de sonido",L"No se pudo completar la corrección: cambió la configuración o faltan permisos. No se sobrescriben ajustes personalizados.",L"Entendido");
+            }
+        }
+        return;
+    }
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(!a.minimized)native_scan_tick(a,m.id);
 #endif
@@ -2492,7 +2521,14 @@ void monitor_tick(HWND hwnd,App& a){
     if(identified&&!ready)status+=L" · Medidor no disponible";
     if(format_known&&(!a.domain||channels==2)&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&a.curve_readout.valid&&a.curve_readout.peak_db>0.5)
         status+=a.curve_readout.limited?L" · Reduce los realces":L" · Riesgo de saturación: baja Preamp";
-    if(a.domain){status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";if(channels==2)status+=L" · Sin limitador en APO externo";}
+    if(a.apo.factory_defaults())status+=L" · Ajustes de ejemplo externos activos";
+    if(a.domain){
+        status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";
+        if(channels==2)status+=L" · Sin limitador en APO externo";
+        const auto p=advanced(a);
+        if(a.domain==LJEQ_EQ_MS&&std::abs((p.first.bypass?0.:p.first.preamp_db)-(p.second.bypass?0.:p.second.preamp_db))>=6.)
+            status+=L" · M/S: diferencia de preamp >= 6 dB";
+    }
     if(a.solo)status+=L" · SOLO temporal | -12 dB | Pulsa Solo para volver";
     if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";
     if(advanced(a).dynamic_enabled())status+=L" · Dynamic EQ no disponible en APO externo";
@@ -2589,6 +2625,11 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nAutomatic enrollment exit code: "+std::to_wstring(a.auto_enroll.exit_code);
 #endif
         report+=L"\r\nExternal configuration present: ";report+=a.apo.installed()?L"yes":L"no";
+        report+=L"\r\nStock external demo attenuation detected: ";report+=a.apo.factory_defaults()?L"yes":L"no (custom settings may still exist)";
+        const auto diagnostic_eq=advanced(a);
+        report+=L"\r\nEQ mode: ";report+=diagnostic_eq.domain==LJEQ_EQ_MS?L"M/S":diagnostic_eq.domain==LJEQ_EQ_LR?L"L/R":L"Stereo linked";
+        report+=L"\r\nEQ first preamp dB: "+std::to_wstring(diagnostic_eq.first.preamp_db);
+        if(diagnostic_eq.domain)report+=L"\r\nEQ second preamp dB: "+std::to_wstring(diagnostic_eq.second.preamp_db);
         report+=L"\r\nExternal selector available: ";report+=a.apo.selector_path().empty()?L"no":L"yes";
         report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
         report+=L"\r\nExternal pre-mix hook: ";report+=a.apo.supports_pre_mix()?L"yes":L"no";

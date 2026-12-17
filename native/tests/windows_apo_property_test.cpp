@@ -1,5 +1,6 @@
 #include "../windows/apo_property_store.hpp"
 #include "../windows/endpoint_interface_match.hpp"
+#include "../windows/native_preflight.hpp"
 #include <ljeq/direct_effect.hpp>
 #include <iostream>
 #include <cmath>
@@ -9,6 +10,13 @@ using namespace ljeq;
 using namespace ljeq::windows;
 void check(bool ok){if(!ok)throw std::runtime_error("CAPX property regression");}
 int main(){
+    // Pure policy fixtures: no registry reads or changes in CI.
+    check(protected_audio_policy_result(ERROR_FILE_NOT_FOUND,0,0)==S_OK);
+    check(protected_audio_policy_result(ERROR_SUCCESS,sizeof(DWORD),0)==S_OK);
+    check(protected_audio_policy_result(ERROR_SUCCESS,sizeof(DWORD),1)==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    check(protected_audio_policy_result(ERROR_SUCCESS,sizeof(DWORD),2)==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    check(protected_audio_policy_result(ERROR_SUCCESS,1,0)==HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+    check(protected_audio_policy_result(ERROR_ACCESS_DENIED,0,0)==HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED));
     // Synthetic symbolic links: exact, case-insensitive, one enabled-list
     // entry, never a suffix/friendly name match or malformed MULTI_SZ.
     constexpr wchar_t links[]=L"DeviceA\\RearLineOutTopoSST\0DeviceA\\RearLineOutTopoSST3\0";

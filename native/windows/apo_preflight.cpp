@@ -20,6 +20,14 @@
 #include <ljeq/deployment_gate.hpp>
 using Microsoft::WRL::ComPtr;
 namespace {
+HRESULT protected_audio_policy() noexcept {
+    DWORD disabled=0,bytes=sizeof(disabled);
+    const auto status=RegGetValueW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Audio",
+        L"DisableProtectedAudioDG",RRF_RT_REG_DWORD|RRF_SUBKEY_WOW6464KEY,
+        nullptr,&disabled,&bytes);
+    return ljeq::windows::protected_audio_policy_result(status,bytes,disabled);
+}
 void report(std::wostream& out,const wchar_t* label,HRESULT hr){out<<label<<L": 0x"<<std::hex<<std::uppercase<<std::setw(8)<<std::setfill(L'0')<<static_cast<unsigned long>(hr)<<std::dec<<L"\n";}
 ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpoint){
     using namespace ljeq::deployment;
@@ -360,6 +368,9 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     if(hr!=S_OK||!raw||!*raw){report(out,L"Endpoint ID",hr==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(hr));return 2;}
     std::wstring_view id(raw);endpoint_id.assign(id);
     out<<L"Endpoint: "<<id<<L"\n";
+    const auto protection=protected_audio_policy();
+    report(out,L"Protected audio test override check",protection);
+    if(protection!=S_OK)out<<L"Protected audio policy is overridden or unverified; native lab admission blocked. No policy changes made.\n";
     if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed or is inactive. Retry preflight.\n";return 5;}
     ComPtr<IPropertyStore> properties;
     if(endpoint->OpenPropertyStore(STGM_READ,properties.GetAddressOf())==S_OK&&properties){
@@ -452,7 +463,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     }else out<<L"Advanced effects not eligible at this format lock without a valid compatible static profile.\n";
     const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
     report(out,L"Isolated native lab endpoint guard",guard);
-    lab_candidate=driver_known&&format_known&&supported&&guard==S_OK;
+    lab_candidate=driver_known&&format_known&&supported&&protection==S_OK&&guard==S_OK;
     if(const auto code=finish(0);code!=0)return code;
     out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (read-only; no proof of playback)":L"no (blocked)")<<L"\n";
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;
@@ -460,6 +471,8 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
 }
 HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
     try{
+        const auto protection=protected_audio_policy();
+        if(protection!=S_OK)return protection;
         std::wostringstream ignored;
         const auto fx=inventory(ignored,endpoint);
         if(!fx.complete||fx.native_count!=1||fx.foreign||fx.external_eq_count)

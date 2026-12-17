@@ -106,7 +106,7 @@ jobs:
         run: |
           & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
           if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
-          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1')) {
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1','native/windows/prepare-apo-submission.ps1')) {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
@@ -278,6 +278,40 @@ jobs:
               $rejected = $_.Exception.Message -eq 'Inventario INF cambio durante la revision.'
             }
             if (-not $rejected) { throw 'Unexpected INF accepted' }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+      - name: Verify unsigned CAB preparation with synthetic members
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('ljeq-cab-' + [guid]::NewGuid().ToString('N'))
+          $inputDir = Join-Path $root 'input'
+          New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
+          try {
+            $names = @('LJEQ-ApoComponent.inf','LJEQ-ApoComponent.cat','ljeq_apo_com_trial.dll','ljeq_apo_com_trial.pdb')
+            $hashes = @{}
+            foreach ($name in $names) {
+              $file = Join-Path $inputDir $name
+              [IO.File]::WriteAllText($file,"Synthetic fixture: $name")
+              $hashes[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            }
+            $symbols = Join-Path $root 'ljeq_apo_com_trial.pdb'
+            Move-Item -LiteralPath (Join-Path $inputDir 'ljeq_apo_com_trial.pdb') -Destination $symbols
+            $argsForCab = @{
+              PackageDirectory=$inputDir;SymbolsFile=$symbols;OutputDirectory=(Join-Path $root 'output')
+              ExpectedInfSha256=$hashes[$names[0]];ExpectedCatalogSha256=$hashes[$names[1]]
+              ExpectedDllSha256=$hashes[$names[2]];ExpectedPdbSha256=$hashes[$names[3]]
+            }
+            & ./native/windows/prepare-apo-submission.ps1 @argsForCab
+            if (-not (Test-Path -LiteralPath (Join-Path $argsForCab.OutputDirectory 'STATUS.txt'))) { throw 'Missing CAB evidence' }
+            $argsForCab.OutputDirectory = Join-Path $root 'rejected'
+            [IO.File]::WriteAllText($symbols,'changed fixture')
+            $rejected = $false
+            try { & ./native/windows/prepare-apo-submission.ps1 @argsForCab } catch {
+              $rejected = $_.Exception.Message -eq 'Submission source hash mismatch.'
+            }
+            if (-not $rejected) { throw 'Changed PDB accepted' }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force
           }

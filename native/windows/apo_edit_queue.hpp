@@ -81,9 +81,13 @@ public:
         if(!valid_advanced(candidate,rate)||(channels!=1&&channels!=2))return E_INVALIDARG;
         if(!publisher.confirmed_revision())return E_UNEXPECTED;
         const auto hr=publisher.with_user_store(device,[&](IPropertyStore* store,std::u16string_view id) noexcept {
-            return with_confirmed_profile(store,id,rate,channels,
+            const auto verify=[&]() noexcept {return publisher.verify_endpoint(device);};
+            const auto result=with_confirmed_profile(store,id,rate,channels,
                 [&](const wire::StereoMessage& current) noexcept {return publisher.matches_confirmed(current);},
-                [&]() noexcept {return publish_advanced_property(store,id,rate,candidate);});
+                [&]() noexcept {return publish_advanced_property_checked(store,id,rate,candidate,verify);});
+            // The final static readback may also block across route loss.
+            if(result!=S_OK&&result!=S_FALSE)return result;
+            const auto verified=verify();return verified==S_OK?result:verified;
         });
         if(FAILED(hr))publisher.release_writer();
         return hr;

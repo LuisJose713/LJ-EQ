@@ -216,6 +216,7 @@ public:
     uint64_t confirmed_revision()const noexcept{return publisher.confirmed_revision();}
     bool matches_confirmed(const wire::StereoMessage& current)const noexcept{return publisher.matches_confirmed(current);}
     void release_writer()noexcept{lease.release();}
+    HRESULT verify_endpoint(IMMDevice* endpoint)const noexcept{return verify_startup_endpoint(endpoint,expected);}
     // Share the same endpoint validation and cooperative lease across all
     // CAPX writes. Call only on the single-owner non-RT control thread.
     // The callback is synchronous and must not retain the property store.

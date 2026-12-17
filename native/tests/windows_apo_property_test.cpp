@@ -1,4 +1,4 @@
-#include "../windows/apo_property_store.hpp"
+#include "../windows/apo_advanced_property.hpp"
 #include "../windows/endpoint_interface_match.hpp"
 #include "../windows/native_preflight.hpp"
 #include <ljeq/direct_effect.hpp>
@@ -85,6 +85,34 @@ void test_route_loss_during_write(std::u16string_view endpoint,const ljeq_settin
     // Only a newly authorized session should resume after route loss.
     ProfilePublisher fresh(endpoint);
     check(fresh.publish(memory.Get(),48000,2,0,changed,changed)==S_OK&&fresh.confirmed_revision()==3);
+}
+void test_advanced_route_loss(std::u16string_view endpoint){
+    Microsoft::WRL::ComPtr<IPropertyStore> memory;
+    check(PSCreateMemoryPropertyStore(IID_PPV_ARGS(memory.GetAddressOf()))==S_OK);
+    AdvancedProfile desired{},observed{};desired.peak_guard=true;
+    const auto lost=HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+    unsigned calls=0;
+    check(publish_advanced_property_checked(memory.Get(),endpoint,48000,desired,[&]() noexcept {
+        ++calls;return lost;
+    })==lost&&calls==1);
+    check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_FALSE);
+    calls=0;
+    check(publish_advanced_property_checked(memory.Get(),endpoint,48000,desired,[&]() noexcept {
+        return ++calls==1?S_OK:lost;
+    })==lost&&calls==2);
+    // Persistence may already have occurred; do not overwrite it on failure.
+    check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_OK&&observed.peak_guard);
+    calls=0;
+    check(publish_advanced_property_checked(memory.Get(),endpoint,48000,desired,[&]() noexcept {
+        ++calls;return S_FALSE;
+    })==E_UNEXPECTED&&calls==1);
+    check(publish_advanced_property_checked(memory.Get(),endpoint,48000,desired,[&]() noexcept {
+        return lost;
+    })==lost);
+    check(publish_advanced_property(memory.Get(),endpoint,48000,desired)==S_FALSE);
+    desired.peak_guard=false;
+    check(publish_advanced_property(memory.Get(),endpoint,48000,desired)==S_OK);
+    check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_OK&&!observed.peak_guard);
 }
 int main(){
     // Pure policy fixtures: no registry reads or changes in CI.
@@ -213,6 +241,7 @@ int main(){
     check(read_profile_property(empty_store.Get(),endpoint,out)==S_FALSE);
     test_ambiguous_write(endpoint,next);
     test_route_loss_during_write(endpoint,next);
+    test_advanced_route_loss(endpoint);
     check(open_user_profile_store(nullptr,STGM_READ,store.ReleaseAndGetAddressOf())==E_INVALIDARG);
     std::cout<<"OK: bounded property roundtrip, wrong endpoint, malformed value and split PCM response\n";
 }

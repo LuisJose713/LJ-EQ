@@ -78,7 +78,9 @@ inline HRESULT read_advanced_property(IPropertyStore* store,std::u16string_view 
 // Caller must hold the existing LJ-EQ writer lease. Never replace an
 // unrecognized/corrupt value, and distinguish stored from applied settings.
 // This property is consumed at the next stream lock, not during playback.
-inline HRESULT publish_advanced_property(IPropertyStore* store,std::u16string_view id,unsigned rate,const AdvancedProfile& candidate) noexcept {
+template<class Verify>
+HRESULT publish_advanced_property_checked(IPropertyStore* store,std::u16string_view id,unsigned rate,
+                                          const AdvancedProfile& candidate,Verify&& verify) noexcept {
     if(!store)return E_POINTER;
     if(!valid_advanced(candidate,rate))return E_INVALIDARG;
     AdvancedBytes expected{},actual{};
@@ -87,12 +89,18 @@ inline HRESULT publish_advanced_property(IPropertyStore* store,std::u16string_vi
     auto hr=read_advanced_property(store,id,rate,previous);
     if(hr!=S_OK&&hr!=S_FALSE)return FAILED(hr)?hr:E_FAIL;
     if(hr==S_OK&&encode_advanced(id,previous,actual)==size&&
-        std::equal(expected.begin(),expected.begin()+size,actual.begin()))return S_FALSE;
+        std::equal(expected.begin(),expected.begin()+size,actual.begin())){
+        hr=require_complete(verify());return hr==S_OK?S_FALSE:hr;
+    }
     std::array<wchar_t,advanced_max*2+1> chars{};
     constexpr wchar_t hex[]=L"0123456789abcdef";
     for(std::size_t i=0;i<size;++i){chars[2*i]=hex[expected[i]>>4];chars[2*i+1]=hex[expected[i]&15];}
     PropertyValue value;hr=InitPropVariantFromString(chars.data(),&value.value);
     if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
+    // The store read may have blocked during disconnect. Verify immediately
+    // before mutation and again after exact readback. A late route failure
+    // is ambiguous persistence, not permission to undo or retry the write.
+    hr=require_complete(verify());if(hr!=S_OK)return hr;
     hr=store->SetValue(advanced_key,value.value);
     if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
     hr=store->Commit();if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
@@ -100,7 +108,10 @@ inline HRESULT publish_advanced_property(IPropertyStore* store,std::u16string_vi
     if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
     if(encode_advanced(id,readback,actual)!=size||
         !std::equal(expected.begin(),expected.begin()+size,actual.begin()))return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
-    return S_OK;
+    return require_complete(verify());
+}
+inline HRESULT publish_advanced_property(IPropertyStore* store,std::u16string_view id,unsigned rate,const AdvancedProfile& candidate) noexcept {
+    return publish_advanced_property_checked(store,id,rate,candidate,[]() noexcept {return S_OK;});
 }
 // One short-lived transaction on an explicitly selected active render
 // endpoint. No device activation, registry writes or service restart.
@@ -121,7 +132,8 @@ inline HRESULT publish_endpoint_advanced(IMMDevice* endpoint,std::wstring_view i
     if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
     hr=verify_startup_endpoint(endpoint,id);
     if(hr!=S_OK)return hr;
-    return publish_advanced_property(store.Get(),expected,rate,candidate);
+    return publish_advanced_property_checked(store.Get(),expected,rate,candidate,
+        [&]() noexcept {return verify_startup_endpoint(endpoint,id);});
 }
 inline HRESULT startup_advanced(IMMDevice* endpoint,std::wstring_view id,unsigned rate,AdvancedProfile& out) noexcept {
     const auto verified=verify_startup_endpoint(endpoint,id);

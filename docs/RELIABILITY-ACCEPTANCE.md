@@ -18,9 +18,11 @@ El propietario compartió el resultado de Developer PowerShell:
 
 Esto documenta compilación/pruebas locales, generación del paquete e instalación
 con salida exitosa. No se proporcionaron el SHA local exacto ni el hash del
-Setup. Todavía no confirma la conservación de los perfiles, la selección
-automática audible, reparación/regreso a la estable ni las mediciones físicas
-prolongadas. No se ha publicado el instalador ni cambiado la versión.
+Setup. Después de esta instalación, el propietario confirmó «fisicamente todo bien».
+Se registra como aprobación funcional general del candidato instalado. No se
+aportaron resultados individuales por dispositivo, duración exacta de la
+escucha, muestras de CPU/RAM ni evidencia específica de reparación/regreso
+a la estable. No se ha publicado el instalador ni cambiado la versión.
 
 ## 1. Preparación y actualización
 

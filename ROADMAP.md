@@ -10,11 +10,13 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [x] User reported successful physical tests of the prior increments including the bottom-row battery/CPU/RAM indicators (2026-12-16; exact installed SHA and long-run measurements not supplied).
 - [x] Windows CI passed for automatic selection and subsequent rapid-switch regression tests (runs 49960169150 and 49961244907).
 - [x] Owner reported a successful local Windows build, 97/97 CTest tests (49.03 s), NSIS package generation and installer completion on 2026-12-16. Exact local SHA and installer hash not supplied.
-- [ ] Confirm physical automatic-profile behavior, retained profiles and long-running audio/resource measurements on the installed candidate.
+- [x] Owner reported that the installed candidate works correctly in physical use on 2026-12-16, after the 97-test build and successful installation.
+- [ ] Record exact installed SHA, per-device test details, sustained-use duration and quantitative CPU/RAM samples; the general physical approval does not supply these measurements.
 - [x] Explicit per-endpoint profile save/load with canonical GUID filenames, validated backup recovery and endpoint revalidation before application; Windows CI and physical acceptance required.
 - [x] Prepare read-only automatic-profile preflight and a one-lookup-per-stable-endpoint policy (500 ms settling, no reapplication after a transient metadata loss, no automatic backup promotion). Tests cover missing/corrupt profiles, backup recovery, mono/split rejection and opt-out. Preflight CI passed before runtime integration.
 - [x] Integrate default-off automatic device profile selection with persisted independent consent, a stable endpoint gate, manual edit priority, read-only recovery, output revalidation and current-curve fallback. Existing publication path and DSP unchanged when disabled. CI and physical device-switch acceptance required.
-- [ ] Verify automatic selection on real devices, including switch, disconnect, restore, missing profiles and disabling the feature. Runtime integration CI passed (49960169150); rapid-switch and manual-priority regression cases passed CI (49961244907).
+- [x] Runtime integration CI passed (49960169150); rapid-switch and manual-priority regression cases passed CI (49961244907). Owner gave general physical approval of the installed candidate.
+- [ ] Record individual automatic-selection edge cases if not already exercised (disconnect, missing profile and disabling the feature).
 - [x] Expose external recovery budget and observed outcomes; inspect already completed failures before new edits; explicit current-profile retry without stream restart or driver mutation. Windows CI and physical acceptance pending.
 - [x] Skip cable-route visual snapshots, status formatting and repaint requests while minimized; preserve playback worker, timer cadence and fault handling. Expose skipped UI ticks in diagnostics; Windows CI and physical minimize/restore/continuity acceptance pending.
 - [x] Add on-demand Studio-process working set, peak working set, private commit, cumulative user/kernel CPU time and monotonic sample timestamp to Copy engine diagnostic; no periodic sampler. Counters exclude the system audio engine and external APO host. Windows CI and real-device acceptance required.
@@ -24,7 +26,7 @@ is verified. Do not label an unregistered local test as a finished system effect
 - [x] Replace the old bottom-row audio/editing text with battery/AC, system CPU and RAM indicators in all full-console sizes. Preserve hidden status/hint state and expose it via Audio > Estado del audio y edición; keep compact EQ unchanged. No new timer or worker; geometry and CPU-delta tests added. CI and real-display acceptance pending.
 - [ ] UI-only resize/paint regression fixes, isolated from audio behavior.
 - [x] Local NSIS package creation and installer exit success reported by owner. No package published.
-- [ ] Verify retained profiles, installed application launch, repair/rollback and long-running Windows device-change acceptance. Follow [Reliability acceptance](docs/RELIABILITY-ACCEPTANCE.md); no physical result or release inferred from CI.
+- [ ] Document repair/rollback and detailed long-running Windows device-change acceptance. Follow [Reliability acceptance](docs/RELIABILITY-ACCEPTANCE.md). General owner acceptance recorded; no formal rollback test or release inferred.
 
 ## 0.7 Native Audio Engine
 - [x] Native DSP and sixteen live bands, +/-24 dB

@@ -108,6 +108,9 @@ jobs:
           }
           # Pure fixture: sourcing never downloads; stub discovery and installer.
           . ./native/windows/ensure-wdk-tools.ps1
+          $nugetArgs = @(Get-LjeqNuGetVerifyArguments 'test.nupkg')
+          if ($nugetArgs[0] -ne 'verify' -or $nugetArgs[1] -ne '-Signatures' -or $nugetArgs[2] -ne 'test.nupkg' -or $nugetArgs[3] -ne '-CertificateFingerprint' -or ($nugetArgs[4].Split(';').Count -ne 3) -or $nugetArgs -notcontains '-NonInteractive') { throw 'Standalone NuGet signature command regression' }
+          if ($nugetArgs -contains '-AllowUntrustedRoot') { throw 'Trust policy bypass' }
           $ms = 'CN=Windows Internal Build Tools CodeSign, O=Microsoft Corporation, C=US'
           if (-not (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $true 0)) { throw 'Strict independent verification regression' }
           foreach ($bad in @('NotTrusted','HashMismatch','NotSigned')) {

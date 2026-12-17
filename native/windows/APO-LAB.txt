@@ -49,3 +49,11 @@ Use -NoInstallTools for an offline review/build. No audio driver installation,
 certificate trust changes or APO registration. The ordinary Studio installer
 and runtime do not download developer kits. Private-signing preparation also
 uses the helper unless explicit tool paths or -NoInstallTools are supplied.
+
+If dotnet is present but has no installed .NET SDK, no additional SDK is
+needed for WDK evidence. The developer preparation obtains the standalone
+NuGet CLI from the official Microsoft distribution, verifies its Microsoft
+Authenticode signature, and reuses the previously downloaded WDK archive.
+It verifies the package with explicit signer fingerprints and rejects failed
+or warning results before comparing the installed Inf2Cat hash. No audio or
+certificate trust settings are changed. Offline diagnosis never downloads.

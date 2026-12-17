@@ -62,11 +62,45 @@ function Test-LjeqInf2CatFallback([string]$Status,[string]$Subject,[string]$Sign
 function Get-LjeqWdkEvidencePath {
     Join-Path $env:LOCALAPPDATA 'LJ-EQ Studio\ToolEvidence\microsoft.windows.wdk.x64.10.0.26100.6584.nupkg'
 }
+# The standalone Microsoft NuGet CLI runs on .NET Framework, which is
+# already part of supported Windows 11. A dotnet host alone does not imply
+# an installed .NET SDK; do not install an entire SDK for this verification.
+function Get-LjeqNuGetVerifierPath {
+    Join-Path $env:LOCALAPPDATA 'LJ-EQ Studio\ToolEvidence\nuget.exe'
+}
+function Initialize-LjeqNuGetVerifier {
+    if ($env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true') { throw 'No se descarga NuGet en CI.' }
+    $path = Get-LjeqNuGetVerifierPath
+    if (Test-LjeqMicrosoftExecutable $path) { return }
+    if (Test-Path -LiteralPath $path) { throw 'NuGet en cache no supera la verificacion Microsoft. No se ejecutara.' }
+    $directory = Split-Path -Parent $path
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    $temp = Join-Path $directory ([guid]::NewGuid().ToString('N') + '.download.exe')
+    try {
+        Write-Host 'Descargando NuGet CLI oficial de Microsoft (sin instalar SDK .NET)...'
+        Invoke-WebRequest -Uri 'https://dist.nuget.org/win-x86-commandline/latest/nuget.exe' -OutFile $temp -UseBasicParsing -TimeoutSec 180 -MaximumRedirection 3 -ErrorAction Stop
+        $size = (Get-Item -LiteralPath $temp).Length
+        if ($size -lt 512 -or $size -gt 64MB -or -not (Test-LjeqMicrosoftExecutable $temp)) { throw 'NuGet CLI no supera verificacion de firma Microsoft o tamano.' }
+        Move-Item -LiteralPath $temp -Destination $path -ErrorAction Stop
+    } finally {
+        if (Test-Path -LiteralPath $temp -PathType Leaf) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not (Test-LjeqMicrosoftExecutable $path)) { throw 'No se pudo verificar NuGet CLI en cache.' }
+}
+function Get-LjeqNuGetVerifyArguments([string]$Package) {
+    # Official NuGet.org repository signers (2021/2024) and Microsoft
+    # author signer (2023) applicable to the exact 2025 WDK package.
+    # https://devblogs.microsoft.com/dotnet/the-nuget-org-repository-signing-certificate-will-be-updated-as-soon-as-april-8th-2024/
+    # https://devblogs.microsoft.com/dotnet/microsoft-author-signing-certificate-update-2023/
+    @('verify','-Signatures',$Package,'-CertificateFingerprint',
+      '5A2901D6ADA3D18260B9C6DFE2133C95D74B9EEF6AE0E5DC334C8454D1477DF4;1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D;566A31882BE208BE4422F7CFD66ED09F5D4524A5994F50CCC8B05EC0528C1353',
+      '-NonInteractive','-ForceEnglishOutput','-Verbosity','detailed')
+}
 function Get-LjeqVerifiedInf2CatHashes {
     $package = Get-LjeqWdkEvidencePath
     if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { return }
-    $dotnet = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'dotnet\dotnet.exe'
-    if (-not (Test-LjeqMicrosoftExecutable $dotnet)) { throw 'Falta dotnet.exe de Microsoft con firma valida para verificar el paquete WDK.' }
+    $nuget = Get-LjeqNuGetVerifierPath
+    if (-not (Test-LjeqMicrosoftExecutable $nuget)) { throw 'Falta NuGet CLI de Microsoft con firma valida. Ejecuta la preparacion automatica.' }
     $file = Get-Item -LiteralPath $package
     if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0 -or $file.Length -gt 256MB) { throw 'Paquete WDK fuera de los limites esperados.' }
     $stream = [IO.File]::Open($package,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
@@ -78,7 +112,8 @@ function Get-LjeqVerifiedInf2CatHashes {
         $old = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            $lines = @(& $dotnet nuget verify $package --all --certificate-fingerprint '5A2901D6ADA3D18260B9C6DFE2133C95D74B9EEF6AE0E5DC334C8454D1477DF4' --certificate-fingerprint '566A31882BE208BE4422F7CFD66ED09F5D4524A5994F50CCC8B05EC0528C1353' 2>&1)
+            $verifyArgs = @(Get-LjeqNuGetVerifyArguments $package)
+            $lines = @(& $nuget @verifyArgs 2>&1)
             $code = $LASTEXITCODE
         } finally { $ErrorActionPreference = $old }
         if ($code -ne 0 -or ($lines -join ' ') -match '(?i)\bNU3\d{3}\b|\bwarning\b|\berror\b') {
@@ -138,6 +173,7 @@ function Initialize-LjeqWdkEvidence {
             if (Test-Path -LiteralPath $temp -PathType Leaf) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
         }
     }
+    Initialize-LjeqNuGetVerifier
     $hashes = Get-LjeqVerifiedInf2CatHashes
     if (-not $hashes) { throw 'No se pudo verificar el contenido oficial de Inf2Cat.' }
 }

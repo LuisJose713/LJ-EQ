@@ -108,6 +108,11 @@ jobs:
           }
           # Pure fixture: sourcing never downloads; stub discovery and installer.
           . ./native/windows/ensure-wdk-tools.ps1
+          if (-not (Test-LjeqToolFamily 'tools\10.0.26100.6584\subdir\x64\infverif.exe' 1 0 1 0)) { throw 'Versioned WDK detection regression' }
+          if (Test-LjeqToolFamily 'bin\10.0.28000.0\x64\inf2cat.exe' 10 26100 10 26100) { throw 'Foreign kit family accepted' }
+          if (-not (Test-LjeqToolFamily 'tools\x64\infverif.exe' 1 0 10 26100)) { throw 'Product-version fallback regression' }
+          if (Test-LjeqToolFamily 'tools\x64\infverif.exe' 1 0 1 0) { throw 'Unknown kit accepted' }
+          function Get-LjeqToolEvidence([string]$Name) { return }
           $script:installedKits = @()
           $script:sdkReady = $false
           $script:wdkReady = $false

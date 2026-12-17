@@ -1,9 +1,10 @@
 # REVIEW ONLY: collect exact active render-device evidence and stage an
 # unsigned component if trusted WDK tools are installed. No device writes.
 [CmdletBinding()]
-param([switch]$ValidateFirst,[switch]$NoInstallTools)
+param([switch]$ValidateFirst,[switch]$NoInstallTools,[switch]$DiagnoseTools)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'native\windows\ensure-wdk-tools.ps1')
+if ($DiagnoseTools) { Show-LjeqKitDiagnostics; return }
 $testedSource = $null
 if ($ValidateFirst) {
     $testedSource = (& git -C $PSScriptRoot rev-parse HEAD | Out-String).Trim()

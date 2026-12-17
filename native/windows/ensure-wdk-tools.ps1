@@ -15,23 +15,65 @@ function Test-LjeqMicrosoftExecutable([string]$Path) {
 function Get-LjeqKitRoot {
     Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10'
 }
-function Find-LjeqKitTool([string]$Name) {
+# A WDK servicing release may place binaries in versioned bin, tools,
+# or nested tools subdirectories. Version directories identify the SDK
+# family; unversioned tools must establish it via file/product metadata.
+function Test-LjeqToolFamily([string]$RelativePath,[int]$FileMajor,[int]$FileBuild,[int]$ProductMajor,[int]$ProductBuild) {
+    $versions = @([regex]::Matches($RelativePath,'(?i)(?:^|\\)10\.0\.(\d+)\.\d+(?=\\|$)'))
+    if ($versions.Count) {
+        return (@($versions | Where-Object { $_.Groups[1].Value -ne '26100' }).Count -eq 0)
+    }
+    return (($FileMajor -eq 10 -and $FileBuild -eq 26100) -or
+            ($ProductMajor -eq 10 -and $ProductBuild -eq 26100))
+}
+function Get-LjeqToolCandidates([string]$Name) {
     $root = Get-LjeqKitRoot
-    # Do not accidentally pick 28000 (VS 2026) or mix older kits.
+    # Fast, known Microsoft locations first, then search both tool trees.
+    $seen = @{}
     foreach ($directory in @('bin\10.0.26100.0','tools\10.0.26100.0','tools','bin')) {
         foreach ($arch in @('x64','x86')) {
             $path = Join-Path (Join-Path (Join-Path $root $directory) $arch) $Name
-            if (-not (Test-LjeqMicrosoftExecutable $path)) { continue }
-            if ($directory -notlike '*10.0.26100.0') {
-                # Some tools have unversioned directories. Accept only a
-                # verified 26100 file build rather than guessing by path.
-                $version = (Get-Item -LiteralPath $path).VersionInfo
-                if ($version.FileMajorPart -ne 10 -or $version.FileBuildPart -ne 26100) { continue }
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $seen[$path] = $true
+                Get-Item -LiteralPath $path
             }
-            return $path
         }
     }
+    foreach ($directory in @('bin','tools')) {
+        $folder = Join-Path $root $directory
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Recurse -File -Filter $Name -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+            if ($seen.ContainsKey($file.FullName) -or $file.Directory.Name -notin @('x64','x86')) { continue }
+            $seen[$file.FullName] = $true
+            $file
+        }
+    }
+}
+function Get-LjeqToolEvidence([string]$Name) {
+    $root = Get-LjeqKitRoot
+    foreach ($file in @(Get-LjeqToolCandidates $Name)) {
+        $relative = $file.FullName.Substring($root.Length).TrimStart('\')
+        $version = $file.VersionInfo
+        $family = Test-LjeqToolFamily $relative $version.FileMajorPart $version.FileBuildPart $version.ProductMajorPart $version.ProductBuildPart
+        $trusted = Test-LjeqMicrosoftExecutable $file.FullName
+        [pscustomobject]@{Name=$Name; Path=$file.FullName; FileVersion=$version.FileVersion; ProductVersion=$version.ProductVersion; Compatible=$family; Trusted=$trusted}
+    }
+}
+function Find-LjeqKitTool([string]$Name) {
+    foreach ($item in @(Get-LjeqToolEvidence $Name)) {
+        if ($item.Compatible -and $item.Trusted) { return $item.Path }
+    }
     return $null
+}
+function Show-LjeqKitDiagnostics {
+    foreach ($name in @('signtool.exe','infverif.exe','inf2cat.exe')) {
+        $items = @(Get-LjeqToolEvidence $name)
+        if (-not $items.Count) { Write-Host ("{0}: no encontrado" -f $name); continue }
+        foreach ($item in $items) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $item.Path -ErrorAction SilentlyContinue
+            Write-Host ("{0}: {1}; FileVersion={2}; ProductVersion={3}; compatible={4}; trusted={5}; signature={6}; signer={7}" -f $name,$item.Path,$item.FileVersion,$item.ProductVersion,$item.Compatible,$item.Trusted,$sig.Status,$sig.SignerCertificate.Subject)
+        }
+    }
 }
 function Get-LjeqKitState {
     $root = Get-LjeqKitRoot
@@ -76,11 +118,21 @@ function Ensure-LjeqKitTools {
         if (-not $state.SdkReady) { throw 'SDK 26100 no verificable despues de instalar. Revisa el resultado del instalador.' }
     }
     if (-not $state.InfVerif -or -not $state.Inf2Cat) {
+        # A present compatible binary that fails trust validation is not
+        # a missing dependency. Never reinstall repeatedly or bypass trust.
+        foreach ($name in @('infverif.exe','inf2cat.exe')) {
+            $existing = @(Get-LjeqToolEvidence $name | Where-Object Compatible)
+            if ($existing.Count -and -not @($existing | Where-Object Trusted).Count) {
+                Show-LjeqKitDiagnostics
+                throw "Herramienta $name encontrada pero no confiable. No se ejecutara ni se reinstalara automaticamente."
+            }
+        }
         Install-LjeqMicrosoftKit 'WDK'
         $state = Get-LjeqKitState
     }
     if (-not $state.SdkReady -or -not $state.InfVerif -or -not $state.Inf2Cat) {
-        throw 'No se encontraron las herramientas Microsoft 26100 requeridas despues de la instalacion. No se preparara un paquete.'
+        Show-LjeqKitDiagnostics
+        throw 'No se encontraron las herramientas Microsoft 26100 requeridas despues de la instalacion. Revisa el diagnostico anterior. No se preparara un paquete.'
     }
     Write-Host 'SDK/WDK compatibles verificados. No se instala ni registra ningun APO.'
     return $state

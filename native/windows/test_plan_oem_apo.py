@@ -3,7 +3,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from plan_oem_apo import plan, review_backup
+from plan_oem_apo import plan, review_backup, reconcile_pnp_snapshot
 from test_oem_review_patch import ReviewPatchTests
 
 HARDWARE = r'INTELAUDIO\FUNC_01&VEN_10EC&DEV_1234&SUBSYS_12345678'
@@ -90,6 +90,33 @@ class BackupReview(unittest.TestCase):
         original = r'HKR,InterfaceSetting\SysCustomizedFx\FX\0,%PKEY_CompositeFX_EndpointEffectClsid%,%REG_MULTI_SZ%,%OEM_EFX%'
         with self.assertRaises(ValueError):
             plan(numbered.replace('[Strings]', original + '\n[Strings]').encode(), HARDWARE)
+
+    def test_pnp_snapshot_superseded_extension(self):
+        e = '{33333333-3333-3333-3333-333333333333}'
+        rows = [
+            {'file': 'oem1.inf', 'class': 'MEDIA', 'extension_id': None, 'driver_version': '01/01/2025,1.0.0.0'},
+            {'file': 'oem2.inf', 'class': 'Extension', 'extension_id': e, 'driver_version': '01/01/2025,2.0.0.0'},
+            {'file': 'oem3.inf', 'class': 'Extension', 'extension_id': e, 'driver_version': '01/01/2024,1.0.0.0'},
+        ]
+        header = f'Instance ID: {HARDWARE}&REV_1000\\INSTANCE\nDriver Name: oem1.inf\nExtension Driver Names: oem2.inf\nMatching Drivers:\n'
+        blocks = []
+        for name, ver, ext, status in [('oem1.inf','1.0.0.0',None,'Installed'),
+                                        ('oem2.inf','2.0.0.0',e,'Installed / Extension'),
+                                        ('oem3.inf','1.0.0.0',e,'Outranked / Extension')]:
+            blocks.append(f'Driver Name: {name}\nDriver Version: 01/01/2025 {ver}\n' +
+                          (f'Extension ID: {ext}\n' if ext else '') +
+                          f'Matching Device ID: {HARDWARE}\nDriver Status: {status}\n')
+        report = header + '\n'.join(blocks)
+        eligible, excluded = reconcile_pnp_snapshot(rows, report, HARDWARE)
+        self.assertEqual([row['file'] for row in eligible], ['oem1.inf','oem2.inf'])
+        self.assertEqual(excluded, ['oem3.inf'])
+        for altered in (report.replace('Outranked / Extension','Installed / Extension'),
+                        report.replace('2.0.0.0','3.0.0.0'),
+                        report.replace('Extension Driver Names: oem2.inf','Extension Driver Names: oem4.inf')):
+            with self.assertRaises(ValueError):
+                reconcile_pnp_snapshot(rows, altered, HARDWARE)
+        with self.assertRaises(ValueError):
+            reconcile_pnp_snapshot(rows[:1], report, HARDWARE)
 
     def test_duplicate_extension_id_stays_blocked(self):
         result = self.review([('other.inf', OTHER),

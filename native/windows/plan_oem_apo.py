@@ -102,7 +102,75 @@ def plan(raw, hardware_id):
 
 
 
-def review_backup(path, hardware_id):
+def reconcile_pnp_snapshot(rows, report, hardware_id):
+    """Review-only reconciliation. Never use localized text to authorize deployment."""
+    require(0 < len(report) <= 1024 * 1024, 'invalid PnP report length')
+    # Support the reviewed English and Spanish PnPUtil output, including
+    # the OEM console encoding of accented letters. Fail closed otherwise.
+    heading = re.split(r'(?im)^\s*(?:Matching Drivers|Controladores coincidentes):[ \t]*$', report)
+    require(len(heading) == 2, 'unrecognized matching-drivers report')
+    header, body = heading
+    base_pattern = r'(?:Driver Name|Nombre del controlador)'
+    base = re.findall(r'(?im)^[ \t]*' + base_pattern + r':[ \t]*(oem\d+\.inf)[ \t]*$', header)
+    ext = re.findall(r'(?im)^[ \t]*(?:Extension Driver Names|Nombres de los controladores de extensi.n):[ \t]*(oem\d+\.inf(?:[ \t]*\r?\n[ \t]+oem\d+\.inf)*)[ \t]*$', header)
+    instance = re.findall(r'(?im)^[ \t]*(?:Instance ID|Id\. de instancia):[ \t]*(\S+)[ \t]*$', header)
+    require(len(base) == len(ext) == len(instance) == 1, 'incomplete installed driver header')
+    require(instance[0].casefold().startswith(hardware_id.casefold() + '&rev_') or
+            instance[0].casefold().startswith(hardware_id.casefold() + '\\'), 'different device snapshot')
+    extensions = [x.casefold() for x in re.findall(r'oem\d+\.inf', ext[0], re.I)]
+    installed = {base[0].casefold(), *extensions}
+    require(len(installed) == len(extensions) + 1, 'ambiguous installed driver names')
+    parts = re.split(r'(?im)^[ \t]*' + base_pattern + r':[ \t]*(oem\d+\.inf)[ \t]*\r?$', body)
+    records = {}
+    for i in range(1, len(parts), 2):
+        name, block = parts[i].casefold(), parts[i + 1]
+        require(name not in records, 'duplicate matching driver')
+        def value(label):
+            matches = re.findall(r'(?im)^[ \t]*(?:' + label + r'):[ \t]*(.+?)[ \t]*\r?$', block)
+            return matches[0].strip() if len(matches) == 1 else None
+        matched = value(r'Matching Device ID|Id\. de dispositivo coincidente')
+        version = value(r'Driver Version|Versi.n del controlador')
+        state = value(r'Driver Status|Estado del controlador')
+        extension = value(r'Extension ID|Id\. de extensi.n')
+        require(matched and matched.casefold() == hardware_id.casefold() and version and state,
+                'incomplete or different matching driver identity')
+        records[name] = (extension, version.split()[-1], state.casefold())
+    by_name = {}
+    for row in rows:
+        name = row['file'].replace('\\', '/').rsplit('/', 1)[-1].casefold()
+        require(name not in by_name, 'duplicate published INF basename')
+        by_name[name] = row
+    require(installed <= by_name.keys() and installed <= records.keys(), 'installed INF missing from backup or report')
+    eligible = []
+    excluded = []
+    for name, row in by_name.items():
+        require(name in records, 'matching INF not accounted for in snapshot')
+        extension, version, state = records[name]
+        require((extension or '').casefold() == (row['extension_id'] or '').casefold(),
+                'extension ID differs from snapshot')
+        require(row['driver_version'] and row['driver_version'].split(',')[-1].strip() == version,
+                'driver version differs from snapshot')
+        flags = {item.strip() for item in state.split('/')}
+        if name in installed:
+            require(('installed' in flags or 'instalado' in flags) and not
+                    ({'outranked', 'superseded', 'superado'} & flags), 'installed status disagreement')
+            require((name in extensions) == ((row['class'] or '').casefold() == 'extension'),
+                    'installed driver class disagreement')
+            row['snapshot_status'] = 'installed'
+            eligible.append(row)
+        else:
+            require((row['class'] or '').casefold() == 'extension' and extension and
+                    ({'outranked', 'superseded', 'superado'} & flags) and not
+                    ({'installed', 'instalado'} & flags), 'unaccounted matching package')
+            replacement = [x for x in extensions if records[x][0] and
+                           records[x][0].casefold() == extension.casefold()]
+            require(len(replacement) == 1, 'superseded extension has no unique installed replacement')
+            row['snapshot_status'] = 'superseded'
+            excluded.append(row['file'])
+    return eligible, excluded
+
+
+def review_backup(path, hardware_id, pnp_report=None):
     """Inspect bounded OEM INF backups without extracting or modifying any file."""
     require(bool(re.fullmatch(r'(?:INTELAUDIO|HDAUDIO)\\FUNC_01&VEN_10EC&DEV_[0-9A-F]{4}&SUBSYS_[0-9A-F]{8}', hardware_id, re.I)), 'exact Realtek hardware ID required')
     rows = []
@@ -150,12 +218,15 @@ def review_backup(path, hardware_id):
     # An unrecognized extension mentioning the same setting is a conflict
     # candidate, not permission to change it. No deterministic ordering is
     # guaranteed between separate extension INFs.
-    ids = [row['extension_id'].casefold() for row in rows if row['extension_id']]
-    conflicts = [row['file'] for row in rows if row['mentions_composite_efx'] and
+    eligible, excluded = reconcile_pnp_snapshot(rows, pnp_report, hardware_id) if pnp_report is not None else (rows, [])
+    candidates = [(row, candidate) for row, candidate in candidates if row in eligible]
+    ids = [row['extension_id'].casefold() for row in eligible if row['extension_id']]
+    conflicts = [row['file'] for row in eligible if row['mentions_composite_efx'] and
                  row['plan_status'] != 'review_candidate']
     ambiguous = len(candidates) != 1 or len(ids) != len(set(ids)) or bool(conflicts)
     return {'status': 'BLOCKED_AMBIGUOUS' if ambiguous else 'REVIEW_ONLY_NOT_INSTALLABLE',
             'matching_infs': rows, 'possible_efx_conflicts': conflicts,
+            'pnp_snapshot_used': pnp_report is not None, 'superseded_extensions': excluded,
             'candidate': None if ambiguous else candidates[0][1],
             'limitations': ['This is an offline backup, not proof of current driver configuration.',
                             'Do not create a second extension that overrides an OEM setting.',
@@ -167,11 +238,17 @@ if __name__ == '__main__':
     parser.add_argument('inf', type=Path)
     parser.add_argument('hardware_id')
     parser.add_argument('--backup', action='store_true', help='Review all matching INFs in a ZIP without extraction')
+    parser.add_argument('--pnp-drivers', type=Path, help='Reconcile a matching-drivers.txt snapshot in backup review only')
     args = parser.parse_args()
     try:
         if args.backup:
-            print(json.dumps(review_backup(args.inf, args.hardware_id), indent=2))
+            report = None
+            if args.pnp_drivers:
+                require(args.pnp_drivers.stat().st_size <= 1024 * 1024, 'PnP report exceeds review limit')
+                report = args.pnp_drivers.read_text(encoding='utf-8-sig')
+            print(json.dumps(review_backup(args.inf, args.hardware_id, report), indent=2))
         else:
+            require(not args.pnp_drivers, '--pnp-drivers requires --backup')
             require(args.inf.stat().st_size <= 4 * 1024 * 1024, 'INF exceeds size limit')
             print(json.dumps(plan(args.inf.read_bytes(), args.hardware_id), indent=2))
     except (OSError, ValueError, UnicodeError, zipfile.BadZipFile, RuntimeError) as exc:

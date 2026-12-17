@@ -19,7 +19,7 @@ struct TempConfig {
     ~TempConfig(){std::error_code ec;std::filesystem::remove_all(path,ec);}
 };
 }
-int main(){
+int main() try {
     // Factory example cleanup must preserve both the original backup and
     // any configuration that differs from the known vendor defaults.
     {
@@ -106,4 +106,11 @@ int main(){
     const std::string utf16="\xff\xfe";
     write(profile,header);write(root,utf16);
     check(!conflict.connect()&&read(root)==utf16,"unsupported root encoding stays intact");
+    return 0;
+}catch(const std::exception& e){
+    std::cerr<<"windows_apo_link failed: "<<e.what()<<std::endl;
+    return 1;
+}catch(...){
+    std::cerr<<"windows_apo_link failed: unknown exception"<<std::endl;
+    return 1;
 }

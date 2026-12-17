@@ -22,6 +22,7 @@
 #include <numbers>
 #include <array>
 #include <atomic>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <new>
@@ -62,6 +63,7 @@ public:
     bool writable=false;
     HRESULT open_result=S_OK;
     unsigned reads_until_change=0;
+    std::function<void()> on_read;
     ljeq::wire::StereoMessage replacement{};
     explicit UserStore(IPropertyStore* p):store(p){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
@@ -77,6 +79,7 @@ public:
     HRESULT STDMETHODCALLTYPE OpenUserPropertyStore(DWORD access,IPropertyStore** out) override {
         if(!out)return E_POINTER;*out=nullptr;
         if(access!=STGM_READ&&!(writable&&access==STGM_READWRITE))return E_ACCESSDENIED;
+        if(access==STGM_READ&&on_read)on_read();
         if(open_result!=S_OK){
             // Simulate a partial success with a returned interface: the
             // client must release it and never report a valid store.
@@ -704,6 +707,28 @@ bool system_test(GetFactory get){
     ok=write_profile_property(store.Get(),primary_wire,saved_startup)==S_OK&&ok;
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Disconnect during each of the three store opens, not just before
+    // LockForProcess. The post-read identity check must reject the stale
+    // snapshot and discard any partially configured advanced effects.
+    for(unsigned disconnect_at:{1u,2u,3u}){
+        unsigned reads=0;
+        user_store->on_read=[&]{
+            if(++reads==disconnect_at)primary->set_state(DEVICE_STATE_UNPLUGGED);
+        };
+        ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
+        ok=cfg->UnlockForProcess()==S_OK&&ok;
+        user_store->on_read={};
+        ok=reads==disconnect_at&&ok;
+        primary->set_state(DEVICE_STATE_ACTIVE);
+        ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
+        ok=cfg->UnlockForProcess()==S_OK&&ok;
+        ljeq::wire::StereoMessage retained{};
+        ok=read_profile_property(store.Get(),primary_wire,retained)==S_OK&&retained.sequence==saved_startup.sequence&&
+            retained.first.preamp_db==saved_startup.first.preamp_db&&ok;
+        AdvancedProfile retained_advanced{};
+        ok=read_advanced_property(store.Get(),primary_wire,48000,retained_advanced)==S_OK&&
+            retained_advanced.peak_guard&&retained_advanced.bands[0].enabled&&ok;
+    }
     for(const HRESULT unavailable:{E_ACCESSDENIED,S_FALSE,HRESULT_FROM_WIN32(ERROR_NOT_FOUND)}){
         user_store->open_result=unavailable;
         ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;

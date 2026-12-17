@@ -177,45 +177,72 @@ bool inspect_components(std::wostream& out,DEVINST parent,DEVINST endpoint){
 // present and enabled interface on the already identified MEDIA devnode.
 // DeviceTopology identifiers are opaque; never construct a link from a
 // friendly name, GUID suffix, or an arbitrary enabled interface.
-bool read_connected_interface(IMMDevice* endpoint,std::wstring media_id,std::wstring& verified){
+bool read_connected_interface(std::wostream& out,IMMDevice* endpoint,std::wstring media_id,std::wstring& verified){
     verified.clear();
-    if(!endpoint||media_id.empty()||media_id.size()>=MAX_DEVICE_ID_LEN)return false;
+    const auto fail=[&](const wchar_t* stage){
+        out<<L"Connected MEDIA interface stage: "<<stage<<L"\n";return false;
+    };
+    const auto cm_fail=[&](const wchar_t* stage,CONFIGRET status){
+        out<<L"Connected MEDIA interface CONFIGRET "<<stage<<L": 0x"
+           <<std::hex<<std::uppercase<<static_cast<unsigned long>(status)<<std::dec<<L"\n";
+        return false;
+    };
+    if(!endpoint||media_id.empty()||media_id.size()>=MAX_DEVICE_ID_LEN)
+        return fail(L"MEDIA identity unavailable");
     ComPtr<IDeviceTopology> topology;
-    if(endpoint->Activate(__uuidof(IDeviceTopology),CLSCTX_ALL,nullptr,
-        reinterpret_cast<void**>(topology.GetAddressOf()))!=S_OK||!topology)return false;
+    auto hr=endpoint->Activate(__uuidof(IDeviceTopology),CLSCTX_ALL,nullptr,
+        reinterpret_cast<void**>(topology.GetAddressOf()));
+    if(hr!=S_OK||!topology){report(out,L"Topology Activate",hr);return fail(L"topology unavailable");}
     UINT count=0;
-    if(topology->GetConnectorCount(&count)!=S_OK||count!=1)return false;
+    hr=topology->GetConnectorCount(&count);
+    if(hr!=S_OK){report(out,L"Topology GetConnectorCount",hr);return false;}
+    out<<L"Topology connector count: "<<count<<L"\n";
+    if(count!=1)return fail(L"connector count not uniquely one");
     ComPtr<IConnector> connector;
-    if(topology->GetConnector(0,connector.GetAddressOf())!=S_OK||!connector)return false;
+    hr=topology->GetConnector(0,connector.GetAddressOf());
+    if(hr!=S_OK||!connector){report(out,L"Topology GetConnector",hr);return fail(L"connector unavailable");}
     BOOL connected=FALSE;
-    if(connector->IsConnected(&connected)!=S_OK||!connected)return false;
+    hr=connector->IsConnected(&connected);
+    if(hr!=S_OK){report(out,L"Topology IsConnected",hr);return false;}
+    if(!connected)return fail(L"connector disconnected");
     LPWSTR raw=nullptr;
-    const auto hr=connector->GetDeviceIdConnectedTo(&raw);
+    hr=connector->GetDeviceIdConnectedTo(&raw);
     struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{raw};
-    if(hr!=S_OK||!raw)return false;
+    if(hr!=S_OK||!raw){report(out,L"Topology GetDeviceIdConnectedTo",hr);return fail(L"connected device ID unavailable");}
     const std::wstring_view link(raw);
-    if(link.empty()||link.size()>4096)return false;
+    if(link.empty()||link.size()>4096)return fail(L"connected device ID invalid length");
+    // Core Audio exposes an opaque adapter device ID. Its documented use is
+    // IMMDeviceEnumerator::GetDevice, not necessarily a PnP symbolic link.
+    // Report the ID locally for review; never rewrite or trim it into a link.
+    out<<L"Topology connected device ID (opaque): "<<link<<L"\n";
     GUID category{};DEVPROPTYPE type=0;ULONG bytes=sizeof(category);
-    if(CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_ClassGuid,&type,
-        reinterpret_cast<PBYTE>(&category),&bytes,0)!=CR_SUCCESS||
-        type!=DEVPROP_TYPE_GUID||bytes!=sizeof(category))return false;
+    auto rc=CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_ClassGuid,&type,
+        reinterpret_cast<PBYTE>(&category),&bytes,0);
+    if(rc!=CR_SUCCESS)return cm_fail(L"ClassGuid",rc);
+    if(type!=DEVPROP_TYPE_GUID||bytes!=sizeof(category))return fail(L"ClassGuid property type or size invalid");
     // Retry only the documented size/list race, with a strict buffer bound.
     for(unsigned attempt=0;attempt<3;++attempt){
         ULONG chars=0;
-        if(CM_Get_Device_Interface_List_SizeW(&chars,&category,media_id.data(),
-            CM_GET_DEVICE_INTERFACE_LIST_PRESENT)!=CR_SUCCESS||!chars||chars>65536)return false;
+        rc=CM_Get_Device_Interface_List_SizeW(&chars,&category,media_id.data(),
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+        if(rc!=CR_SUCCESS)return cm_fail(L"ListSize",rc);
+        if(!chars||chars>65536)return fail(L"interface list size outside bounds");
         std::vector<wchar_t> links(chars);
-        const auto rc=CM_Get_Device_Interface_ListW(&category,media_id.data(),links.data(),
+        rc=CM_Get_Device_Interface_ListW(&category,media_id.data(),links.data(),
             chars,CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
         if(rc==CR_BUFFER_SMALL)continue;
-        if(rc!=CR_SUCCESS||!ljeq::windows::unique_interface_link(links,link))return false;
+        if(rc!=CR_SUCCESS)return cm_fail(L"List",rc);
+        if(!ljeq::windows::unique_interface_link(links,link))
+            return fail(L"no unique exact match in present MEDIA interface list");
         DEVPROP_BOOLEAN enabled=DEVPROP_FALSE;type=0;bytes=sizeof(enabled);
-        if(CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_Enabled,&type,
-            reinterpret_cast<PBYTE>(&enabled),&bytes,0)!=CR_SUCCESS||
-            type!=DEVPROP_TYPE_BOOLEAN||bytes!=sizeof(enabled)||enabled!=DEVPROP_TRUE)return false;
+        rc=CM_Get_Device_Interface_PropertyW(raw,&DEVPKEY_DeviceInterface_Enabled,&type,
+            reinterpret_cast<PBYTE>(&enabled),&bytes,0);
+        if(rc!=CR_SUCCESS)return cm_fail(L"Enabled",rc);
+        if(type!=DEVPROP_TYPE_BOOLEAN||bytes!=sizeof(enabled))return fail(L"Enabled property type or size invalid");
+        if(enabled!=DEVPROP_TRUE)return fail(L"interface not enabled");
         verified.assign(link);return true;
     }
-    return false;
+    return fail(L"interface list changed repeatedly");
 }
 bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::wstring_view endpoint_id,std::wstring& media_id){
     media_id.clear();
@@ -313,7 +340,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     }
     std::wstring media_id,connected_interface;
     const bool driver_known=inspect_driver(out,properties.Get(),id,media_id);
-    const bool interface_known=driver_known&&read_connected_interface(endpoint.Get(),media_id,connected_interface);
+    const bool interface_known=driver_known&&read_connected_interface(out,endpoint.Get(),media_id,connected_interface);
     if(interface_known)out<<L"Connected MEDIA interface (present/enabled, exact match): "<<connected_interface<<L"\n";
     else out<<L"Connected MEDIA interface unresolved; do not infer endpoint topology or deployment scope.\n";
     out<<L"Connected interface evidence is advisory, not authorization to install an extension.\n";
@@ -342,7 +369,8 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
         }
         if(interface_known){
             std::wstring actual;
-            if(!read_connected_interface(current.Get(),media_id,actual)||
+            std::wostringstream ignored;
+            if(!read_connected_interface(ignored,current.Get(),media_id,actual)||
                 CompareStringOrdinal(actual.c_str(),-1,connected_interface.c_str(),-1,TRUE)!=CSTR_EQUAL||
                 !current_render_endpoint(enumerator.Get(),id)){
                 lab_candidate=false;out<<L"Connected MEDIA interface changed during review. Discard this report and retry.\n";return 5;
@@ -365,6 +393,8 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     }
     out<<L"Deployment review: "<<reason<<L"\n";
     if(hr!=S_OK||!store){
+        if(hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+            out<<L"CAPX context/store not found (expected on endpoints without LJ-EQ provisioning); not proof of access denial.\n";
         out<<L"NOT READY: context unavailable or access denied. No changes made.\n";
         return finish(3);
     }

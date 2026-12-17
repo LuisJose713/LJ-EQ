@@ -278,6 +278,23 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(channel)==L"Side"&&value(gain)==L"-8","second domain retained");
         SendMessageW(domain,BM_CLICK,0,0);
         check(value(domain)==L"EQ estéreo"&&value(gain)==left,"return to linked primary");
+        // A music preset must not keep a hidden M/S channel or preamp.
+        SendMessageW(domain,BM_CLICK,0,0);
+        SendMessageW(domain,BM_CLICK,0,0);
+        check(value(domain)==L"EQ M/S","enter MS for preset regression");
+        SendMessageW(channel,BM_CLICK,0,0);
+        SetFocus(preamp);SetWindowTextW(preamp,L"-14.2");SetFocus(hz);
+        check(std::abs(std::stod(value(preamp))+14.2)<.01,"hidden side attenuation fixture");
+        select(window,113,1);
+        check(value(domain)==L"EQ estéreo"&&!IsWindowEnabled(channel)&&
+              std::abs(std::stod(value(preamp)))<.001&&std::abs(std::stod(value(gain)))<.001,
+              "flat preset exits split mode and clears attenuation");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(domain)==L"EQ M/S"&&value(channel)==L"Side"&&
+              std::abs(std::stod(value(preamp))+14.2)<.01,"undo preserves previous complete split profile");
+        SendMessageW(window,WM_COMMAND,400,0); // undo the attenuation fixture
+        SendMessageW(domain,BM_CLICK,0,0);
+        check(value(domain)==L"EQ estéreo"&&value(gain)==left,"restore linked editing fixture");
         const auto prior_hz=value(hz),prior_gain=value(gain);
         const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         const auto prior_preamp=value(GetDlgItem(window,108));

@@ -193,8 +193,13 @@ public:
         if(!replacement)return false;
         std::string saved;
         if(!save_profile(backup,original,false)&&(!read_regular(backup,saved)||saved!=original))return false;
-        // A concurrent rename is not excluded by FILE_SHARE_DELETE. Recheck
-        // the path before replacement; never overwrite a detected change.
+        // MoveFileExW with REPLACE_EXISTING can reject a destination with
+        // an open handle even if that handle allows FILE_SHARE_DELETE.
+        // Release our own root handle before the atomic replacement.
+        // Keep the example locked and revalidate the root immediately before
+        // saving. The pathname check is best-effort, not a filesystem CAS.
+        if(!CloseHandle(root_file.h))return false;
+        root_file.h=INVALID_HANDLE_VALUE;
         std::string current;
         if(!read_regular(root,current)||current!=original)return false;
         if(!save_profile(root,*replacement)||!read_regular(root,current)||current!=*replacement)return false;

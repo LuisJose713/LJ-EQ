@@ -3,6 +3,13 @@
 #include <ljeq/console_meter.hpp>
 
 namespace ljeq::analysis {
+// Throttle only idle full-window paints, not endpoint monitoring, profile
+// publication or live analysis. Changes and the first idle tick are immediate.
+inline bool monitor_repaint_due(uint64_t now,uint64_t& next_idle,bool active,bool changed) noexcept {
+    if(!active&&!changed&&now<next_idle)return false;
+    next_idle=now+500;
+    return true;
+}
 // Invalid channels must not turn into silence or a plausible stereo maximum.
 inline ConsoleMeter channel_maximum(double left,double right,bool available) noexcept {
     if(!available||!std::isfinite(left)||!std::isfinite(right)||left<0||right<0)return {};

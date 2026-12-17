@@ -508,6 +508,7 @@ struct App {
     studio_ui::SystemUsageSampler system_usage_sampler;
     studio_ui::SystemUsage system_usage;
     ULONGLONG next_system_usage=0;
+    uint64_t next_idle_visual=0;
     ULONGLONG startup_deadline=0;
     std::string output_guid;
     std::wstring output_id;
@@ -803,12 +804,14 @@ void install_tooltips(HWND hwnd,App& a){
     add(a.precision_dials[1],L"Ganancia: arrastra verticalmente; Mayús para ajuste fino.");
     add(a.precision_dials[2],L"Q: arrastra verticalmente; Mayús para ajuste fino.");
 }
-void set_text_if_changed(HWND h,const wchar_t* text){
-    wchar_t current[256]{};
+bool set_text_if_changed(HWND h,const wchar_t* text){
+    // Engine diagnostic/status lines routinely exceed 255 characters.
+    // Avoid sending WM_SETTEXT (and invalidating the child) on every tick.
+    wchar_t current[1024]{};
     const auto length=std::wcslen(text);
-    if(length<256&&GetWindowTextLengthW(h)==static_cast<int>(length)&&
-       GetWindowTextW(h,current,256)==static_cast<int>(length)&&std::wcscmp(current,text)==0)return;
-    SetWindowTextW(h,text);
+    if(length<1024&&GetWindowTextLengthW(h)==static_cast<int>(length)&&
+       GetWindowTextW(h,current,1024)==static_cast<int>(length)&&std::wcscmp(current,text)==0)return false;
+    return SetWindowTextW(h,text)!=FALSE;
 }
 void set_combo_if_changed(HWND h,WPARAM index){
     if(SendMessageW(h,CB_GETCURSEL,0,0)!=static_cast<LRESULT>(index))SendMessageW(h,CB_SETCURSEL,index,0);
@@ -2612,6 +2615,10 @@ void monitor_tick(HWND hwnd,App& a){
     if((a.audio_probe||a.solo)&&!audition_available(a,m)){
         cancel_audio_probe(a);cancel_solo(a);
     }
+    const bool visual_active=a.reading.running||m.audio.running||a.spectrum_display.has_value();
+    bool visual_changed=a.display_output!=(identified?m.name:std::wstring{})||
+        a.display_rate!=(identified?m.rate:0u);
+    const auto previous_monitor_label=a.monitor_label;
     // Cache only the display name and observed rate from this monitor tick.
     // A fallback graph rate is never evidence of a connected output.
     if(identified){if(a.display_output!=m.name)a.display_output=m.name;}
@@ -2629,7 +2636,9 @@ void monitor_tick(HWND hwnd,App& a){
         a.monitor_label=L"Solo medición · Windows";
     else if(a.apo.state()==studio_ui::ApoLink::WriteState::failed)a.monitor_label=L"Error al guardar EQ";
     else a.monitor_label=L"EQ externo · sin verificar";
+    visual_changed|=std::wcscmp(previous_monitor_label,a.monitor_label)!=0;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
+        visual_changed=true;
         // Do not carry drag coordinates or a selected-band edit across a
         // device/format rebind. Any already accepted settings remain intact.
         if(a.dragging){a.dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
@@ -2703,8 +2712,10 @@ void monitor_tick(HWND hwnd,App& a){
                 status+=L" · Perfil CAPX guardado · Audición sin verificar";
             else status+=L" · Enviando perfil CAPX";
         }else status+=a.native_lab_failed?L" · Ruta no disponible":L" · Esperando salida compatible";
-        set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
-        return; // No external link, write, or automatic fallback in this test.
+        const bool status_changed=set_text_if_changed(a.status,status.c_str());
+        if(ljeq::analysis::monitor_repaint_due(now,a.next_idle_visual,visual_active,visual_changed||status_changed))
+            InvalidateRect(hwnd,nullptr,FALSE);
+        return; // No external profile write while the isolated trial owns control.
     }
 #endif
     using WriteState=studio_ui::ApoLink::WriteState;
@@ -2780,7 +2791,9 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";
     if(advanced(a).dynamic_enabled())status+=L" · Dynamic EQ no disponible en APO externo";
     if(a.model.draft().bypass)status+=a.domain?L" · BYPASS canal editado":L" · BYPASS";
-    set_text_if_changed(a.status,status.c_str());InvalidateRect(hwnd,nullptr,FALSE);
+    const bool status_changed=set_text_if_changed(a.status,status.c_str());
+    if(ljeq::analysis::monitor_repaint_due(now,a.next_idle_visual,visual_active,visual_changed||status_changed))
+        InvalidateRect(hwnd,nullptr,FALSE);
 }
 void update_tick(App& a){
     using State=studio_ui::UpdateCheck::State;
@@ -3216,7 +3229,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                     a->main_canvas.release_surface();a->control_canvas.release_surface();
                     a->main_buffer.release();a->control_buffer.release();a->curve_cache.release();
                     if(a->session_dirty)save_session(*a);
-                }else{a->next_spectrum_sample=0;a->startup_deadline=0;}
+                }else{a->next_spectrum_sample=0;a->next_idle_visual=0;a->startup_deadline=0;}
             }
         }
         if(wp!=SIZE_MINIMIZED&&a->status){if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);}

@@ -7,6 +7,16 @@
 int main(){
     using namespace ljeq::analysis;
     auto check=[](bool ok,const char* description){if(!ok)throw std::runtime_error(description);};
+    uint64_t next_idle=0;
+    unsigned paints=0;
+    for(uint64_t now=0;now<5000;now+=50)
+        paints+=monitor_repaint_due(now,next_idle,false,false);
+    check(paints==10,"idle monitor redraws twice per second instead of twenty");
+    check(monitor_repaint_due(4950,next_idle,false,true),"endpoint/status change bypasses idle throttle");
+    check(monitor_repaint_due(5000,next_idle,true,false),"active analysis never throttled");
+    check(monitor_repaint_due(5050,next_idle,true,false),"active analysis retains full cadence");
+    check(monitor_repaint_due(5100,next_idle,false,true),"signal loss redraws immediately");
+    check(!monitor_repaint_due(5150,next_idle,false,false),"steady idle remains throttled");
     check(!channel_maximum(.5,NAN,true).valid&&!channel_maximum(-1,1,true).valid,"invalid stereo measurements");
     check(!channel_maximum(1,1,false).valid&&channel_maximum(0,0,true).db==-INFINITY,"absent vs silent");
     check(channel_maximum(.25,1,true).overload,"detect right-channel overload");

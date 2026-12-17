@@ -3412,10 +3412,28 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
                 SetWindowTextW(a->status,L"Perfil vocal aproximado M/S | Centro o laterales -24 dB | EQ libre | No separa instrumentos | Deshacer en Herramientas");return 0;
             }
-            else if(index>0&&static_cast<unsigned>(index)<=normal_presets&&apply_named_preset(a->model,static_cast<unsigned>(index))){
+            else if(index>0&&static_cast<unsigned>(index)<=normal_presets){
+                // A named music/equipment preset is a complete linked stereo
+                // curve, not an edit to whichever M/S or L/R channel is visible.
+                auto candidate=a->model;
+                if(!apply_named_preset(candidate,static_cast<unsigned>(index))){
+                    set_combo_if_changed(a->preset,a->active_preset);return 0;
+                }
+                auto settings=candidate.draft();
+                if(a->domain){
+                    if(a->background_services&&studio_ui::message(hwnd,L"Aplicar perfil estéreo",
+                        L"Este perfil reemplaza el modo L/R o M/S por EQ estéreo enlazado. "
+                        L"El volumen puede aumentar; bájalo antes de confirmar. Puedes recuperar el perfil anterior con Deshacer.",
+                        L"Aplicar",L"Cancelar",true)!=IDYES){
+                        set_combo_if_changed(a->preset,a->active_preset);return 0;
+                    }
+                    settings.mode=LJEQ_STEREO;settings.width=100;settings.balance=0;
+                }
+                if(!a->model.edit(settings)){set_combo_if_changed(a->preset,a->active_preset);return 0;}
+                a->domain=0;a->active=0;a->other=settings;a->other_selected=a->selected;
                 a->history.record(before);a->active_preset=static_cast<unsigned>(index);a->saved_name.clear();refresh(hwnd,*a);
                 std::wstring message=preset_name(a->active_preset);
-                message+=L" | Perfil aplicado | Preamp ajustado";
+                message+=L" | EQ estéreo enlazado | Preamp ajustado";
                 if(a->model.draft().bypass)message+=L" | EQ omitido";
                 message+=a->live.active()?L" | Actualización de audio solicitada":a->monitor.running()?L" | Salida de Windows":a->session.running()?L" | Prueba de señal":L" | Sin audio";
                 SetWindowTextW(a->status,message.c_str());
@@ -3448,10 +3466,23 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             set_combo_if_changed(a->count,before.settings.count-5);
         }else if(id==flat_id&&event==BN_CLICKED){
             auto settings=a->model.draft();
+            // Reset the complete static EQ, not just the visible split channel.
+            // Leave independent dynamic effects unchanged; their state is shown
+            // separately. Preserve band layout and the full undo snapshot.
+            const auto old_profile=advanced(*a);
+            if(a->background_services&&(a->domain||old_profile.first.preamp_db<0)&&
+               studio_ui::message(hwnd,L"Restablecer ecualización",
+                   L"Se restablecerá el EQ estático a estéreo enlazado, con todas las ganancias y preamp a 0 dB. "
+                   L"El volumen puede subir: bájalo antes de continuar. La EQ dinámica se conserva.",
+                   L"Restablecer",L"Cancelar",true)!=IDYES)return 0;
             for(unsigned i=0;i<settings.count;++i)settings.bands[i].gain_db=0;
-            if(edit_recorded(*a,settings)){
+            settings.preamp_db=0;settings.bypass=0;settings.mode=LJEQ_STEREO;settings.width=100;settings.balance=0;
+            const auto before=snapshot(*a);
+            if(a->model.edit(settings)){
+                a->domain=0;a->active=0;a->other=settings;a->other_selected=a->selected;
+                a->history.record(before);
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
-                SetWindowTextW(a->status,L"Ganancias a 0 dB | Frecuencias y preamp conservados | Deshacer en Herramientas");
+                SetWindowTextW(a->status,L"EQ estéreo plano | Preamp 0 dB | Deshacer en Herramientas");
             }
         }
         return 0;

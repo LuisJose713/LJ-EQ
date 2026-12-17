@@ -462,8 +462,13 @@ bool system_test(GetFactory get){
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     p.propertyStoreContext=profile_context;
     const auto original_type=p.propertyStoreType;
-    p.propertyStoreType=static_cast<decltype(p.propertyStoreType)>(0x7fffffff);
-    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    // Exercise both real non-user CAPX stores. Avoid an out-of-range enum
+    // conversion in the test itself (undefined behavior in portable C++).
+    for(const auto type:{AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_DEFAULT,
+                         AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_VOLATILE}){
+        p.propertyStoreType=type;
+        notify->HandleNotification(&n);ok=measure(0,0)&&ok;
+    }
     p.propertyStoreType=original_type;
     p.propertyStore=nullptr;
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;

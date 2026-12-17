@@ -29,8 +29,8 @@ private:
     unsigned long long notifications_=0;
     // Bound config reloads while dragging; these are publication intervals,
     // not an audio-engine latency guarantee.
-    static constexpr auto write_interval=std::chrono::milliseconds(70);
-    static constexpr auto renotify_interval=std::chrono::milliseconds(200);
+    static constexpr auto write_interval=std::chrono::milliseconds(40);
+    static constexpr auto renotify_interval=std::chrono::milliseconds(100);
     static constexpr auto transient_retry_interval=std::chrono::milliseconds(25);
     static constexpr unsigned transient_retry_limit=3;
     static constexpr char filename[]="LJ-EQ-Studio.txt";

@@ -92,19 +92,21 @@ void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFO
     }
     out<<L"Effect type GUIDs are not APO CLSIDs. This session does not establish another app's effect chain, processing order, or audible EQ.\n";
 }
-bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported,ljeq::WaveFormat& format){
+bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported,ljeq::WaveFormat& format,bool discover=true){
+    supported=false;format={};
+    if(!endpoint)return false;
     ComPtr<IAudioClient> client;
     auto hr=endpoint->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf()));
-    if(FAILED(hr)||!client){report(out,L"Audio client",hr);return false;}
+    if(hr!=S_OK||!client){report(out,L"Audio client",hr==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(hr));return false;}
     WAVEFORMATEX* raw=nullptr;hr=client->GetMixFormat(&raw);
     struct Free{WAVEFORMATEX* p;~Free(){CoTaskMemFree(p);}} owner{raw};
-    if(FAILED(hr)||!raw){report(out,L"Mix format",hr);return false;}
+    if(hr!=S_OK||!raw){report(out,L"Mix format",hr==S_OK?E_UNEXPECTED:ljeq::windows::require_complete(hr));return false;}
     ljeq::WaveFormat f{};
     if(raw->cbSize>4096||!ljeq::parse_wave_format({reinterpret_cast<const uint8_t*>(raw),18u+raw->cbSize},f)){supported=false;return true;}
     out<<L"Mix: "<<f.rate<<L" Hz, "<<f.channels<<L" channels, "<<f.container_bits<<L" bits\n";
     supported=f.type==ljeq::SampleType::ieee_float&&(f.channels==1||f.channels==2)&&f.rate>=44100&&f.rate<=192000;
     format=f;
-    if(supported)inspect_stream_effects(out,client.Get(),raw);
+    if(supported&&discover)inspect_stream_effects(out,client.Get(),raw);
     return true;
 }
 // The PnP endpoint is a software device. Trace the actual parent chain
@@ -223,19 +225,22 @@ bool inspect_driver(std::wostream& out,IPropertyStore* endpoint_properties,std::
 }
 // Revalidate the exact default endpoint after the potentially slow PnP,
 // registry and CAPX reads. Never present a stale inventory as a current one.
-bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view expected){
+bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view expected,ComPtr<IMMDevice>* verified=nullptr){
+    if(verified)verified->Reset();
     if(!enumerator||expected.empty())return false;
     ComPtr<IMMDevice> current;
-    if(FAILED(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,current.GetAddressOf()))||!current)return false;
+    if(enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,current.GetAddressOf())!=S_OK||!current)return false;
     DWORD state=0;
-    if(FAILED(current->GetState(&state))||state!=DEVICE_STATE_ACTIVE)return false;
+    if(current->GetState(&state)!=S_OK||state!=DEVICE_STATE_ACTIVE)return false;
     ComPtr<IMMEndpoint> render;
     EDataFlow flow=eAll;
-    if(FAILED(current.As(&render))||!render||FAILED(render->GetDataFlow(&flow))||flow!=eRender)return false;
+    if(current.As(&render)!=S_OK||!render||render->GetDataFlow(&flow)!=S_OK||flow!=eRender)return false;
     LPWSTR id=nullptr;
     const auto hr=current->GetId(&id);
     struct Free{LPWSTR p;~Free(){CoTaskMemFree(p);}} owner{id};
-    return SUCCEEDED(hr)&&id&&expected==std::wstring_view(id);
+    if(hr!=S_OK||!id||expected!=std::wstring_view(id))return false;
+    if(verified)*verified=std::move(current);
+    return true;
 }
 int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(out,L"COM",hr);return 2;}
@@ -262,10 +267,31 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     ljeq::WaveFormat mix{};
     bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported,mix);
     out<<L"Mix format supported: "<<(format_known?(supported?L"yes":L"no"):L"unknown")<<L"\n";
+    // Apply the same final identity check to unsuccessful reviews. Otherwise
+    // a missing CAPX context on a disconnected endpoint can be misreported
+    // as a blocker for the newly selected endpoint. A supported mix must
+    // also remain identical, even if Windows retains the endpoint ID.
+    // This is a second read-only GetMixFormat, never stream initialization.
+    const auto finish=[&](int code){
+        ComPtr<IMMDevice> current;
+        if(!current_render_endpoint(enumerator.Get(),id,&current)){
+            lab_candidate=false;out<<L"Default render endpoint changed during review. Discard this report and retry.\n";return 5;
+        }
+        if(format_known&&supported){
+            ljeq::WaveFormat actual{};bool compatible=false;
+            std::wostringstream ignored;
+            if(!inspect_format(ignored,current.Get(),compatible,actual,false)||!compatible||actual!=mix||
+               !current_render_endpoint(enumerator.Get(),id)){
+                lab_candidate=false;out<<L"Default endpoint or shared mix changed during review. Discard this report and retry.\n";return 5;
+            }
+        }
+        out<<L"Default active render endpoint revalidated after inspection.\n";
+        return code;
+    };
     ComPtr<IPropertyStore> store;
     hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());report(out,L"LJ-EQ CAPX user store read",hr);
     using ljeq::deployment::Decision;
-    const auto decision=driver_known?fx.assess(format_known,supported,SUCCEEDED(hr)&&bool(store)):Decision::inspect_failed;
+    const auto decision=driver_known?fx.assess(format_known,supported,hr==S_OK&&bool(store)):Decision::inspect_failed;
     const wchar_t* reason=L"candidate only; no authorization";
     switch(decision){
       case Decision::inspect_failed:reason=L"incomplete driver identity/inventory/format";break;
@@ -275,7 +301,10 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
       case Decision::candidate_only:break;
     }
     out<<L"Deployment review: "<<reason<<L"\n";
-    if(FAILED(hr)||!store){out<<L"NOT READY: context unavailable or access denied. No changes made.\n";return 3;}
+    if(hr!=S_OK||!store){
+        out<<L"NOT READY: context unavailable or access denied. No changes made.\n";
+        return finish(3);
+    }
     if(id.empty()||id.size()>ljeq::wire::endpoint_limit)return 2;
     std::array<char16_t,ljeq::wire::endpoint_limit> key{};
     for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
@@ -287,7 +316,7 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
     const bool static_valid=hr==S_OK&&supported;
     if(hr==S_OK)out<<L"Stored profile revision: "<<profile.sequence<<L"; compatible with current mix: "<<(static_valid?L"yes":L"not established")<<L"\n";
     else if(hr==S_FALSE)out<<L"Profile not configured.\n";
-    else{out<<L"Profile unreadable or invalid. No changes made.\n";return 4;}
+    else{out<<L"Profile unreadable or invalid. No changes made.\n";return finish(4);}
     // Report the exact settings the host would latch at its next format lock,
     // without mistaking persisted CAPX values for an active audio effect.
     if(static_valid){
@@ -300,11 +329,10 @@ int inspect(std::wostream& out,std::wstring& endpoint_id,bool& lab_candidate){
         }else if(status==S_FALSE)out<<L"Advanced profile not configured.\n";
         else out<<L"Advanced profile invalid or inaccessible; advanced effects remain disabled at startup.\n";
     }else out<<L"Advanced effects not eligible at this format lock without a valid compatible static profile.\n";
-    if(!current_render_endpoint(enumerator.Get(),id)){out<<L"Default render endpoint changed during review. Discard this report and retry.\n";return 5;}
-    out<<L"Default active render endpoint revalidated after inspection.\n";
     const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
     report(out,L"Isolated native lab endpoint guard",guard);
     lab_candidate=driver_known&&format_known&&supported&&guard==S_OK;
+    if(const auto code=finish(0);code!=0)return code;
     out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (read-only; no proof of playback)":L"no (blocked)")<<L"\n";
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;
 }

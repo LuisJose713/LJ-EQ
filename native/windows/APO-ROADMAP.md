@@ -251,3 +251,13 @@ instead of ~33.3 ms, before endpoint and notification delays. Exact-frame,
 reference-waveform and block-partition tests cover 5/8/12/16 bands, linked,
 L/R and M/S across four rates. This bounds stage evaluations, not actual
 CPU time or physical host deadlines; CI and real device evidence required.
+
+## Final native preflight identity and format validation
+Revalidate the exact active default render endpoint after CAPX inspection,
+including blocked/malformed-store outcomes. For an initially supported mix,
+read the current mix again without initializing another stream; reject a
+changed format or endpoint as exit 5. Perform this check after the isolated
+lab guard, not before it. Reject incomplete success HRESULTs for endpoint
+and mix discovery. This is best-effort read-only evidence, not an atomic
+installation/authorization check. No writes, driver changes or audio-path
+changes. Windows CI and physical validation pending.

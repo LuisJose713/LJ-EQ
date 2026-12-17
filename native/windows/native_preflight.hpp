@@ -10,6 +10,7 @@ struct NativePreflightReport {
 };
 // Read-only, off the real-time and UI threads. Own COM apartment.
 // Code 0 only means the profile store was readable, not playback readiness.
+// Code 5 invalidates stale endpoint/format evidence, including failed CAPX reads.
 NativePreflightReport inspect_native_audio();
 // Strict read-only lab admission; no foreign stages, exactly one known native
 // CLSID, and no disabled-system-effects flag. Does not prove active DSP.

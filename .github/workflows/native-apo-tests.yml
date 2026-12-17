@@ -37,6 +37,7 @@ on:
       - 'native/windows/*apo-package.ps1'
       - 'native/windows/prepare-apo-submission.ps1'
       - 'Preparar-envio-APO.ps1'
+      - 'Firmar-envio-APO.ps1'
       - 'native/src/**'
       - 'native/include/**'
       - 'native/tests/**'
@@ -116,7 +117,7 @@ jobs:
         run: |
           & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
           if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
-          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1','native/windows/prepare-apo-submission.ps1','Preparar-envio-APO.ps1')) {
+          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1','native/windows/prepare-apo-submission.ps1','Preparar-envio-APO.ps1','Firmar-envio-APO.ps1')) {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }

@@ -143,5 +143,22 @@ int main(){
     check(gate.resolved(d1)&&!gate.observe(true,true,d1,1000));
     check(!gate.observe(true,true,d2,1100));gate.suspend();
     check(!gate.observe(true,true,d2,2000)&&gate.observe(true,true,d2,2500)&&gate.resolved(d2));
+    // Rapid A -> B -> A must not reload A or apply a half-settled B.
+    gate.reset();
+    gate.keep_current(d1);
+    check(!gate.observe(true,true,d2,100));
+    check(!gate.observe(true,true,d1,350)&&gate.resolved(d1));
+    check(!gate.observe(true,true,d2,400));
+    check(!gate.observe(true,true,d2,899));
+    check(gate.observe(true,true,d2,900)&&gate.resolved(d2));
+    // A discontinuous clock cannot shortcut the settling window.
+    check(!gate.observe(true,true,d1,2000));
+    check(!gate.observe(true,true,d1,1000));
+    check(!gate.observe(true,true,d1,1499));
+    check(gate.observe(true,true,d1,1500));
+    // Explicitly retaining the curve supersedes a pending automatic lookup.
+    check(!gate.observe(true,true,d2,1600));
+    gate.keep_current(d2);
+    check(gate.resolved(d2)&&!gate.observe(true,true,d2,3000));
     std::cout<<"OK: profile recovery, isolated read-only device lookup and automatic selection policy\n";
 }

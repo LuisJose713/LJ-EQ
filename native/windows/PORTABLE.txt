@@ -21,8 +21,10 @@ en %LOCALAPPDATA%\LJ-EQ\Profiles y no se borran al desinstalar Studio.
 Escuchar por la salida predeterminada de Windows
 
 1. Selecciona tus audífonos, altavoces o DAC como salida de Windows. Abre
-   Studio y reproduce música. El nombre de la salida aparece abajo. Si la
-   cambias, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
+   Studio y reproduce música. El nombre de la salida aparece junto a los
+   controles de audio. La barra inferior muestra batería, CPU y RAM. Consulta
+   Audio > Estado del audio y edición para los mensajes detallados. Si cambias
+   la salida, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
    compartida mono o estéreo entre 44,1 y 192 kHz.
 2. Para oír el ecualizador en esa misma salida, si aún no tienes el motor,
    abre Audio y configura el motor externo Equalizer APO. En el Selector de dispositivos de Equalizer APO
@@ -45,6 +47,17 @@ Escuchar por la salida predeterminada de Windows
    a volumen bajo. No subas el volumen durante la prueba. Si no oyes un
    cambio, copia Ayuda > Copiar diagnóstico del motor mientras suena música.
    El estado NOT READY del APO propio no diagnostica el motor externo.
+
+Perfiles por dispositivo
+
+Con una salida compatible y vinculada, usa Archivo > Guardar perfil de esta
+salida. Repite para cada dispositivo. Audio > Cargar perfil por dispositivo
+automáticamente está desactivado inicialmente. Actívalo solo si deseas que
+Studio cargue los perfiles guardados al cambiar de salida. Baja el volumen
+físico antes de cambiar de dispositivo. Si no existe un perfil compatible,
+se conserva la curva actual. No se sobrescriben perfiles de dispositivo.
+Puedes cargar manualmente el perfil desde Archivo o desactivar la opción
+automática desde Audio. Esta función no instala efectos ni controladores.
 
 Registro por salida de audio
 

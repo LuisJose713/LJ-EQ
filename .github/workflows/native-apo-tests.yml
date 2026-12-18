@@ -259,6 +259,54 @@ jobs:
             $rejected = $_.Exception.Message -eq 'Unexpected reviewed package hash count.'
           }
           if (-not $rejected) { throw 'Incomplete reviewed package accepted' }
+          # Exercise both verifier modes without key creation or touching audio.
+          foreach ($helperName in @('Test-ApoUsbPairRequested','Assert-ApoUsbTemplate','Get-ReviewedUsbPairFiles')) {
+            $fn = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $helperName},$false))
+            if ($fn.Count -ne 1) { throw "Missing USB verifier helper: $helperName" }
+            . ([scriptblock]::Create($fn[0].Extent.Text))
+          }
+          function Assert-UsbRejected([scriptblock]$Action,[string]$Expected) {
+            $failure = $null
+            try { $null = & $Action } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$Expected*") { throw "Unexpected USB result: $failure ($Expected)" }
+          }
+          $options = @{UsbExtensionDirectory='dir';ExpectedUsbHardwareId='id';ExpectedUsbInfSha256='inf';ExpectedUsbCatalogSha256='cat'}
+          if ((Test-ApoUsbPairRequested @{}) -or -not (Test-ApoUsbPairRequested $options)) { throw 'Wrong verifier mode' }
+          foreach ($key in @($options.Keys)) {
+            $partial=$options.Clone()
+            $partial.Remove($key)
+            Assert-UsbRejected { Test-ApoUsbPairRequested $partial } 'Incomplete USB'
+          }
+          $template = @(Get-Content -LiteralPath 'native/windows/USB-ApoExtension.inf.template')
+          $hardware = 'USB\VID_ABCD&PID_5678&REV_0001&MI_00'
+          $stamp = @($original | Where-Object { $_ -cmatch '^DriverVer=' })[0].Substring(10)
+          $usbLines = @($template | ForEach-Object { $_.Replace('@EXACT_HARDWARE_ID@',$hardware).Replace('@DRIVER_VERSION@',$stamp) })
+          Assert-ApoUsbTemplate $usbLines $template $hardware.ToLowerInvariant() $original
+          Assert-UsbRejected { Assert-ApoUsbTemplate $usbLines $template 'USB\Class_01' $original } 'Expected one exact'
+          Assert-UsbRejected { Assert-ApoUsbTemplate $usbLines $template $hardware.Replace('MI_00','MI_01') $original } 'USB INF differs'
+          Assert-UsbRejected { Assert-ApoUsbTemplate ($usbLines + 'DelReg=Other') $template $hardware $original } 'USB INF differs'
+          Assert-UsbRejected { Assert-ApoUsbTemplate ($usbLines -replace 'KSNODETYPE_SPEAKER','KSNODETYPE_HEADSET') $template $hardware $original } 'USB INF differs'
+          Assert-UsbRejected { Assert-ApoUsbTemplate ($usbLines -replace '^DriverVer=.*','DriverVer=02/30/2026,1.0.0.0') $template $hardware $original } 'Invalid or mismatched'
+          Assert-UsbRejected { Assert-ApoUsbTemplate $usbLines $template $hardware ($original -replace '^DriverVer=.*','DriverVer=01/01/2026,65535.0.0.0') } 'Invalid or mismatched'
+          $usbDir = Join-Path $env:RUNNER_TEMP ('usb-check-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $usbDir | Out-Null
+          try {
+            $infPath = Join-Path $usbDir 'LJEQ-UsbRenderExtension.inf'
+            $catPath = Join-Path $usbDir 'ljeq-usbrenderextension.cat'
+            [IO.File]::WriteAllLines($infPath,[string[]]$usbLines)
+            [IO.File]::WriteAllText($catPath,'synthetic catalog for inventory checks only')
+            $infHash = (Get-FileHash -LiteralPath $infPath -Algorithm SHA256).Hash
+            $catHash = (Get-FileHash -LiteralPath $catPath -Algorithm SHA256).Hash
+            $pair = Get-ReviewedUsbPairFiles $usbDir $infHash $catHash
+            if ($pair.Inf.FullName -ine $infPath -or $pair.Catalog.FullName -ine $catPath) { throw 'Wrong USB files' }
+            Assert-UsbRejected { Get-ReviewedUsbPairFiles $usbDir $catHash $catHash } 'USB package SHA256 mismatch'
+            [IO.File]::AppendAllText($catPath,'changed')
+            Assert-UsbRejected { Get-ReviewedUsbPairFiles $usbDir $infHash $catHash } 'USB package SHA256 mismatch'
+            [IO.File]::WriteAllText((Join-Path $usbDir 'other.inf'),'extra')
+            Assert-UsbRejected { Get-ReviewedUsbPairFiles $usbDir $infHash $catHash } 'Unexpected USB package inventory'
+          } finally {
+            Remove-Item -LiteralPath $usbDir -Recurse -Force
+          }
 
       - name: Verify integration review INF copies without device access
         shell: pwsh

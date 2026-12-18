@@ -95,6 +95,41 @@ no modifica la configuración de audio y no envía archivos. La comparación
 del estado inicial deja constancia de los ajustes observados. La restauración
 real y la escucha en el dispositivo siguen pendientes.
 
+### Verificar el componente y la extensión USB firmados
+
+Cuando recibas ambos paquetes firmados, `native/windows/verify-apo-package.ps1`
+puede comprobarlos juntos sin instalar nada. Conserva los dos hashes INF y el de
+la DLL original de la revisión conjunta. Obtén por separado los hashes revisados
+de la DLL firmada y de los dos catálogos devueltos. No uses los hashes de los
+catálogos sin firmar ni calcules los valores de referencia desde la carpeta a verificar.
+
+Con las rutas, el identificador USB exacto y los hashes ya revisados en las
+variables correspondientes, ejecuta el verificador desde la raíz del proyecto.
+
+```powershell
+$paquetes = @{
+    PackageDirectory = $carpetaComponenteFirmado
+    SignTool = $rutaSignTool
+    InfVerif = $rutaInfVerif
+    TestedUnsignedDll = $dllProbadaSinFirma
+    ExpectedUnsignedDllSha256 = $hashDllProbada
+    ExpectedInfSha256 = $hashInfComponenteOriginal
+    ExpectedCatalogSha256 = $hashCatalogoComponenteFirmado
+    ExpectedDllSha256 = $hashDllFirmada
+    UsbExtensionDirectory = $carpetaExtensionFirmada
+    ExpectedUsbHardwareId = $idUsbRevisado
+    ExpectedUsbInfSha256 = $hashInfExtensionOriginal
+    ExpectedUsbCatalogSha256 = $hashCatalogoExtensionFirmado
+}
+& .\native\windows\verify-apo-package.ps1 @paquetes
+```
+
+Los cuatro últimos parámetros se usan juntos. Al omitirlos se verifica solo el
+componente. La revisión compara el INF de la extensión con la plantilla del
+proyecto y exige la misma versión que el componente. Comprueba la firma y la
+pertenencia de cada archivo a su catálogo. No inspecciona el dispositivo en vivo,
+no demuestra PETrust y no autoriza la instalación.
+
 `Preparar-actualizacion.ps1 -Novedades "Descripción"` prepara solo un candidato local y sus hashes; el canal público permanece reservado a la publicación verificada.
 
 ## Retención de picos en Windows

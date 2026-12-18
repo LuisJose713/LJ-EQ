@@ -1,39 +1,41 @@
 # LJ-EQ Studio
 
+**Proyecto de uso personal.** LJ-EQ se desarrolla para el entorno de audio, los equipos y las necesidades de su propietario. No tiene como objetivo convertirse en un producto comercial, ofrecer soporte a terceros ni mantener un canal de distribución pública. Las compilaciones e instaladores se consideran artefactos personales de prueba/uso.
+
 Ecualizador paramétrico nativo C++20 para Windows x64. Hasta 16 bandas, DSP de doble precisión y perfiles locales.
 
-La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones verificadas, el estado de cada ruta y las pruebas pendientes en hardware. Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
+La [definición de uso personal](docs/PERSONAL-USE.md) fija las prioridades y los límites del proyecto. La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones verificadas, el estado de cada ruta y las pruebas pendientes en hardware. Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
 
 ## Versiones
 
 - **Código actual:** 0.6.5 (consulta [native/VERSION](native/VERSION)). Candidato de desarrollo.
-- **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). El canal de actualización conserva esa versión hasta publicar un paquete revisado y firmado.
+- **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). Se conserva como archivo histórico; no representa una promesa de soporte ni un canal de publicación activa.
 
 ## Construir en Windows
 
 Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script detecta NSIS y lo reutiliza; si falta, instala el paquete `NSIS.NSIS` mediante WinGet (Microsoft App Installer) y localiza `makensis.exe` sin reiniciar la consola. La primera instalación puede necesitar Internet y autorización UAC. NSIS solo se usa para construir el Setup, no para ejecutar Studio:
 
 ```powershell
-.\Crear-native-installer.cmd
+.\\Crear-native-installer.cmd
 ```
 
-El script compila Studio, ejecuta las pruebas, genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages` y lo abre automáticamente con UAC solo si todas las etapas terminan correctamente. Cierra Studio antes de actualizar. Para generar el instalador sin abrirlo, usa `.\Crear-native-installer.cmd --build-only`. La instalación predeterminada usa `C:\Program Files\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
+El script compila Studio, ejecuta las pruebas, genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages` y lo abre automáticamente con UAC solo si todas las etapas terminan correctamente. Cierra Studio antes de actualizar. Para generar el instalador sin abrirlo, usa `.\\Crear-native-installer.cmd --build-only`. La instalación predeterminada usa `C:\\Program Files\\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
 
 [Crear-native-installer.cmd](Crear-native-installer.cmd) habilita `LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO=ON`: el Setup ofrece descargar e instalar Equalizer APO si falta, con confirmación explícita y verificación SHA-256 del instalador oficial. No instala el APO propio experimental ni sustituye automáticamente instalaciones existentes. Selecciona la salida física en el selector de Equalizer APO, activa las mejoras de Windows y reinicia si se solicita. Comprueba el enlace, los permisos y la prueba temporal de -18 dB desde **Audio**; guardar filtros no confirma procesamiento audible.
 
 El proceso de compilación del instalador también construye el APO propio con memoria DSP bloqueada mediante VirtualLock y ejecuta las pruebas COM, CAPX y PCM de laboratorio junto con las pruebas de Studio. Si fallan, no se genera un nuevo Setup. El DLL queda en `native-installer-build/Release`, separado del instalador; el candidato incluye el diagnóstico de solo lectura y deja fuera el registro y la instalación del APO propio experimental. Para generar el EXE de Studio basta el SDK de Windows junto con las herramientas de compilación anteriores. El WDK y las herramientas de catálogos se reservan para las pruebas del componente de audio.
 
-Para un ZIP portátil, ejecuta `.\Validar-native-windows.cmd`. Extrae todo y abre `ljeq_editor_preview.exe` junto a `ljeq_native.dll`.
+Para un ZIP portátil, ejecuta `.\\Validar-native-windows.cmd`. Extrae todo y abre `ljeq_editor_preview.exe` junto a `ljeq_native.dll`.
 
 ## APO propio: validación local independiente
 
 En Developer PowerShell de Visual Studio ejecuta:
 
 ```powershell
-.\Validar-apo-propio.ps1
+.\\Validar-apo-propio.ps1
 ```
 
-Compila el DLL propio x64 con el SDK, ejecuta las pruebas COM, CAPX y PCM con memoria DSP bloqueada en el host de laboratorio, e informa el SHA-256. No crea el EXE de Studio ni modifica dispositivos. Para validar el INF con tu WDK instalado, añade `-InfVerif 'ruta\infverif.exe' -ValidateInfOnly`; para generar también el catálogo de laboratorio, añade `-InfVerif 'ruta\infverif.exe' -Inf2Cat 'ruta\inf2cat.exe'`. Solo se ejecutan herramientas con firma Microsoft válida. El resultado es un componente de laboratorio, no un controlador firmado o instalable en la salida física. La integración OEM y la autorización de firma/activación se verifican por separado.
+Compila el DLL propio x64 con el SDK, ejecuta las pruebas COM, CAPX y PCM con memoria DSP bloqueada en el host de laboratorio, e informa el SHA-256. No crea el EXE de Studio ni modifica dispositivos. Para validar el INF con tu WDK instalado, añade `-InfVerif 'ruta\\infverif.exe' -ValidateInfOnly`; para generar también el catálogo de laboratorio, añade `-InfVerif 'ruta\\infverif.exe' -Inf2Cat 'ruta\\inf2cat.exe'`. Solo se ejecutan herramientas con firma Microsoft válida. El resultado es un componente de laboratorio, no un controlador firmado o instalable en la salida física. La integración OEM y la autorización de firma/activación se verifican por separado.
 
 ### Prueba aislada desde Studio
 
@@ -54,15 +56,15 @@ antes de la activación automática del motor propio.
 
 ## Diagnóstico del controlador físico
 
-Con los audífonos seleccionados en Windows, ejecuta `.\Diagnosticar-native-audio.ps1` después de compilar el candidato. Lee el dispositivo, el formato, los efectos y la identidad del INF OEM sin modificar el sistema. El informe permite preparar la extensión específica, pero no autoriza instalarla.
+Con los audífonos seleccionados en Windows, ejecuta `.\\Diagnosticar-native-audio.ps1` después de compilar el candidato. Lee el dispositivo, el formato, los efectos y la identidad del INF OEM sin modificar el sistema. El informe permite preparar la extensión específica, pero no autoriza instalarla.
 
 Para preparar la integración del APO propio con el controlador activo, ejecuta
-`.\Preparar-integracion-native.ps1` con la salida física seleccionada.
+`.\\Preparar-integracion-native.ps1` con la salida física seleccionada.
 El script reúne el preflight, la identidad del dispositivo MEDIA, copias de
 los INF encontrados y las interfaces PnP. Revalida la salida y el controlador;
 si encuentra InfVerif e Inf2Cat de Microsoft con firma válida, también genera
 el componente de laboratorio sin firmar. El resultado queda en
-`%LOCALAPPDATA%\LJ-EQ Studio\IntegrationReview`. No instala ni registra
+`%LOCALAPPDATA%\\LJ-EQ Studio\\IntegrationReview`. No instala ni registra
 controladores, no cambia el audio y no transmite los informes. Los informes
 pueden contener identificadores: compartir solo de forma privada.
 No es una extensión OEM lista para instalar.
@@ -77,4 +79,4 @@ No es una extensión OEM lista para instalar.
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
 - Dynamic EQ y protección avanzada no deben confundirse con efectos activos en la ruta externa.
 
-Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). El canal público solo cambia con la publicación verificada; no subas un instalador QA como versión final. macOS nativo queda fuera de esta etapa.
+Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.

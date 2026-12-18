@@ -10,12 +10,12 @@
 #include <propsys.h>
 #include <propvarutil.h>
 #include <wrl/client.h>
-#include <ljeq/endpoint_control.hpp>
+#include <ljeq/native_profile.hpp>
 #include <ljeq/editor_model.hpp>
 namespace ljeq::windows {
 inline constexpr GUID profile_context={0x8d633d62,0x6d09,0x4f5e,{0x95,0x7a,0x5e,0x8c,0x4f,0xab,0x70,0x31}};
 inline constexpr PROPERTYKEY profile_key={profile_context,2};
-inline constexpr std::size_t property_chars=2*wire::endpoint_bytes;
+inline constexpr std::size_t property_chars=2*wire::native_max;
 // COM success codes other than S_OK are not completion of a required operation.
 inline HRESULT require_complete(HRESULT hr) noexcept {return hr==S_OK?S_OK:FAILED(hr)?hr:E_UNEXPECTED;}
 struct PropertyValue {
@@ -44,12 +44,10 @@ inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropert
 // A single bounded text property carries the whole versioned snapshot.
 // Endpoint identity and CRC are rechecked by the receiver. This is not
 // cryptographic authentication; trust comes from Windows' store permissions.
-inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::StereoMessage& m) noexcept {
+inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::NativeProfile& m) noexcept {
     if(!store)return E_POINTER;
-    wire::StereoBytes body{};wire::EndpointBytes packet{};
-    const auto n=wire::encode_stereo(m.domain,m.first,m.second,m.sequence,body);
-    if(!n)return E_INVALIDARG;
-    const auto size=wire::encode_endpoint(endpoint,std::span(body).first(n),packet);
+    wire::NativeBytes packet{};
+    const auto size=wire::encode_native(endpoint,m,packet);
     if(!size)return E_INVALIDARG;
     std::array<wchar_t,property_chars+1> chars{};constexpr wchar_t hex[]=L"0123456789abcdef";
     for(std::size_t i=0;i<size;++i){chars[2*i]=hex[packet[i]>>4];chars[2*i+1]=hex[packet[i]&15];}
@@ -59,7 +57,7 @@ inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view 
     if(hr!=S_OK)return require_complete(hr);
     return require_complete(store->Commit());
 }
-inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::StereoMessage& out) noexcept {
+inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::NativeProfile& out) noexcept {
     if(!store)return E_POINTER;
     PropertyValue value;auto hr=store->GetValue(profile_key,&value.value);if(hr!=S_OK)return require_complete(hr);
     if(value.value.vt==VT_EMPTY)return S_FALSE;
@@ -68,11 +66,9 @@ inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view e
     std::size_t n=0;while(n<=property_chars&&chars[n])++n;
     if(!n||n>property_chars||n%2)return E_INVALIDARG;
     auto hex=[](wchar_t c)->int{return c>=L'0'&&c<=L'9'?c-L'0':c>=L'a'&&c<=L'f'?c-L'a'+10:-1;};
-    wire::EndpointBytes packet{};
+    wire::NativeBytes packet{};
     for(std::size_t i=0;i<n/2;++i){const int a=hex(chars[2*i]),b=hex(chars[2*i+1]);if(a<0||b<0)return E_INVALIDARG;packet[i]=static_cast<uint8_t>((a<<4)|b);}
-    std::span<const uint8_t> payload;wire::StereoMessage next{};
-    if(!wire::decode_endpoint(std::span(packet).first(n/2),endpoint,payload)||!wire::decode_stereo(payload,next))return E_INVALIDARG;
-    out=next;return S_OK;
+    return wire::decode_native(std::span(packet).first(n/2),endpoint,out)?S_OK:E_INVALIDARG;
 }
 // Non-RT publisher, scoped to one endpoint and one exclusively owned writer.
 // Read the persisted revision before each commit so reopening the editor does
@@ -85,7 +81,7 @@ class ProfilePublisher {
     uint64_t attempted=0,confirmed=0;
     // Remember the exact last observed snapshot and our most recent write
     // attempt. An ambiguous commit may have persisted either one.
-    wire::StereoBytes baseline{},last_write{};
+    wire::NativeBytes baseline{},last_write{};
     std::size_t baseline_size=0,last_write_size=0;
     bool baseline_known=false;
 public:
@@ -95,10 +91,10 @@ public:
     uint64_t confirmed_revision()const noexcept{return confirmed;}
     // A revision number alone is not proof of ownership: another writer
     // can replace the profile with different bytes at the same revision.
-    bool matches_confirmed(const wire::StereoMessage& current) const noexcept {
+    bool matches_confirmed(const wire::NativeProfile& current) const noexcept {
         if(!confirmed||current.sequence!=confirmed||!baseline_known||!baseline_size)return false;
-        wire::StereoBytes actual{};
-        const auto n=wire::encode_stereo(current.domain,current.first,current.second,current.sequence,actual);
+        wire::NativeBytes actual{};
+        const auto n=wire::encode_native({id.data(),length},current,actual);
         return n==baseline_size&&std::equal(actual.begin(),actual.begin()+n,baseline.begin());
     }
     HRESULT publish(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
@@ -107,13 +103,14 @@ public:
     }
     template<class Verify>
     HRESULT publish_checked(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
-                            const ljeq_settings_v1& first,const ljeq_settings_v1& second,Verify&& verify) noexcept {
+                            const ljeq_settings_v1& first,const ljeq_settings_v1& second,Verify&& verify,
+                            const std::optional<wire::NativeBands>& dynamic={}) noexcept {
         if(!store||!length)return E_INVALIDARG;
         const std::u16string_view endpoint{id.data(),length};
         Prepared a{},b{};
         if((channels!=1&&channels!=2)||(domain&&channels!=2)||
            !EditorModel::coefficients(first,rate,a)||(domain&&!EditorModel::coefficients(second,rate,b)))return E_INVALIDARG;
-        wire::StereoMessage previous{};
+        wire::NativeProfile previous{};
         auto hr=read_profile_property(store,endpoint,previous);
         if(hr!=S_OK&&hr!=S_FALSE)return hr;
         // A previously confirmed revision must not disappear or move
@@ -121,10 +118,10 @@ public:
         // as lost authorization, not permission to silently recreate it.
         if(confirmed&&(hr==S_FALSE||previous.sequence<confirmed))
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-        wire::StereoBytes observed{};
-        const auto observed_size=hr==S_OK?wire::encode_stereo(previous.domain,previous.first,previous.second,previous.sequence,observed):0;
+        wire::NativeBytes observed{};
+        const auto observed_size=hr==S_OK?wire::encode_native(endpoint,previous,observed):0;
         if(hr==S_OK&&!observed_size)return E_INVALIDARG;
-        const auto matches=[&](const wire::StereoBytes& bytes,std::size_t size) noexcept {
+        const auto matches=[&](const wire::NativeBytes& bytes,std::size_t size) noexcept {
             return size==observed_size&&std::equal(observed.begin(),observed.begin()+observed_size,bytes.begin());
         };
         if(baseline_known&&!matches(baseline,baseline_size)&&
@@ -132,9 +129,9 @@ public:
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         const auto floor=std::max<uint64_t>(attempted,hr==S_OK?previous.sequence:0);
         if(floor==std::numeric_limits<uint64_t>::max())return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
-        const wire::StereoMessage candidate{floor+1,domain,first,second};
-        wire::StereoBytes expected{},actual{};
-        const auto n=wire::encode_stereo(domain,first,second,candidate.sequence,expected);
+        const wire::NativeProfile candidate{floor+1,domain,first,second,dynamic};
+        wire::NativeBytes expected{},actual{};
+        const auto n=wire::encode_native(endpoint,candidate,expected);
         if(!n)return E_INVALIDARG;
         // A device may disappear while reading the previous profile.
         // Reject before reserving a revision or touching the store.
@@ -143,9 +140,9 @@ public:
         last_write=expected;last_write_size=n;
         attempted=candidate.sequence;
         hr=write_profile_property(store,endpoint,candidate);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
-        wire::StereoMessage readback{};
+        wire::NativeProfile readback{};
         hr=read_profile_property(store,endpoint,readback);if(hr!=S_OK)return FAILED(hr)?hr:E_FAIL;
-        const auto m=wire::encode_stereo(readback.domain,readback.first,readback.second,readback.sequence,actual);
+        const auto m=wire::encode_native(endpoint,readback,actual);
         if(n!=m||!std::equal(expected.begin(),expected.begin()+n,actual.begin()))return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
         // The write may have persisted even if the endpoint is gone.
         // Retain attempted evidence but do not confirm a lost route.
@@ -214,7 +211,7 @@ public:
     EndpointProfilePublisher(const EndpointProfilePublisher&)=delete;
     EndpointProfilePublisher& operator=(const EndpointProfilePublisher&)=delete;
     uint64_t confirmed_revision()const noexcept{return publisher.confirmed_revision();}
-    bool matches_confirmed(const wire::StereoMessage& current)const noexcept{return publisher.matches_confirmed(current);}
+    bool matches_confirmed(const wire::NativeProfile& current)const noexcept{return publisher.matches_confirmed(current);}
     void release_writer()noexcept{lease.release();}
     HRESULT verify_endpoint(IMMDevice* endpoint)const noexcept{return verify_startup_endpoint(endpoint,expected);}
     // Share the same endpoint validation and cooperative lease across all
@@ -237,10 +234,11 @@ public:
         return action(store.Get(),std::u16string_view(id.data(),expected.size()));
     }
     HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
-                    const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+                    const ljeq_settings_v1& first,const ljeq_settings_v1& second,
+                    const std::optional<wire::NativeBands>& dynamic={}) noexcept {
         const auto hr=with_user_store(endpoint,[&](IPropertyStore* store,std::u16string_view) noexcept {
             return publisher.publish_checked(store,rate,channels,domain,first,second,
-                [&]() noexcept {return verify_startup_endpoint(endpoint,expected);});
+                [&]() noexcept {return verify_startup_endpoint(endpoint,expected);},dynamic);
         });
         if(hr==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)||hr==E_UNEXPECTED||hr==E_INVALIDARG)
             lease.release();
@@ -250,11 +248,12 @@ public:
 // Startup/relock occurs off the realtime thread. Never activate a damaged or
 // wrong-endpoint property. A stereo-only profile cannot be silently applied
 // to mono. Leave the caller's candidate unchanged on rejection.
-inline HRESULT startup_profile(IPropertyStore* store,std::u16string_view endpoint,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
-    wire::StereoMessage next{};
+inline HRESULT startup_profile(IPropertyStore* store,std::u16string_view endpoint,unsigned rate,unsigned channels,wire::NativeProfile& candidate) noexcept {
+    wire::NativeProfile next{};
     auto hr=read_profile_property(store,endpoint,next);if(hr!=S_OK)return hr;
     Prepared a{},b{};
     if((channels!=1&&channels!=2)||(next.domain&&channels!=2)||
+       (next.dynamic&&!wire::valid_native_bands(*next.dynamic,rate))||
        !EditorModel::coefficients(next.first,rate,a)||
        (next.domain&&!EditorModel::coefficients(next.second,rate,b)))return E_INVALIDARG;
     candidate=next;return S_OK;
@@ -266,7 +265,7 @@ inline HRESULT startup_profile(IPropertyStore* store,std::u16string_view endpoin
 template<class Matches>
 HRESULT verify_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsigned rate,unsigned channels,
                                  Matches&& matches) noexcept {
-    wire::StereoMessage current{};
+    wire::NativeProfile current{};
     const auto hr=startup_profile(store,id,rate,channels,current);
     if(hr!=S_OK)return FAILED(hr)?hr:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
     return matches(current)?S_OK:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
@@ -282,7 +281,7 @@ HRESULT with_confirmed_profile(IPropertyStore* store,std::u16string_view id,unsi
     if(result!=S_OK&&result!=S_FALSE)return require_complete(result);
     hr=verify();return hr==S_OK?result:hr;
 }
-inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id,unsigned rate,unsigned channels,wire::StereoMessage& candidate) noexcept {
+inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id,unsigned rate,unsigned channels,wire::NativeProfile& candidate) noexcept {
     const auto verified=verify_startup_endpoint(endpoint,id);
     if(verified!=S_OK)return verified;
     // Windows wchar_t is UTF-16; copy code units without aliasing or allocation.
@@ -292,7 +291,7 @@ inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id
     Microsoft::WRL::ComPtr<IPropertyStore> store;
     auto hr=open_user_profile_store(endpoint,STGM_READ,store.GetAddressOf());
     if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
-    wire::StereoMessage next{};
+    wire::NativeProfile next{};
     hr=startup_profile(store.Get(),{key.data(),id.size()},rate,channels,next);
     if(hr!=S_OK)return hr;
     hr=verify_startup_endpoint(endpoint,id);
@@ -303,7 +302,7 @@ inline HRESULT startup_endpoint_profile(IMMDevice* endpoint,std::wstring_view id
 // Validate and submit on the serialized, non-RT control path. Busy leaves
 // the last accepted revision intact; a later notification or relock can retry.
 template<class Submit> HRESULT refresh_profile(IPropertyStore* store,std::u16string_view endpoint,unsigned rate,unsigned channels,uint64_t& accepted,Submit&& submit){
-    wire::StereoMessage candidate{};
+    wire::NativeProfile candidate{};
     const auto hr=startup_profile(store,endpoint,rate,channels,candidate);
     if(hr!=S_OK)return hr;
     if(candidate.sequence<=accepted)return S_FALSE;

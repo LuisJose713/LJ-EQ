@@ -150,7 +150,7 @@ public:
         }else {replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;}
         changing=true;return true;
     }
-    bool process(float* samples,std::size_t frames) noexcept {
+    bool process(float* samples,std::size_t frames,bool combined_profile=false) noexcept {
         if(!channels||!samples)return false;
         bool over=false;block_min_gain=1;
         for(std::size_t f=0;f<frames;++f){
@@ -172,7 +172,9 @@ public:
             double routed[2]{};
             for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
             if(channels==1)routed[1]=routed[0];
-            dynamic.process(routed[0],routed[1]);
+            // A single profile must start both fades on the same sample.
+            // Continue the current detector while warming the new filters.
+            dynamic.process(routed[0],routed[1],!combined_profile||!replay_pending);
             // Keep nonfinite dynamic-EQ output out of limiter history and gain state.
             for(double& sample:routed)if(!std::isfinite(sample)){sample=0;over=true;}
             if(channels==1)routed[1]=0;

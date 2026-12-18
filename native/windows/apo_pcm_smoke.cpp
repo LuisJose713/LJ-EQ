@@ -64,7 +64,7 @@ public:
     HRESULT open_result=S_OK;
     unsigned reads_until_change=0;
     std::function<void()> on_read,on_write;
-    ljeq::wire::StereoMessage replacement{};
+    ljeq::wire::NativeProfile replacement{};
     explicit UserStore(IPropertyStore* p):store(p){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out)return E_POINTER;*out=nullptr;
@@ -322,6 +322,9 @@ bool worker_test(){
     ljeq::AdvancedProfile edit{};
     edit.domain=LJEQ_EQ_LR;edit.first=first;edit.second=second;
     edit.first.preamp_db=-6;edit.second.preamp_db=-3;
+    edit.dynamic[15]=advanced.bands[0];
+    auto invalid_edit=edit;invalid_edit.dynamic[15].q=0;
+    if(studio.submit(primary_id,48000,2,invalid_edit)||studio.snapshot().requested)return false;
     if(!studio.submit(primary_id,48000,2,edit))return false;
     auto wait_for=[&](bool advanced_write){
         const auto until=GetTickCount64()+5000;
@@ -454,7 +457,7 @@ bool system_test(GetFactory get){
     };
     ComPtr<IPropertyStore> store;
     if(FAILED(PSCreateMemoryPropertyStore(IID_PPV_ARGS(store.GetAddressOf()))))return false;
-    ljeq::wire::StereoMessage m{};m.sequence=1;m.domain=LJEQ_EQ_LR;
+    ljeq::wire::NativeProfile m{};m.sequence=1;m.domain=LJEQ_EQ_LR;
     if(ljeq_defaults(&m.first,sizeof(m.first))!=LJEQ_OK)return false;
     m.second=m.first;m.first.preamp_db=-6;m.second.preamp_db=-3;
     if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
@@ -546,7 +549,7 @@ bool system_test(GetFactory get){
     ok=publisher.publish(device.Get(),48000,2,0,m.first,m.second)==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)&&ok;
     user_store->on_write={};
     primary->set_state(DEVICE_STATE_ACTIVE);
-    ljeq::wire::StereoMessage before_write{};
+    ljeq::wire::NativeProfile before_write{};
     ok=publisher.confirmed_revision()==0&&read_profile_property(store.Get(),primary_wire,before_write)==S_OK&&before_write.sequence==1&&ok;
     NativeWriterLease after_disconnect;
     ok=after_disconnect.acquire()==S_OK&&ok;
@@ -711,7 +714,7 @@ bool system_test(GetFactory get){
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     // Modify the static snapshot at the advanced store open, retaining its
     // revision. The current lock must fall back to neutral, not mix profiles.
-    ljeq::wire::StereoMessage saved_startup{};
+    ljeq::wire::NativeProfile saved_startup{};
     ok=read_profile_property(store.Get(),primary_wire,saved_startup)==S_OK&&ok;
     user_store->replacement=saved_startup;
     user_store->replacement.first.preamp_db=-4;
@@ -719,7 +722,7 @@ bool system_test(GetFactory get){
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==0&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     ok=user_store->reads_until_change==0&&ok;
-    ljeq::wire::StereoMessage observed_startup{};
+    ljeq::wire::NativeProfile observed_startup{};
     ok=read_profile_property(store.Get(),primary_wire,observed_startup)==S_OK&&
         observed_startup.sequence==saved_startup.sequence&&observed_startup.first.preamp_db==-4&&ok;
     ok=write_profile_property(store.Get(),primary_wire,saved_startup)==S_OK&&ok;
@@ -740,7 +743,7 @@ bool system_test(GetFactory get){
         primary->set_state(DEVICE_STATE_ACTIVE);
         ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&apo->GetLatency(&latency)==S_OK&&latency==6459&&measure(-9,-9)&&ok;
         ok=cfg->UnlockForProcess()==S_OK&&ok;
-        ljeq::wire::StereoMessage retained{};
+        ljeq::wire::NativeProfile retained{};
         ok=read_profile_property(store.Get(),primary_wire,retained)==S_OK&&retained.sequence==saved_startup.sequence&&
             retained.first.preamp_db==saved_startup.first.preamp_db&&ok;
         AdvancedProfile retained_advanced{};
@@ -800,7 +803,7 @@ bool system_test(GetFactory get){
     ok=cfg->UnlockForProcess()==S_OK&&ok;
     // The same revision with different static settings must also block an
     // advanced write. Preserve both the foreign snapshot and advanced value.
-    ljeq::wire::StereoMessage same_revision{};
+    ljeq::wire::NativeProfile same_revision{};
     ok=read_profile_property(store.Get(),primary_wire,same_revision)==S_OK&&same_revision.sequence==10&&ok;
     same_revision.first.preamp_db=-4;
     ok=write_profile_property(store.Get(),primary_wire,same_revision)==S_OK&&ok;
@@ -808,7 +811,7 @@ bool system_test(GetFactory get){
     ok=unified.publish_advanced(device.Get(),48000,2,different_advanced)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&ok;
     AdvancedProfile unchanged_advanced{};
     ok=read_advanced_property(store.Get(),primary_wire,48000,unchanged_advanced)==S_OK&&unchanged_advanced.peak_guard&&ok;
-    ljeq::wire::StereoMessage unchanged_static{};
+    ljeq::wire::NativeProfile unchanged_static{};
     ok=read_profile_property(store.Get(),primary_wire,unchanged_static)==S_OK&&unchanged_static.sequence==10&&
         unchanged_static.first.preamp_db==-4&&ok;
     // A foreign revision change invalidates the queue's ownership evidence.
@@ -834,9 +837,10 @@ bool system_test(GetFactory get){
     }
     ApoEditQueue sixteen(primary_id);
     uint64_t tick=5000;
-    const auto publish_live=[&](const ljeq_settings_v1& left,const ljeq_settings_v1& right){
+    const auto publish_live=[&](const ljeq_settings_v1& left,const ljeq_settings_v1& right,
+                                 const ljeq::wire::NativeBands& bands={}){
         const auto previous=sixteen.stored_revision();
-        const bool sent=sixteen.enqueue(48000,2,LJEQ_EQ_LR,left,right)&&
+        const bool sent=sixteen.enqueue(48000,2,LJEQ_EQ_LR,left,right,bands)&&
             sixteen.pump(device.Get(),tick)==S_OK&&
             sixteen.stored_revision()>previous&&
             sixteen.stored_ticket()==sixteen.requested_ticket();
@@ -882,8 +886,19 @@ bool system_test(GetFactory get){
             if(!publish_live(left,right)||!measure_band(centres[i],gain,-gain))return false;
         }
     }
+    // Change static and dynamic gain in one live notification. A rejected
+    // slot must leave both channels untouched, including after Reset/relock.
+    ljeq::wire::NativeBands bank{};
+    bank[15]={sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-60.,-9.,5.,100.};
+    auto attenuated=flat;attenuated.preamp_db=-3;
+    if(!publish_live(attenuated,flat,bank)||!measure_band(1000,-12,-9))return false;
+    auto invalid_bank=bank;invalid_bank[15].hz=0;
+    if(sixteen.enqueue(48000,2,LJEQ_EQ_LR,flat,flat,invalid_bank)||sixteen.has_pending()||
+       apo->Reset()!=S_OK||!measure_band(1000,-12,-9)||cfg->UnlockForProcess()!=S_OK||
+       cfg->LockForProcess(1,ins,1,outs)!=S_OK||!measure_band(1000,-12,-9))return false;
     if(!publish_live(flat,flat)||!measure_band(1000,0,0)||
-       cfg->UnlockForProcess()!=S_OK)return false;
+       apo->GetLatency(&latency)!=S_OK||latency||cfg->UnlockForProcess()!=S_OK)return false;
+    std::cout<<"OK: live CAPX static + dynamic -12/-9 dB, reset, relock and clear without added delay\n";
     sixteen.release_writer();
     std::cout<<"OK: 16 CAPX system APO bands, flat and live +/-6 dB per channel, no external EQ\n";
     primary->provision(nullptr);

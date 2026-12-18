@@ -29,7 +29,7 @@ try {
         '-DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON',
         '-DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON')
     Invoke-Checked 'cmake' @('--build',$build,'--config','Release','--parallel','--target',
-        'ljeq_apo_com_trial','ljeq_apo_com_smoke','ljeq_apo_pcm_smoke','ljeq_apo_property_test','ljeq_apo_preflight')
+        'ljeq_apo_com_trial','ljeq_apo_com_smoke','ljeq_apo_pcm_smoke','ljeq_apo_property_test','ljeq_apo_preflight','ljeq_native_profile_test')
     $dll = (Resolve-Path -LiteralPath (Join-Path $build 'Release\ljeq_apo_com_trial.dll')).Path
     $symbols = Get-Item -LiteralPath (Join-Path $build 'Release\ljeq_apo_com_trial.pdb')
     if ($symbols.PSIsContainer -or ($symbols.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $symbols.Length -le 0) {
@@ -47,7 +47,7 @@ try {
             }
         }
     }
-    Invoke-Checked 'ctest' @('--test-dir',$build,'-C','Release','-R','^windows_apo_(com_smoke|property)$','--output-on-failure','--no-tests=error')
+    Invoke-Checked 'ctest' @('--test-dir',$build,'-C','Release','-R','^(windows_apo_(com_smoke|property)|native_apo_profile)$','--output-on-failure','--no-tests=error')
     Assert-TestedFiles
     Invoke-Checked (Join-Path $build 'Release\ljeq_apo_pcm_smoke.exe') @($dll,'--resident-lab')
     Assert-TestedFiles

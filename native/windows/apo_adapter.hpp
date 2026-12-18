@@ -53,6 +53,13 @@ public:
     int32_t submit_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band) noexcept {return host.submit_dynamic_band(slot,band);}
     int32_t latency_frames(uint32_t& frames) const noexcept {return host.latency_frames(frames);}
     int32_t enable_latest_control() noexcept {return host.enable_latest_control();}
+#if defined(LJEQ_STATIC_API)
+    int32_t bind_native(uint64_t revision) noexcept {return host.bind_native(revision);}
+    int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,
+                          const std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>& bands,uint64_t revision) noexcept {
+        return host.submit_native(domain,a,b,bands,revision);
+    }
+#endif
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {return host.submit(settings,revision);}
     int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return host.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return host.processed_revision(revision);}

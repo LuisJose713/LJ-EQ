@@ -49,7 +49,7 @@ public:
     // Quiescent only.
     void clear() noexcept {writer=0;reader=2;middle.store(1,std::memory_order_relaxed);}
 };
-// Allocated only by the desktop playback mode. The producer never edits
+// Owned by desktop playback or embedded in the native APO. The producer never edits
 // consumer scratch or the current bank. All filters arrive in one exchange.
 struct PlaybackPacket {
     Prepared filters{};
@@ -95,6 +95,10 @@ public:
     bool submit(const Prepared& p) noexcept {if(latest_mode){latest.push(p);return true;}return queue.push(p);}
     std::uint64_t processed() const noexcept {return processed_revision.load(std::memory_order_acquire);}
     void initialize_playback(PlaybackControl& state,const PlaybackPacket& initial) noexcept {
+        // Quiescent lock/reset. A queued edit from the old stream must never
+        // reappear after reset. Acknowledge only on the first real PCM block.
+        state.mailbox.clear();
+        current_revision=initial.filters.revision;
         state.submitted=initial.filters.revision;
         state.active=initial.bands;
         for(const auto& band:state.active)engine.install_dynamic(band);
@@ -126,7 +130,7 @@ public:
             }
         }
         const bool was_transitioning=engine.transitioning();
-        const bool clipped=engine.process(samples,frames);
+        const bool clipped=engine.process(samples,frames,playback!=nullptr);
         if(frames&&samples&&!engine.transitioning()){
             if(was_transitioning)current_revision=transition_revision;
             processed_revision.store(current_revision,std::memory_order_release);

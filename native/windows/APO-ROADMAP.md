@@ -3,6 +3,21 @@
 The current stable Studio path continues to use Equalizer APO or the explicit
 virtual cable. LJ-EQ Native Audio Engine is currently validated in a local COM host; its DLL is not installed or registered as a system effect.
 
+## Live native profile in the lab
+
+Use Studio and the test DLL from the same revision. The editor writes a single
+endpoint-bound CAPX profile with the channel mode, both curves and 16 global
+dynamic slots. An explicit empty bank clears earlier dynamics. The new DLL
+also reads older static profiles and uses their separate advanced settings
+at format lock. Peak protection stays fixed for the stream lifetime.
+
+The control worker validates and prepares whole edits outside the PCM path.
+The audio callback takes only the newest complete revision. Both fades start
+on the same sample after filter warmup. Reset retains the latest valid edit,
+clears DSP history and waits for PCM before acknowledging it. The portable
+`native_apo_profile` and Windows COM fixtures exercise the signal path.
+A successful property write alone cannot establish real playback.
+
 ## Local COM effect
 - Explicit DLL loading and SDK PCM negotiation.
 - Private in-process control interface accepts the versioned, bounded wire

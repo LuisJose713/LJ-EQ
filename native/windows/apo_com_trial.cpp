@@ -220,16 +220,16 @@ public:
            !ljeq::windows::ApoAdapter::describe(out[0],b)||
            !ljeq::EffectHost::compatible(a,b))return E_INVALIDARG;
 
+        ljeq::wire::NativeProfile startup{};
         if(system_host){
             // Re-read at every quiescent lock. An unavailable, unprovisioned,
             // malformed or format-incompatible store must not prevent normal
             // playback. Missing profiles intentionally start flat.
             ljeq_settings_v1 flat{};if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK)return E_FAIL;
-            settings=second=flat;domain=0;startup_sequence=0;
+            settings=second=flat;domain=0;startup_sequence=0;dynamic_bands={};
             if(context.capx){
-                ljeq::wire::StereoMessage candidate{};
-                if(ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,a.format.rate,a.format.channels,candidate)==S_OK){
-                    settings=candidate.first;second=candidate.second;domain=candidate.domain;startup_sequence=candidate.sequence;
+                if(ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,a.format.rate,a.format.channels,startup)==S_OK){
+                    settings=startup.first;second=startup.second;domain=startup.domain;startup_sequence=startup.sequence;
                 }
             }
         }
@@ -242,14 +242,14 @@ public:
             ljeq_settings_v1 flat{};
             const auto rc=ljeq_defaults(&flat,sizeof(flat));
             if(rc!=LJEQ_OK)return result(rc);
-            settings=second=flat;domain=0;startup_sequence=0;
+            settings=second=flat;domain=0;startup_sequence=0;startup={};dynamic_bands={};
             return adapter.lock(ni,in,no,out,settings);
         };
         auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
         if(FAILED(hr)&&system_host&&startup_sequence)hr=neutral_retry();
         if(FAILED(hr))return hr;
-        // Advanced settings are latched at format lock. No change to delay
-        // or dynamic topology is attempted from a live property notification.
+        // Latency and legacy advanced settings are latched at format lock.
+        // New snapshots carry their own dynamic bank, never a delay change.
         ljeq::windows::AdvancedProfile advanced{};
         // A missing or corrupt static profile means a genuinely flat startup.
         // Do not activate stale advanced settings from an earlier profile.
@@ -260,12 +260,16 @@ public:
             // the exact static snapshot after reading advanced settings;
             // a concurrent edit or endpoint loss must not start a mixed
             // configuration. This is best-effort, not an atomic snapshot.
-            ljeq::wire::StereoMessage current{};
-            ljeq::wire::StereoBytes expected{},actual{};
-            const auto n=ljeq::wire::encode_stereo(domain,settings,second,startup_sequence,expected);
+            ljeq::wire::NativeProfile current{};
+            ljeq::wire::NativeBytes expected{},actual{};
+            std::array<char16_t,ljeq::wire::endpoint_limit> key{};
+            if(context.endpoint_id.size()>key.size()){adapter.unlock();return E_INVALIDARG;}
+            std::copy(context.endpoint_id.begin(),context.endpoint_id.end(),key.begin());
+            const std::u16string_view id{key.data(),context.endpoint_id.size()};
+            const auto n=ljeq::wire::encode_native(id,startup,expected);
             const auto status=ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,
                 a.format.rate,a.format.channels,current);
-            const auto size=status==S_OK?ljeq::wire::encode_stereo(current.domain,current.first,current.second,current.sequence,actual):0;
+            const auto size=status==S_OK?ljeq::wire::encode_native(id,current,actual):0;
             if(!n||size!=n||!std::equal(expected.begin(),expected.begin()+n,actual.begin())){
                 advanced={};
                 hr=neutral_retry();
@@ -275,7 +279,8 @@ public:
         int32_t advanced_status=LJEQ_OK;
         if(system_host?advanced.peak_guard:peak_guard)
             advanced_status=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
-        const auto& configured_bands=system_host?advanced.bands:dynamic_bands;
+        if(system_host)dynamic_bands=advanced.bands;
+        const auto& configured_bands=startup.dynamic?*startup.dynamic:dynamic_bands;
         for(unsigned i=0;advanced_status==LJEQ_OK&&i<configured_bands.size();++i)if(configured_bands[i].struct_size)
             advanced_status=adapter.configure_dynamic(i,configured_bands[i]);
         if(advanced_status!=LJEQ_OK){
@@ -285,9 +290,10 @@ public:
             hr=neutral_retry();
             if(FAILED(hr))return hr;
         }
-        if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}
-        const auto sequence=system_host?startup_sequence:control.accepted_sequence();
-        if(sequence){
+        if(system_host){
+            const auto rc=adapter.bind_native(startup_sequence);
+            if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
+        }else if(const auto sequence=control.accepted_sequence()){
             const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);
             if(tagged!=LJEQ_OK){adapter.unlock();return result(tagged);}
         }
@@ -360,9 +366,9 @@ public:
         if(!size||size>ljeq::wire::endpoint_limit)return;
         std::array<char16_t,ljeq::wire::endpoint_limit> id{};
         for(std::size_t i=0;i<size;++i)id[i]=static_cast<char16_t>(context.endpoint_id[i]);
-        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::StereoMessage& candidate){
-            const auto rc=candidate.domain?adapter.submit_split(candidate.domain,candidate.first,candidate.second,candidate.sequence):
-                adapter.submit(candidate.first,candidate.sequence);
+        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::NativeProfile& candidate){
+            const auto& bands=candidate.dynamic?*candidate.dynamic:dynamic_bands;
+            const auto rc=adapter.submit_native(candidate.domain,candidate.first,candidate.second,bands,candidate.sequence);
             if(rc==LJEQ_OK){settings=candidate.first;second=candidate.second;domain=candidate.domain;}
             return rc;
         });

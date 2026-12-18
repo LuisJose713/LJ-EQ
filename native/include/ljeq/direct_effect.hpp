@@ -10,6 +10,9 @@
 #if defined(LJEQ_APO_RESIDENT_ENGINE)
 int32_t ljeq_reset_resident(ljeq_engine*,uint32_t,const ljeq_settings_v1*,const ljeq_settings_v1*) noexcept;
 #endif
+#if defined(LJEQ_STATIC_API)
+int32_t ljeq_bind_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,bool) noexcept;
+#endif
 
 namespace ljeq {
 // Single-clock float PCM adapter for a future host effect. One audio consumer,
@@ -23,6 +26,16 @@ class DirectEffect {
     uint64_t last_revision=0;
     uint32_t peak_enabled=0,spectrum_size=0,loudness_enabled=0;
     std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
+#if defined(LJEQ_STATIC_API)
+    bool native_mode=false;
+    using Bands=std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>;
+    static ljeq_playback_v1 packet(uint32_t domain,const ljeq_settings_v1& a,
+                                   const ljeq_settings_v1& b,const Bands& bands) noexcept {
+        ljeq_playback_v1 p{};p.struct_size=sizeof(p);p.domain=domain;p.first=a;p.second=b;
+        std::copy(bands.begin(),bands.end(),p.dynamic_bands);
+        return p;
+    }
+#endif
     bool intersample=false,latest_control=false;
     uint32_t limiter_enabled=0;double limiter_ceiling=-1,limiter_release=100,lookahead_ms=0;
 public:
@@ -44,7 +57,30 @@ public:
         if(rc==LJEQ_OK){rate=fs;channels=2;maximum=max_frames;last=first;last_second=second;last_domain=domain;last_revision=0;}
         return rc;
     }
-    void unlock() noexcept {ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;latest_control=false;dynamic_bands={};}
+    void unlock() noexcept {
+        ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;
+        limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;latest_control=false;dynamic_bands={};
+#if defined(LJEQ_STATIC_API)
+        native_mode=false;
+#endif
+    }
+#if defined(LJEQ_STATIC_API)
+    // System host only. Called after quiescent startup configuration.
+    int32_t bind_native(uint64_t revision) noexcept {
+        if(native_mode||latest_control||limiter_enabled||peak_enabled)return LJEQ_INVALID;
+        const auto rc=ljeq_bind_native_playback(engine,packet(last_domain,last,last_second,dynamic_bands),revision,false);
+        if(rc==LJEQ_OK){native_mode=true;last_revision=revision;}
+        return rc;
+    }
+    int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,
+                          const Bands& bands,uint64_t revision) noexcept {
+        if(!native_mode)return LJEQ_INVALID;
+        const auto p=packet(domain,a,b,bands);
+        const auto rc=ljeq_submit_playback(engine,&p,revision);
+        if(rc==LJEQ_OK){last=a;last_second=b;last_domain=domain;dynamic_bands=bands;last_revision=revision;}
+        return rc;
+    }
+#endif
     int32_t enable_latest_control() noexcept {const auto rc=ljeq_enable_latest_control(engine);if(rc==LJEQ_OK)latest_control=true;return rc;}
     int32_t submit(const ljeq_settings_v1& settings,uint64_t revision=0) noexcept {
         const auto result=ljeq_submit_revision(engine,&settings,revision);
@@ -98,6 +134,14 @@ public:
     // replace the engine transactionally and clear filter history, meters and queue.
     int32_t reset() noexcept {
         if(!engine)return LJEQ_INVALID;
+#if defined(LJEQ_STATIC_API)
+        if(native_mode){
+            const auto p=packet(last_domain,last,last_second,dynamic_bands);
+            const auto rc=ljeq_bind_native_playback(engine,p,last_revision,true);
+            if(rc!=LJEQ_OK)return rc;
+            return intersample?ljeq_configure_intersample(engine,limiter_ceiling,limiter_release):LJEQ_OK;
+        }
+#endif
 #if defined(LJEQ_APO_RESIDENT_ENGINE)
         // Reuse the current locked region rather than requiring two engines
         // worth of locked working-set capacity. The lab APO never enables

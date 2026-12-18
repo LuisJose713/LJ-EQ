@@ -471,7 +471,7 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
     if(id.empty()||id.size()>ljeq::wire::endpoint_limit)return 2;
     std::array<char16_t,ljeq::wire::endpoint_limit> key{};
     for(std::size_t i=0;i<id.size();++i)key[i]=static_cast<char16_t>(id[i]);
-    ljeq::wire::StereoMessage profile{};
+    ljeq::wire::NativeProfile profile{};
     const std::u16string_view wire_id{key.data(),id.size()};
     hr= supported?ljeq::windows::startup_profile(store.Get(),wire_id,mix.rate,mix.channels,profile):
         ljeq::windows::read_profile_property(store.Get(),wire_id,profile);
@@ -487,11 +487,17 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
         ljeq::windows::AdvancedProfile advanced{};
         const auto status=ljeq::windows::read_advanced_property(store.Get(),wire_id,mix.rate,advanced);
         report(out,L"Advanced profile read",status);
+        if(profile.dynamic){
+            unsigned active=0;
+            for(const auto& band:*profile.dynamic)if(band.struct_size&&band.enabled&&band.range_db<0)++active;
+            out<<L"Stored live dynamic bands: "<<active<<L" (part of the curve revision; playback unverified).\n";
+        }
         if(status==S_OK){
             unsigned dynamic=0;for(const auto& band:advanced.bands)if(band.struct_size&&band.enabled&&band.range_db<0)++dynamic;
-            out<<L"Stored advanced settings: peak protection "<<(advanced.peak_guard?L"on":L"off")<<L"; dynamic bands: "<<dynamic<<L". Apply at next format lock only.\n";
+            out<<L"Stored peak protection: "<<(advanced.peak_guard?L"on":L"off")<<L" at next format lock.\n";
+            if(!profile.dynamic)out<<L"Legacy dynamic bands at next format lock: "<<dynamic<<L".\n";
         }else if(status==S_FALSE)out<<L"Advanced profile not configured.\n";
-        else out<<L"Advanced profile invalid or inaccessible; advanced effects remain disabled at startup.\n";
+        else out<<L"Advanced property invalid or inaccessible; peak protection and legacy dynamics unavailable.\n";
     }else out<<L"Advanced effects not eligible at this format lock without a valid compatible static profile.\n";
     const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
     result.guard=guard;

@@ -54,8 +54,8 @@ private:
         Stage current{},next{},pending{};
         unsigned remaining=0,total=0,pending_frames=0;
         void offer(const PreparedBand& p) noexcept {pending=p.stage;pending_frames=p.fade_frames;}
-        void tick(double dl,double dr,double& l,double& r) noexcept {
-            if(!remaining&&pending_frames){
+        void tick(double dl,double dr,double& l,double& r,bool start_pending) noexcept {
+            if(start_pending&&!remaining&&pending_frames){
                 next=pending;total=remaining=pending_frames;pending_frames=0;
                 if(current.enabled&&next.enabled){
                     if(next.detector.same(current.detector)){
@@ -77,12 +77,15 @@ private:
     unsigned active=0;
 public:
     void reset() noexcept {stages={};active=0;}
-    static bool prepare(double fs,unsigned slot,const ljeq_dynamic_band_v1& b,PreparedBand& out) noexcept {
+    static bool valid_band(double fs,unsigned slot,const ljeq_dynamic_band_v1& b) noexcept {
         const auto valid=[](double x,double lo,double hi){return std::isfinite(x)&&x>=lo&&x<=hi;};
-        if(slot>=LJEQ_MAX_BANDS||b.struct_size!=sizeof(b)||b.enabled>1||
-            !valid(fs,44100,192000)||!valid(b.hz,20,20000)||b.hz>=fs*.5||
-            !valid(b.q,.25,10)||!valid(b.threshold_db,-80,-6)||!valid(b.range_db,-24,0)||
-            !valid(b.attack_ms,1,200)||!valid(b.release_ms,10,2000))return false;
+        return slot<LJEQ_MAX_BANDS&&b.struct_size==sizeof(b)&&b.enabled<=1&&
+            valid(fs,44100,192000)&&valid(b.hz,20,20000)&&b.hz<fs*.5&&
+            valid(b.q,.25,10)&&valid(b.threshold_db,-80,-6)&&valid(b.range_db,-24,0)&&
+            valid(b.attack_ms,1,200)&&valid(b.release_ms,10,2000);
+    }
+    static bool prepare(double fs,unsigned slot,const ljeq_dynamic_band_v1& b,PreparedBand& out) noexcept {
+        if(!valid_band(fs,slot,b))return false;
         Stage next{};next.enabled=b.enabled&&b.range_db<0;
         const double w=2*std::numbers::pi*b.hz/fs,cs=std::cos(w),alpha=std::sin(w)/(2*b.q);
         const double d=1+alpha;
@@ -106,10 +109,10 @@ public:
     bool configure(double fs,unsigned slot,const ljeq_dynamic_band_v1& b) noexcept {
         PreparedBand p{};if(!prepare(fs,slot,b,p))return false;install(p);return true;
     }
-    void process(double& left,double& right) noexcept {
+    void process(double& left,double& right,bool start_pending=true) noexcept {
         if(!active)return;
         const auto dl=left,dr=right;
-        for(unsigned i=0;i<active;++i)stages[i].tick(dl,dr,left,right);
+        for(unsigned i=0;i<active;++i)stages[i].tick(dl,dr,left,right,start_pending);
         while(active&&!stages[active-1].active())--active;
     }
 };

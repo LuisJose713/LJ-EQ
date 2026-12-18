@@ -54,7 +54,7 @@ void test_ambiguous_write(std::u16string_view endpoint,const ljeq_settings_v1& s
         fault->fail_set=!persisted;fault->fail_commit=persisted;
         check(writer.publish(fixture.Get(),48000,2,0,changed,changed)==HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
         check(writer.confirmed_revision()==1);
-        wire::StereoMessage current{};
+        wire::NativeProfile current{};
         check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==(persisted?2u:1u));
         check(writer.publish(fixture.Get(),48000,2,0,changed,changed)==S_OK&&writer.confirmed_revision()==3);
         check(read_profile_property(memory.Get(),endpoint,current)==S_OK&&current.sequence==3&&current.first.preamp_db==-6);
@@ -80,7 +80,7 @@ void test_route_loss_during_write(std::u16string_view endpoint,const ljeq_settin
     check(writer.publish_checked(memory.Get(),48000,2,0,changed,changed,[&]() noexcept {
         ++calls;return disconnected;
     })==disconnected&&calls==1&&writer.confirmed_revision()==1);
-    wire::StereoMessage stored{};
+    wire::NativeProfile stored{};
     check(read_profile_property(memory.Get(),endpoint,stored)==S_OK&&stored.sequence==1);
     calls=0;
     check(writer.publish_checked(memory.Get(),48000,2,0,changed,changed,[&]() noexcept {
@@ -125,12 +125,12 @@ void test_advanced_ownership_during_read(std::u16string_view endpoint,const ljeq
     auto* fault=new FaultStore(memory.Get());fixture.Attach(fault);
     ProfilePublisher writer(endpoint);
     check(writer.publish(memory.Get(),48000,2,0,settings,settings)==S_OK);
-    wire::StereoMessage saved{};
+    wire::NativeProfile saved{};
     check(read_profile_property(memory.Get(),endpoint,saved)==S_OK);
     auto changed=saved;changed.first.preamp_db=-5;
     const auto verify=[&]() noexcept {
         return verify_confirmed_profile(fixture.Get(),endpoint,48000,2,
-            [&](const wire::StereoMessage& current) noexcept {return writer.matches_confirmed(current);});
+            [&](const wire::NativeProfile& current) noexcept {return writer.matches_confirmed(current);});
     };
     AdvancedProfile desired{},observed{};desired.peak_guard=true;
     const auto conflict=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
@@ -149,7 +149,7 @@ void test_advanced_ownership_during_read(std::u16string_view endpoint,const ljeq
     check(publish_advanced_property_checked(fixture.Get(),endpoint,48000,desired,verify)==conflict);
     fault->on_advanced_read={};
     check(read_advanced_property(memory.Get(),endpoint,48000,observed)==S_OK&&observed.peak_guard);
-    wire::StereoMessage actual{};
+    wire::NativeProfile actual{};
     check(read_profile_property(memory.Get(),endpoint,actual)==S_OK&&actual.sequence==saved.sequence&&actual.first.preamp_db==-5);
     check(verify()==conflict);
 }
@@ -202,7 +202,7 @@ int main(){
     Microsoft::WRL::ComPtr<IPropertyStore> store;
     check(SUCCEEDED(PSCreateMemoryPropertyStore(IID_PPV_ARGS(store.GetAddressOf()))));
     constexpr std::u16string_view endpoint=u"{0.0.0.00000000}.{99887766-5544-3322-1100-AABBCCDDEEFF}";
-    wire::StereoMessage m{},out{};m.sequence=9;
+    wire::NativeProfile m{},out{};m.sequence=9;
     check(ljeq_defaults(&m.first,sizeof(m.first))==LJEQ_OK);m.second=m.first;
     check(read_profile_property(store.Get(),endpoint,out)==S_FALSE);
     m.first.bands[3].hz=m.second.bands[3].hz=1000;
@@ -210,7 +210,7 @@ int main(){
     check(write_profile_property(store.Get(),endpoint,m)==S_OK&&read_profile_property(store.Get(),endpoint,out)==S_OK);
     check(out.sequence==9&&out.domain==LJEQ_EQ_LR&&out.first.bands[3].gain_db==-9&&out.second.bands[3].gain_db==6);
     check(read_profile_property(store.Get(),u"another device",out)==E_INVALIDARG&&out.sequence==9);
-    wire::StereoMessage startup{};
+    wire::NativeProfile startup{};
     check(startup_profile(store.Get(),endpoint,48000,2,startup)==S_OK&&startup.sequence==9);
     check(startup_profile(store.Get(),endpoint,48000,1,startup)==E_INVALIDARG&&startup.sequence==9);
     DirectEffect effect;check(effect.lock_split(48000,480,startup.domain,startup.first,startup.second)==LJEQ_OK);
@@ -224,7 +224,7 @@ int main(){
     check(write_profile_property(store.Get(),endpoint,m)==S_OK);
     check(startup_profile(store.Get(),endpoint,96000,2,startup)==S_OK&&startup.sequence==10&&startup.first.bands[3].gain_db==-6&&startup.second.bands[3].gain_db==3);
     uint64_t accepted=9;unsigned submitted=0;
-    auto submit=[&](const wire::StereoMessage& next){++submitted;return effect.submit_split(next.domain,next.first,next.second,next.sequence);};
+    auto submit=[&](const wire::NativeProfile& next){++submitted;return effect.submit_split(next.domain,next.first,next.second,next.sequence);};
     check(refresh_profile(store.Get(),endpoint,48000,2,accepted,[](const auto&){return LJEQ_BUSY;})==HRESULT_FROM_WIN32(ERROR_BUSY)&&accepted==9);
     check(refresh_profile(store.Get(),endpoint,48000,2,accepted,submit)==S_OK&&accepted==10&&submitted==1);
     check(refresh_profile(store.Get(),endpoint,48000,2,accepted,submit)==S_FALSE&&submitted==1);
@@ -259,10 +259,10 @@ int main(){
     check(std::abs(10*std::log10(l/in)+12)<.02&&std::abs(10*std::log10(r/in)+12)<.02);
     // Detect a static change during the advanced transaction, without
     // trying to undo that change or reporting the transaction as confirmed.
-    wire::StereoMessage saved{};
+    wire::NativeProfile saved{};
     check(read_profile_property(store.Get(),endpoint,saved)==S_OK&&saved.sequence==12);
     unsigned actions=0;
-    const auto matches=[&](const wire::StereoMessage& current) noexcept {return restarted.matches_confirmed(current);};
+    const auto matches=[&](const wire::NativeProfile& current) noexcept {return restarted.matches_confirmed(current);};
     check(with_confirmed_profile(store.Get(),endpoint,48000,2,matches,[&]() noexcept {
         ++actions;return S_FALSE;
     })==S_FALSE&&actions==1);
@@ -273,7 +273,7 @@ int main(){
     check(with_confirmed_profile(store.Get(),endpoint,48000,2,matches,[&]() noexcept {
         ++actions;return S_OK;
     })==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&actions==2);
-    wire::StereoMessage observed{};
+    wire::NativeProfile observed{};
     check(read_profile_property(store.Get(),endpoint,observed)==S_OK&&observed.sequence==12&&observed.first.preamp_db==-4);
     check(write_profile_property(store.Get(),endpoint,saved)==S_OK);
     // An older writer must not overwrite the newer writer's confirmed
@@ -300,6 +300,23 @@ int main(){
     check(restarted.publish(empty_store.Get(),48000,2,0,next,next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
     check(restarted.confirmed_revision()==12);
     check(read_profile_property(empty_store.Get(),endpoint,out)==S_FALSE);
+    // A foreign writer can change just one dynamic slot without incrementing
+    // the revision. Reject the next local edit and preserve the foreign bytes.
+    ProfilePublisher combined(endpoint);
+    wire::NativeBands live_bands{};
+    live_bands[15]={sizeof(ljeq_dynamic_band_v1),1,1000,1,-60,-9,5,100};
+    const auto publish_live=[&](){
+        return combined.publish_checked(empty_store.Get(),48000,2,0,next,next,
+            []() noexcept {return S_OK;},live_bands);
+    };
+    check(publish_live()==S_OK&&combined.confirmed_revision()==1);
+    check(read_profile_property(empty_store.Get(),endpoint,out)==S_OK&&out.dynamic&&
+          out.dynamic->at(15).range_db==-9&&combined.matches_confirmed(out));
+    out.dynamic->at(15).range_db=-5;
+    check(write_profile_property(empty_store.Get(),endpoint,out)==S_OK&&!combined.matches_confirmed(out));
+    check(publish_live()==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&combined.confirmed_revision()==1);
+    check(read_profile_property(empty_store.Get(),endpoint,out)==S_OK&&out.sequence==1&&
+          out.dynamic&&out.dynamic->at(15).range_db==-5);
     test_ambiguous_write(endpoint,next);
     test_route_loss_during_write(endpoint,next);
     test_advanced_route_loss(endpoint);

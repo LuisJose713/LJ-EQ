@@ -2381,8 +2381,8 @@ void native_status_dialog(HWND hwnd,App& a){
             const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Probar nativo",L"Cerrar");
             if(choice!=IDYES)return;
             if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
-                L"Solo se escribirá el perfil CAPX de la salida actual, si sigue siendo compatible y no tiene otros APO detectados. "
-                L"Los cambios pueden persistir después de cerrar. Usa volumen bajo y activa Bypass antes de terminar. "
+                L"Se guardarán la curva y la EQ dinámica en el perfil CAPX de la salida actual si sigue siendo compatible y no tiene otros APO detectados. "
+                L"Los cambios pueden persistir después de cerrar. Usa volumen bajo. Antes de terminar, desactiva la dinámica y activa Bypass en cada canal. "
                 L"Si falla la ruta nativa, Studio podrá recuperar Equalizer APO sin reiniciar solamente en una salida donde el APO propio no esté registrado y el respaldo ya esté disponible. "
                 L"Si no es seguro, detendrá el control y conservará el aviso. No se instala ni elimina ningún controlador.",
                 L"Probar",L"Cancelar",true)!=IDYES)return;
@@ -3644,7 +3644,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(studio_ui::edit_dynamic(hwnd,candidate,a->model.draft(),a->live_rate,a->selected)){
                 bool changed=false;for(unsigned i=0;i<candidate.size();++i)changed|=!ljeq::same_dynamic_band(candidate[i],a->dynamic[i]);
                 if(changed){a->history.record(snapshot(*a));a->dynamic=candidate;a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);}
-                SetWindowTextW(a->status,a->live.active()?L"EQ dinámica · Cambio enviado al DSP":a->session.running()?L"EQ dinámica · Prueba PCM":L"EQ dinámica guardada · Sin efecto en Equalizer APO externo");
+                SetWindowTextW(a->status,a->live.active()?L"EQ dinámica · Cambio enviado al DSP":a->session.running()?L"EQ dinámica · Prueba PCM":
+                    a->native_lab?L"EQ dinámica · Perfil de prueba nativo · Audición sin verificar":
+                    L"EQ dinámica guardada · Sin efecto en Equalizer APO externo");
             }return 0;
         }
         if(id==domain_id&&event==BN_CLICKED){
@@ -3960,8 +3962,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(studio_ui::message(nullptr,L"Prueba directa del APO propio",
             L"Solo para un APO ya registrado en una salida compatible, sin otros efectos detectados. "
-            L"Los cambios de las bandas se guardan en el contexto CAPX del dispositivo y pueden persistir al cerrar. "
-            L"No se instalarán controladores ni se usará Equalizer APO. Usa volumen bajo y restaura Bypass antes de cerrar.",
+            L"La curva y la EQ dinámica se guardan en CAPX y pueden persistir al cerrar. "
+            L"No se instalarán controladores ni se usará Equalizer APO. Usa volumen bajo. "
+            L"Antes de cerrar, desactiva la dinámica y activa Bypass en cada canal.",
             L"Probar",L"Cancelar",true)!=IDYES)return 0;
 #else
         return 6;

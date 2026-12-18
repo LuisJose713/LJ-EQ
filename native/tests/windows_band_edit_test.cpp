@@ -7,6 +7,7 @@
 #endif
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/graph_geometry.hpp>
+#include <ljeq/menu_layout.hpp>
 #include <ljeq/music_presets.hpp>
 #include <ljeq/precision_dial.hpp>
 #include <commctrl.h>
@@ -137,7 +138,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_DATA;
             check(GetMenuItemInfoW(menu,3,TRUE,&mi)&&(mi.fType&MFT_OWNERDRAW)&&mi.dwItemData,"configuration menu has themed item");
             MEASUREITEMSTRUCT bar_measure{};bar_measure.CtlType=ODT_MENU;bar_measure.itemData=mi.dwItemData;
-            check(SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&bar_measure))==TRUE&&bar_measure.itemHeight==static_cast<UINT>(MulDiv(28,GetDpiForWindow(window),96)),"menu height scales with monitor DPI");
+            // The bar and popup rows have different design heights. The
+            // portable layout test pins the bar height independently.
+            check(SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&bar_measure))==TRUE&&
+                  bar_measure.itemHeight==static_cast<UINT>(MulDiv(ljeq::MenuStyle::bar_height,GetDpiForWindow(window),96)),
+                  "menu height scales with monitor DPI");
             check(bar_measure.itemWidth>static_cast<UINT>(MulDiv(47,GetDpiForWindow(window),96)),"menu reserves DPI-scaled vector and label space");
             // Verify the actual paint callback into an off-screen DC, including
             // the selected-state background (not a screenshot or hardware test).

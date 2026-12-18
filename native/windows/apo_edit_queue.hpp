@@ -12,6 +12,7 @@ class ApoEditQueue {
         unsigned rate,channels;
         uint32_t domain;
         ljeq_settings_v1 first,second;
+        std::optional<wire::NativeBands> dynamic;
     };
     EndpointProfilePublisher publisher;
     std::optional<Edit> pending;
@@ -34,17 +35,19 @@ public:
     HRESULT last_status()const noexcept{return last;}
     bool has_pending()const noexcept{return pending.has_value();}
     static bool valid_edit(unsigned rate,unsigned channels,uint32_t domain,
-                           const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
+                           const ljeq_settings_v1& first,const ljeq_settings_v1& second,
+                           const std::optional<wire::NativeBands>& dynamic={}) noexcept {
         Prepared a{},b{};wire::StereoBytes bytes{};
-        return (channels==1||channels==2)&&(!domain||channels==2)&&
+        return (!dynamic||wire::valid_native_bands(*dynamic,rate))&&(channels==1||channels==2)&&(!domain||channels==2)&&
            EditorModel::coefficients(first,rate,a)&&(!domain||EditorModel::coefficients(second,rate,b))&&
            wire::encode_stereo(domain,first,second,1,bytes)!=0;
     }
     // Validate before replacing the last valid pending profile.
     bool enqueue(unsigned rate,unsigned channels,uint32_t domain,
-                 const ljeq_settings_v1& first,const ljeq_settings_v1& second) noexcept {
-        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second))return false;
-        pending=Edit{++requested,rate,channels,domain,first,second};
+                 const ljeq_settings_v1& first,const ljeq_settings_v1& second,
+                 const std::optional<wire::NativeBands>& dynamic={}) noexcept {
+        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second,dynamic))return false;
+        pending=Edit{++requested,rate,channels,domain,first,second,dynamic};
         // A new slider position must not bypass the active retry backoff.
         // Preserve the attempt budget while replacing an in-flight edit.
         last=E_PENDING;return true;
@@ -67,7 +70,7 @@ public:
         if(!due(now))return S_FALSE;
         attempted=true;last_attempt=now;++attempts;
         const auto& edit=*pending;
-        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second));
+        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second,edit.dynamic));
         if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
         else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;publisher.release_writer();}
         return last;
@@ -87,7 +90,7 @@ public:
             // block across a disconnect. This is not a CAPX atomic CAS.
             const auto verify=[&]() noexcept {
                 const auto owned=verify_confirmed_profile(store,id,rate,channels,
-                    [&](const wire::StereoMessage& current) noexcept {return publisher.matches_confirmed(current);});
+                    [&](const wire::NativeProfile& current) noexcept {return publisher.matches_confirmed(current);});
                 return owned==S_OK?publisher.verify_endpoint(device):owned;
             };
             const auto initial=verify();if(initial!=S_OK)return initial;

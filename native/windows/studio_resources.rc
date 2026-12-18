@@ -78,7 +78,7 @@ BEGIN
     LTEXT "Ecualización dinámica", IDC_STUDIO_HEADING, 0, 0, 408, 32
     COMBOBOX IDC_DYN_SLOT, 14, 43, 188, 120, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
     CONTROL "Desactivada", IDC_DYN_ENABLE, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 270, 42, 124, 20
-    LTEXT "Disponible con VB-CABLE y la señal de prueba. El APO externo omite estos ajustes.", -1, 14, 66, 380, 19
+    LTEXT "APO propio en prueba, VB-CABLE o señal de prueba. El APO externo omite la dinámica.", -1, 14, 66, 380, 19
     LTEXT "Frec. · 20 a 20 000 Hz", IDC_SECTION_HEADING, 14, 90, 120, 12
     EDITTEXT IDC_DYN_HZ, 14, 104, 120, 19, ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "Q · 0,25 a 10", -1, 14, 133, 120, 12

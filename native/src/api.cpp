@@ -17,7 +17,13 @@
 
 struct ljeq_engine {
     ljeq::RealtimeControl control;
-    std::unique_ptr<ljeq::PlaybackControl> playback;
+    ljeq::PlaybackControl* playback=nullptr;
+#if defined(LJEQ_STATIC_API)
+    // Part of the same allocation as the DSP, including on locked pages.
+    ljeq::PlaybackControl native_playback;
+#else
+    std::unique_ptr<ljeq::PlaybackControl> owned_playback;
+#endif
     ljeq::Meter meter;
     std::unique_ptr<ljeq::SpectrumTap> spectrum;
     std::unique_ptr<ljeq::LoudnessTap> loudness;
@@ -47,7 +53,7 @@ bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,c
 }
 bool prepare_playback(const ljeq_playback_v1* p,uint32_t rate,uint32_t channels,
                       uint64_t revision,ljeq::PlaybackPacket& packet) noexcept {
-    if(!p||p->struct_size!=sizeof(*p)||!revision||(channels!=1&&channels!=2))return false;
+    if(!p||p->struct_size!=sizeof(*p)||(channels!=1&&channels!=2))return false;
     if(p->domain){
         if(channels!=2||!convert_split(rate,p->domain,&p->first,&p->second,packet.filters))return false;
     }else if(!convert(&p->first,rate,packet.filters))return false;
@@ -145,21 +151,42 @@ int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* 
 int32_t ljeq_create_playback(uint32_t rate,uint32_t channels,const ljeq_playback_v1* p,uint64_t revision,ljeq_engine** out){
     if(!out)return LJEQ_INVALID;
     *out=nullptr;
-#if defined(LJEQ_APO_RESIDENT_ENGINE)
-    // This optional desktop mailbox is not part of the resident system APO.
-    return LJEQ_INVALID;
-#else
     ljeq::PlaybackPacket initial{};
-    if(!prepare_playback(p,rate,channels,revision,initial))return LJEQ_INVALID;
+    if(!revision||!prepare_playback(p,rate,channels,revision,initial))return LJEQ_INVALID;
+#if !defined(LJEQ_STATIC_API)
     std::unique_ptr<ljeq::PlaybackControl> playback(new(std::nothrow) ljeq::PlaybackControl{});
     if(!playback)return LJEQ_NO_MEMORY;
+#endif
     const auto status=make_engine(rate,channels,initial.filters,out);
     if(status!=LJEQ_OK)return status;
-    (*out)->control.initialize_playback(*playback,initial);
-    (*out)->playback=std::move(playback);
-    return LJEQ_OK;
+#if defined(LJEQ_STATIC_API)
+    (*out)->playback=&(*out)->native_playback;
+#else
+    (*out)->owned_playback=std::move(playback);
+    (*out)->playback=(*out)->owned_playback.get();
 #endif
+    (*out)->control.initialize_playback(*(*out)->playback,initial);
+    return LJEQ_OK;
 }
+#if defined(LJEQ_STATIC_API)
+// Private system APO only. Bind the complete profile to the already locked
+// engine. Zero is reserved for a neutral startup without a CAPX revision.
+// Reset reuses those same pages and discards pending audio and control state.
+int32_t ljeq_bind_native_playback(ljeq_engine* e,const ljeq_playback_v1& profile,
+                                  uint64_t revision,bool reset) noexcept {
+    if(!e||e->spectrum||e->loudness||bool(e->playback)!=reset)return LJEQ_INVALID;
+    ljeq::PlaybackPacket initial{};
+    if(!prepare_playback(&profile,e->rate,e->channels,revision,initial))return LJEQ_INVALID;
+    if(reset){
+        if(!e->control.reset(initial.filters,e->channels))return LJEQ_INVALID;
+        e->meter.~Meter();new(&e->meter) ljeq::Meter{};
+    }
+    e->playback=&e->native_playback;
+    e->control.enable_native_adaptive_replay();
+    e->control.initialize_playback(*e->playback,initial);
+    return LJEQ_OK;
+}
+#endif
 int32_t ljeq_submit_playback(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision){
     if(!e||!e->playback||revision<=e->playback->submitted)return LJEQ_INVALID;
     ljeq::PlaybackPacket next{};
@@ -236,7 +263,7 @@ int32_t ljeq_processed_revision(ljeq_engine* e,uint64_t* revision){
 }
 int32_t ljeq_process(ljeq_engine* e,float* samples,uint32_t frames){
     if(!e||!samples||frames>LJEQ_MAX_BLOCK_FRAMES)return LJEQ_INVALID;
-    const bool clipped=e->control.process(samples,frames,e->playback.get());
+    const bool clipped=e->control.process(samples,frames,e->playback);
     e->meter.publish(samples,frames,e->channels,clipped,static_cast<float>(e->control.min_gain()),static_cast<float>(e->control.end_gain()));
     if(e->spectrum)e->spectrum->push({samples,std::size_t(frames)*e->channels},frames);
     if(e->loudness)e->loudness->push({samples,std::size_t(frames)*e->channels},frames);

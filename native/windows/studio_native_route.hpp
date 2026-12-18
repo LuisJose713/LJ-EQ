@@ -117,10 +117,10 @@ public:
         stop();return false;
     }
     // Studio's AdvancedProfile is the canonical L/R or M/S editor snapshot,
-    // not the currently displayed channel alone. Preserve both channels.
+    // including the entire dynamic bank. Even an empty bank is explicit.
     bool submit(std::wstring_view endpoint,unsigned hz,unsigned count,const ljeq::AdvancedProfile& profile){
         if(!observe(endpoint,hz,count))return false;
-        return control.submit(rate,channels,profile.domain,profile.first,profile.second);
+        return control.submit(rate,channels,profile.domain,profile.first,profile.second,profile.dynamic);
     }
     bool submit_advanced(std::wstring_view endpoint,unsigned hz,unsigned count,const AdvancedProfile& profile){
         if(!observe(endpoint,hz,count))return false;

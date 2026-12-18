@@ -47,8 +47,12 @@ externo y conecta el trabajador CAPX a esa salida. Se vuelve a verificar
 identidad, formato y efectos en cada escritura. No se instala, registra ni
 desinstala ningún APO. El estado «perfil guardado» no certifica audición.
 
-Usa volumen bajo, activa Bypass antes de cerrar y vuelve a abrir Studio para
-regresar al modo normal. Un cambio de dispositivo, formato o efecto termina
+Usa Studio y el APO de la misma compilación para probar la curva y las 16
+bandas dinámicas en una sola actualización. Al volver a un perfil sin
+dinámica, Studio limpia las bandas anteriores. La protección de picos se
+configura por separado al abrir el flujo. Usa volumen bajo y, antes de
+cerrar, desactiva la dinámica y activa Bypass en cada canal. Vuelve a abrir
+Studio para regresar al modo normal. Un cambio de dispositivo, formato o efecto termina
 la autorización de esa sesión. Si no hay candidato, solo se ofrece actualizar
 el diagnóstico. La instalación estándar sigue usando Equalizer APO; faltan
 paquetes de extensión compatibles, firma de producción y validación física

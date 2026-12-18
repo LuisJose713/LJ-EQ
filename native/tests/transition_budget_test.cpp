@@ -57,9 +57,76 @@ void one_side(unsigned rate,EqDomain domain,unsigned edited,bool adaptive){
         check(std::abs(component(pcm,edited)-expected)<1e-7);
     }
 }
+// The 25 Hz stage precedes both edits in the same cascade. Compare each
+// fade with banks that have processed the complete input since frame zero.
+void retained_bass(unsigned rate,EqDomain domain,unsigned channels){
+    const bool split=domain!=EqDomain::linked;
+    auto profile=[&](double hz,double gain){
+        Settings s{};s.count=max_bands;
+        s.bands[0]={Kind::bell,25,12,10};
+        s.bands[10]={Kind::bell,hz,gain,1};
+        Prepared p{};check(prepare(s,rate,p));p.domain=domain;
+        if(split){
+            p.second_count=p.count;p.second=p.stages;
+            // Move only one component in each split domain.
+            if(domain==EqDomain::independent)p.stages[10]={};
+            else p.second[10]={};
+        }
+        return p;
+    };
+    const auto a=profile(1000,0),b=profile(6000,-9),c=profile(300,4);
+    const std::size_t h=rate/25,fade=rate/50,pre=(rate/256)*128+h+127;
+    const std::size_t total=pre+2*h+37;
+    std::vector<float> x(total*channels);
+    for(std::size_t i=0;i<total;++i){
+        const double t=2*std::numbers::pi*i/rate;
+        x[channels*i]=float(.08*std::sin(25*t)+.025*std::cos(6000*t));
+        if(channels==2)x[2*i+1]=float(.07*std::cos(25*t)+.03*std::sin(300*t));
+    }
+    auto reference=[&](const Prepared& p){
+        auto bank=std::make_unique<Engine>();auto y=x;
+        check(bank->reset(p,channels)&&!bank->process(y.data(),total));
+        return y;
+    };
+    const auto first=reference(a),second=reference(b),third=reference(c);
+    auto live=std::make_unique<Engine>();
+    live->enable_adaptive_replay();
+    check(live->reset(a,channels)&&!live->process(x.data(),pre));
+    std::size_t pos=pre;
+    auto edit=[&](const Prepared& p,const auto& from,const auto& to){
+        check(live->transition(p));
+        const auto warm=(h+(pos-h)%128-2)/(split?7:3);
+        const auto frames=warm+fade;
+        check(pos+frames<total);
+        for(std::size_t i=0;i<frames;){
+            const auto n=std::min<std::size_t>(frames-i,1+i%73);
+            check(!live->process(x.data()+channels*(pos+i),n));
+            i+=n;check(live->transitioning()==(i<frames));
+        }
+        for(std::size_t i=0;i<frames;++i)for(unsigned ch=0;ch<channels;++ch){
+            const auto k=(pos+i)*channels+ch;
+            const double mix=i<warm?0:smooth_transition(i-warm+1,fade);
+            check(std::abs(x[k]-std::lerp(double(from[k]),double(to[k]),mix))<1e-6);
+        }
+        pos+=frames;
+    };
+    edit(b,first,second);edit(c,second,third);
+    check(!live->process(x.data()+channels*pos,total-pos));
+    for(auto k=channels*pos;k<x.size();++k)check(std::abs(x[k]-third[k])<1e-6);
+    // Reuse storage with short, silent history. Old delay state must not leak.
+    std::array<float,128> zero{};
+    check(live->reset(a,channels)&&!live->process(zero.data(),17)&&live->transition(b));
+    for(std::size_t i=0;i<h;i+=64){
+        check(!live->process(zero.data(),64));
+        for(auto value:zero)check(value==0);
+    }
+}
 int main(){
   try {
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        retained_bass(rate,EqDomain::linked,1);
+        for(auto domain:{EqDomain::linked,EqDomain::independent,EqDomain::mid_side})
+            retained_bass(rate,domain,2);
         for(auto domain:{EqDomain::independent,EqDomain::mid_side})
             for(unsigned edited:{0u,1u})for(bool adaptive:{false,true})one_side(rate,domain,edited,adaptive);
         Settings a{},b{};a.count=b.count=max_bands;a.preamp=b.preamp=-12;

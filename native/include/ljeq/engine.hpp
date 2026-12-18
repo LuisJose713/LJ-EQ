@@ -76,8 +76,15 @@ inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
 // One audio-thread owner. Prepare on control thread; deliver validated snapshots at block boundaries.
 // No allocation, locks, I/O, or coefficient calculation in process(). Float PCM in/out, double DSP.
 class Engine {
-    struct Bank {
-        Prepared p{}; std::array<std::array<double,max_bands>,max_channels> z1{},z2{};
+    struct FilterState {
+        std::array<std::array<double,max_bands>,max_channels> z1{},z2{};
+        void copy_prefix(const FilterState& source,std::size_t ch,std::size_t count) noexcept {
+            std::copy_n(source.z1[ch].begin(),count,z1[ch].begin());
+            std::copy_n(source.z2[ch].begin(),count,z2[ch].begin());
+        }
+    };
+    struct Bank : FilterState {
+        Prepared p{};
         double sample(double x,std::size_t ch) noexcept {
             const bool secondary=ch==1&&p.domain!=EqDomain::linked;
             const auto& stages=secondary?p.second:p.stages;
@@ -101,9 +108,12 @@ class Engine {
     bool use_lookahead=false,use_guard=false;
     double block_min_gain=1;
     Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false;
-    static constexpr std::size_t max_history=192000/25;
-    std::array<std::array<double,max_history>,max_channels> history{};
-    std::size_t head=0,filled=0,history_size=0,replay_pos=0,replay_pending=0;
+    // Inputs are sanitized float PCM. Store them losslessly at their original
+    // precision, leaving room for double-precision filter state checkpoints.
+    static constexpr std::size_t stride=128,max_history=192000/25+stride;
+    std::array<std::array<float,max_history>,max_channels> history{};
+    std::array<FilterState,max_history/stride> checkpoints{};
+    std::size_t head=0,filled=0,history_size=0,history_frames=0,replay_pos=0,replay_pending=0;
     static constexpr std::size_t replay_per_frame=4;
     bool adaptive_replay=false;
     std::size_t replay_limit=replay_per_frame;
@@ -111,8 +121,44 @@ class Engine {
     // the only cascade being rebuilt in the current L/R or M/S domain.
     std::size_t replay_channel=max_channels;
     void advance(std::size_t& pos) const noexcept {if(++pos==history_size)pos=0;}
+    std::size_t common_prefix(std::size_t ch) const noexcept {
+        const auto& a=current.p;
+        const auto& b=next.p;
+        if(a.domain!=b.domain||ch>=channels)return 0;
+        const bool second=ch==1&&a.domain!=EqDomain::linked;
+        const auto& before=second?a.second:a.stages;
+        const auto& after=second?b.second:b.stages;
+        const auto n=second?std::min(a.second_count,b.second_count):std::min(a.count,b.count);
+        std::size_t count=0;
+        for(std::size_t i=0;i<n&&before[i]==after[i];++i)
+            if(before[i]!=Coeff{})count=i+1;
+        return count;
+    }
+    void start_replay() noexcept {
+        replay_pos=(head+history_size-filled)%history_size;
+        replay_pending=filled;
+        if(!filled)return;
+        const auto first=replay_channel==1?0:common_prefix(0);
+        const auto second=replay_channel==0?0:common_prefix(1);
+        if(!first&&!second)return;
+        // Begin at the preceding checkpoint, keeping the full 40 ms history.
+        // At most 127 extra frames, still subject to the same per-frame cap.
+        const auto extra=replay_pos%stride;
+        replay_pos-=extra;
+        replay_pending+=extra;
+        const auto& saved=checkpoints[replay_pos/stride];
+        if(first)next.copy_prefix(saved,0,first);
+        if(second)next.copy_prefix(saved,1,second);
+    }
     void replay_history() noexcept {
         for(std::size_t j=0;j<replay_limit&&replay_pending;++j){
+            if(replay_pos%stride==0){
+                // A second edit may arrive before a whole new history window
+                // has elapsed. Retain the rebuilt state at its original time.
+                auto& saved=checkpoints[replay_pos/stride];
+                if(replay_channel==max_channels)saved=next;
+                else saved.copy_prefix(next,replay_channel,max_bands);
+            }
             const double l=history[0][replay_pos],r=channels==2?history[1][replay_pos]:l;
             if(replay_channel==max_channels){
                 double ignored_l=0,ignored_r=0;
@@ -137,7 +183,10 @@ class Engine {
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        dynamic.reset();limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;history_size=static_cast<std::size_t>(p.rate/25);return true;
+        dynamic.reset();limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;
+        history_frames=static_cast<std::size_t>(p.rate/25);
+        history_size=((history_frames+stride-1)/stride+1)*stride;
+        return true;
     }
     // Mode changes only with processing/control quiescent; discard delayed audio.
     bool configure_dynamic(unsigned slot,const ljeq_dynamic_band_v1& band) noexcept {return channels&&dynamic.configure(current.p.rate,slot,band);}
@@ -187,7 +236,7 @@ public:
                 // At most 8 x 16 stages, the same bound as 4 stereo frames.
                 if(adaptive_replay)replay_limit=2*replay_per_frame;
             }
-            replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;
+            start_replay();
         }
         changing=true;return true;
     }
@@ -200,7 +249,8 @@ public:
             const double mix=fading?smooth_transition(fade+1,fade_total):0;
             double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;
             if(!std::isfinite(l)){l=0;over=true;}if(!std::isfinite(r)){r=0;over=true;}
-            history[0][head]=l;if(channels==2)history[1][head]=r;
+            if(head%stride==0)checkpoints[head/stride]=fading?next:current;
+            history[0][head]=static_cast<float>(l);if(channels==2)history[1][head]=static_cast<float>(r);
             double old_l=0,old_r=0,new_l=0,new_r=0;
             current.pair(l,r,channels,old_l,old_r);
             if(fading)next.pair(l,r,channels,new_l,new_r);
@@ -222,7 +272,7 @@ public:
             if(std::isfinite(gain)&&gain>=0&&gain<=1)block_min_gain=std::min(block_min_gain,gain);
             else {block_min_gain=0;over=true;}
             for(std::size_t ch=0;ch<channels;++ch){const double y=routed[ch];over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
-            advance(head);if(filled<history_size)++filled;
+            advance(head);if(filled<history_frames)++filled;
             if(changing&&!fading)++replay_pending; // live frame joins the history backlog
             if(fading&&++fade==fade_total){current=next;changing=false;}
         }

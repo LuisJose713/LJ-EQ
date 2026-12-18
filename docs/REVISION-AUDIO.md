@@ -51,6 +51,12 @@ La prueba de [perfiles musicales](../native/tests/music_presets_test.cpp) compar
 
 La [prueba de reproducción con cable](../native/tests/cable_playback_test.cpp) se ejecuta con `ctest --test-dir build-check -C Release -V -R native_cable_playback`. Usa el puente adaptativo en memoria con un tono de 1 kHz en fase y en contrafase, con tolerancia de 0,05 dB a 44,1, 48, 96 y 192 kHz. Comprueba cambios de modo, bypass, dinámica, perfiles inválidos, vaciado del búfer y una ráfaga de 10 001 ediciones durante el procesamiento. No abre dispositivos.
 
+### Continuidad de los graves al editar una banda
+
+El DSP conserva el estado de los filtros que preceden a la primera banda modificada si sus coeficientes y el modo de canales siguen iguales. Guarda ese estado en doble precisión cada 128 cuadros. Para preparar la curva nueva, parte del último estado anterior al comienzo de los 40 ms de historial. Esto puede requerir hasta 127 cuadros adicionales de historial y, con el límite de trabajo por muestra, hasta 43 cuadros más para comenzar la transición (menos de 1 ms a 44,1 kHz). El fundido dura 20 ms. La salida continúa mientras se prepara la curva.
+
+Tras compilar, ejecuta `ctest --test-dir build-check -C Release -V -R native_transition_budget`. La [prueba de transiciones](../native/tests/transition_budget_test.cpp) mantiene una resonancia de 25 Hz con +12 dB y Q de 10. Aplica dos ajustes consecutivos a 6 kHz y 300 Hz en una banda posterior. Compara cada muestra con la mezcla de tres referencias que reciben la señal completa desde el inicio. Exige un error absoluto inferior a 0,000001 en PCM normalizado y silencio tras reiniciar. Cubre mono, estéreo enlazado, L/R y Mid/Side a 44,1, 48, 96 y 192 kHz. El tiempo de transición del DSP se mide por separado de la latencia física.
+
 ### Continuidad de la ruta con cable
 
 Desde la raíz del proyecto, tras compilar el destino de pruebas en Windows, ejecutar `build-check\Release\ljeq_cable_playback_test.exe --soak`. La prueba procesa 30 minutos de audio estéreo a 48 kHz en bloques de 480 cuadros. Alterna modos cada segundo, con 16 filtros estáticos por curva y 16 bandas dinámicas. Comprueba las 1.800 ediciones, los 86.400.000 cuadros, las muestras finitas, el techo del limitador, la presencia de señal tras el arranque y las pérdidas en los búferes de audio y análisis. El lector de mediciones se ejecuta de forma síncrona. La prueba es acelerada y queda pendiente medir la latencia y el consumo de Studio en tiempo real.

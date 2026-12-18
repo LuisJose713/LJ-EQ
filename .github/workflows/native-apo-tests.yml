@@ -267,10 +267,19 @@ jobs:
           $tokens = $null; $errors = $null
           $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-integracion-native.ps1').Path,[ref]$tokens,[ref]$errors)
           if ($errors.Count) { throw "Invalid integration review: $errors" }
-          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies','Assert-StablePreflight','Get-ReviewArtifactHash','Get-CombinedSubmissionPins')) {
+          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies','Assert-StablePreflight','Get-ReviewArtifactHash','Get-CombinedSubmissionPins','Get-UsbSubmissionId')) {
             $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
             if ($helper.Count -ne 1) { throw "Missing review helper: $name" }
             . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $usbId = 'USB\VID_1234&PID_5678&REV_0001&MI_00'
+          $usbMedia = [pscustomobject]@{Inf='usbaudio2.inf';InstanceId='USB\VID_1234&PID_5678&MI_00\synthetic';HardwareIds=@('USB\Class_01',$usbId)}
+          if ((Get-UsbSubmissionId $usbMedia) -cne $usbId) { throw 'Exact USB identity lost' }
+          foreach ($ids in @(@('USB\Class_01'),@($usbId,$usbId),@($usbId.Replace('MI_00','MI_01')))) {
+            $usbMedia.HardwareIds = $ids
+            $rejected=$false
+            try { $null = Get-UsbSubmissionId $usbMedia } catch { $rejected=$true }
+            if (-not $rejected) { throw 'Broad, ambiguous or mismatched USB identity accepted' }
           }
           $first = [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}','Stored profile revision: 1')}
           $same = [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}','Stored profile revision: 2')}
@@ -483,6 +492,31 @@ jobs:
               try { Assert-CabMemberPaths $bad $names } catch { $rejected=$true }
               if (-not $rejected) { throw "Invalid CAB accepted: $variant" }
             }
+            $paired = $argsForCab.Clone()
+            $paired.OutputDirectory = Join-Path $root 'paired'
+            $paired.UsbExtensionDirectory = (New-Item -ItemType Directory -Path (Join-Path $root 'usb')).FullName
+            $usbNames = @('LJEQ-UsbRenderExtension.inf','LJEQ-UsbRenderExtension.cat')
+            foreach ($name in $usbNames) {
+              $file = Join-Path $paired.UsbExtensionDirectory $name
+              [IO.File]::WriteAllText($file,"Synthetic fixture: $name")
+              $hashes[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            }
+            $paired.ExpectedUsbInfSha256 = $hashes[$usbNames[0]]
+            $rejected=$false
+            try { & ./native/windows/prepare-apo-submission.ps1 @paired } catch { $rejected=$_.Exception.Message -like 'Paired review requires*' }
+            if (-not $rejected) { throw 'Incomplete USB pins accepted' }
+            $paired.ExpectedUsbCatalogSha256 = $hashes[$usbNames[1]]
+            & ./native/windows/prepare-apo-submission.ps1 @paired
+            $pairedCab = Join-Path $paired.OutputDirectory 'LJEQ-APO-submission.cab'
+            Assert-CabMemberPaths $pairedCab $names $usbNames
+            $rejected=$false
+            try { Assert-CabMemberPaths $pairedCab ($names + $usbNames) } catch { $rejected=$true }
+            if (-not $rejected) { throw 'Wrong USB folder accepted' }
+            $paired.OutputDirectory = Join-Path $root 'changed-usb'
+            [IO.File]::WriteAllText((Join-Path $paired.UsbExtensionDirectory $usbNames[1]),'changed catalog')
+            $rejected=$false
+            try { & ./native/windows/prepare-apo-submission.ps1 @paired } catch { $rejected=$_.Exception.Message -eq 'Submission source hash mismatch.' }
+            if (-not $rejected) { throw 'Changed USB catalog accepted' }
             $argsForCab.OutputDirectory = Join-Path $root 'rejected'
             [IO.File]::WriteAllText($symbols,'changed fixture')
             $rejected = $false

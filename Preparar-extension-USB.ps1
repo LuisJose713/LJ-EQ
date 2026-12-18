@@ -4,9 +4,11 @@
 param(
     [Parameter(Mandatory)][string]$ReviewDirectory,
     [Parameter(Mandatory)][ValidatePattern('^USB\\VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4}&REV_[0-9A-Fa-f]{4}&MI_[0-9A-Fa-f]{2}$')][string]$HardwareId,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedDllSha256
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedDllSha256,
+    [ref]$ReviewResult
 )
 $ErrorActionPreference = 'Stop'
+if ($PSBoundParameters.ContainsKey('ReviewResult')) { $ReviewResult.Value = $null }
 function Render-UsbExtension([string]$Template,[string]$Hardware,[string]$DriverVersion) {
     if ($Hardware -notmatch '^USB\\VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4}&REV_[0-9A-Fa-f]{4}&MI_[0-9A-Fa-f]{2}$') { throw 'Require exact USB revision and interface hardware ID.' }
     if ($DriverVersion -notmatch '^\d{2}/\d{2}/\d{4},(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){3}$' -or
@@ -74,7 +76,12 @@ $rendered = Render-UsbExtension $template $HardwareId "$date,$version.0"
 $root = New-Item -ItemType Directory -Path (Join-Path $review.FullName ('USB-ExtensionReview-' + [Guid]::NewGuid().ToString('N')))
 $status = Join-Path $root.FullName 'STATUS.txt'
 'INCOMPLETE UNSIGNED REVIEW - DO NOT INSTALL' | Set-Content -LiteralPath $status -Encoding UTF8
-& (Join-Path $PSScriptRoot 'native\windows\review-apo-rollback.ps1') -Endpoint $ids[0] -CaptureTo (Join-Path $root.FullName 'render-baseline.json')
+$rollback = Join-Path $PSScriptRoot 'native\windows\review-apo-rollback.ps1'
+$baseline = Join-Path $root.FullName 'render-baseline.json'
+$capture = @(& $rollback -Endpoint $ids[0] -CaptureTo $baseline)
+$capture | Write-Output
+$digests = @($capture | ForEach-Object { if ($_ -match '^Baseline SHA256: ([a-f0-9]{64})$') { $Matches[1] } })
+if ($digests.Count -ne 1) { throw 'Expected a single capture digest.' }
 $package = New-Item -ItemType Directory -Path (Join-Path $root.FullName 'extension-unsigned')
 $inf = Join-Path $package.FullName 'LJEQ-UsbRenderExtension.inf'
 [IO.File]::WriteAllText($inf,$rendered,[Text.Encoding]::ASCII)
@@ -88,13 +95,22 @@ $members = @(Get-ChildItem -LiteralPath $package.FullName -Force)
 if ($members.Count -ne 2 -or @($members | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -notin @('LJEQ-UsbRenderExtension.inf','LJEQ-UsbRenderExtension.cat') -or $_.Length -le 0 }).Count -or
     (Get-FileHash -LiteralPath $inf -Algorithm SHA256).Hash -ine $infHash) { throw 'Unexpected extension package.' }
 Assert-UsbReviewInputs
+$catalogHash = (Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash
+& $rollback -Endpoint $ids[0] -CompareWith $baseline -ExpectedSha256 $digests[0]
 @('UNSIGNED EXTENSION REVIEW - DO NOT INSTALL',
     "Component DLL SHA256: $ExpectedDllSha256",
     "Extension INF SHA256: $infHash",
-    "Extension CAT SHA256: $((Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash)",
+    "Extension CAT SHA256: $catalogHash",
+    "Render baseline SHA256: $($digests[0])",
     'WDK syntax and catalog generation passed; no installation or signature.',
     'Render SPEAKER association is a candidate only; verify hardware-end pin scope, capture isolation, software mix, CAPX and existing FX in an authorized lab.',
     'Baseline is evidence only, not a tested rollback.',
     'No production or protected-audio trust proven. Preserve current audio route.') | Set-Content -LiteralPath $status -Encoding UTF8
+if ($PSBoundParameters.ContainsKey('ReviewResult')) {
+    $ReviewResult.Value = [pscustomobject]@{
+        Directory=$package.FullName; Inf=$infHash; Catalog=$catalogHash
+        Endpoint=$ids[0]; Baseline=$baseline; BaselineHash=$digests[0]
+    }
+}
 Write-Output "Revision de extension USB: $($root.FullName)"
 Write-Warning 'Paquete sin firma. NO instalar; requiere firma compatible, revision de alcance y reversibilidad.'

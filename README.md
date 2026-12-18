@@ -73,6 +73,28 @@ controladores, no cambia el audio y no transmite los informes. Los informes
 pueden contener identificadores: compartir solo de forma privada.
 No es una extensión OEM lista para instalar.
 
+### Revisión conjunta para USB Audio 2.0 en Windows x64
+
+Selecciona la salida USB física como predeterminada. Con el WDK instalado,
+ejecuta desde Developer PowerShell y un repositorio limpio lo siguiente.
+
+```powershell
+.\Preparar-integracion-native.ps1 -PrepareUsbSubmission
+```
+
+El comando compila y prueba el APO. Exige el controlador `usbaudio2.inf`
+y una única coincidencia de modelo, revisión e interfaz. Comprueba los
+dos paquetes con el WDK y genera un CAB local con carpetas separadas para
+el componente y la extensión USB. Verifica sus seis archivos tras extraerlos
+y vuelve a comparar el dispositivo y los efectos con el estado inicial.
+Si falla algún paso, descarta el CAB de esa revisión y consulta el
+`STATUS.txt` de la carpeta principal de revisión.
+
+El CAB queda sin firmar. No lo instales. El comando no descarga herramientas,
+no modifica la configuración de audio y no envía archivos. La comparación
+del estado inicial deja constancia de los ajustes observados. La restauración
+real y la escucha en el dispositivo siguen pendientes.
+
 `Preparar-actualizacion.ps1 -Novedades "Descripción"` prepara solo un candidato local y sus hashes; el canal público permanece reservado a la publicación verificada.
 
 ## Audio y límites

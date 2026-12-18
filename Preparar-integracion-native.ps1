@@ -1,10 +1,11 @@
 # REVIEW ONLY: collect exact active render-device evidence and stage an
 # unsigned component if trusted WDK tools are installed. No device writes.
 [CmdletBinding()]
-param([switch]$ValidateFirst,[switch]$NoInstallTools,[switch]$DiagnoseTools,[switch]$PrepareSubmission)
+param([switch]$ValidateFirst,[switch]$NoInstallTools,[switch]$DiagnoseTools,[switch]$PrepareSubmission,[switch]$PrepareUsbSubmission)
 $ErrorActionPreference = 'Stop'
 # A single developer review command; no implicit WDK provisioning, signing,
 # upload, certificate trust changes, registration or device installation.
+if ($PrepareUsbSubmission) { $PrepareSubmission = $true }
 if ($PrepareSubmission) {
     if ($DiagnoseTools) { throw 'Choose tool diagnosis or combined submission review.' }
     if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true') { throw 'Combined review requires the owner development PC.' }
@@ -51,6 +52,14 @@ function Get-CombinedSubmissionPins([string]$Component,[string]$Symbols,[string]
     }
     if ($pins.Dll -ine $DllHash -or $pins.Pdb -ine $PdbHash) { throw 'Submission differs from tested DLL or PDB.' }
     return $pins
+}
+function Get-UsbSubmissionId($Media) {
+    # Never infer a model from a friendly name, a class match or a generic ID.
+    $exact = @($Media.HardwareIds | Where-Object { $_ -match '\AUSB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}&REV_[0-9A-F]{4}&MI_[0-9A-F]{2}\z' })
+    if ($Media.Inf -ine 'usbaudio2.inf' -or $exact.Count -ne 1) { throw 'Expected one exact USB Audio 2.0 revision and interface.' }
+    $prefix = $exact[0] -replace '&REV_[0-9A-F]{4}',''
+    if (-not $Media.InstanceId.StartsWith($prefix + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'USB identity does not match MEDIA instance.' }
+    return $exact[0]
 }
 $testedHashes = @{}
 if ($ValidateFirst) {
@@ -203,13 +212,7 @@ if ($verify -and $catTool) {
             if ($component -ne 'Unsigned lab component generated; NOT installable.') { throw $component }
             $componentDir = Join-Path $root.FullName 'component-unsigned'
             $submissionPins = Get-CombinedSubmissionPins $componentDir $pdb $testedHashes[$dll] $testedHashes[$pdb]
-            $submissionDir = Join-Path $root.FullName 'submission'
-            & (Join-Path $PSScriptRoot 'native\windows\prepare-apo-submission.ps1') -PackageDirectory $componentDir -SymbolsFile $pdb -OutputDirectory $submissionDir -ExpectedInfSha256 $submissionPins.Inf -ExpectedCatalogSha256 $submissionPins.Catalog -ExpectedDllSha256 $submissionPins.Dll -ExpectedPdbSha256 $submissionPins.Pdb
-            Assert-ReviewInputs
-            $cab = Join-Path $submissionDir 'LJEQ-APO-submission.cab'
-            $cabHash = Get-ReviewArtifactHash $cab 320MB
-            $submissionReady = $true
-            $submissionStatus = 'Unsigned submission CAB prepared; owner review and applicable Microsoft signing required.'
+            $submissionStatus = 'Pending final review of unsigned CAB.'
         } catch {
             $submissionStatus = 'BLOCKED: ' + $_.Exception.Message
         }
@@ -248,16 +251,7 @@ try {
 $reviewInfHashes.GetEnumerator() | Sort-Object Name | ForEach-Object {
     "$($_.Value)  $($_.Name)"
 } | Set-Content -LiteralPath (Join-Path $root.FullName 'INF-SHA256SUMS.txt') -Encoding UTF8
-# Revalidate the exact CAB, staged members and tested binaries after the
-# slow endpoint/INF recheck. A partial output never becomes a ready review.
 Assert-ReviewInputs
-if ($submissionReady) {
-    $finalPins = Get-CombinedSubmissionPins $componentDir $pdb $testedHashes[$dll] $testedHashes[$pdb]
-    foreach ($name in @('Inf','Catalog','Dll','Pdb')) {
-        if ($finalPins[$name] -ine $submissionPins[$name]) { throw 'Submission member changed during final review.' }
-    }
-    if ((Get-ReviewArtifactHash $cab 320MB) -ine $cabHash) { throw 'CAB changed during final review.' }
-}
 $status = @(
     'REVIEW ONLY - NOT INSTALLABLE',
     "Combined local native validation: $ValidateFirst",
@@ -271,19 +265,68 @@ $status = @(
     'Routing evidence revalidated after staging; see preflight-recheck.txt.',
     'Copied INF hashes revalidated against original files; see INF-SHA256SUMS.txt.',
     $component,
-    $submissionStatus,
     'PnP inventory is not proof of complete installed extensions or endpoint-to-interface binding.',
     'Device-specific extension, production signing, rollback and physical playback acceptance remain required.'
 )
-if ($submissionReady) {
-    $status += @("Unsigned CAB SHA256: $cabHash",
+if ($submissionPins) {
+    $status += @(
         "Tested DLL SHA256: $($submissionPins.Dll)",
         "Tested PDB SHA256: $($submissionPins.Pdb)",
         "Component INF SHA256: $($submissionPins.Inf)",
-        "Component CAT SHA256: $($submissionPins.Catalog)",
-        'Retain these hashes independently before any authorized signing.',
-        'No signed device-specific extension, Microsoft return, CAPX access or physical playback proven.')
+        "Component CAT SHA256: $($submissionPins.Catalog)"
+    )
+    try {
+        $submissionDir = Join-Path $root.FullName 'submission'
+        $cabArgs = @{
+            PackageDirectory=$componentDir; SymbolsFile=$pdb; OutputDirectory=$submissionDir
+            ExpectedInfSha256=$submissionPins.Inf; ExpectedCatalogSha256=$submissionPins.Catalog
+            ExpectedDllSha256=$submissionPins.Dll; ExpectedPdbSha256=$submissionPins.Pdb
+        }
+        $usbReview = $null
+        if ($PrepareUsbSubmission) {
+            # Pass the completed device evidence to the same standalone WDK
+            # review. Bind the result by reference, never by folder recency.
+            $hardwareId = Get-UsbSubmissionId $media
+            ($status + 'INCOMPLETE USB CAB - DO NOT USE') | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
+            & (Join-Path $PSScriptRoot 'Preparar-extension-USB.ps1') -ReviewDirectory $root.FullName -HardwareId $hardwareId -ExpectedDllSha256 $submissionPins.Dll -ReviewResult ([ref]$usbReview)
+            if (-not $usbReview -or $usbReview.Endpoint -ine $first.Endpoint) { throw 'USB review endpoint mismatch.' }
+            $cabArgs.UsbExtensionDirectory = $usbReview.Directory
+            $cabArgs.ExpectedUsbInfSha256 = $usbReview.Inf
+            $cabArgs.ExpectedUsbCatalogSha256 = $usbReview.Catalog
+        }
+        Assert-ReviewInputs
+        & (Join-Path $PSScriptRoot 'native\windows\prepare-apo-submission.ps1') @cabArgs
+        $cab = Join-Path $submissionDir 'LJEQ-APO-submission.cab'
+        $cabHash = Get-ReviewArtifactHash $cab 320MB
+        if ($PrepareUsbSubmission) {
+            & (Join-Path $PSScriptRoot 'native\windows\review-apo-rollback.ps1') -Endpoint $first.Endpoint -CompareWith $usbReview.Baseline -ExpectedSha256 $usbReview.BaselineHash
+            if ((Get-ReviewArtifactHash (Join-Path $usbReview.Directory 'LJEQ-UsbRenderExtension.inf') 8MB) -ine $usbReview.Inf -or
+                (Get-ReviewArtifactHash (Join-Path $usbReview.Directory 'LJEQ-UsbRenderExtension.cat') 50MB) -ine $usbReview.Catalog) {
+                throw 'USB submission member changed during final review.'
+            }
+            $status += @("Extension INF SHA256: $($usbReview.Inf)","Extension CAT SHA256: $($usbReview.Catalog)",
+                "Render baseline SHA256: $($usbReview.BaselineHash)")
+        }
+        # No successful review if the device, files or build changed while
+        # makecab and expand were running.
+        Assert-StablePreflight $first (Read-Preflight)
+        Assert-ReviewInfCopies (Join-Path $env:windir 'INF') $infDir.FullName $reviewInfHashes
+        Assert-ReviewInputs
+        $finalPins = Get-CombinedSubmissionPins $componentDir $pdb $testedHashes[$dll] $testedHashes[$pdb]
+        foreach ($name in @('Inf','Catalog','Dll','Pdb')) {
+            if ($finalPins[$name] -ine $submissionPins[$name]) { throw 'Submission member changed during final review.' }
+        }
+        if ((Get-ReviewArtifactHash $cab 320MB) -ine $cabHash) { throw 'CAB changed during final review.' }
+        $status += @("Unsigned CAB SHA256: $cabHash","Includes USB render extension: $PrepareUsbSubmission",
+            'Retain these hashes independently before any authorized signing.',
+            'No signed device-specific extension, Microsoft return, CAPX access or physical playback proven.')
+        $submissionStatus = 'Unsigned submission CAB prepared; owner review and applicable Microsoft signing required.'
+        $submissionReady = $true
+    } catch {
+        $submissionStatus = 'BLOCKED: ' + $_.Exception.Message
+    }
 }
+$status += $submissionStatus
 $status | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
 $status | Write-Output
 Write-Output "Revision local: $($root.FullName)"

@@ -399,9 +399,12 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
     out<<L"Connected interface evidence is advisory, not authorization to install an extension.\n";
     std::vector<ljeq::deployment::FxSlotSnapshot> fx_snapshot;
     const auto fx=inventory(out,id,nullptr,&fx_snapshot);
+    result.native_seen=fx.native;
+    result.external_seen=fx.external_eq_count!=0;
     out<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     ljeq::WaveFormat mix{};
     bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported,mix);
+    if(supported){result.rate=mix.rate;result.channels=mix.channels;}
     out<<L"Mix format supported: "<<(format_known?(supported?L"yes":L"no"):L"unknown")<<L"\n";
     // Apply the same final identity check to unsuccessful reviews. Otherwise
     // a missing CAPX context on a disconnected endpoint can be misreported
@@ -453,6 +456,7 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
     report(out,L"LJ-EQ CAPX user store read",result.capx);
     using ljeq::deployment::Decision;
     const auto decision=driver_known?fx.assess(format_known,supported,hr==S_OK&&bool(store)):Decision::inspect_failed;
+    result.decision=decision;
     const wchar_t* reason=L"candidate only; no authorization";
     switch(decision){
       case Decision::inspect_failed:reason=L"incomplete driver identity/inventory/format";break;
@@ -502,7 +506,7 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
     const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
     result.guard=guard;
     report(out,L"Isolated native lab endpoint guard",guard);
-    lab_candidate=driver_known&&format_known&&supported&&protection==S_OK&&guard==S_OK;
+    lab_candidate=decision==Decision::candidate_only&&protection==S_OK&&guard==S_OK;
     if(const auto code=finish(0);code!=0)return code;
     out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (read-only; no proof of playback)":L"no (blocked)")<<L"\n";
     out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;

@@ -176,6 +176,44 @@ int main(){
     review.code=5;check(preflight_stage_summary(review,L"fixture").empty());
     review.code=0;review.protection=S_OK;review.capx=S_OK;review.profile=S_FALSE;
     check(preflight_stage_summary(review,L"fixture").find(L"sin perfil")!=std::wstring::npos);
+    // A scan and the render monitor can sample different shared formats
+    // without an endpoint change. Both launch paths use this same decision.
+    {
+        using deployment::Decision;
+        auto trial=review;
+        trial.lab_candidate=true;trial.decision=Decision::candidate_only;
+        trial.rate=48000;trial.channels=2;trial.native_seen=true;trial.guard=S_OK;
+        const auto ready=[](const NativePreflightReport& r){return r.permits_trial(L"fixture",48000,2);};
+        const auto reason=[](const NativePreflightReport& r,bool eligible=true){
+            return std::wstring_view(trial_status(r,L"fixture",48000,2,eligible));
+        };
+        check(ready(trial)); // First use, no stored profile yet.
+        check(!trial.permits_trial(L"other",48000,2)&&!trial.permits_trial(L"",48000,2));
+        check(!trial.permits_trial(L"fixture",96000,2)&&!trial.permits_trial(L"fixture",48000,1));
+        check(reason(trial).starts_with(L"Salida apta")&&!reason(trial,false).starts_with(L"Salida apta"));
+        trial.profile=S_OK;check(ready(trial));
+        for(int code:{1,2,3,4,5,6}){
+            auto blocked=trial;blocked.code=code;check(!ready(blocked));
+            check(!reason(blocked).starts_with(L"Salida apta"));
+        }
+        for(auto field:{&NativePreflightReport::protection,&NativePreflightReport::capx,
+                        &NativePreflightReport::profile,&NativePreflightReport::guard}){
+            auto blocked=trial;blocked.*field=E_PENDING;check(!ready(blocked));
+            blocked.*field=E_ACCESSDENIED;check(!ready(blocked));
+        }
+        auto blocked=trial;blocked.lab_candidate=false;check(!ready(blocked));
+        blocked=trial;blocked.rate=8000;check(!blocked.permits_trial(L"fixture",8000,2));
+        blocked=trial;blocked.decision=Decision::existing_effects;check(!ready(blocked));
+        blocked.external_seen=true;blocked.native_seen=false;
+        check(reason(blocked).find(L"Equalizer APO")!=std::wstring_view::npos);
+        blocked.native_seen=true;
+        check(reason(blocked).find(L"doble procesamiento")!=std::wstring_view::npos);
+        blocked=trial;blocked.code=3;blocked.decision=Decision::unprovisioned;
+        blocked.capx=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        check(reason(blocked).find(L"Falta el contexto")!=std::wstring_view::npos);
+        blocked.capx=E_ACCESSDENIED;check(reason(blocked).find(L"denegó")!=std::wstring_view::npos);
+        blocked.code=5;check(reason(blocked).find(L"CAPX")==std::wstring_view::npos);
+    }
     // Pure policy fixtures: no registry reads or changes in CI.
     check(protected_audio_policy_result(ERROR_FILE_NOT_FOUND,0,0)==S_OK);
     check(protected_audio_policy_result(ERROR_SUCCESS,sizeof(DWORD),0)==S_OK);

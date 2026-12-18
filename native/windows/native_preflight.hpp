@@ -2,15 +2,52 @@
 #include <string>
 #include <string_view>
 #include <ostream>
+#include <ljeq/deployment_gate.hpp>
 #include <windows.h>
 namespace ljeq::windows {
 struct NativePreflightReport {
     int code=2;
     bool lab_candidate=false; // read-only readiness, never proof of playback
     std::wstring endpoint,detail;
+    unsigned rate=0,channels=0;
+    deployment::Decision decision=deployment::Decision::inspect_failed;
+    bool native_seen=false,external_seen=false;
     // Separate stage results: E_PENDING means not evaluated, not failure.
     HRESULT protection=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING;
+    // The monitor and the asynchronous COM probe sample the default device
+    // independently. Even matching endpoint IDs can refer to different mixes.
+    bool permits_trial(std::wstring_view current,unsigned hz,unsigned count) const noexcept {
+        return code==0&&lab_candidate&&decision==deployment::Decision::candidate_only&&
+            native_seen&&!external_seen&&protection==S_OK&&capx==S_OK&&guard==S_OK&&
+            (profile==S_OK||profile==S_FALSE)&&!current.empty()&&current==endpoint&&
+            deployment::output_format(rate,channels).supported()&&rate==hz&&channels==count;
+    }
 };
+// Report a specific next step without inferring that an effect is running.
+// Only show evidence for the current output. Never recommend removing an APO.
+inline const wchar_t* trial_status(const NativePreflightReport& r,std::wstring_view current,
+                                   unsigned hz,unsigned count,bool monitor_eligible) noexcept {
+    using deployment::Decision;
+    if(current.empty()||current!=r.endpoint||r.code==5||
+       (r.rate&&(r.rate!=hz||r.channels!=count)))
+        return L"Cambió la salida o el formato. Actualiza el diagnóstico.";
+    if(r.code==2||r.code==1)return L"No se pudo identificar la salida. Actualiza el diagnóstico.";
+    if(r.protection!=S_OK)return L"No se pudo confirmar la protección de audio de Windows.";
+    if(r.decision==Decision::inspect_failed)return L"Falta verificar el controlador, los efectos o el formato de la salida.";
+    if(r.decision==Decision::unsupported_format)return L"La prueba requiere PCM flotante mono o estéreo de 44,1 a 192 kHz.";
+    if(!r.native_seen)return r.external_seen?
+        L"LJ-EQ no figura en los efectos revisados. Conserva Equalizer APO hasta disponer del paquete nativo firmado para esta salida.":
+        L"LJ-EQ no figura en los efectos revisados. Se necesita el paquete nativo firmado para esta salida.";
+    if(r.decision==Decision::existing_effects||r.external_seen)
+        return L"Hay otros efectos junto a LJ-EQ. La prueba aislada queda bloqueada para evitar doble procesamiento.";
+    if(r.capx==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return L"Falta el contexto CAPX de LJ-EQ. Revisa la extensión del dispositivo.";
+    if(r.capx==E_ACCESSDENIED)return L"Windows denegó la lectura del perfil CAPX de esta salida.";
+    if(r.capx!=S_OK)return L"No se pudo consultar el almacén CAPX de esta salida.";
+    if(r.code==4)return L"El perfil CAPX es ilegible o incompatible con la salida actual.";
+    if(!r.permits_trial(current,hz,count)||!monitor_eligible)
+        return L"No se ha confirmado una salida física con LJ-EQ como único efecto habilitado.";
+    return L"Salida apta para una prueba aislada. El procesamiento de audio sigue sin verificar.";
+}
 // Report only completed stages and never attribute stale evidence to a
 // different output. A successful read is not proof of audible processing.
 inline std::wstring preflight_stage_summary(const NativePreflightReport& r,std::wstring_view current){

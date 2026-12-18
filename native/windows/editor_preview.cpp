@@ -2447,7 +2447,9 @@ void native_scan_tick(App& a,const studio_ui::DefaultReading& reading,bool refre
         if(a.native_scan.valid()){
             if(a.native_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
             a.native_report=a.native_scan.get();
-            if(!a.native_requested.matches(reading)||a.native_report->code==5||a.native_report->endpoint!=current)a.native_report.reset();
+            const auto& scan=*a.native_report;
+            if(!a.native_requested.matches(reading)||scan.code==5||scan.endpoint!=current||
+               (scan.rate&&(scan.rate!=reading.rate||scan.channels!=reading.channels)))a.native_report.reset();
         }
         if(current.empty())return;
         const auto now=GetTickCount64();
@@ -2460,14 +2462,29 @@ void native_scan_tick(App& a,const studio_ui::DefaultReading& reading,bool refre
         a.native_scan=std::move(future);
     }catch(...){a.native_report.reset();a.native_retry=GetTickCount64()+10000;}
 }
+// Both entry points require the same completed scan. Neither a registry
+// reference nor a successful loopback capture admits a CAPX writer.
+bool native_trial_ready(const App& a,const studio_ui::DefaultReading& m){
+    return a.native_report&&a.native_requested.matches(m)&&m.native_trial_possible()&&
+        a.native_report->permits_trial(m.id,m.rate,m.channels);
+}
+const wchar_t* native_trial_status(const App& a,const studio_ui::DefaultReading& m){
+    if(!a.native_report||!a.native_requested.matches(m))return L"Comprobando la salida de Windows";
+    return ljeq::windows::trial_status(*a.native_report,m.id,m.rate,m.channels,m.native_trial_possible());
+}
+ljeq::deployment::RuntimeSelection normal_engine_selection(App&,const studio_ui::DefaultReading&);
 void native_status_dialog(HWND hwnd,App& a){
     const auto shown=a.monitor.read();
     const auto& current=shown.id;
     native_scan_tick(a,shown);
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
-        const bool candidate=a.native_report->code==0&&a.native_report->lab_candidate&&shown.native_trial_possible();
-        auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nMotor de respaldo: Equalizer APO.\r\n"
-            L"El instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n");
+        const bool candidate=native_trial_ready(a,shown);
+        auto detail=std::wstring(native_trial_status(a,shown));
+        if(!a.native_lab&&!a.live.active()&&!a.session.running())
+            detail+=normal_engine_selection(a,shown).engine==ljeq::deployment::RuntimeEngine::external?
+                L"\r\nEqualizer APO está disponible como respaldo. Falta comprobar el audio real.":
+                L"\r\nRespaldo de Equalizer APO bloqueado o sin confirmar en esta salida.";
+        detail+=L"\r\nEl instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n";
         const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,current);
         if(!stages.empty())detail+=L"Última comprobación: "+stages+L"\r\n\r\n";
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
@@ -2483,7 +2500,7 @@ void native_status_dialog(HWND hwnd,App& a){
                 L"Probar",L"Cancelar",true)!=IDYES)return;
             const auto m=a.monitor.read();
             if(a.native_lab||a.live.active()||a.session.running()||a.dependency.running()||a.dependency_prompt||
-               !studio_ui::NativeScanBinding(shown).matches(m)||!m.native_trial_possible()
+               !studio_ui::NativeScanBinding(shown).matches(m)||!native_trial_ready(a,m)
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
                ||a.auto_enroll.running()
 #endif
@@ -2500,7 +2517,7 @@ void native_status_dialog(HWND hwnd,App& a){
                 return;
             }
             const auto after=a.monitor.read();
-            if(!studio_ui::NativeScanBinding(m).matches(after)||!after.native_trial_possible()){
+            if(!studio_ui::NativeScanBinding(m).matches(after)||!native_trial_ready(a,after)){
                 studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió mientras se preparaba la prueba. Revisa Audio.",L"Entendido");
                 a.system_dirty=true;return;
             }
@@ -2694,7 +2711,7 @@ void monitor_tick(HWND hwnd,App& a){
         return;
     }
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    if(!a.minimized)native_scan_tick(a,m);
+    if(!a.minimized||(a.native_lab&&!a.native_route&&!a.native_lab_failed))native_scan_tick(a,m);
     else if(!a.native_requested.matches(m)){
         a.native_report.reset();a.native_requested={};
     }
@@ -2723,7 +2740,10 @@ void monitor_tick(HWND hwnd,App& a){
     if(!identified)a.monitor_label=L"Sin salida identificada";
     else if(!format_known)a.monitor_label=L"EQ suspendido · formato";
     else if(!ready)a.monitor_label=L"Medidor no disponible";
-    else if(a.native_lab)a.monitor_label=L"APO propio · prueba";
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    else if(a.native_lab)a.monitor_label=a.native_lab_failed?L"APO propio · detenido":
+        a.native_route?L"APO propio · prueba":L"APO propio · pendiente";
+#endif
     else if(m.native==ljeq::deployment::NativePresence::present)a.monitor_label=L"APO propio · detectado";
     else if(!ljeq::deployment::allow_external_profile(m.native))a.monitor_label=L"Efectos sin confirmar";
     else if(m.cable||guid.empty()||!a.apo.linked()||
@@ -2753,7 +2773,7 @@ void monitor_tick(HWND hwnd,App& a){
            (!m.native_trial_possible()||!a.native_route->observe(m.id,m.rate,m.channels))){
             a.native_route->stop();a.native_lab_failed=true;
         }
-        if(!a.native_route&&!a.native_lab_failed&&m.native_trial_possible()&&identified){
+        if(!a.native_route&&!a.native_lab_failed&&identified&&native_trial_ready(a,m)){
             try{
                 a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(m.id,m.rate,m.channels);
                 if(!a.native_route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint))
@@ -2799,7 +2819,7 @@ void monitor_tick(HWND hwnd,App& a){
         submit_system_profile(a);
         if(a.minimized)return; // CAPX control stays active without loopback or repaint.
         publish_reading(a,m.audio);
-        std::wstring status=L"APO propio · prueba directa · "+m.name;
+        std::wstring status=L"APO propio · "+m.name;
         if(a.native_route){
             const auto state=a.native_route->snapshot();
             if(a.native_lab_failed||!state.running){
@@ -2808,7 +2828,8 @@ void monitor_tick(HWND hwnd,App& a){
             }else if(state.stored&&state.stored==state.requested)
                 status+=L" · Perfil CAPX guardado · Audición sin verificar";
             else status+=L" · Enviando perfil CAPX";
-        }else status+=a.native_lab_failed?L" · Ruta no disponible":L" · Esperando salida compatible";
+        }else if(a.native_lab_failed)status+=L" · Ruta no disponible";
+        else{status+=L" · ";status+=native_trial_status(a,m);}
         const bool status_changed=set_text_if_changed(a.status,status.c_str());
         if(ljeq::analysis::monitor_repaint_due(now,a.next_idle_visual,visual_active,visual_changed||status_changed))
             InvalidateRect(hwnd,nullptr,FALSE);
@@ -3040,6 +3061,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nResource counters exclude the Windows audio engine and external APO host.";
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(a.native_report&&a.native_requested.matches(m)&&!a.live.active()&&!a.session.running()){
+            report+=L"\r\nÚltima revisión para prueba nativa: ";report+=native_trial_status(a,m);
             const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,m.id);
             if(!stages.empty())report+=L"\r\nLast native preflight (historical read-only evidence): "+stages;
         }
@@ -3152,7 +3174,13 @@ void audio_diagnostic(HWND hwnd,App& a){
 }
 void toggle_route(HWND hwnd,App& a){
     if(a.native_lab){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        // Even a blocked command-line trial needs a way to refresh its
+        // read-only scan. The route picker and external writes stay closed.
+        native_status_dialog(hwnd,a);
+#else
         SetWindowTextW(a.status,L"Prueba APO propio: no se permite cambiar al motor externo. Cierra y reabre Studio.");
+#endif
         return;
     }
     using LR=studio_ui::live_detail::LiveRoute;

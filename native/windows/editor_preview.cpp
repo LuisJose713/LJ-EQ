@@ -345,7 +345,7 @@ bool paint_menu_d2d(HWND hwnd,const DRAWITEMSTRUCT& d,const MenuPaintItem& item)
     const auto label=menu_label(item.label);
     BOOL always_cues=FALSE;
     if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
-    const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)&&(d.itemState&ODS_NOACCEL)!=0):(d.itemState&ODS_NOACCEL)!=0;
+    const bool hide_cues=ljeq::hide_mnemonics(item.bar,always_cues!=FALSE,(GetKeyState(VK_MENU)&0x8000)!=0,(d.itemState&ODS_NOACCEL)!=0);
     const float shift=item.bar&&item.measured_width?MenuStyle::offset(width,item.measured_width*factor):0.f;
     const float left=shift+static_cast<float>(item.bar?MenuStyle::bar_left:MenuStyle::popup_left),right=static_cast<float>(item.bar?MenuStyle::bar_right:MenuStyle::popup_right);
     if(item.bar){
@@ -419,7 +419,7 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     // bar until Alt is pressed, unless the user prefers permanent cues.
     BOOL always_cues=FALSE;
     if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
-    const bool hide_cues=item.bar?(!always_cues&&!(GetKeyState(VK_MENU)&0x8000)):(d.itemState&ODS_NOACCEL)!=0;
+    const bool hide_cues=ljeq::hide_mnemonics(item.bar,always_cues!=FALSE,(GetKeyState(VK_MENU)&0x8000)!=0,(d.itemState&ODS_NOACCEL)!=0);
     const UINT flags=DT_SINGLELINE|DT_VCENTER|(hide_cues?DT_HIDEPREFIX:0);
     if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|DT_LEFT);
     else{

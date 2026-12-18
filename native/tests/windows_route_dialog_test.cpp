@@ -49,6 +49,9 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         check(SendMessageW(output,CB_GETCURSEL,0,0)==1,"refresh should preserve endpoint ID");
         SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
         check(IsWindowEnabled(start),"valid selection should enable start");
+        check(IsDlgButtonChecked(dlg,IDC_ROUTE_LIMITER)==BST_CHECKED,"safety limiter default");
+        check(!IsWindowEnabled(GetDlgItem(dlg,IDC_ROUTE_DITHER)),"float output must not offer dither");
+        CheckDlgButton(dlg,IDC_ROUTE_LIMITER,BST_UNCHECKED);
         SendMessageW(dlg,WM_COMMAND,IDOK,0);
     }catch(const std::exception& e){
         std::cerr<<e.what()<<'\n';
@@ -81,6 +84,6 @@ int main(){
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     studio_ui::RouteDialog route;
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),nullptr,test_proc,reinterpret_cast<LPARAM>(&route));
-    if(result!=IDOK||route.input.id!=L"capture"||route.output.id!=L"phones")return 1;
+    if(result!=IDOK||route.input.id!=L"capture"||route.output.id!=L"phones"||route.safety_limiter||route.output_dither)return 1;
     std::cout<<"OK: native device dialog, empty list, format mismatch, refresh and explicit selection\n";
 }

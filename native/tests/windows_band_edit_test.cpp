@@ -112,6 +112,34 @@ void check_hidden_layout(HWND parent,HWND hidden){
     RemoveWindowSubclass(hidden,count_child_shows,1);
     check(!shows&&!(GetWindowLongPtrW(hidden,GWL_STYLE)&WS_VISIBLE),"repeated layout never exposes hidden control");
 }
+// Exercise the owner-draw callback independently of window occlusion.
+// Sample only the icon box, excluding the button label and active bar.
+void check_rail(HWND window,unsigned index,bool active){
+    const auto child=GetDlgItem(window,6400+index);
+    check(child!=nullptr,"navigation control exists");
+    const ljeq::DpiGeometry scale{GetDpiForWindow(child)};
+    const int width=scale.px(68),height=scale.px(58);
+    const auto screen=GetDC(window);
+    const auto memory=screen?CreateCompatibleDC(screen):nullptr;
+    const auto bitmap=memory?CreateCompatibleBitmap(screen,width,height):nullptr;
+    check(memory&&bitmap,"navigation paint surface");
+    const auto previous=SelectObject(memory,bitmap);
+    PatBlt(memory,0,0,width,height,BLACKNESS);
+    DRAWITEMSTRUCT sample{};
+    sample.CtlType=ODT_BUTTON;sample.CtlID=6400+index;sample.hwndItem=child;
+    sample.itemAction=ODA_DRAWENTIRE;sample.hDC=memory;sample.rcItem={0,0,width,height};
+    const auto painted=SendMessageW(window,WM_DRAWITEM,sample.CtlID,reinterpret_cast<LPARAM>(&sample));
+    unsigned visible=0;
+    for(int y=scale.px(7);y<scale.px(29);++y)
+        for(int x=scale.px(23);x<scale.px(45);++x){
+            const auto pixel=GetPixel(memory,x,y);
+            if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++visible;
+        }
+    const auto marker=GetPixel(memory,scale.px(3),height/2);
+    SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
+    check(painted==TRUE&&visible>=10,"sidebar icon visible above its label");
+    check(marker!=CLR_INVALID&&(GetGValue(marker)>150)==active,"sidebar active indicator");
+}
 void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     KillTimer(nullptr,timer);
     HWND window=nullptr;
@@ -292,8 +320,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==free_hz&&value(gain)==free_gain,"undo frequency-only gesture");
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
+        for(unsigned i=0;i<8;++i)check_rail(window,i,i==0);
         SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
+        check_rail(window,3,true);
         UpdateWindow(window);SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button)==L"Fase","phase view disabled");
+        check_rail(window,3,false);
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
         select(window,100,11); // 16 bands, no modal
         select(window,100,7); // 12 bands, no modal

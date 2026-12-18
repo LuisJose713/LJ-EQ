@@ -2099,17 +2099,104 @@ void drag(HWND hwnd,App& a,double x,double y){
     }
     drag_visual_tick(hwnd,a);
 }
+// Share glyphs, active indicators and text placement across Direct2D and
+// the software fallback. All coordinates here are logical pixels.
+struct RailStyle {
+    bool current;
+    COLORREF fill,ink,text;
+    float x,y;
+};
+RailStyle rail_style(const DRAWITEMSTRUCT& d,const App& a,float width,float height){
+    const unsigned index=d.CtlID-console_nav_base;
+    const bool current=index==0||(index==3&&a.show_phase);
+    const bool disabled=(d.itemState&ODS_DISABLED)!=0;
+    const bool down=(d.itemState&ODS_SELECTED)!=0;
+    const auto fill=disabled?palette::rail:down?palette::pressed_surface:
+        studio_ui::hover_color(d.hwndItem,current?palette::active:palette::rail,palette::hover);
+    const auto ink=disabled?palette::disabled:current||down||studio_ui::hovered(d.hwndItem)?accent:muted;
+    return {current,fill,ink,disabled?palette::disabled:current?palette::light:fg,
+            (width-20.f)*.5f,(height-43.f)*.5f};
+}
+template<class Surface>
+void paint_console_nav_icon(Surface& c,unsigned index,float x,float y,COLORREF color,COLORREF backdrop){
+    const auto stroke=[&](std::initializer_list<D2D1_POINT_2F> raw){
+        std::array<D2D1_POINT_2F,16> pts{};
+        if(raw.size()>pts.size())return;
+        size_t i=0;for(const auto& p:raw)pts[i++]={x+p.x*1.4f,y+p.y*1.4f};
+        c.menu_path(std::span<const D2D1_POINT_2F>(pts.data(),i),color,1.65f);
+    };
+    const auto dot=[&](float a,float b,float r){c.circle(x+a*1.4f,y+b*1.4f,r*1.4f,backdrop,color,1.4f);};
+    switch(index){
+    case 0:stroke({{.8f,11},{4,5},{7.5f,8},{11,3},{14,5}});dot(4,5,1.2f);dot(11,3,1.2f);break;
+    case 1:stroke({{2,2},{12,2},{12,12},{2,12},{2,2}});dot(7,5,1);dot(7,9,2);break;
+    case 2:stroke({{1,12},{5,8},{8,8},{13,2}});stroke({{9,2},{13,2},{13,6}});break;
+    case 3:stroke({{1,7},{2,4},{3,3},{4,3},{5,4},{7,7},{9,10},{10,11},{11,11},{12,10},{13,7}});break;
+    case 4:stroke({{1,3},{6,3},{6,11},{1,11},{1,3}});stroke({{8,3},{13,3},{13,11},{8,11},{8,3}});break;
+    case 5:stroke({{1,12},{1,3},{5,3},{7,5},{13,5},{13,12},{1,12}});break;
+    case 6: // Audio output
+        stroke({{2,10},{2,6},{3,4},{5,2.5f},{7,2},{9,2.5f},{11,4},{12,6},{12,10}});
+        stroke({{2,8},{4,8},{4,12},{2,12},{2,10}});
+        stroke({{12,8},{10,8},{10,12},{12,12},{12,10}});break;
+    case 7:stroke({{2,12},{2,8}});stroke({{5,12},{5,4}});stroke({{8,12},{8,6}});stroke({{11,12},{11,2}});break;
+    }
+}
+struct RailGdi {
+    HDC dc;
+    void menu_path(std::span<const D2D1_POINT_2F> raw,COLORREF,float)const{
+        std::array<POINT,16> pts{};
+        if(raw.size()>pts.size())return;
+        for(size_t i=0;i<raw.size();++i)pts[i]={std::lround(raw[i].x),std::lround(raw[i].y)};
+        Polyline(dc,pts.data(),static_cast<int>(raw.size()));
+    }
+    void circle(float x,float y,float radius,COLORREF,COLORREF,float)const{
+        Ellipse(dc,std::lround(x-radius),std::lround(y-radius),std::lround(x+radius)+1,std::lround(y+radius)+1);
+    }
+};
+// draw_control saves and restores the entire logical DC, including stock
+// objects. Only the two-DIP outline pen here is owned by this draw call.
+void draw_rail_gdi(const DRAWITEMSTRUCT& d,const App& a){
+    auto dc=d.hDC;
+    const auto r=d.rcItem;
+    const auto style=rail_style(d,a,float(r.right-r.left),float(r.bottom-r.top));
+    const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    SelectObject(dc,brush);SelectObject(dc,GetStockObject(NULL_PEN));
+    SetDCBrushColor(dc,palette::rail);FillRect(dc,&r,brush);
+    SetDCBrushColor(dc,style.fill);
+    RoundRect(dc,r.left+2,r.top+1,r.right-2,r.bottom-1,16,16);
+    if(style.current){
+        const auto cy=(r.top+r.bottom)/2;
+        SetDCBrushColor(dc,accent);
+        RoundRect(dc,r.left+2,cy-12,r.left+5,cy+12,3,3);
+        SetDCBrushColor(dc,style.fill);
+    }
+    const auto pen=CreatePen(PS_SOLID,2,style.ink);
+    SelectObject(dc,pen?pen:GetStockObject(DC_PEN));
+    if(!pen)SetDCPenColor(dc,style.ink);
+    RailGdi surface{dc};
+    paint_console_nav_icon(surface,d.CtlID-console_nav_base,r.left+style.x,r.top+style.y,style.ink,style.fill);
+    SelectObject(dc,GetStockObject(NULL_PEN));
+    if(pen)DeleteObject(pen);
+    wchar_t label[128]{};GetWindowTextW(d.hwndItem,label,128);
+    if(a.caption_font)SelectObject(dc,a.caption_font);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,style.text);
+    auto text=r;text.top+=std::lround(style.y)+23;text.bottom=text.top+20;
+    DrawTextW(dc,label,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+    if(d.itemState&ODS_FOCUS){auto focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
+}
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(!(d.CtlID>=undo_cmd&&d.CtlID<=store_a_cmd)&&d.CtlID!=view_curve&&d.CtlID!=view_graphic&&d.CtlID!=solo_id&&d.CtlID!=dynamic_id&&d.CtlID!=domain_id&&d.CtlID!=channel_id&&d.CtlID!=phase_id&&d.CtlID!=headroom_id&&d.CtlID!=flat_id&&d.CtlID!=count_id&&d.CtlID!=kind_id&&d.CtlID!=preset_id&&d.CtlID!=save_id&&d.CtlID!=load_id&&d.CtlID!=test_id&&d.CtlID!=route_id&&d.CtlID!=stereo_id&&d.CtlID!=update_id&&d.CtlID!=enable_id&&d.CtlID!=bypass_id&&!(d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()))return false;
     const bool button=d.CtlType==ODT_BUTTON;
+    if(button&&d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size()){
+        draw_rail_gdi(d,a);return true;
+    }
     const bool disabled=(d.itemState&ODS_DISABLED)!=0;
     const bool down=button&&!disabled&&(d.itemState&ODS_SELECTED)!=0;
     const bool highlighted=!disabled&&((d.itemState&ODS_SELECTED)!=0||(button&&studio_ui::hovered(d.hwndItem)));
     RECT r=d.rcItem;const auto dc=d.hDC;
     const bool toggle=d.CtlID==enable_id||d.CtlID==bypass_id;
     const bool on=d.CtlID==enable_id?a.edit_enabled:a.edit_bypass;
-    const bool current=d.CtlID==console_nav_base||((d.CtlID==view_curve||d.CtlID==view_graphic)&&
-        (d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic);
+    const bool current=(d.CtlID==view_curve||d.CtlID==view_graphic)&&
+        (d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic;
     const auto normal=current||(toggle&&on)?palette::active:panel;
     const auto c=disabled?panel:down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
     auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
@@ -2125,27 +2212,6 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|(button?DT_CENTER:DT_LEFT)|DT_END_ELLIPSIS);
     if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
     return true;
-}
-// Navigation icons use the same vector renderer as the menu. Draw in a
-// compact 14-DIP viewport with rounded strokes, never an icon font.
-void paint_console_nav_icon(studio_ui::Canvas& c,unsigned index,float x,float y,COLORREF color,COLORREF backdrop){
-    const auto stroke=[&](std::initializer_list<D2D1_POINT_2F> raw){
-        std::array<D2D1_POINT_2F,16> pts{};
-        if(raw.size()>pts.size())return;
-        size_t i=0;for(const auto& p:raw)pts[i++]={x+p.x*1.4f,y+p.y*1.4f};
-        c.menu_path(std::span<const D2D1_POINT_2F>(pts.data(),i),color,1.65f);
-    };
-    const auto dot=[&](float a,float b,float r){c.circle(x+a*1.4f,y+b*1.4f,r*1.4f,backdrop,color,1.4f);};
-    switch(index){
-    case 0:stroke({{.8f,11},{4,5},{7.5f,8},{11,3},{14,5}});dot(4,5,1.2f);dot(11,3,1.2f);break;
-    case 1:stroke({{2,2},{12,2},{12,12},{2,12},{2,2}});dot(7,5,1);dot(7,9,2);break;
-    case 2:stroke({{1,12},{5,8},{8,8},{13,2}});stroke({{9,2},{13,2},{13,6}});break;
-    case 3:stroke({{1,7},{3,3},{5,3},{8,11},{10,11},{13,7}});break;
-    case 4:stroke({{1,3},{6,3},{6,11},{1,11},{1,3}});stroke({{8,3},{13,3},{13,11},{8,11},{8,3}});break;
-    case 5:stroke({{1,12},{1,3},{5,3},{7,5},{13,5},{13,12},{1,12}});break;
-    case 6:stroke({{1,8},{4,8},{6,3},{8,11},{10,5},{12,8},{14,8}});break;
-    case 7:stroke({{2,12},{2,8}});stroke({{5,12},{5,4}});stroke({{8,12},{8,6}});stroke({{11,12},{11,2}});break;
-    }
 }
 bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     using F=studio_ui::Canvas;
@@ -2167,15 +2233,12 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
         const bool nav=d.CtlID>=console_nav_base&&d.CtlID<console_nav_base+console_commands.size();
         if(nav&&button){
             const unsigned index=d.CtlID-console_nav_base;
-            // Other entries open tools; only the equalizer is the persistent workspace.
-            const bool current=index==0||(index==3&&a.show_phase);
-            const auto fill=disabled?palette::rail:down?palette::pressed_surface:studio_ui::hover_color(d.hwndItem,current?palette::active:palette::rail,palette::hover);
-            const auto ink=disabled?palette::disabled:current||highlighted?accent:muted;
+            const auto style=rail_style(d,a,w,height);
             c.clear(palette::rail);
-            c.menu_fill(2,1,w-4,height-2,fill,8);
-            if(current)c.menu_fill(2,(height-24)*.5f,3,24,accent,1.5f);
-            paint_console_nav_icon(c,index,(w-20.f)*.5f,(height-42.f)*.5f,ink,fill);
-            c.label(label,0,(height-42.f)*.5f+23,w,20,disabled?palette::disabled:current?palette::light:fg,F::caption,true);
+            c.menu_fill(2,1,w-4,height-2,style.fill,8);
+            if(style.current)c.menu_fill(2,(height-24)*.5f,3,24,accent,1.5f);
+            paint_console_nav_icon(c,index,style.x,style.y,style.ink,style.fill);
+            c.label(label,0,style.y+23,w,20,style.text,F::caption,true);
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
             const bool current=(d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic;
             c.clear(bg);

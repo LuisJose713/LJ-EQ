@@ -93,6 +93,20 @@ void verify(ConsoleLayout c){
 }
 } // namespace
 int main(){
+    // Keep every action within reach of the last dial. Inspect every
+    // height around row, caption and spacing changes through 8K.
+    for(int w:{900,991,992,1099,1100,1200,1366,1440,1600,1920,2560,3840,7680})
+        for(int h=610;h<=4320;++h){
+            const ConsoleLayout c{w,h};
+            const auto last=c.parameter(2);
+            const int gap=c.command(0).y-last.y-last.h;
+            check(gap>=6&&gap<=64);
+            for(unsigned k=0;k<6;++k){
+                const auto action=c.command(k);
+                check(contains(c.inspector(),action));
+                if(k>=2)check(action.y>=c.command(k-2).y+c.command(k-2).h+6);
+            }
+        }
     check(system_cpu_percent({0,0,0},{50,80,20})==50);
     check(system_cpu_percent({0,0,0},{100,100,0})==0);
     check(system_cpu_percent({0,0,0},{0,50,50})==100);

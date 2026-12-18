@@ -97,10 +97,14 @@ struct ConsoleLayout {
     constexpr ConsoleRect filter()const noexcept{
         const auto r=inspector();return {r.x+16,r.y+(r.h>=530?74:48),r.w-32,32};
     }
+    // Retain the existing minimum spacing on short panels. Keep the
+    // action block near its dials as the available height increases.
+    static constexpr int row_limit=128,action_gap_limit=64;
+    constexpr int parameters_top()const noexcept{return filter().y+40;}
     constexpr ConsoleRect parameter(unsigned i)const noexcept{
         if(i>2)return {};
-        const auto r=inspector();const int start=filter().y+40;
-        const int h=std::min(128,(command(0).y-6-start)/3);
+        const auto r=inspector();const int start=parameters_top();
+        const int h=std::min(row_limit,(command(0).y-6-start)/3);
         return {r.x+12,start+int(i)*h,r.w-24,h};
     }
     constexpr ConsoleRect dial(unsigned i)const noexcept{
@@ -115,7 +119,8 @@ struct ConsoleLayout {
         if(i>=6)return {};
         const auto r=inspector();const int w=(r.w-36)/2;
         const int gap=std::clamp((r.h-438)/12,0,14);
-        return {r.x+14+int(i%2)*(w+8),r.y+r.h-120-gap*2+int(i/2)*(37+gap),w,31};
+        const int top=std::min(r.y+r.h-120-gap*2,parameters_top()+3*row_limit+action_gap_limit);
+        return {r.x+14+int(i%2)*(w+8),top+int(i/2)*(37+gap),w,31};
     }
     constexpr ConsoleRect route()const noexcept{return {rail()+14,footer().y+35,117,29};}
     constexpr ConsoleRect test()const noexcept{return {rail()+138,footer().y+35,126,29};}

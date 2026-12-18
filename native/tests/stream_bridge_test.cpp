@@ -6,13 +6,38 @@
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("stream bridge regression");}
 void dither_test(){
-    const WaveFormat f{SampleType::pcm_integer,48000,2,16,16,4};
+    const WaveFormat f16{SampleType::pcm_integer,48000,2,16,16,4};
+    const WaveFormat f24{SampleType::pcm_integer,48000,2,24,24,6};
     const WaveFormat fl{SampleType::ieee_float,48000,2,32,32,8};
-    check(dither_supported(f)&&!dither_supported(fl));
-    std::array<float,2048> zero{};std::array<uint8_t,4096> bytes{};PcmDither d;
-    check(encode_wave_pcm(f,zero,bytes,1024,&d,1024));
-    unsigned nonzero=0;for(auto b:bytes)nonzero+=b!=0;check(nonzero>0);
-    check(encode_wave_pcm(f,zero,bytes,1024,&d,0));for(auto b:bytes)check(b==0);
+    check(dither_supported(f16)&&dither_supported(f24)&&!dither_supported(fl));
+    constexpr unsigned frames=1024;
+    std::array<float,frames*2> zero{};
+    std::array<uint8_t,frames*6> bytes{};
+    PcmDither d;
+    double sum[2]{},power[2]{};
+    unsigned different=0;
+    for(unsigned batch=0;batch<64;++batch){
+        check(encode_wave_pcm(f16,zero,std::span<uint8_t>(bytes).first(frames*4),frames,&d,frames));
+        for(unsigned i=0;i<frames;++i){
+            int sample[2]{};
+            for(unsigned ch=0;ch<2;++ch){
+                const auto offset=i*4+ch*2;
+                const unsigned raw=bytes[offset]|(unsigned(bytes[offset+1])<<8);
+                sample[ch]=raw>=32768?int(raw)-65536:int(raw);
+                check(std::abs(sample[ch])<=1);
+                sum[ch]+=sample[ch];power[ch]+=sample[ch]*sample[ch];
+            }
+            different+=sample[0]!=sample[1];
+        }
+    }
+    for(unsigned ch=0;ch<2;++ch){
+        check(std::abs(sum[ch]/(64.0*frames))<.02);
+        check(power[ch]/(64.0*frames)>.20&&power[ch]/(64.0*frames)<.30);
+    }
+    check(different>1000);
+    check(encode_wave_pcm(f16,zero,std::span<uint8_t>(bytes).first(frames*4),frames,&d,0));
+    for(unsigned i=0;i<frames*4;++i)check(bytes[i]==0);
+    check(encode_wave_pcm(f24,zero,bytes,frames,&d,frames));
     check(encode_wave_pcm(fl,zero,std::span<uint8_t>(bytes).first(0),0,&d,0));
 }
 int main(){

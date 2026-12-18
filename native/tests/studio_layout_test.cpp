@@ -87,6 +87,11 @@ int main(){
         check(d.px(MenuStyle::bar_height)>=d.px(MenuStyle::icon_size)+d.px(10));
         check(d.px(MenuStyle::bar_left)-d.px(MenuStyle::inset)-d.px(MenuStyle::icon_size)==d.px(MenuStyle::icon_gap));
     }
+    // Both menu renderers must expose mnemonics under the same conditions.
+    for(bool always:{false,true})for(bool alt:{false,true})for(bool no_accel:{false,true}){
+        check(MenuStyle::hide_mnemonics(true,always,alt,no_accel)==(!always&&!alt));
+        check(MenuStyle::hide_mnemonics(false,always,alt,no_accel)==no_accel);
+    }
     // Exercise fractional text widths, DPI rounding and extra OS padding.
     for(unsigned dpi:{96u,120u,144u,168u,192u,240u,288u,384u}){
         const DpiGeometry d{dpi};

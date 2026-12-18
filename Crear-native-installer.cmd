@@ -17,6 +17,7 @@ echo Close any running LJ-EQ Studio before installing the new version.
 cmake -S native -B native-installer-build -A x64 ^
   -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON ^
   -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON ^
+  -DLJEQ_WINDOWS_INSTALLER_OFFER_VB_CABLE=ON ^
   -DLJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO=ON ^
   -DLJEQ_WINDOWS_AUTO_DEVICE_ENROLL=OFF ^
   -DBUILD_TESTING=ON ^
@@ -62,7 +63,7 @@ echo Instalador generado en "%CD%\native-packages".
 echo Setup: "%LJEQ_SETUP%"
 echo Destino predeterminado: "%ProgramFiles%\LJ-EQ Studio".
 echo Incluye acceso desde Inicio, acceso directo opcional y desinstalador.
-echo Ofrece instalar Equalizer APO si falta; requiere confirmacion del usuario.
+echo Ofrece VB-CABLE para el motor de LJ-EQ y Equalizer APO como respaldo si faltan.
 echo No registra el APO propio ni sustituye motores existentes automaticamente.
 echo El instalador no tiene firma digital. Verifica en Windows antes de distribuir.
 echo APO propio compilado y pruebas locales completadas en native-installer-build\Release.

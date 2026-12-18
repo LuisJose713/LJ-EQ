@@ -20,6 +20,8 @@ on:
       - 'native/windows/studio_resources.rc'
       - 'native/windows/dependency_install.hpp'
       - 'native/windows/install-external-apo.ps1'
+      - 'native/windows/install-vb-cable.ps1'
+      - 'Crear-native-installer.cmd'
       - 'native/windows/build_version.hpp.in'
       - 'native/windows/studio_render.hpp'
       - 'native/windows/studio_chrome.hpp'
@@ -68,6 +70,9 @@ jobs:
           GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
+      - name: Test installer dependency policy offline without installing drivers
+        shell: powershell
+        run: ./native/tests/windows_dependencies_test.ps1
       - name: Configure native APO and test harnesses only
         shell: pwsh
         run: |

@@ -336,6 +336,7 @@ if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE AND NOT LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
 endif()
 option(LJEQ_WINDOWS_EDITOR_PREVIEW "Build the native Windows Studio" OFF)
 option(LJEQ_WINDOWS_INSTALLER_CANDIDATE "Build the unsigned Windows Studio setup (NSIS)" OFF)
+option(LJEQ_WINDOWS_INSTALLER_OFFER_VB_CABLE "Offer VB-CABLE Standard for the Studio DSP" OFF)
 option(LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO "Offer optional external APO installation during Studio setup" OFF)
 option(LJEQ_WINDOWS_AUTO_DEVICE_ENROLL "Experimental automatic third-party endpoint enrollment (lab only)" OFF)
 if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND (LJEQ_WINDOWS_APO_COM_TRIAL OR LJEQ_WINDOWS_EDITOR_PREVIEW))
@@ -516,8 +517,35 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     # for explicit in-app setup; only an opt-in installer offers it at install.
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" DESTINATION .)
     set(CPACK_VERBATIM_VARIABLES ON)
+    if(LJEQ_WINDOWS_INSTALLER_OFFER_VB_CABLE)
+      install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-vb-cable.ps1" DESTINATION .)
+      string(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+      IfSilent ljeq_cable_skip
+      SetRegView 64
+      ClearErrors
+      ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VBAudioVACMME" "ImagePath"
+      IfErrors ljeq_cable_offer
+      StrCmp $0 "" ljeq_cable_offer ljeq_cable_done
+      ljeq_cable_offer:
+      MessageBox MB_YESNO|MB_ICONQUESTION "¿Instalar VB-CABLE para usar el motor propio de LJ-EQ? Se descargará y verificará el controlador de VB-Audio (1,3 MB). Requiere reiniciar después.$\r$\n$\r$\nVB-CABLE es donationware. Puedes apoyar al autor en www.vb-cable.com." IDNO ljeq_cable_done
+      DetailPrint "Descargando y verificando VB-CABLE de VB-Audio..."
+      ClearErrors
+      ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-vb-cable.ps1"' $0
+      IfErrors ljeq_cable_failed
+      StrCmp $0 "0" ljeq_cable_done
+      StrCmp $0 "3010" 0 ljeq_cable_failed
+      MessageBox MB_OK|MB_ICONINFORMATION "VB-CABLE instalado. Reinicia Windows cuando termines. En Studio abre Audio > Ruta de audio y elige CABLE Output y tus audífonos. Pulsa Iniciar con cable y selecciona CABLE Input como salida de Windows."
+      Goto ljeq_cable_done
+      ljeq_cable_failed:
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio se instaló, pero no se pudo confirmar VB-CABLE. Vuelve a ejecutar el instalador con conexión o revisa Audio > Ruta de audio. Conserva tu salida actual."
+      ljeq_cable_done:
+      SetRegView 32
+      ClearErrors
+      ljeq_cable_skip:
+      ]=])
+    endif()
     if(LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO)
-      set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+      string(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
       IfSilent ljeq_apo_skip
       SetRegView 64
       ClearErrors
@@ -531,7 +559,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       StrCmp $0 "" ljeq_apo_check_default ljeq_apo_done
       ljeq_apo_check_default:
       IfFileExists "$PROGRAMFILES64\EqualizerAPO\*.*" ljeq_apo_done
-      MessageBox MB_YESNO|MB_ICONQUESTION "Install Equalizer APO 1.4.2 (external audio engine)? The official setup downloads about 12 MB. You will choose the audio devices in its setup. Existing audio effects will not be changed by LJ-EQ itself." IDNO ljeq_apo_done
+      MessageBox MB_YESNO|MB_ICONQUESTION "¿Instalar también Equalizer APO 1.4.2 como respaldo opcional? Su instalador oficial (12 MB) permite elegir los dispositivos. El motor de LJ-EQ con VB-CABLE funciona sin este respaldo." IDNO ljeq_apo_done
       ClearErrors
       ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-external-apo.ps1"' $0
       IfErrors ljeq_apo_failed

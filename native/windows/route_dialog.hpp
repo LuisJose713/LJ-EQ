@@ -13,6 +13,7 @@ struct RouteDialog {
     ljeq::Endpoint input, output;
     std::wstring default_name,apo_selector;
     bool apo_installed=false,apo_linked=false;
+    bool safety_limiter=true,output_dither=false;
     HBRUSH background=CreateSolidBrush(palette::canvas);
     HBRUSH field=CreateSolidBrush(palette::panel);
     ~RouteDialog(){if(background)DeleteObject(background);if(field)DeleteObject(field);}
@@ -81,6 +82,9 @@ inline bool update_route_status(HWND dlg,const RouteDialog& route){
             message=L"Esta combinación de dispositivos no está disponible. Actualiza la lista y vuelve a elegir.";
         }
     }
+    const bool dither_ok=ready&&output&&output->mix&&ljeq::dither_supported(*output->mix);
+    EnableWindow(GetDlgItem(dlg,IDC_ROUTE_DITHER),dither_ok);
+    if(!dither_ok)CheckDlgButton(dlg,IDC_ROUTE_DITHER,BST_UNCHECKED);
     SetDlgItemTextW(dlg,IDC_ROUTE_STATUS,message);
     EnableWindow(GetDlgItem(dlg,IDOK),ready);
     return ready;
@@ -133,6 +137,8 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_DRAWITEM&&lp&&draw_route_control(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*route))return TRUE;
         if(msg==WM_INITDIALOG||(msg==WM_COMMAND&&LOWORD(wp)==IDC_ROUTE_REFRESH)){
             if(msg==WM_INITDIALOG){
+                CheckDlgButton(dlg,IDC_ROUTE_LIMITER,route->safety_limiter?BST_CHECKED:BST_UNCHECKED);
+                CheckDlgButton(dlg,IDC_ROUTE_DITHER,BST_UNCHECKED);
                 BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
                 studio_ui::install_studio_chrome(dlg);
                 studio_heading(dlg,IDC_STUDIO_HEADING);
@@ -195,6 +201,8 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(update_route_status(dlg,*route)){
                 route->input=*selected_endpoint(dlg,IDC_ROUTE_INPUT,route->inputs);
                 route->output=*selected_endpoint(dlg,IDC_ROUTE_OUTPUT,route->outputs);
+                route->safety_limiter=IsDlgButtonChecked(dlg,IDC_ROUTE_LIMITER)==BST_CHECKED;
+                route->output_dither=IsDlgButtonChecked(dlg,IDC_ROUTE_DITHER)==BST_CHECKED;
                 EndDialog(dlg,IDOK);
             }
             return TRUE;

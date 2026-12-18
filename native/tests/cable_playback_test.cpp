@@ -110,6 +110,18 @@ void verify_startup(){
     REQUIRE(watchdog.status()==StreamFault::excessive_underrun);
     REQUIRE(bridge->playback_stats().missing_frames>rate/2);
 }
+void verify_optional_limiter(){
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
+        CablePlayback player;auto p=flat();
+        REQUIRE(player.start(rate,2,p,false));
+        std::array<float,512> pcm{};pcm.fill(.98f);
+        REQUIRE(ljeq_process(player.get(),pcm.data(),256)==LJEQ_OK);
+        for(float v:pcm)REQUIRE(v==.98f);
+        player.stop();REQUIRE(player.start(rate,2,p,true));pcm.fill(.98f);
+        REQUIRE(ljeq_process(player.get(),pcm.data(),256)==LJEQ_OK);
+        for(float v:pcm)REQUIRE(v<.892f);
+    }
+}
 void verify_control(){
     CablePlayback player;
     auto p=flat();p.domain=LJEQ_EQ_LR;
@@ -228,7 +240,7 @@ int main(int argc,char** argv){
         if(argc==2&&std::string_view(argv[1])=="--soak"){soak();return 0;}
         REQUIRE(argc==1);
         verify_startup();
-        verify_control();
+        verify_control();verify_optional_limiter();
         for(unsigned rate:{44100,48000,96000,192000})verify_bridge(rate);
         stress();
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}

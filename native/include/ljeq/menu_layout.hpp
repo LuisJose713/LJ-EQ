@@ -4,6 +4,10 @@
 namespace ljeq {
 // All dimensions in DIPs. Both drawing paths use the actual USER32 item
 // rectangle, which can be wider than the owner-drawn measurement.
+// Keep mnemonic visibility identical in Direct2D and GDI menu rendering.
+inline constexpr bool hide_mnemonics(bool bar,bool always_cues,bool alt_down,bool no_accel) noexcept {
+    return bar?(!always_cues&&!alt_down):no_accel;
+}
 struct MenuStyle {
     static constexpr int bar_height=30,popup_height=28;
     static constexpr int inset=8,icon_size=16,icon_gap=6;

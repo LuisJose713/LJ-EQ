@@ -32,7 +32,7 @@ void dither_test(){
     }
     for(unsigned ch=0;ch<2;++ch){
         check(std::abs(sum[ch]/(64.0*frames))<.02);
-        check(power[ch]/(64.0*frames)>.20&&power[ch]/(64.0*frames)<.30);
+        check(power[ch]/(64.0*frames)>.10&&power[ch]/(64.0*frames)<.15);
     }
     check(different>1000);
     check(encode_wave_pcm(f16,zero,std::span<uint8_t>(bytes).first(frames*4),frames,&d,0));

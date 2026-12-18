@@ -1,13 +1,15 @@
 # LJ-EQ Studio
 
+**Proyecto de uso personal.** LJ-EQ se desarrolla para el entorno de audio, los equipos y las necesidades de su propietario. No tiene como objetivo convertirse en un producto comercial, ofrecer soporte a terceros ni mantener un canal de distribución pública. Las compilaciones e instaladores se consideran artefactos personales de prueba/uso.
+
 Ecualizador paramétrico nativo C++20 para Windows x64. Hasta 16 bandas, DSP de doble precisión y perfiles locales.
 
-La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones verificadas, el estado de cada ruta y las pruebas pendientes en hardware. Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
+La [definición de uso personal](docs/PERSONAL-USE.md) fija las prioridades y los límites del proyecto. La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones verificadas, el estado de cada ruta y las pruebas pendientes en hardware. Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
 
 ## Versiones
 
 - **Código actual:** 0.6.5 (consulta [native/VERSION](native/VERSION)). Candidato de desarrollo.
-- **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). El canal de actualización conserva esa versión hasta publicar un paquete revisado y firmado.
+- **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). Se conserva como archivo histórico; no representa una promesa de soporte ni un canal de publicación activa.
 
 ## Construir en Windows
 
@@ -77,4 +79,4 @@ No es una extensión OEM lista para instalar.
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
 - Dynamic EQ y protección avanzada no deben confundirse con efectos activos en la ruta externa.
 
-Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). El canal público solo cambia con la publicación verificada; no subas un instalador QA como versión final. macOS nativo queda fuera de esta etapa.
+Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.

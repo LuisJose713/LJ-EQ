@@ -140,6 +140,40 @@ void check_rail(HWND window,unsigned index,bool active){
     check(painted==TRUE&&visible>=10,"sidebar icon visible above its label");
     check(marker!=CLR_INVALID&&(GetGValue(marker)>150)==active,"sidebar active indicator");
 }
+LRESULT CALLBACK count_position_reads(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
+    if(msg==TBM_GETPOS)++*reinterpret_cast<unsigned*>(data);
+    return DefSubclassProc(h,msg,wp,lp);
+}
+void check_fader_tracking(HWND window,HWND gain,HWND hz){
+    const auto slider=GetDlgItem(window,6423),neighbor=GetDlgItem(window,6420);
+    const auto original_gain=value(gain),original_hz=value(hz);
+    const auto move=[&](int tick,UINT code){
+        SendMessageW(slider,TBM_SETPOS,FALSE,tick);
+        SendMessageW(window,WM_VSCROLL,MAKEWPARAM(code,tick),reinterpret_cast<LPARAM>(slider));
+    };
+    move(120,TB_THUMBTRACK);
+    unsigned reads=0;
+    check(SetWindowSubclass(neighbor,count_position_reads,7,reinterpret_cast<DWORD_PTR>(&reads))!=FALSE,"observe neighboring fader");
+    // Rapid reversals across zero. Do not pump messages between positions.
+    for(int n=0;n<64;++n)move(n%2?390-n:70+n,TB_THUMBTRACK);
+    RemoveWindowSubclass(neighbor,count_position_reads,7);
+    check(!reads,"drag does not resync unrelated faders");
+    RECT client{},dirty{};
+    GetClientRect(slider,&client);
+    ValidateRect(slider,nullptr);
+    RECT narrow{0,0,2,client.bottom};
+    InvalidateRect(slider,&narrow,FALSE);
+    move(271,TB_THUMBTRACK);
+    check(GetUpdateRect(slider,&dirty,FALSE)&&EqualRect(&dirty,&client),"repaint the full custom cap beyond the native thumb strip");
+    check(std::abs(std::stod(value(gain))+3.1)<.0001&&value(hz)==original_hz,"gain follows the thumb before release");
+    const int expected=ljeq::dial_ticks-ljeq::dial_position(ljeq::DialKind::gain,-3.1);
+    check(SendMessageW(GetDlgItem(window,6441),TBM_GETPOS,0,0)==expected,"gain dial follows fast edits");
+    move(210,TB_THUMBPOSITION);
+    SendMessageW(window,WM_VSCROLL,TB_ENDTRACK,reinterpret_cast<LPARAM>(slider));
+    check(std::abs(std::stod(value(gain))-3.)<.0001,"release keeps the final fader position");
+    SendMessageW(window,WM_COMMAND,400,0);
+    check(value(gain)==original_gain&&value(hz)==original_hz,"one undo restores the entire fader gesture");
+}
 void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     KillTimer(nullptr,timer);
     HWND window=nullptr;
@@ -496,6 +530,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         auto graphic=console;graphic.graphic=true;
         check(within(6420,graphic.bank())&&within(6450,graphic.bank()),"faders view expands the bank");
         check(value(hz)==prior_hz&&value(gain)==prior_gain,"view switch preserves selection and gain");
+        check_fader_tracking(window,gain,hz);
         const auto dial=GetDlgItem(window,6441);
         check(dial!=nullptr,"crear perilla de ganancia");
         check(IsWindowVisible(dial),"perilla de ganancia visible");

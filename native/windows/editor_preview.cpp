@@ -1117,7 +1117,7 @@ void cancel_audio_probe(App& a){
     sync_console_bank(a);
     a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
 }
-void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
+void publish_editor_change(App& a,HWND typing){
     keep_current_device_curve(a);
     cancel_audio_probe(a);
     a.system_dirty=true;
@@ -1127,6 +1127,9 @@ void refresh(HWND hwnd,App& a,bool selected_only=false,HWND typing=nullptr){
     a.curve_valid=false;
     if(a.session.running())a.session_pending=true;
     if(a.live.active())a.live.update(advanced(a));
+}
+void refresh(HWND hwnd,App& a,HWND typing=nullptr){
+    publish_editor_change(a,typing);
     set_text_if_changed(a.dynamic_button,advanced(a).dynamic_enabled()?L"Dinámica activa":L"EQ dinámica");
     set_text_if_changed(a.domain_button,a.domain==LJEQ_EQ_LR?L"EQ L/R":a.domain==LJEQ_EQ_MS?L"EQ M/S":L"EQ estéreo");
     set_text_if_changed(a.channel_button,a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):L"Enlazados");
@@ -2004,7 +2007,7 @@ bool commit_band_edit(HWND hwnd,App& a,const ljeq_settings_v1& settings,bool rec
     if(record)a.history.record(before);
     a.active_preset=0;
     a.saved_name.clear();
-    refresh(hwnd,a,true,typing);
+    refresh(hwnd,a,typing);
     return true;
 }
 void edit_field(HWND hwnd,App& a,HWND field){
@@ -2085,8 +2088,14 @@ bool graph_key(HWND hwnd,App& a,WPARAM key){
 // sustained stream of mouse messages. Pull only the already published audio
 // snapshot at a bounded cadence; never run FFT, route discovery or restart
 // the audio stream from a mouse handler.
-void drag_visual_tick(HWND hwnd,App& a){
+bool drag_frame_due(App& a){
     const auto now=std::chrono::steady_clock::now();
+    if(now<a.next_drag_visual)return false;
+    a.next_drag_visual=now+std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double,std::milli>(ljeq::display_paint_interval_ms(a.display_hz)));
+    return true;
+}
+void drag_visual_tick(HWND hwnd,App& a){
     const auto meter_now=GetTickCount64();
     if(meter_now>=a.next_drag_meter){
         a.next_drag_meter=meter_now+50;
@@ -2098,11 +2107,29 @@ void drag_visual_tick(HWND hwnd,App& a){
                 current.audio:ljeq::StudioSession::Reading{});
         }
     }
-    if(now<a.next_drag_visual)return;
-    a.next_drag_visual=now+std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double,std::milli>(ljeq::display_paint_interval_ms(a.display_hz)));
+    if(!drag_frame_due(a))return;
     InvalidateRect(hwnd,nullptr,FALSE);
     UpdateWindow(hwnd);
+}
+// The first tick selected the band, updated history and synced the bank.
+// While that same thumb is moving, only its gain can change. Publish every
+// value immediately, even between display frames. Let Windows coalesce
+// the curve repaint, and never drive the captured thumb from the model.
+bool continue_band_gain(HWND hwnd,App& a,const ljeq_settings_v1& settings){
+    if(!a.model.edit(settings))return false;
+    publish_editor_change(a,nullptr);
+    const double gain=settings.bands[a.selected].gain_db;
+    a.syncing_fields=true;
+    set_number(a.gain,gain);
+    if(const auto dial=a.precision_dials[1]){
+        const int tick=ljeq::dial_ticks-ljeq::dial_position(ljeq::DialKind::gain,gain);
+        SendMessageW(dial,TBM_SETPOS,FALSE,tick);
+        InvalidateRect(dial,nullptr,FALSE);
+    }
+    a.syncing_fields=false;
+    queue_session(hwnd,a);
+    if(drag_frame_due(a))InvalidateRect(hwnd,nullptr,FALSE);
+    return true;
 }
 void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
@@ -3502,7 +3529,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(!studio(hwnd).graphic||!IsWindowVisible(child)){a->band_tracking=-1;return 0;}
         const unsigned i=static_cast<unsigned>(found-a->band_faders.begin());
         const auto code=LOWORD(wp);
-        if(code==TB_ENDTRACK){a->band_tracking=-1;submit_system_profile(*a,true);return 0;}
+        if(code==TB_ENDTRACK){
+            a->band_tracking=-1;
+            submit_system_profile(*a,true);
+            InvalidateRect(child,nullptr,FALSE);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
         auto settings=a->model.draft();
         if(a->syncing_fields||!a->session_ready||i>=settings.count||settings.bypass||!settings.bands[i].enabled||a->solo||a->audio_probe||a->dragging){
             a->band_tracking=-1;fields(*a);return 0;
@@ -3511,11 +3544,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto db=std::clamp(24.-double(SendMessageW(child,TBM_GETPOS,0,0))/10.,-24.,24.);
         if(db!=settings.bands[i].gain_db){
             const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
+            const bool continuing=grouped&&a->band_tracking==int(i)&&a->selected==i;
             a->selected=i;settings.bands[i].gain_db=db;
-            if(commit_band_edit(hwnd,*a,settings,!grouped||a->band_tracking!=int(i)))a->band_tracking=grouped?int(i):-1;
-            else fields(*a);
+            const bool accepted=continuing?continue_band_gain(hwnd,*a,settings):commit_band_edit(hwnd,*a,settings,true);
+            if(accepted){
+                a->band_tracking=grouped?int(i):-1;
+                if(!continuing)a->next_drag_visual={};
+            }else fields(*a);
+            InvalidateRect(child,nullptr,FALSE);
         }
-        if(code!=TB_THUMBTRACK)a->band_tracking=-1;
+        if(code!=TB_THUMBTRACK){
+            a->band_tracking=-1;
+            if(code==TB_THUMBPOSITION)InvalidateRect(hwnd,nullptr,FALSE);
+        }
         return 0;
     }
     case WM_HSCROLL:{

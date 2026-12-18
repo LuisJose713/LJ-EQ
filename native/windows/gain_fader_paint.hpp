@@ -13,6 +13,11 @@ namespace studio_ui {
 // Translate the initial click on the visible cap, keeping native tracking,
 // page clicks, keyboard increments, capture and accessibility intact.
 inline LRESULT CALLBACK fader_hit(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    // The native thumb can be left-aligned. Its dirty strip does not cover
+    // our centered cap, shadow and zero-to-gain fill. Expand the update
+    // region before the trackbar calls BeginPaint, for this child only.
+    if(msg==WM_PAINT&&GetUpdateRect(h,nullptr,FALSE))InvalidateRect(h,nullptr,FALSE);
+    if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,fader_hit,id);
     else {
         DWORD_PTR hot=0;
@@ -50,7 +55,6 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
         if(r.right<=r.left||r.bottom<=r.top)return;
         if(auto brush=CreateSolidBrush(color)){FillRect(d.hdc,&r,brush);DeleteObject(brush);}
     };
-    fill(client,background);
     const bool enabled=IsWindowEnabled(h)!=FALSE;
     DWORD_PTR hover_state=0;
     const bool hot=enabled&&GetWindowSubclass(h,fader_hit,1,&hover_state)&&hover_state;
@@ -90,15 +94,17 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                 painted=canvas.end()&&BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY);
             }
             if(!painted){
+                fill(client,background);
                 fill(RECT{x-px(2),top,x+px(2),bottom},track);
                 fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
                 fill(RECT{x-px(15),y-px(7),x+px(15),y+px(7)},!enabled?palette::rule:selected?accent:hot?palette::muted:palette::steel);
                 fill(RECT{x-px(12),y,x+px(12),y+px(1)},selected?track:palette::silver);
             }
-        }
+        }else fill(client,background);
         if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}
         return CDRF_SKIPDEFAULT;
     }
+    fill(client,background);
     const int left=std::clamp(static_cast<int>(channel.left),static_cast<int>(client.left),static_cast<int>(client.right));
     const int right=std::clamp(static_cast<int>(channel.right),left,static_cast<int>(client.right));
     if(right>left){

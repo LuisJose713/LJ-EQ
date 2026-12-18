@@ -38,6 +38,30 @@ int main(){
     constexpr wchar_t repeated[]=L"{00000000-1111-2222-3333-444444444444}\0{00000000-1111-2222-3333-444444444444}\0";
     constexpr wchar_t empty[]={0,0};
     constexpr wchar_t own_composite[]=L"{4E3B829F-02FA-4B9D-B8E3-546623F1F96C}\0";
+    // Replay successive observations on a single endpoint. An incomplete
+    // or conflicting chain must never enable two equalizers.
+    auto scan=[](std::span<const wchar_t> endpoint, unsigned extra=0,
+                 std::span<const wchar_t> value={}, unsigned skip=0){
+        MonitoredEffects monitor;
+        for(auto slot:ljeq::effects::slots){
+            if(slot.id==skip)continue;
+            if(slot.id==extra)monitor.record(slot,value.empty()?SlotRead::unknown:SlotRead::present,value);
+            else if(slot.id==15&&!endpoint.empty())monitor.record(slot,SlotRead::present,endpoint);
+            else monitor.record(slot,SlotRead::absent);
+        }
+        return monitor;
+    };
+    check(scan(own_composite).isolated());
+    check(allow_external_profile(scan({}).presence()));
+    check(!allow_external_profile(scan({},7).presence()));
+    check(!allow_external_profile(scan({},0,{},15).presence()));
+    for(const auto& observation:{scan(mixed),scan(own_composite,7,other),scan(own_composite,5,own),
+            scan(own_composite,14),scan(own_composite,0,{},7),scan({},13,own_composite),
+            scan({},7,own),scan(own_composite,1,std::span(own).first(38))}){
+        check(observation.presence()==NativePresence::present);
+        check(!observation.isolated()&&!allow_external_profile(observation.presence()));
+    }
+    check(scan(std::span(own_composite).first(39)).presence()==NativePresence::unknown);
     Inventory isolated;isolated.record(SlotRead::present,own_composite,true);
     check(isolated_endpoint_chain(isolated,SlotRead::absent,SlotRead::present,own_composite));
     check(!isolated_endpoint_chain(isolated,SlotRead::present,SlotRead::present,own_composite));

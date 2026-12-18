@@ -1,4 +1,5 @@
 #include "../windows/route_dialog.hpp"
+#include "../windows/default_output.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -60,6 +61,29 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
 
 int main(){
     try{
+        studio_ui::DefaultReading current;
+        current.id=L"{0.0.0.00000000}.{00000000-1111-2222-3333-a44444444444}";
+        current.guid="{00000000-1111-2222-3333-A44444444444}";
+        current.rate=48000;current.channels=2;current.endpoint_ready=true;
+        current.native=ljeq::deployment::NativePresence::present;
+        current.effect=studio_ui::EndpointEffect::absent;current.isolated_native=true;
+        const studio_ui::NativeScanBinding binding(current);
+        current.status=E_FAIL; // A loopback error alone doesn't change playback.
+        check(binding.matches(current)&&current.native_trial_possible(),"meter error preserves native session");
+        auto changed=current;
+        changed.rate=96000;check(!binding.matches(changed),"expire old format on same endpoint");
+        changed=current;changed.channels=1;check(!binding.matches(changed),"expire channel change");
+        changed=current;changed.guid.clear();check(!binding.matches(changed)&&!changed.native_trial_possible(),"missing endpoint GUID");
+        changed=current;changed.guid[1]='1';check(!changed.native_trial_possible(),"other output's registry inventory");
+        changed=current;changed.id[3]=L'1';check(!changed.native_trial_possible(),"capture endpoint");
+        changed=current;changed.isolated_native=false;check(!binding.matches(changed)&&!changed.native_trial_possible(),"mixed effects");
+        changed=current;changed.native=ljeq::deployment::NativePresence::unknown;
+        check(!binding.matches(changed)&&!changed.native_trial_possible(),"unknown inventory");
+        for(auto effect:{studio_ui::EndpointEffect::disabled,studio_ui::EndpointEffect::unknown,
+                         studio_ui::EndpointEffect::pre_mix,studio_ui::EndpointEffect::post_mix}){
+            changed=current;changed.effect=effect;
+            check(!binding.matches(changed)&&!changed.native_trial_possible(),"changed external effect");
+        }
         using studio_ui::live_detail::StopSignal;
         using studio_ui::live_detail::Event;
         std::stop_source source;

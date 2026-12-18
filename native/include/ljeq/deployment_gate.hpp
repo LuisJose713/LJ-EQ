@@ -138,6 +138,36 @@ inline Preference preferred_engine(const Inventory& i,const HandoffEvidence& e) 
 // A native fault never authorizes changing OEM registrations or enabling
 // effects; the existing external route must already be usable.
 enum class NativePresence { unknown, absent_in_inspected_slots, present };
+// The monitor already reads every FX slot. Keep the evidence needed to
+// revoke an isolated trial even when the device ID and mix do not change.
+// Presence alone still blocks external EQ, including on mixed chains.
+class MonitoredEffects {
+    Inventory inventory;
+    std::size_t next=0;
+    SlotRead legacy=SlotRead::unknown,composite=SlotRead::unknown;
+    std::array<wchar_t,Inventory::system_clsid.size()+2> chain{};
+public:
+    void record(effects::Slot slot,SlotRead status,std::span<const wchar_t> data={}) noexcept {
+        if(next>=effects::slots.size()||effects::slots[next].id!=slot.id||
+           effects::slots[next].composite!=slot.composite)inventory.complete=false;
+        ++next;
+        inventory.record(status,data,slot.composite);
+        if(slot.id==7)legacy=status;
+        if(slot.id==15){
+            composite=status;
+            if(status==SlotRead::present&&data.size()==chain.size())
+                std::copy(data.begin(),data.end(),chain.begin());
+        }
+    }
+    NativePresence presence() const noexcept {
+        if(inventory.native)return NativePresence::present;
+        return next==effects::slots.size()&&inventory.complete?
+            NativePresence::absent_in_inspected_slots:NativePresence::unknown;
+    }
+    bool isolated() const noexcept {
+        return next==effects::slots.size()&&isolated_endpoint_chain(inventory,legacy,composite,chain);
+    }
+};
 inline bool allow_external_profile(NativePresence presence) noexcept {
     return presence==NativePresence::absent_in_inspected_slots;
 }

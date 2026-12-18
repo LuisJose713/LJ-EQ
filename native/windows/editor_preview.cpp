@@ -494,7 +494,7 @@ struct App {
 #ifdef LJEQ_NATIVE_PREFLIGHT
     std::future<ljeq::windows::NativePreflightReport> native_scan;
     std::optional<ljeq::windows::NativePreflightReport> native_report;
-    std::wstring native_requested;
+    studio_ui::NativeScanBinding native_requested;
     ULONGLONG native_retry=0;
     std::unique_ptr<ljeq::windows::StudioNativeRoute> native_route;
     bool native_lab_failed=false;
@@ -2436,18 +2436,23 @@ bool pause_default(HWND hwnd,App& a){
 #ifdef LJEQ_NATIVE_PREFLIGHT
 // One bounded outstanding scan, with no HWND or App pointer in the worker.
 // The future from packaged_task never blocks the GUI on destruction.
-void native_scan_tick(App& a,const std::wstring& current,bool refresh=false){
+void native_scan_tick(App& a,const studio_ui::DefaultReading& reading,bool refresh=false){
     try{
+        const auto& current=reading.id;
+        if(!a.native_requested.matches(reading)){
+            a.native_report.reset();
+            a.native_requested={};
+        }
         if(a.native_scan.valid()){
             if(a.native_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
             a.native_report=a.native_scan.get();
-            if(a.native_report->code==5||a.native_report->endpoint!=current)a.native_report.reset();
+            if(!a.native_requested.matches(reading)||a.native_report->code==5||a.native_report->endpoint!=current)a.native_report.reset();
         }
         if(current.empty())return;
         const auto now=GetTickCount64();
-        if(!refresh&&current==a.native_requested&&
+        if(!refresh&&a.native_requested.matches(reading)&&
            (a.native_report&&a.native_report->endpoint==current||now<a.native_retry))return;
-        a.native_requested=current;a.native_report.reset();a.native_retry=now+10000;
+        a.native_requested=studio_ui::NativeScanBinding(reading);a.native_report.reset();a.native_retry=now+10000;
         std::packaged_task<ljeq::windows::NativePreflightReport()> task([]{return ljeq::windows::inspect_native_audio();});
         auto future=task.get_future();
         std::thread worker(std::move(task));worker.detach();
@@ -2455,10 +2460,11 @@ void native_scan_tick(App& a,const std::wstring& current,bool refresh=false){
     }catch(...){a.native_report.reset();a.native_retry=GetTickCount64()+10000;}
 }
 void native_status_dialog(HWND hwnd,App& a){
-    const auto current=a.monitor.read().id;
-    native_scan_tick(a,current);
+    const auto shown=a.monitor.read();
+    const auto& current=shown.id;
+    native_scan_tick(a,shown);
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
-        const bool candidate=a.native_report->code==0&&a.native_report->lab_candidate;
+        const bool candidate=a.native_report->code==0&&a.native_report->lab_candidate&&shown.native_trial_possible();
         auto detail=std::wstring(L"Motor preferido: LJ-EQ nativo, cuando esté certificado y operativo.\r\nMotor de respaldo: Equalizer APO.\r\n"
             L"El instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n");
         const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,current);
@@ -2476,8 +2482,7 @@ void native_status_dialog(HWND hwnd,App& a){
                 L"Probar",L"Cancelar",true)!=IDYES)return;
             const auto m=a.monitor.read();
             if(a.native_lab||a.live.active()||a.session.running()||a.dependency.running()||a.dependency_prompt||
-               m.id!=current||m.native!=ljeq::deployment::NativePresence::present||!m.endpoint_ready||m.cable||
-               !ljeq::deployment::output_format(m.rate,m.channels).supported()
+               !studio_ui::NativeScanBinding(shown).matches(m)||!m.native_trial_possible()
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
                ||a.auto_enroll.running()
 #endif
@@ -2494,8 +2499,7 @@ void native_status_dialog(HWND hwnd,App& a){
                 return;
             }
             const auto after=a.monitor.read();
-            if(after.id!=current||after.rate!=m.rate||after.channels!=m.channels||
-               after.native!=ljeq::deployment::NativePresence::present||!after.endpoint_ready||after.cable){
+            if(!studio_ui::NativeScanBinding(m).matches(after)||!after.native_trial_possible()){
                 studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió mientras se preparaba la prueba. Revisa Audio.",L"Entendido");
                 a.system_dirty=true;return;
             }
@@ -2518,7 +2522,7 @@ void native_status_dialog(HWND hwnd,App& a){
         }
         detail+=L"\r\n\r\nNOT READY se refiere únicamente al APO propio experimental. Para el motor externo, consulta Audio > Diagnóstico y Ayuda > Copiar diagnóstico del motor.";
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
-        if(choice==IDYES)native_scan_tick(a,a.monitor.read().id,true);
+        if(choice==IDYES)native_scan_tick(a,a.monitor.read(),true);
     }else studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",
         L"Analizando la salida de Windows en segundo plano. Vuelve a abrir este diagnóstico cuando esté disponible. No se han modificado los controladores.",L"Entendido");
 }
@@ -2689,7 +2693,10 @@ void monitor_tick(HWND hwnd,App& a){
         return;
     }
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    if(!a.minimized)native_scan_tick(a,m.id);
+    if(!a.minimized)native_scan_tick(a,m);
+    else if(!a.native_requested.matches(m)){
+        a.native_report.reset();a.native_requested={};
+    }
 #endif
     const bool ready=m.status==S_OK&&m.rate&&m.channels;
     // Loopback is a meter, not the playback effect. A transient capture failure
@@ -2742,10 +2749,10 @@ void monitor_tick(HWND hwnd,App& a){
         // Optional loopback may restart or fail without affecting playback.
         // The native route independently revalidates endpoint and format.
         if(a.native_route&&!a.native_lab_failed&&
-           (!m.endpoint_ready||m.cable||!format_known||!a.native_route->observe(m.id,m.rate,m.channels))){
+           (!m.native_trial_possible()||!a.native_route->observe(m.id,m.rate,m.channels))){
             a.native_route->stop();a.native_lab_failed=true;
         }
-        if(!a.native_route&&!a.native_lab_failed&&m.endpoint_ready&&!m.cable&&format_known&&identified){
+        if(!a.native_route&&!a.native_lab_failed&&m.native_trial_possible()&&identified){
             try{
                 a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(m.id,m.rate,m.channels);
                 if(!a.native_route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint))
@@ -2762,7 +2769,8 @@ void monitor_tick(HWND hwnd,App& a){
             // Recheck registration only after a terminal worker failure and
             // a viable, already linked external route. Never re-enable a
             // possibly live native stage or force enrollment as recovery.
-            if(!stopped.running&&same&&normal_engine_selection(a,current).engine==ljeq::deployment::RuntimeEngine::external){
+            if(!stopped.running&&same&&current.matches_render_guid()&&
+               normal_engine_selection(a,current).engine==ljeq::deployment::RuntimeEngine::external){
                 using namespace ljeq::deployment;
                 const auto fresh=studio_ui::native_presence(current.guid);
                 const auto latest=a.monitor.read();
@@ -3030,7 +3038,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nResource sample monotonic ms: "+std::to_wstring(GetTickCount64());
         report+=L"\r\nResource counters exclude the Windows audio engine and external APO host.";
 #ifdef LJEQ_NATIVE_PREFLIGHT
-        if(a.native_report&&!a.live.active()&&!a.session.running()){
+        if(a.native_report&&a.native_requested.matches(m)&&!a.live.active()&&!a.session.running()){
             const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,m.id);
             if(!stages.empty())report+=L"\r\nLast native preflight (historical read-only evidence): "+stages;
         }

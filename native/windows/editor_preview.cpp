@@ -3096,12 +3096,14 @@ void toggle_route(HWND hwnd,App& a){
         if(a.domain&&route.input.mix->channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
         if(!pause_default(hwnd,a))return;
         const auto settings=a.model.draft();a.live_rate=route.input.mix->rate;a.curve_valid=false;
-        if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,advanced(a))){
+        if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,advanced(a),route.safety_limiter,route.output_dither)){
             finish_route(hwnd,a,L"No se pudo iniciar la ruta");return;
         }
         const auto& fmt=*route.output.mix;
         a.live_device=route.output.name;
-        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
+        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales · SRC adaptativo";
+        a.live_format+=route.safety_limiter?L" · Limitador -1 dBFS":L" · Sin limitador";
+        if(route.output_dither)a.live_format+=L" · TPDF";
         if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
         SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.domain_button,a.live.supports_split());EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
     }catch(...){finish_route(hwnd,a,L"Error al configurar la ruta de audio");}

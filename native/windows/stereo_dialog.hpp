@@ -41,8 +41,13 @@ inline void update_values(HWND dlg,State& s){
     wchar_t label[64]{};
     if(s.balance==0)wcscpy_s(label,L"Centro");
     else swprintf_s(label,L"%ls %d%%",s.balance<0?L"Izq.":L"Der.",s.balance<0?-s.balance:s.balance);
-    SetDlgItemTextW(dlg,IDC_BALANCE_VALUE,label);
-    swprintf_s(label,L"%d%%",s.width);SetDlgItemTextW(dlg,IDC_WIDTH_VALUE,label);
+    const auto changed=[&](int id){
+        wchar_t current[64]{};
+        GetDlgItemTextW(dlg,id,current,64);
+        if(std::wcscmp(current,label)!=0)SetDlgItemTextW(dlg,id,label);
+    };
+    changed(IDC_BALANCE_VALUE);
+    swprintf_s(label,L"%d%%",s.width);changed(IDC_WIDTH_VALUE);
 }
 inline void set_values(HWND dlg,State& s,unsigned mode,int balance,int width){
     s.mode=mode;s.balance=balance;s.width=width;
@@ -90,6 +95,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         studio_heading(dlg,IDC_STEREO_TITLE);
         s->title=CreateFontW(-px(dlg,23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         if(s->title)SendDlgItemMessageW(dlg,IDC_STEREO_TITLE,WM_SETFONT,reinterpret_cast<WPARAM>(s->title),TRUE);
+        for(int id:{IDC_BALANCE,IDC_WIDTH})install_trackbar_paint(GetDlgItem(dlg,id));
         SendDlgItemMessageW(dlg,IDC_BALANCE,TBM_SETRANGE,TRUE,MAKELONG(static_cast<WORD>(-100),100));
         SendDlgItemMessageW(dlg,IDC_WIDTH,TBM_SETRANGE,TRUE,MAKELONG(0,150));
         for(int id:{IDC_BALANCE,IDC_WIDTH}){

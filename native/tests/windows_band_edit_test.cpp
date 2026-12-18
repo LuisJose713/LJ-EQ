@@ -2,6 +2,9 @@
 #include "../windows/child_layout.hpp"
 #include "../windows/studio_theme.hpp"
 #include "../windows/profile_dialog.hpp"
+#include "../windows/dynamic_dialog.hpp"
+#include "../windows/hifi_workspace_window.hpp"
+#include <initializer_list>
 #ifdef LJEQ_NATIVE_PREFLIGHT
 #include "../windows/native_advanced_dialog.hpp"
 #endif
@@ -112,10 +115,9 @@ void check_hidden_layout(HWND parent,HWND hidden){
     RemoveWindowSubclass(hidden,count_child_shows,1);
     check(!shows&&!(GetWindowLongPtrW(hidden,GWL_STYLE)&WS_VISIBLE),"repeated layout never exposes hidden control");
 }
-// The system trackbar brush must never replace the previous frame while
-// Windows moves the three inspector dials and the master gain control.
-void check_resize_background(HWND window){
-    for(int id:{6440,6441,6442,126}){
+// Check the actual child controls without capturing the desktop.
+void check_resize_background(HWND window,std::initializer_list<int> ids={6440,6441,6442,126}){
+    for(int id:ids){
         auto h=GetDlgItem(window,id);
         RECT r{};
         check(h&&IsWindowVisible(h)&&GetClientRect(h,&r)&&r.right>1&&r.bottom>1,"visible resize control");
@@ -130,6 +132,81 @@ void check_resize_background(HWND window){
         SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(h,screen);
         check(handled&&pixel==RGB(0,0,0),"resize preserves the existing trackbar frame");
     }
+}
+void check_panel_bounds(HWND panel){
+    RECT client{};
+    check((GetWindowLongPtrW(panel,GWL_STYLE)&WS_CLIPCHILDREN)&&GetClientRect(panel,&client),
+          "panel clips background around controls");
+    std::vector<RECT> bounds;
+    for(HWND h=GetWindow(panel,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT)){
+        if(!(GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE))continue;
+        RECT r{};check(GetWindowRect(h,&r)!=FALSE,"read panel child");
+        MapWindowPoints(nullptr,panel,reinterpret_cast<POINT*>(&r),2);
+        check(!IsRectEmpty(&r)&&r.left>=0&&r.top>=0&&r.right<=client.right&&r.bottom<=client.bottom,
+              "visible control inside panel");
+        for(const auto& other:bounds){
+            RECT overlap{};
+            if(IntersectRect(&overlap,&r,&other)){
+                std::cerr<<"Overlapping control "<<GetDlgCtrlID(h)<<"\n";
+                check(false,"overlapping controls");
+            }
+        }
+        bounds.push_back(r);
+    }
+    check(!bounds.empty(),"panel has controls");
+}
+void check_dialog(HWND owner,int resource,DLGPROC proc,void* state){
+    const auto panel=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(resource),
+                                        owner,proc,reinterpret_cast<LPARAM>(state));
+    check(panel!=nullptr,"create Studio dialog");
+    struct Cleanup{HWND h;~Cleanup(){DestroyWindow(h);}} cleanup{panel};
+    ShowWindow(panel,SW_SHOWNOACTIVATE);
+    RedrawWindow(panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    check_panel_bounds(panel);
+    if(resource==IDD_STEREO)check_resize_background(panel,{IDC_BALANCE,IDC_WIDTH});
+}
+BOOL CALLBACK find_hifi(HWND h,LPARAM output){
+    wchar_t name[64]{};GetClassNameW(h,name,64);
+    if(lstrcmpW(name,L"LJEQHiFiWorkspace"))return TRUE;
+    *reinterpret_cast<HWND*>(output)=h;return FALSE;
+}
+LRESULT CALLBACK observe_band_label(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
+    if(msg==WM_SETTEXT)++*reinterpret_cast<unsigned*>(data);
+    return DefSubclassProc(h,msg,wp,lp);
+}
+void check_secondary_windows(HWND owner){
+    ljeq_settings_v1 settings{};
+    check(ljeq_defaults(&settings,sizeof(settings))==LJEQ_OK,"dialog test defaults");
+    studio_ui::stereo_detail::State stereo(settings);
+    check_dialog(owner,IDD_STEREO,studio_ui::stereo_detail::proc,&stereo);
+    studio_ui::dynamic_detail::State dynamics{{},settings,48000,0};
+    check_dialog(owner,IDD_DYNAMIC,studio_ui::dynamic_detail::proc,&dynamics);
+    studio_ui::message_detail::State message{L"Test",L"Preview",L"OK",nullptr,false};
+    check_dialog(owner,IDD_STUDIO_MESSAGE,studio_ui::message_detail::proc,&message);
+    studio_ui::profile_picker::State profile{false,{}};
+    check_dialog(owner,IDD_PROFILE_PICKER,studio_ui::profile_picker::proc,&profile);
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    studio_ui::native_advanced_detail::State advanced{{},48000};
+    check_dialog(owner,IDD_NATIVE_ADVANCED,studio_ui::native_advanced_detail::proc,&advanced);
+#endif
+    // Empty directory keeps this fixture independent of all saved profiles.
+    studio_ui::HiFiWorkspaceWindow workspace;
+    check(workspace.show(owner,{}),"open offline Hi-Fi workspace");
+    HWND panel=nullptr;
+    EnumThreadWindows(GetCurrentThreadId(),find_hifi,reinterpret_cast<LPARAM>(&panel));
+    check(panel&&GetWindow(panel,GW_OWNER)==owner,"owned Hi-Fi panel");
+    check_panel_bounds(panel);
+    check_resize_background(panel,{177});
+    const auto slider=GetDlgItem(panel,177),band=GetDlgItem(panel,140);
+    unsigned rewrites=0;
+    check(SetWindowSubclass(band,observe_band_label,8,reinterpret_cast<DWORD_PTR>(&rewrites))!=FALSE,"observe Hi-Fi label");
+    for(int position:{180,120,210,150}){
+        SendMessageW(slider,TBM_SETPOS,TRUE,position);
+        SendMessageW(panel,WM_HSCROLL,TB_THUMBTRACK,reinterpret_cast<LPARAM>(slider));
+    }
+    SendMessageW(panel,WM_HSCROLL,TB_ENDTRACK,reinterpret_cast<LPARAM>(slider));
+    RemoveWindowSubclass(band,observe_band_label,8);
+    check(!rewrites&&value(GetDlgItem(panel,173)).find(L"-9.0")!=std::wstring::npos,"Hi-Fi updates gain independently");
 }
 // Exercise the owner-draw callback independently of window occlusion.
 // Sample only the icon box, excluding the button label and active bar.
@@ -592,6 +669,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(GetDlgItem(window,6450))!=L"01","frequency preference restored");
         SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
         check(!IsWindowVisible(GetDlgItem(window,6420))&&value(hz)==prior_hz&&value(gain)==prior_gain,"return to parametric view");
+        check_secondary_windows(window);
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
     PostMessageW(window,WM_CLOSE,0,0);

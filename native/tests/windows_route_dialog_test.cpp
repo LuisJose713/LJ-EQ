@@ -27,6 +27,10 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto input=GetDlgItem(dlg,IDC_ROUTE_INPUT),output=GetDlgItem(dlg,IDC_ROUTE_OUTPUT);
         auto start=GetDlgItem(dlg,IDOK);
         check(input&&output&&start,"missing route controls");
+        check((GetWindowLongPtrW(dlg,GWL_STYLE)&WS_CLIPCHILDREN)!=0,"audio dialog preserves child backgrounds");
+        RECT first{},second{},overlap{};
+        check(GetWindowRect(input,&first)&&GetWindowRect(output,&second)&&!IntersectRect(&overlap,&first,&second),
+              "endpoint selectors remain distinct");
 
         studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,{});
         studio_ui::set_endpoints(dlg,IDC_ROUTE_OUTPUT,route.outputs,EndpointList{{phones,other}});

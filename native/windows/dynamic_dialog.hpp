@@ -61,6 +61,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         }
         install_studio_field(GetDlgItem(dlg,IDC_DYN_SLOT),true);
         install_studio_field(GetDlgItem(dlg,IDC_DYN_ENABLE),false);
+        SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),px(dlg,24));
         SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_SETITEMHEIGHT,0,px(dlg,25));
         for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
             wchar_t label[32]{};swprintf_s(label,L"Banda dinámica %u",i+1);

@@ -306,6 +306,8 @@ inline void hover_transition(HWND h,HoverState& s,bool hot) noexcept {
 }
 inline LRESULT CALLBACK studio_hover(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
     auto* s=reinterpret_cast<HoverState*>(data);
+    // Only full-surface owner-drawn buttons and precision dials use this hook.
+    if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_NCDESTROY){
         KillTimer(h,hover_timer);RemoveWindowSubclass(h,studio_hover,id);delete s;
         return DefSubclassProc(h,msg,wp,lp);
@@ -442,6 +444,17 @@ inline bool install_studio_field(HWND h,bool combo) noexcept {
     const bool installed=SetWindowSubclass(h,studio_field_proc,2,combo?1:2)!=FALSE;
     if(installed&&combo)install_combo_scroll(h);
     return installed;
+}
+// Custom dials and sliders draw beyond the native thumb's dirty strip.
+// Leave the old frame in place until the entire new control can be painted.
+inline LRESULT CALLBACK trackbar_paint(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_ERASEBKGND)return 1;
+    if(msg==WM_PAINT&&GetUpdateRect(h,nullptr,FALSE))InvalidateRect(h,nullptr,FALSE);
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,trackbar_paint,id);
+    return DefSubclassProc(h,msg,wp,lp);
+}
+inline bool install_trackbar_paint(HWND h) noexcept {
+    return h&&SetWindowSubclass(h,trackbar_paint,1,0)!=FALSE;
 }
 inline bool install_studio_chrome(HWND h) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);

@@ -1,5 +1,6 @@
 #pragma once
 #include "studio_chrome.hpp"
+#include "child_layout.hpp"
 #include "gain_fader_paint.hpp"
 #include <ljeq/gain_slider.hpp>
 #include <windows.h>
@@ -15,6 +16,7 @@ class HiFiWorkspaceWindow {
     ljeq::hifi::Workspace model;
     HWND window=nullptr,gain_slider=nullptr,gain_caption=nullptr;
     HFONT caption_font=nullptr;
+    BackBuffer background_buffer;
     std::uint64_t gain_epoch=0;
     bool uniform_bands=true;
     std::filesystem::path directory;
@@ -36,10 +38,22 @@ class HiFiWorkspaceWindow {
     }
     void button(unsigned id,const wchar_t* label,int x,int y,int w,int h){
         if(auto existing=GetDlgItem(window,id)){
-            MoveWindow(existing,px(x),px(y),px(x+w)-px(x),px(y+h)-px(y),TRUE);return;
+            place_child_pixels(existing,px(x),px(y),px(x+w)-px(x),px(y+h)-px(y));return;
         }
         CreateWindowExW(0,L"BUTTON",label,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
             px(x),px(y),px(w),px(h),window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
+    }
+    void refresh_gain(const ljeq::Settings& s){
+        wchar_t label[64]{};
+        swprintf_s(label,L"Preamp %+.1f",s.preamp);
+        SetWindowTextW(GetDlgItem(window,param_base+3),label);
+        if(!gain_slider||!gain_caption)return;
+        const int pos=ljeq::gain_slider_position(s.preamp);
+        if(SendMessageW(gain_slider,TBM_GETPOS,0,0)!=pos)SendMessageW(gain_slider,TBM_SETPOS,TRUE,pos);
+        const bool enabled=!s.bypass;
+        if((IsWindowEnabled(gain_slider)!=FALSE)!=enabled)EnableWindow(gain_slider,enabled);
+        swprintf_s(label,L"%ls %+.1f dB",roles[model.target()],s.preamp);
+        SetWindowTextW(gain_caption,label);
     }
     void refresh(){
         const auto s=model.inspect();
@@ -55,17 +69,10 @@ class HiFiWorkspaceWindow {
         swprintf_s(label,L"Ganancia %+.1f",b.gain);SetWindowTextW(GetDlgItem(window,param_base),label);
         swprintf_s(label,L"Frec. %.0f Hz",b.hz);SetWindowTextW(GetDlgItem(window,param_base+1),label);
         swprintf_s(label,L"Q %.2f",b.q);SetWindowTextW(GetDlgItem(window,param_base+2),label);
-        swprintf_s(label,L"Preamp %+.1f",s.preamp);SetWindowTextW(GetDlgItem(window,param_base+3),label);
+        refresh_gain(s);
         SetWindowTextW(GetDlgItem(window,type_id),b.kind==ljeq::Kind::low?L"Graves":b.kind==ljeq::Kind::high?L"Agudos":L"Campana");
         SetWindowTextW(GetDlgItem(window,enabled_id),b.enabled?L"Banda activa":L"Banda inactiva");
         SetWindowTextW(GetDlgItem(window,bypass_id),s.bypass?L"Bypass activo":L"Bypass inactivo");
-        if(gain_slider&&gain_caption){
-            const int pos=ljeq::gain_slider_position(s.preamp);
-            if(SendMessageW(gain_slider,TBM_GETPOS,0,0)!=pos)SendMessageW(gain_slider,TBM_SETPOS,TRUE,pos);
-            EnableWindow(gain_slider,!s.bypass);
-            swprintf_s(label,L"%ls %+.1f dB",roles[model.target()],s.preamp);
-            SetWindowTextW(gain_caption,label);
-        }
         for(HWND h=GetWindow(window,GW_CHILD);h;h=GetWindow(h,GW_HWNDNEXT))InvalidateRect(h,nullptr,FALSE);
         InvalidateRect(window,nullptr,FALSE);
     }
@@ -83,9 +90,9 @@ class HiFiWorkspaceWindow {
         button(bypass_id,L"Bypass inactivo",694,431,166,32);
         button(reset_id,L"Restablecer canal",18,489,210,32);
         button(load_id,L"Recuperar",589,17,124,34);button(save_id,L"Guardar perfil",721,17,139,34);
-        if(gain_slider)MoveWindow(gain_slider,px(264),px(492),px(416),px(29),TRUE);
+        if(gain_slider)place_child_pixels(gain_slider,px(264),px(492),px(680)-px(264),px(521)-px(492));
         if(gain_caption){
-            MoveWindow(gain_caption,px(686),px(492),px(174),px(29),TRUE);
+            place_child_pixels(gain_caption,px(686),px(492),px(860)-px(686),px(521)-px(492));
             const auto font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
             if(font){
                 SendMessageW(gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -100,6 +107,7 @@ class HiFiWorkspaceWindow {
             gain_slider=CreateWindowExW(0,TRACKBAR_CLASSW,L"Ganancia de la salida seleccionada",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_HORZ|TBS_NOTICKS,
                 px(24),px(445),px(420),px(30),window,reinterpret_cast<HMENU>(177),GetModuleHandleW(nullptr),nullptr);
             if(gain_slider){
+                install_trackbar_paint(gain_slider);
                 gain_caption=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_CENTER|SS_CENTERIMAGE,
                     px(454),px(445),px(174),px(30),window,nullptr,GetModuleHandleW(nullptr),nullptr);
                 if(!gain_caption){DestroyWindow(gain_slider);gain_slider=nullptr;}
@@ -212,7 +220,11 @@ class HiFiWorkspaceWindow {
         }
     }
     void paint(){
-        PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);RECT r{};GetClientRect(window,&r);fill(dc,r,bg);
+        PAINTSTRUCT ps{};auto screen=BeginPaint(window,&ps);RECT r{};GetClientRect(window,&r);
+        if(IsRectEmpty(&ps.rcPaint)){EndPaint(window,&ps);return;}
+        const auto buffer=background_buffer.acquire(screen,r.right,r.bottom);
+        const auto dc=buffer?buffer:screen;
+        fill(dc,r,bg);
         SetBkMode(dc,TRANSPARENT);
         auto f=CreateFontW(-px(23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         auto old=SelectObject(dc,f);
@@ -224,7 +236,7 @@ class HiFiWorkspaceWindow {
         fill(dc,{0,px(66),px(246),px(532)},palette::rail);
         fill(dc,{0,px(65),r.right,px(66)},palette::rule);
         fill(dc,{px(18),px(21),px(22),px(48)},accent);
-        label(L"Hi-Fi multicanal",34,15,240,36,fg);
+        label(L"Hi-Fi multicanal",34,15,216,36,fg);
         SelectObject(dc,old);DeleteObject(f);
         f=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         old=SelectObject(dc,f);
@@ -237,7 +249,7 @@ class HiFiWorkspaceWindow {
         fill(dc,{px(118),px(323),px(128),px(333)},accent);
         wchar_t context[96]{};
         swprintf_s(context,L"%ls   /   %ls   /   Banda %02u",modes[model.mode()],roles[model.target()],model.band()+1);
-        label(context,264,76,324,23,accent);
+        label(context,264,76,286,23,accent);
         label(L"EQ + preamp   ·   48 kHz de referencia",556,76,304,23,muted,DT_RIGHT);
         draw_response(dc);
         label(L"AJUSTE DE BANDA",264,363,214,22,muted);
@@ -245,7 +257,11 @@ class HiFiWorkspaceWindow {
         label(L"PREAMP DE LA SALIDA",264,470,400,20,muted);
         fill(dc,{0,px(532),r.right,r.bottom},panel);
         label(status.c_str(),18,534,840,24,fg);
-        SelectObject(dc,old);DeleteObject(f);EndPaint(window,&ps);
+        SelectObject(dc,old);DeleteObject(f);
+        const auto& dirty=ps.rcPaint;
+        if(buffer)BitBlt(screen,dirty.left,dirty.top,dirty.right-dirty.left,dirty.bottom-dirty.top,
+                         buffer,dirty.left,dirty.top,SRCCOPY);
+        EndPaint(window,&ps);
     }
     bool draw(const DRAWITEMSTRUCT& d){
         const unsigned id=d.CtlID;const bool disabled=(d.itemState&ODS_DISABLED)!=0;
@@ -299,11 +315,13 @@ class HiFiWorkspaceWindow {
             const auto r=*reinterpret_cast<const RECT*>(lp);
             self->scale=fit(h,LOWORD(wp));
             RECT size{0,0,self->px(design_w),self->px(design_h)};
-            AdjustWindowRectExForDpi(&size,WS_CAPTION|WS_SYSMENU,FALSE,WS_EX_CONTROLPARENT,LOWORD(wp));
+            AdjustWindowRectExForDpi(&size,WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN,FALSE,WS_EX_CONTROLPARENT,LOWORD(wp));
             SetWindowPos(h,nullptr,r.left,r.top,size.right-size.left,size.bottom-size.top,SWP_NOACTIVATE|SWP_NOZORDER);
             self->arrange();InvalidateRect(h,nullptr,FALSE);return 0;
         }
+        case WM_SHOWWINDOW:if(!wp)self->background_buffer.release();break;
         case WM_ERASEBKGND:return 1;
+        case WM_CTLCOLORBTN:SetDCBrushColor(reinterpret_cast<HDC>(wp),bg);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         case WM_CTLCOLORSTATIC:if(reinterpret_cast<HWND>(lp)==self->gain_caption){auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,accent);SetBkColor(dc,bg);SetDCBrushColor(dc,bg);return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}break;
         case WM_PAINT:self->paint();return 0;
         case WM_LBUTTONDOWN:{
@@ -331,9 +349,14 @@ class HiFiWorkspaceWindow {
             const auto epoch=self->model.selection_epoch();
             if(self->gain_epoch&&self->gain_epoch!=epoch){self->gain_epoch=0;self->refresh();return 0;}
             const auto gain=ljeq::gain_slider_db(static_cast<int>(SendMessageW(self->gain_slider,TBM_GETPOS,0,0)));
-            if(gain!=self->model.inspect().preamp)self->model.edit(epoch,ljeq::hifi::Workspace::Field::preamp,gain);
             self->gain_epoch=code==TB_THUMBTRACK?epoch:0;
-            self->refresh();return 0;
+            if(gain==self->model.inspect().preamp)return 0;
+            self->model.edit(epoch,ljeq::hifi::Workspace::Field::preamp,gain);
+            // Gain shifts the preview, but none of the 16 band captions.
+            self->refresh_gain(self->model.inspect());
+            RECT chart{self->px(294),self->px(108),self->px(843)+1,self->px(215)+1};
+            InvalidateRect(h,&chart,FALSE);
+            return 0;
         }
         case WM_COMMAND:if(HIWORD(wp)==BN_CLICKED){self->command(LOWORD(wp));return 0;}break;
         case WM_CLOSE:
@@ -366,7 +389,7 @@ public:
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
         const auto dpi=GetDpiForWindow(owner);scale=fit(owner,dpi?dpi:96);
         RECT r{0,0,px(design_w),px(design_h)};
-        constexpr DWORD style=WS_CAPTION|WS_SYSMENU;
+        constexpr DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
         AdjustWindowRectExForDpi(&r,style,FALSE,WS_EX_CONTROLPARENT,dpi?dpi:96);
         auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi multicanal",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
         if(!h)return false;install_studio_chrome(h);ShowWindow(h,SW_SHOW);return true;

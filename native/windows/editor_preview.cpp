@@ -690,13 +690,6 @@ void place(HWND h,int x,int y,int w,int height,bool dropdown=false){
     const auto d=dpi(GetParent(h));
     studio_ui::place_child_pixels(h,d.px(x),d.px(y),d.px(x+w)-d.px(x),d.px(y+height)-d.px(y),dropdown);
 }
-// Both custom trackbar painters cover the full client, including the
-// background. Never expose the system brush between a move and NM_CUSTOMDRAW.
-LRESULT CALLBACK trackbar_background(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
-    if(msg==WM_ERASEBKGND)return 1;
-    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,trackbar_background,id);
-    return DefSubclassProc(h,msg,wp,lp);
-}
 // Keep native ComboBox keyboard/accessibility and popup behavior; paint the
 // closed face ourselves so Windows cannot show a white themed arrow.
 LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
@@ -1191,7 +1184,7 @@ bool create(HWND hwnd,App& a){
     INITCOMMONCONTROLSEX gain_controls{sizeof(INITCOMMONCONTROLSEX),ICC_BAR_CLASSES};
     if(InitCommonControlsEx(&gain_controls)){
         a.gain_slider=control(hwnd,TRACKBAR_CLASSW,L"Ganancia del canal o perfil seleccionado (preamp)",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,gain_slider_id);
-        if(a.gain_slider&&!SetWindowSubclass(a.gain_slider,trackbar_background,1,0)){
+        if(a.gain_slider&&!studio_ui::install_trackbar_paint(a.gain_slider)){
             DestroyWindow(a.gain_slider);a.gain_slider=nullptr;
         }
         if(a.gain_slider){
@@ -1238,7 +1231,7 @@ bool create(HWND hwnd,App& a){
         for(unsigned i=0;i<a.precision_dials.size();++i){
             auto h=control(hwnd,TRACKBAR_CLASSW,dial_names[i],TBS_VERT|TBS_NOTICKS|WS_TABSTOP,console_dial_base+i);
             if(!h)break;
-            if(!SetWindowSubclass(h,trackbar_background,1,0)||!studio_ui::install_dial_drag(h)){DestroyWindow(h);break;}
+            if(!studio_ui::install_trackbar_paint(h)||!studio_ui::install_dial_drag(h)){DestroyWindow(h);break;}
             a.precision_dials[i]=h;
             SendMessageW(h,TBM_SETRANGE,TRUE,MAKELPARAM(0,ljeq::dial_ticks));
             SendMessageW(h,TBM_SETLINESIZE,0,1);SendMessageW(h,TBM_SETPAGESIZE,0,10);

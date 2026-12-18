@@ -126,8 +126,8 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->background);
         if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
-        if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX){
-            const bool edit=msg!=WM_CTLCOLORSTATIC;auto dc=reinterpret_cast<HDC>(wp);
+        if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLORBTN){
+            const bool edit=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;auto dc=reinterpret_cast<HDC>(wp);
             SetTextColor(dc,edit?chrome::ink:palette::muted);SetBkColor(dc,edit?chrome::line:chrome::canvas);
             return reinterpret_cast<INT_PTR>(edit?s->field:s->background);
         }

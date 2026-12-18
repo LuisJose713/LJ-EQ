@@ -32,7 +32,7 @@ BEGIN
     CONTROL "Aplicar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 285, 199, 80, 21
 END
 
-IDD_AUDIO_ROUTE DIALOGEX 0, 0, 472, 274
+IDD_AUDIO_ROUTE DIALOGEX 0, 0, 472, 310
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "LJ-EQ Studio · Audio"
 FONT 9, "Segoe UI", 400, 0, 1
@@ -54,9 +54,12 @@ BEGIN
     LTEXT "Selecciona CABLE Input como salida de Windows o de la aplicación en modo compartido.", -1, 222, 141, 236, 27
     CONTROL "Actualizar lista", IDC_ROUTE_REFRESH, "Button", BS_OWNERDRAW | WS_TABSTOP, 222, 171, 115, 20
     CONTROL "Sitio de VB-CABLE", IDC_ROUTE_DRIVER, "Button", BS_OWNERDRAW | WS_TABSTOP, 343, 171, 115, 20
-    LTEXT "", IDC_ROUTE_STATUS, 222, 198, 236, 36
-    CONTROL "Cerrar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 222, 241, 90, 21
-    CONTROL "Iniciar con cable", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 318, 241, 140, 21
+    CONTROL "Limitador de seguridad (-1 dBFS)", IDC_ROUTE_LIMITER, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 222, 198, 236, 14
+    CONTROL "Dither TPDF · PCM 16/24 bits", IDC_ROUTE_DITHER, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 222, 216, 236, 14
+    LTEXT "Sin limitador: ajusta el preamplificador para evitar clipping.", -1, 222, 234, 236, 13
+    LTEXT "", IDC_ROUTE_STATUS, 222, 249, 236, 25
+    CONTROL "Cerrar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 222, 278, 90, 21
+    CONTROL "Iniciar con cable", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 318, 278, 140, 21
 END
 
 IDD_STUDIO_MESSAGE DIALOGEX 0, 0, 394, 218

@@ -47,9 +47,14 @@ struct Prepared {
     bool valid_domain(std::size_t channels)const noexcept {
         return domain==EqDomain::linked||((domain==EqDomain::independent||domain==EqDomain::mid_side)&&channels==2&&second_count>=5&&second_count<=max_bands);
     }
+    bool same_channel_filters(const Prepared& p,std::size_t ch)const noexcept {
+        // Gain and stereo routing follow the cascade and do not affect its state.
+        if(domain!=p.domain)return false;
+        if(ch==1&&domain!=EqDomain::linked)return second_count==p.second_count&&second==p.second;
+        return count==p.count&&stages==p.stages;
+    }
     bool same_filters(const Prepared& p)const noexcept {
-        return domain==p.domain&&count==p.count&&stages==p.stages&&
-            (domain==EqDomain::linked||(second_count==p.second_count&&second==p.second));
+        return same_channel_filters(p,0)&&(domain==EqDomain::linked||same_channel_filters(p,1));
     }
 };
 inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
@@ -102,7 +107,33 @@ class Engine {
     static constexpr std::size_t replay_per_frame=4;
     bool adaptive_replay=false;
     std::size_t replay_limit=replay_per_frame;
+    // max_channels means both cascades need history. Otherwise this is
+    // the only cascade being rebuilt in the current L/R or M/S domain.
+    std::size_t replay_channel=max_channels;
     void advance(std::size_t& pos) const noexcept {if(++pos==history_size)pos=0;}
+    void replay_history() noexcept {
+        for(std::size_t j=0;j<replay_limit&&replay_pending;++j){
+            const double l=history[0][replay_pos],r=channels==2?history[1][replay_pos]:l;
+            if(replay_channel==max_channels){
+                double ignored_l=0,ignored_r=0;
+                next.pair(l,r,channels,ignored_l,ignored_r);
+            }else{
+                const bool side=replay_channel==1;
+                const double x=next.p.domain==EqDomain::mid_side?
+                    (side?(l-r)*.5:(l+r)*.5):(side?r:l);
+                next.sample(x,replay_channel);
+            }
+            advance(replay_pos);--replay_pending;
+        }
+        if(!replay_pending&&replay_channel!=max_channels){
+            // Copy immediately before the first fade sample. The live bank
+            // kept advancing while the edited cascade caught up. Replaying
+            // only 40 ms would truncate a long, unchanged bass resonance.
+            const auto keep=1-replay_channel;
+            next.z1[keep]=current.z1[keep];
+            next.z2[keep]=current.z2[keep];
+        }
+    }
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
@@ -145,22 +176,26 @@ public:
         if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||!p.valid_domain(channels)||p.count<5||p.count>max_bands)return false;
         next={};next.p=p;fade=0;
         replay_limit=adaptive_replay?adaptive_replay_limit(p,channels):replay_per_frame;
-        if(p.same_filters(current.p)){
+        replay_channel=max_channels;
+        const bool first_same=p.same_channel_filters(current.p,0);
+        const bool second_same=p.domain==EqDomain::linked?first_same:p.same_channel_filters(current.p,1);
+        if(first_same&&second_same){
             next.z1=current.z1;next.z2=current.z2;replay_pending=0;
-        }else {replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;}
+        }else {
+            if(first_same!=second_same){
+                replay_channel=first_same?1:0;
+                // At most 8 x 16 stages, the same bound as 4 stereo frames.
+                if(adaptive_replay)replay_limit=2*replay_per_frame;
+            }
+            replay_pos=(head+history_size-filled)%history_size;replay_pending=filled;
+        }
         changing=true;return true;
     }
     bool process(float* samples,std::size_t frames,bool combined_profile=false) noexcept {
         if(!channels||!samples)return false;
         bool over=false;block_min_gain=1;
         for(std::size_t f=0;f<frames;++f){
-            if(changing){
-                for(std::size_t j=0;j<replay_limit&&replay_pending;++j){
-                    double ignored_l=0,ignored_r=0;
-                    next.pair(history[0][replay_pos],channels==2?history[1][replay_pos]:history[0][replay_pos],channels,ignored_l,ignored_r);
-                    advance(replay_pos);--replay_pending;
-                }
-            }
+            if(replay_pending)replay_history();
             const bool fading=changing&&replay_pending==0;
             const double mix=fading?smooth_transition(fade+1,fade_total):0;
             double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;

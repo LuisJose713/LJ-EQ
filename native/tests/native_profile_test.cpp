@@ -46,6 +46,61 @@ void codec(const ljeq_settings_v1& flat){
     require(encode_native(longest,msg,buf)==buf.size()&&decode_native(buf,longest,out)&&
             out.dynamic->at(0).enabled&&out.dynamic->at(15).enabled&&out.domain==LJEQ_EQ_MS,"maximum packet");
 }
+void rapid_left_edits(unsigned rate,const ljeq_settings_v1& flat){
+    // Exercise the complete native mailbox, including edits queued while
+    // warming and fading. The right channel must match an uninterrupted host.
+    auto left=flat,right=flat;
+    left.count=right.count=LJEQ_MAX_BANDS;
+    left.bands[3].hz=1000;
+    right.bands[3].hz=25;right.bands[3].q=10;right.bands[3].gain_db=12;
+    constexpr unsigned frames=64;
+    DirectEffect live,reference;
+    for(auto* host:{&live,&reference}){
+        require(host->lock_split(rate,frames,LJEQ_EQ_LR,left,right)==LJEQ_OK,"split host");
+        require(host->bind_native(1)==LJEQ_OK,"bind split profile");
+    }
+    std::array<float,frames*2> input{},actual{},expected{};
+    unsigned pos=0;
+    uint64_t processed=0;
+    auto block=[&](){
+        for(unsigned i=0;i<frames;++i){
+            const double t=2*std::numbers::pi*pos++/rate;
+            input[2*i]=float(.08*std::sin(1000*t));
+            input[2*i+1]=float(.1*std::sin(25*t));
+        }
+        require(live.process(input,actual,frames).status==LJEQ_OK&&
+                reference.process(input,expected,frames).status==LJEQ_OK,"split PCM");
+        for(unsigned i=0;i<frames;++i)
+            require(actual[2*i+1]==expected[2*i+1],"left edit disturbed right bass");
+        uint64_t rev=0;
+        require(live.processed_revision(rev)==LJEQ_OK&&rev>=processed,"revision order");
+        processed=rev;
+    };
+    while(pos<rate/4)block();
+    require(processed==1,"initial profile reached PCM");
+    constexpr uint64_t last=257;
+    for(uint64_t rev=2;rev<=last;++rev){
+        left.bands[3].gain_db=rev==last?-9.:double(rev%13)-6.;
+        require(live.submit_native(LJEQ_EQ_LR,left,right,{},rev)==LJEQ_OK,"rapid left edit");
+        block();
+        require(processed<rev,"acknowledged edit before fade");
+    }
+    // At most the remainder of one transition and the final one, rounded
+    // to whole callbacks. The high-Q filter on the right is still running.
+    const unsigned transition=(rate/25-2)/7+rate/50;
+    const unsigned limit=2*((transition+frames-1)/frames);
+    for(unsigned i=0;i<limit&&processed!=last;++i)block();
+    require(processed==last,"last edit exceeded two transitions");
+    double dry=0,wet=0;
+    for(unsigned i=0;i<128;++i){
+        block();
+        for(unsigned j=0;j<frames;++j){
+            dry+=double(input[2*j])*input[2*j];
+            wet+=double(actual[2*j])*actual[2*j];
+        }
+    }
+    require(std::abs(10*std::log10(wet/dry)+9)<.03,"last left gain");
+}
 void audio(unsigned rate,const ljeq_settings_v1& flat){
     DirectEffect host;
     const unsigned frames=rate/100;
@@ -102,5 +157,8 @@ void audio(unsigned rate,const ljeq_settings_v1& flat){
 int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);
-    for(unsigned rate:{44100u,48000u,96000u,192000u})audio(rate,flat);
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        audio(rate,flat);
+        rapid_left_edits(rate,flat);
+    }
 }

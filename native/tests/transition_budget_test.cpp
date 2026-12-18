@@ -5,9 +5,63 @@
 #include <stdexcept>
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("incremental transition regression");}
+// A narrow 25 Hz resonance lasts longer than the replay buffer. Changing
+// the other cascade must leave it continuous, even across callback boundaries.
+void one_side(unsigned rate,EqDomain domain,unsigned edited,bool adaptive){
+    Settings bass{},flat{},cut{};
+    bass.count=flat.count=cut.count=max_bands;
+    bass.bands[0]={Kind::bell,25,12,10};
+    cut.bands[3]={Kind::bell,1000,-9,1};
+    auto split=[&](const Settings& moving){
+        Prepared p{},q{};
+        check(prepare(edited?bass:moving,rate,p)&&prepare(edited?moving:bass,rate,q));
+        p.domain=domain;p.second=q.stages;p.second_count=q.count;p.second_gain=q.gain;
+        return p;
+    };
+    const auto a=split(flat),b=split(cut);
+    auto live=std::make_unique<Engine>(),old=std::make_unique<Engine>(),fresh=std::make_unique<Engine>();
+    check(live->reset(a,2)&&old->reset(a,2)&&fresh->reset(b,2));
+    if(adaptive)live->enable_adaptive_replay();
+    const std::size_t h=rate/25,pre=rate/4+17,fade=rate/50;
+    const std::size_t warm=(h-2)/(adaptive?7:3),end=warm+fade,post=end+h;
+    std::vector<float> pcm(2*(pre+post));
+    for(std::size_t i=0;i<pre+post;++i){
+        const double t=2*std::numbers::pi*i/rate;
+        const double slow=.1*std::sin(25*t),fast=.08*std::sin(1000*t);
+        const double u=edited?slow:fast,v=edited?fast:slow;
+        pcm[2*i]=float(domain==EqDomain::mid_side?u+v:u);
+        pcm[2*i+1]=float(domain==EqDomain::mid_side?u-v:v);
+    }
+    auto unchanged=pcm,updated=pcm;
+    check(!old->process(unchanged.data(),pre+post));
+    check(!fresh->process(updated.data()+2*(pre-h),h+post));
+    check(!live->process(pcm.data(),pre)&&live->transition(b));
+    for(std::size_t i=0;i<end-1;){
+        const auto n=std::min<std::size_t>(end-1-i,1+i%97);
+        check(!live->process(pcm.data()+2*(pre+i),n)&&live->transitioning());
+        i+=n;
+    }
+    check(!live->process(pcm.data()+2*(pre+end-1),1)&&!live->transitioning());
+    check(!live->process(pcm.data()+2*(pre+end),post-end));
+    for(std::size_t i=0;i<post;++i){
+        const auto k=2*(pre+i);
+        auto component=[&](const auto& samples,unsigned c){
+            if(domain==EqDomain::independent)return double(samples[k+c]);
+            return (double(samples[k])+(c?-double(samples[k+1]):double(samples[k+1])))*.5;
+        };
+        const auto kept=1-edited;
+        if(domain==EqDomain::independent)check(pcm[k+kept]==unchanged[k+kept]);
+        else check(std::abs(component(pcm,kept)-component(unchanged,kept))<1e-7);
+        const double mix=i<warm?0:smooth_transition(i-warm+1,fade);
+        const double expected=std::lerp(component(unchanged,edited),component(updated,edited),mix);
+        check(std::abs(component(pcm,edited)-expected)<1e-7);
+    }
+}
 int main(){
   try {
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        for(auto domain:{EqDomain::independent,EqDomain::mid_side})
+            for(unsigned edited:{0u,1u})for(bool adaptive:{false,true})one_side(rate,domain,edited,adaptive);
         Settings a{},b{};a.count=b.count=max_bands;a.preamp=b.preamp=-12;
         for(unsigned i=0;i<max_bands;++i){a.bands[i].hz=b.bands[i].hz=40*std::pow(400.,i/double(max_bands-1));a.bands[i].gain=i%2?3:-3;b.bands[i].gain=i%2?-6:6;}
         Prepared pa{},pb{};check(prepare(a,rate,pa)&&prepare(b,rate,pb));
@@ -41,7 +95,8 @@ int main(){
           }
           Prepared pa{},pb{},ps{};check(prepare(a,rate,pa)&&prepare(b,rate,pb)&&prepare(s,rate,ps));
           if(domain!=EqDomain::linked){
-              pa.domain=pb.domain=domain;pa.second=pb.second=ps.stages;
+              // Exercise the full replay budget with BOTH cascades changed.
+              pa.domain=pb.domain=domain;pb.second=ps.stages;
               pa.second_count=pb.second_count=ps.count;pa.second_gain=pb.second_gain=ps.gain;
           }
           const auto limit=Engine::adaptive_replay_limit(pb,2);

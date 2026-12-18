@@ -5,7 +5,18 @@
 #include <numbers>
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("stream bridge regression");}
+void dither_test(){
+    const WaveFormat f{SampleType::pcm_integer,48000,2,16,16,4};
+    const WaveFormat fl{SampleType::ieee_float,48000,2,32,32,8};
+    check(dither_supported(f)&&!dither_supported(fl));
+    std::array<float,2048> zero{};std::array<uint8_t,4096> bytes{};PcmDither d;
+    check(encode_wave_pcm(f,zero,bytes,1024,&d,1024));
+    unsigned nonzero=0;for(auto b:bytes)nonzero+=b!=0;check(nonzero>0);
+    check(encode_wave_pcm(f,zero,bytes,1024,&d,0));for(auto b:bytes)check(b==0);
+    check(encode_wave_pcm(fl,zero,std::span<uint8_t>(bytes).first(0),0,&d,0));
+}
 int main(){
+    dither_test();
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);ljeq_engine* raw=nullptr;
     check(ljeq_create(48000,2,&s,&raw)==LJEQ_OK);std::unique_ptr<ljeq_engine,decltype(&ljeq_destroy)> e(raw,ljeq_destroy);
     WaveFormat in{SampleType::pcm_integer,48000,2,24,24,6},out{SampleType::ieee_float,48000,2,32,32,8};

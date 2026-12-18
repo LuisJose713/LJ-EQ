@@ -30,7 +30,7 @@ function Get-CertHash($Certificate) {
 }
 if (-not $cert.HasPrivateKey -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -le (Get-Date) -or
     $cert.Subject -eq $cert.Issuer -or
-    -not ($cert.EnhancedKeyUsageList | Where-Object { $_.ObjectId.Value -eq '1.3.6.1.5.5.7.3.3' }) -or
+    -not (Test-LjeqCodeSigningUsage $cert) -or
     (Get-CertHash $cert) -ine $ExpectedCertificateSha256) { throw 'Certificate does not match a reviewed non-self-signed code signing identity.' }
 # These local checks do not prove EV status or Partner Center eligibility.
 # Confirm both independently before authorizing the signature.

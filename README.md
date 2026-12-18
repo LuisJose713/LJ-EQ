@@ -37,13 +37,25 @@ En Developer PowerShell de Visual Studio ejecuta:
 
 Compila el DLL propio x64 con el SDK, ejecuta las pruebas COM, CAPX y PCM con memoria DSP bloqueada en el host de laboratorio, e informa el SHA-256. No crea el EXE de Studio ni modifica dispositivos. Para validar el INF con tu WDK instalado, añade `-InfVerif 'ruta\infverif.exe' -ValidateInfOnly`; para generar también el catálogo de laboratorio, añade `-InfVerif 'ruta\infverif.exe' -Inf2Cat 'ruta\inf2cat.exe'`. Solo se ejecutan herramientas con firma Microsoft válida. El resultado es un componente de laboratorio, no un controlador firmado o instalable en la salida física. La integración OEM y la autorización de firma/activación se verifican por separado.
 
+### Firma privada para tu salida USB
+
+Con el SDK y el WDK instalados, selecciona la salida USB y ejecuta en Developer PowerShell desde la raíz del repositorio limpio.
+
+```powershell
+.\Preparar-APO-privado.ps1 -Usb
+```
+
+Se compila y prueba una sola vez. Tras verificar el dispositivo y los archivos, se firma una copia de la DLL, se regenera el catálogo del componente y se firman ambos catálogos con la misma identidad privada. El proceso conserva el CAB original. Crea o reutiliza una clave local en el almacén personal del usuario. No requiere Azure, no agrega raíces de confianza y no instala nada. Los resultados quedan en `%LOCALAPPDATA%\LJ-EQ Studio\PrivateAPO`, junto a `STATUS.txt` y los hashes.
+
+La firma privada sirve para comprobar el paquete en desarrollo. Windows puede rechazar la cadena local. No instales estos archivos en el PC de uso diario. La firma compatible con el entorno de audio protegido y la prueba física siguen pendientes.
+
 ### Prueba aislada desde Studio
 
 En un equipo que ya tenga el componente APO propio provisionado y una salida
 sin otros efectos detectados, abre **Audio > Motor nativo · Estado**. Si el
 preflight de la salida actual devuelve candidato de laboratorio, se habilita
 **Probar nativo**. Con consentimiento explícito, Studio neutraliza su perfil
-externo y conecta el trabajador CAPX a esa salida. Se vuelve a verificar
+externo y comprueba el resultado antes de conectar el trabajador CAPX a esa salida. La opción `--native-apo-lab` aplica la misma comprobación. Si la configuración es ilegible o el archivo vinculado no pertenece a Studio, se cancela la prueba. Se vuelve a verificar
 identidad, formato y efectos en cada escritura. No se instala, registra ni
 desinstala ningún APO. El estado «perfil guardado» no certifica audición.
 

@@ -126,6 +126,15 @@ jobs:
           }
           # Pure fixture: sourcing never downloads; stub discovery and installer.
           . ./native/windows/ensure-wdk-tools.ps1
+          $oids = [Security.Cryptography.OidCollection]::new()
+          [void]$oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.1'))
+          $server = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids,$false)
+          [void]$oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+          $code = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids,$false)
+          if (-not (Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@($code)}))) { throw 'Code signing EKU missed' }
+          if ((Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@()})) -or
+              (Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@($server)})) -or
+              (Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@($code,$code)}))) { throw 'Invalid signing usage accepted' }
           $rootFailure = @(
             'SignTool Error: A certificate chain processed, but terminated in a root'
             '        certificate which is not trusted by the trust provider.'
@@ -557,6 +566,25 @@ jobs:
             & ./native/windows/prepare-apo-submission.ps1 @paired
             $pairedCab = Join-Path $paired.OutputDirectory 'LJEQ-APO-submission.cab'
             Assert-CabMemberPaths $pairedCab $names $usbNames
+            # Exercise private staging in isolation. No key, signing or certificate store.
+            $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-APO-privado.ps1').Path,[ref]$tokens,[ref]$errors)
+            $copyHelper = @($scriptAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Copy-ReviewedUsbExtension'},$false))
+            if ($errors.Count -or $copyHelper.Count -ne 1) { throw 'Invalid USB copy helper' }
+            . ([scriptblock]::Create($copyHelper[0].Extent.Text))
+            $review = [pscustomobject]@{Directory=$paired.UsbExtensionDirectory;Inf=$paired.ExpectedUsbInfSha256;Catalog=$paired.ExpectedUsbCatalogSha256}
+            $privateCopy = Join-Path $root 'private-usb'
+            Copy-ReviewedUsbExtension $review $privateCopy
+            [IO.File]::AppendAllText((Join-Path $privateCopy $usbNames[1]),'isolated change')
+            foreach ($name in $usbNames) {
+              if ((Get-FileHash -LiteralPath (Join-Path $review.Directory $name) -Algorithm SHA256).Hash -ne $hashes[$name]) { throw 'USB original modified' }
+            }
+            foreach ($field in @('Inf','Catalog')) {
+              $badReview = $review.PSObject.Copy()
+              $badReview.$field = '0' * 64
+              $rejected = $false
+              try { Copy-ReviewedUsbExtension $badReview (Join-Path $root "wrong-$field") } catch { $rejected = $_.Exception.Message -like 'Cambio el archivo USB*' }
+              if (-not $rejected) { throw "USB copy accepted a stale $field" }
+            }
             $rejected=$false
             try { Assert-CabMemberPaths $pairedCab ($names + $usbNames) } catch { $rejected=$true }
             if (-not $rejected) { throw 'Wrong USB folder accepted' }

@@ -3,6 +3,19 @@
 # Dot-sourcing only defines functions. Downloads require an explicit caller.
 # Official VS 2022 supported SDK/WDK pair, Windows 11 26100.6584:
 # https://learn.microsoft.com/en-us/windows-hardware/drivers/other-wdk-downloads
+# Decode the certificate itself. PowerShell's display projection of ObjectId
+# differs between certificate providers and PowerShell versions.
+function Test-LjeqCodeSigningUsage($Certificate) {
+    try {
+        $extensions = @($Certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' })
+        if ($extensions.Count -ne 1) { return $false }
+        $eku = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($extensions[0],$extensions[0].Critical)
+        foreach ($usage in $eku.EnhancedKeyUsages) {
+            if ($usage.Value -eq '1.3.6.1.5.5.7.3.3') { return $true }
+        }
+    } catch { return $false }
+    return $false
+}
 function Test-LjeqMicrosoftExecutable([string]$Path) {
     try {
         $file = Get-Item -LiteralPath $Path -ErrorAction Stop

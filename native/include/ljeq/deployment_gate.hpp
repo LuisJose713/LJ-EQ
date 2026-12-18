@@ -218,7 +218,9 @@ inline RuntimeSelection runtime_selection(const RuntimeEvidence& e,NativePresenc
         e.native_fault?NativeUnavailable::fault:
         presence==NativePresence::absent_in_inspected_slots?NativeUnavailable::not_registered:
         !e.native_authorized?NativeUnavailable::not_authorized:NativeUnavailable::processing_unverified;
-    const bool safe_external=e.external_usable&&e.native_neutral_or_absent&&presence!=NativePresence::unknown;
+    // A stale neutral flag cannot override a current registration. Match the
+    // external profile writer and the recovery gate on every output change.
+    const bool safe_external=e.external_usable&&e.native_neutral_or_absent&&allow_external_profile(presence);
     return {safe_external?RuntimeEngine::external:RuntimeEngine::passthrough,reason};
 }
 inline RuntimeEngine runtime_engine(const RuntimeEvidence& e) noexcept {

@@ -155,9 +155,13 @@ int main(){
             RuntimeEvidence e{bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8),bool(mask&16)};
             const auto result=runtime_selection(e,presence);
             const bool native=presence==NativePresence::present&&e.native_authorized&&e.native_processing_current&&!e.native_fault;
-            const bool external=!native&&presence!=NativePresence::unknown&&e.external_usable&&e.native_neutral_or_absent;
+            const bool external=presence==NativePresence::absent_in_inspected_slots&&e.external_usable&&e.native_neutral_or_absent;
             check(result.engine==(native?RuntimeEngine::native:external?RuntimeEngine::external:RuntimeEngine::passthrough));
             check((result.reason==NativeUnavailable::none)==native);
+            if(result.engine==RuntimeEngine::external)
+                check(external_profile_action(presence,true,true)==ExternalProfileAction::apply);
+            if(result.engine==RuntimeEngine::native)
+                check(external_profile_action(presence,true,true)==ExternalProfileAction::neutralize);
             if(presence==NativePresence::unknown)check(result.reason==NativeUnavailable::inventory_unknown);
         }
     check(runtime_selection({false,false,false,true,true},NativePresence::absent_in_inspected_slots).reason==NativeUnavailable::not_registered);

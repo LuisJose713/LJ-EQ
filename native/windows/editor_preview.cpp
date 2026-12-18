@@ -2495,6 +2495,7 @@ void native_status_dialog(HWND hwnd,App& a){
             if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
                 L"Se guardarán la curva y la EQ dinámica en el perfil CAPX de la salida actual si sigue siendo compatible y no tiene otros APO detectados. "
                 L"Los cambios pueden persistir después de cerrar. Usa volumen bajo. Antes de terminar, desactiva la dinámica y activa Bypass en cada canal. "
+                L"Primero se dejará neutro el perfil de Studio en Equalizer APO si está vinculado. "
                 L"Si falla la ruta nativa, Studio podrá recuperar Equalizer APO sin reiniciar solamente en una salida donde el APO propio no esté registrado y el respaldo ya esté disponible. "
                 L"Si no es seguro, detendrá el control y conservará el aviso. No se instala ni elimina ningún controlador.",
                 L"Probar",L"Cancelar",true)!=IDYES)return;
@@ -2512,7 +2513,8 @@ void native_status_dialog(HWND hwnd,App& a){
             // and isolated native effect inventory before every CAPX write.
             // No automatic handoff from an external or ambiguous effect chain.
             cancel_audio_probe(a);cancel_solo(a);
-            if(!a.apo.neutral()){
+            if(!a.apo.prepare_native_handoff()){
+                a.system_dirty=true;
                 studio_ui::message(hwnd,L"Motor nativo",L"No se pudo neutralizar el perfil externo. No se inició la prueba.",L"Entendido");
                 return;
             }
@@ -2775,9 +2777,15 @@ void monitor_tick(HWND hwnd,App& a){
         }
         if(!a.native_route&&!a.native_lab_failed&&identified&&native_trial_ready(a,m)){
             try{
-                a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(m.id,m.rate,m.channels);
-                if(!a.native_route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint))
+                const bool prepared=a.apo.prepare_native_handoff();
+                const auto after=a.monitor.read();
+                if(!prepared||!studio_ui::NativeScanBinding(m).matches(after)||!native_trial_ready(a,after)){
                     a.native_lab_failed=true;
+                }else{
+                    a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(after.id,after.rate,after.channels);
+                    if(!a.native_route->start_lab_default(true,ljeq::windows::verify_native_lab_endpoint))
+                        a.native_lab_failed=true;
+                }
                 a.system_dirty=true;
             }catch(...){a.native_lab_failed=true;}
         }
@@ -2791,7 +2799,10 @@ void monitor_tick(HWND hwnd,App& a){
             // a viable, already linked external route. Never re-enable a
             // possibly live native stage or force enrollment as recovery.
             if(!stopped.running&&same&&current.matches_render_guid()&&
-               normal_engine_selection(a,current).engine==ljeq::deployment::RuntimeEngine::external){
+               ljeq::deployment::allow_external_profile(current.native)&&now>=a.next_apo_discovery){
+                a.next_apo_discovery=now+1000;
+                a.apo.discover();
+                const bool eligible=normal_engine_selection(a,current).engine==ljeq::deployment::RuntimeEngine::external;
                 using namespace ljeq::deployment;
                 const auto fresh=studio_ui::native_presence(current.guid);
                 const auto latest=a.monitor.read();
@@ -2799,8 +2810,8 @@ void monitor_tick(HWND hwnd,App& a){
                     latest.rate==current.rate&&latest.channels==current.channels&&
                     latest.effect==current.effect&&latest.native==current.native&&
                     latest.endpoint_ready&&!latest.cable;
-                if(resume_external_after_native_failure(a.native_trial_fallback_consent,true,true,
-                    unchanged,current.native,fresh,true)){
+                if(resume_external_after_native_failure(a.native_trial_fallback_consent,a.native_lab_failed,!stopped.running,
+                    unchanged,current.native,fresh,eligible)){
                     // Keep the stopped route for its diagnostic snapshot.
                     // No join on the GUI thread, no native writes after this.
                     a.native_fallback_notice=L"Fallo de ruta nativa; retomando Equalizer APO";
@@ -3020,7 +3031,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
         report+=L"\r\nExternal pre-mix hook: ";report+=a.apo.supports_pre_mix()?L"yes":L"no";
         report+=L"\r\nExternal write access root / profile (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
-        report+=L"\r\nExternal profile authorized: ";report+=ljeq::deployment::allow_external_profile(m.native)?L"yes":L"no";
+        report+=L"\r\nExternal profile authorized: ";report+=!a.native_lab&&ljeq::deployment::allow_external_profile(m.native)?L"yes":L"no";
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
         report+=L"\r\nExternal last queue-to-store ms (not audible latency): "+std::to_wstring(a.apo.last_store_ms());
         report+=L"\r\nExternal last store quick retries: "+std::to_wstring(a.apo.last_store_retries());
@@ -4101,7 +4112,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
         if(studio_ui::message(nullptr,L"Prueba directa del APO propio",
             L"Solo para un APO ya registrado en una salida compatible, sin otros efectos detectados. "
             L"La curva y la EQ dinámica se guardan en CAPX y pueden persistir al cerrar. "
-            L"No se instalarán controladores ni se usará Equalizer APO. Usa volumen bajo. "
+            L"Si existe un vínculo con Equalizer APO, se dejará neutro el perfil de Studio. No se instalarán controladores. Usa volumen bajo. "
             L"Antes de cerrar, desactiva la dinámica y activa Bypass en cada canal.",
             L"Probar",L"Cancelar",true)!=IDYES)return 0;
 #else

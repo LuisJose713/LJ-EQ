@@ -1,10 +1,14 @@
 # REVIEW ONLY: collect exact active render-device evidence and stage an
 # unsigned component if trusted WDK tools are installed. No device writes.
 [CmdletBinding()]
-param([switch]$ValidateFirst,[switch]$NoInstallTools,[switch]$DiagnoseTools,[switch]$PrepareSubmission,[switch]$PrepareUsbSubmission)
+param([switch]$ValidateFirst,[switch]$NoInstallTools,[switch]$DiagnoseTools,[switch]$PrepareSubmission,[switch]$PrepareUsbSubmission,[ref]$UsbReviewResult)
 $ErrorActionPreference = 'Stop'
 # A single developer review command; no implicit WDK provisioning, signing,
 # upload, certificate trust changes, registration or device installation.
+if ($PSBoundParameters.ContainsKey('UsbReviewResult')) {
+    $UsbReviewResult.Value = $null
+    if (-not $PrepareUsbSubmission) { throw 'Review result requires a complete USB review.' }
+}
 if ($PrepareUsbSubmission) { $PrepareSubmission = $true }
 if ($PrepareSubmission) {
     if ($DiagnoseTools) { throw 'Choose tool diagnosis or combined submission review.' }
@@ -332,4 +336,9 @@ $status | Write-Output
 Write-Output "Revision local: $($root.FullName)"
 if ($submissionReady) { Write-Output "Unsigned CAB: $cab" }
 if ($PrepareSubmission -and -not $submissionReady) { throw "Preparacion incompleta. $submissionStatus Informe: $($root.FullName)" }
+if ($PSBoundParameters.ContainsKey('UsbReviewResult')) {
+    $UsbReviewResult.Value = [pscustomobject]@{
+        Revision=$testedSource; Component=$finalPins; Extension=$usbReview
+    }
+}
 Write-Warning 'Los informes PnP pueden incluir identificadores del dispositivo. Comparte solo de forma privada. No se modifico el audio.'

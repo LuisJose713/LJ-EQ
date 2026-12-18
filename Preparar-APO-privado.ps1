@@ -6,6 +6,7 @@ param(
     [string]$InfVerif,
     [string]$Inf2Cat,
     [string]$SignTool,
+    [switch]$Usb,
     [switch]$NoInstallTools
 )
 $ErrorActionPreference = 'Stop'
@@ -31,14 +32,33 @@ function Invoke-Checked([string]$Command,[string[]]$Arguments) {
     & $Command @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Command fallo: $LASTEXITCODE" }
 }
+function Copy-ReviewedUsbExtension($Review,[string]$Destination) {
+    $sourceDirectory = Get-Item -LiteralPath $Review.Directory
+    if (-not $sourceDirectory.PSIsContainer -or ($sourceDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        @(Get-ChildItem -LiteralPath $sourceDirectory.FullName -Force).Count -ne 2) { throw 'Paquete USB inesperado.' }
+    $folder = New-Item -ItemType Directory -Path $Destination -ErrorAction Stop
+    foreach ($type in @('Inf','Catalog')) {
+        $name = if ($type -eq 'Inf') { 'LJEQ-UsbRenderExtension.inf' } else { 'LJEQ-UsbRenderExtension.cat' }
+        $item = Get-Item -LiteralPath (Join-Path $sourceDirectory.FullName $name)
+        $expected = $Review.$type
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -le 0 -or $item.Length -gt 50MB -or $expected -notmatch '^[a-f0-9]{64}$' -or
+            (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ine $expected) { throw "Cambio el archivo USB $name." }
+        $path = Join-Path $folder.FullName $name
+        [IO.File]::Copy($item.FullName,$path,$false)
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $expected) { throw "Copia USB distinta de $name." }
+    }
+}
 function Assert-PrivateSigner([string]$Path,[string]$Thumbprint) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if (-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ine $Thumbprint -or
+        (Get-CertificateSha256 $signature.SignerCertificate) -ine $digest -or
         $signature.Status -notin @('Valid','NotTrusted','UnknownError')) {
         throw "Firma de desarrollo no reconocida en $Path : $($signature.Status)"
     }
 }
 if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true') { throw 'La clave privada debe crearse solo en el PC del propietario.' }
+if ($Usb) { $NoInstallTools = $true }
 if (-not $NoInstallTools -and -not ($InfVerif -or $Inf2Cat -or $SignTool)) { $null = Ensure-LjeqKitTools }
 $verify = Require-MicrosoftTool $InfVerif 'infverif.exe'
 $catTool = Require-MicrosoftTool $Inf2Cat 'inf2cat.exe'
@@ -55,7 +75,13 @@ function Get-ReviewedSource {
 }
 $testedSource = Get-ReviewedSource
 # Test the exact native engine before signing any copy.
-& (Join-Path $PSScriptRoot 'Validar-apo-propio.ps1')
+$review = $null
+if ($Usb) {
+    & (Join-Path $PSScriptRoot 'Preparar-integracion-native.ps1') -PrepareUsbSubmission -UsbReviewResult ([ref]$review)
+    if (-not $review.Extension -or $review.Revision -cne $testedSource) { throw 'Revision USB incompleta o desactualizada.' }
+} else {
+    & (Join-Path $PSScriptRoot 'Validar-apo-propio.ps1')
+}
 $source = Join-Path $PSScriptRoot 'native-apo-local-build\Release\ljeq_apo_com_trial.dll'
 $testedHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
 $symbolSource = Join-Path $PSScriptRoot 'native-apo-local-build\Release\ljeq_apo_com_trial.pdb'
@@ -64,6 +90,9 @@ if ($symbolItem.PSIsContainer -or ($symbolItem.Attributes -band [IO.FileAttribut
     throw 'Simbolos privados del APO no disponibles.'
 }
 $symbolHash = (Get-FileHash -LiteralPath $symbolSource -Algorithm SHA256).Hash
+if ($Usb -and ($testedHash -ine $review.Component.Dll -or $symbolHash -ine $review.Component.Pdb)) {
+    throw 'La compilacion cambio despues de la revision USB.'
+}
 function Assert-TestedInputs {
     if ((Get-ReviewedSource) -cne $testedSource) { throw 'El commit cambio durante la firma.' }
     if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ine $testedHash) {
@@ -110,7 +139,7 @@ if ($CertificateThumbprint) {
     $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(1)
 }
 if (-not $cert.HasPrivateKey -or $cert.Subject -ne $subject -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -le (Get-Date) -or
-    -not ($cert.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq '1.3.6.1.5.5.7.3.3' })) { throw 'Certificado privado de desarrollo no valido.' }
+    -not (Test-LjeqCodeSigningUsage $cert)) { throw 'Certificado privado de desarrollo no valido.' }
 $pin = $cert.Thumbprint
 $digest = Get-CertificateSha256 $cert
 if ($savedDigest -and $digest -ine $savedDigest) { throw 'El certificado no coincide con la huella SHA256 registrada.' }
@@ -142,6 +171,10 @@ Assert-PrivateSigner $dll $pin
 $package = Join-Path $root.FullName 'component'
 & (Join-Path $PSScriptRoot 'native\windows\build-apo-package.ps1') -ApoDll $dll -OutputDirectory $package -InfVerif $verify -Inf2Cat $catTool
 $catalog = Join-Path $package 'LJEQ-ApoComponent.cat'
+$componentInf = Join-Path $package 'LJEQ-ApoComponent.inf'
+if ($Usb -and (Get-FileHash -LiteralPath $componentInf -Algorithm SHA256).Hash -ine $review.Component.Inf) {
+    throw 'El INF firmado debe coincidir con la revision del componente.'
+}
 Invoke-Checked $sign @('sign','/s','My','/sha1',$pin,'/fd','SHA256',$catalog)
 Assert-PrivateSigner $catalog $pin
 $stagedDll = Join-Path $package 'ljeq_apo_com_trial.dll'
@@ -149,7 +182,23 @@ if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -cne (Get-FileHash -
 # Keep trust policy intact. A self-signed development certificate normally
 # fails Windows production policy; NEVER install it in Root or alter CI policy.
 $checks = @()
-foreach ($target in @($catalog,$stagedDll)) {
+$targets = @($catalog,$stagedDll)
+$directories = @($package)
+if ($Usb) {
+    $extension = Join-Path $root.FullName 'extension'
+    Copy-ReviewedUsbExtension $review.Extension $extension
+    $usbInf = Join-Path $extension 'LJEQ-UsbRenderExtension.inf'
+    $usbCatalog = Join-Path $extension 'LJEQ-UsbRenderExtension.cat'
+    Assert-TestedInputs
+    Invoke-Checked $sign @('sign','/s','My','/sha1',$pin,'/fd','SHA256',$usbCatalog)
+    Assert-PrivateSigner $usbCatalog $pin
+    if ((Get-FileHash -LiteralPath $usbInf -Algorithm SHA256).Hash -ine $review.Extension.Inf) { throw 'Cambio el INF USB.' }
+    $targets += $usbCatalog
+    $directories += $extension
+}
+# A policy rejection is evidence to report, never authorization to install.
+$PSNativeCommandUseErrorActionPreference = $false
+foreach ($target in $targets) {
     & $sign verify /pa /v $target
     $checks += "$([IO.Path]::GetFileName($target)) Authenticode exit: $LASTEXITCODE"
 }
@@ -163,11 +212,17 @@ foreach ($target in @((Join-Path $package 'LJEQ-ApoComponent.inf'),$stagedDll)) 
     & $sign verify /kp /v /c $catalog $target
     $checks += "$([IO.Path]::GetFileName($target)) catalog kernel-policy exit: $LASTEXITCODE"
 }
+if ($Usb) {
+    & $sign verify /kp /v /c $usbCatalog $usbInf
+    $checks += "USB INF catalog kernel-policy exit: $LASTEXITCODE"
+    & (Join-Path $PSScriptRoot 'native\windows\review-apo-rollback.ps1') -Endpoint $review.Extension.Endpoint -CompareWith $review.Extension.Baseline -ExpectedSha256 $review.Extension.BaselineHash
+}
 $checks | Write-Output
 Assert-TestedInputs
-@('DEVELOPMENT ONLY - NOT INSTALLABLE / NOT DEPLOYMENT APPROVAL',"Source SHA: $testedSource","Tested unsigned DLL SHA256: $testedHash","Private PDB SHA256: $symbolHash","Local signer: $pin","Local signer certificate SHA256: $digest",$checks) | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
-Get-ChildItem -LiteralPath $package -File | Get-FileHash -Algorithm SHA256 |
+@('DEVELOPMENT ONLY - NOT INSTALLABLE / NOT DEPLOYMENT APPROVAL',"Source SHA: $testedSource","Tested unsigned DLL SHA256: $testedHash","Private PDB SHA256: $symbolHash","USB extension included: $Usb","Local signer: $pin","Local signer certificate SHA256: $digest",$checks) | Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8
+Get-ChildItem -LiteralPath $directories -File | Get-FileHash -Algorithm SHA256 |
     ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } |
     Set-Content -LiteralPath (Join-Path $root.FullName 'SHA256SUMS.txt') -Encoding UTF8
 Write-Output "Paquete privado de laboratorio: $package"
-Write-Warning 'No se registro ni activo el APO. Falta extension compatible, confianza de Windows/PETrust y prueba fisica. Ninguna proteccion fue modificada.'
+if ($Usb) { Write-Output "Extension USB con firma privada: $extension" }
+Write-Warning 'Solo firma local. No instalar. Falta confianza de Windows/PETrust y prueba fisica. No se cambio el audio ni la seguridad de Windows.'

@@ -207,23 +207,36 @@ public:
         changed.notify_all();
         if(writer.joinable())writer.join();
     }
-    void discover(){
+    // Distinguish an absent hook from an unreadable or conflicting one.
+    bool discover(){
         linked_=false;pre_hook_=false;legacy_hook_=false;factory_defaults_=false;
         if(directory.empty())directory=config_directory();
-        if(directory.empty())return;
+        if(directory.empty())return false;
         const auto file=CreateFileW((directory/L"config.txt").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
         if(file==INVALID_HANDLE_VALUE){
             const auto error=GetLastError();
-            if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)linked_=false;
-            return;
+            return error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND;
         }
         std::string text;const bool ok=read_handle(file,text);CloseHandle(file);
         if(ok){
-            linked_=includes_profile(text)&&owned();legacy_hook_=text.find(legacy_hook)!=text.npos;
+            const bool included=includes_profile(text);
+            linked_=included&&owned();legacy_hook_=text.find(legacy_hook)!=text.npos;
             pre_hook_=text.find(hook)!=text.npos||text.find(extra_pre_hook)!=text.npos;
             std::string example;
             factory_defaults_=read_regular(directory/L"example.txt",example)&&ljeq::apo_factory::stock_configuration(text,example);
+            return !included||linked_;
         }
+        return false;
+    }
+    // Never create a link during handoff. Drain queued edits and confirm only
+    // our managed file. The endpoint scan separately enforces effect isolation.
+    bool prepare_native_handoff(){
+        if(!discover())return false;
+        if(!linked_)return state()!=WriteState::pending;
+        std::string profile;
+        if(!read_regular(directory/filename,profile)||!profile.starts_with(ljeq::system_profile_header))return false;
+        if(!neutral())return false;
+        return read_regular(directory/filename,profile)&&profile==ljeq::system_profile_header;
     }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     const std::filesystem::path& config_path()const noexcept{return directory;}

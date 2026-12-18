@@ -54,6 +54,7 @@ int main() try {
     write(root,original);
     studio_ui::ApoLink link(config.path);
     link.discover();check(!link.linked()&&read(root)==original,"discovery only reads");
+    check(link.prepare_native_handoff()&&!link.linked()&&read(root)==original&&!std::filesystem::exists(profile),"handoff never creates an external link");
     check(link.connect_existing(),"automatic link to existing installation");
     check(link.write_access(true)==ERROR_SUCCESS&&link.write_access(false)==ERROR_SUCCESS,"read-only access check");
     const auto hooked=read(root);
@@ -164,11 +165,18 @@ int main() try {
         }
         check(read(closing_profile)==header+"# final before close","shutdown preserves newest queued profile");
     }
+    write(profile,header+"# previous session");
+    studio_ui::ApoLink direct(config.path);
+    check(direct.prepare_native_handoff()&&read(profile)==header&&read(root)==hooked,"direct trial finds the existing link and clears only Studio filters");
+    direct.publish(header+"# queued edit");
+    check(direct.prepare_native_handoff()&&read(profile)==header,"handoff supersedes queued edits");
     write(profile,"other user's file");
+    check(!direct.prepare_native_handoff()&&read(profile)=="other user's file","stale ownership cannot authorize handoff");
     studio_ui::ApoLink conflict(config.path);
     check(!conflict.connect_existing()&&read(profile)=="other user's file"&&read(root)==hooked,"leave unrelated file intact");
     const std::string utf16="\xff\xfe";
     write(profile,header);write(root,utf16);
+    check(!direct.prepare_native_handoff()&&read(root)==utf16,"unreadable root blocks handoff");
     check(!conflict.connect()&&read(root)==utf16,"unsupported root encoding stays intact");
     return 0;
 }catch(const std::exception& e){

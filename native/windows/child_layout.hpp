@@ -21,6 +21,10 @@ inline bool place_child_pixels(HWND h,int left,int top,int width,int height,bool
                current.right-current.left==width&&current.bottom-current.top==height)return true;
         }
     }
-    return MoveWindow(h,left,top,width,height,TRUE)!=FALSE;
+    // MoveWindow(TRUE) calls UpdateWindow on each child mid-layout. Leave
+    // the dirty regions queued until the parent has positioned all siblings.
+    // Discard old pixels when a control changes size or position.
+    return SetWindowPos(h,nullptr,left,top,width,height,
+                        SWP_NOZORDER|SWP_NOACTIVATE|SWP_DEFERERASE|SWP_NOCOPYBITS)!=FALSE;
 }
 }

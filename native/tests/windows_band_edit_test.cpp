@@ -112,6 +112,25 @@ void check_hidden_layout(HWND parent,HWND hidden){
     RemoveWindowSubclass(hidden,count_child_shows,1);
     check(!shows&&!(GetWindowLongPtrW(hidden,GWL_STYLE)&WS_VISIBLE),"repeated layout never exposes hidden control");
 }
+// The system trackbar brush must never replace the previous frame while
+// Windows moves the three inspector dials and the master gain control.
+void check_resize_background(HWND window){
+    for(int id:{6440,6441,6442,126}){
+        auto h=GetDlgItem(window,id);
+        RECT r{};
+        check(h&&IsWindowVisible(h)&&GetClientRect(h,&r)&&r.right>1&&r.bottom>1,"visible resize control");
+        auto screen=GetDC(h);
+        auto dc=CreateCompatibleDC(screen);
+        auto bitmap=CreateCompatibleBitmap(screen,r.right,r.bottom);
+        check(screen&&dc&&bitmap,"resize paint surface");
+        auto old=SelectObject(dc,bitmap);
+        PatBlt(dc,0,0,r.right,r.bottom,BLACKNESS);
+        const auto handled=SendMessageW(h,WM_ERASEBKGND,reinterpret_cast<WPARAM>(dc),0);
+        const auto pixel=GetPixel(dc,r.right/2,r.bottom/2);
+        SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(h,screen);
+        check(handled&&pixel==RGB(0,0,0),"resize preserves the existing trackbar frame");
+    }
+}
 // Exercise the owner-draw callback independently of window occlusion.
 // Sample only the icon box, excluding the button label and active bar.
 void check_rail(HWND window,unsigned index,bool active){
@@ -508,8 +527,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         RECT wide_bounds{0,0,dpi.px(1280),dpi.px(800)};
         check(AdjustWindowRectExForDpi(&wide_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi),"dimensiones de la consola");
         check(SetWindowSubclass(window,allow_console_size,1,0),"preparar consola de prueba");
-        const auto resized=SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left,wide_bounds.bottom-wide_bounds.top,
-                                       SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        // Reverse direction without pumping queued paints, as in a border drag.
+        bool resized=true;
+        for(int offset:{0,72,18,64,0}){
+            resized=resized&&SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left+dpi.px(offset),
+                wide_bounds.bottom-wide_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            check_resize_background(window);
+        }
         RemoveWindowSubclass(window,allow_console_size,1);
         RECT wide_client{};
         check(resized&&GetClientRect(window,&wide_client),"redimensionar consola");

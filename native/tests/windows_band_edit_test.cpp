@@ -215,6 +215,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         auto speed=GetSubMenu(config,3);
         const auto speed_state=speed?GetMenuState(speed,6311,MF_BYCOMMAND):UINT(-1);
         check(speed&&speed_state!=UINT(-1)&&(speed_state&MF_CHECKED)!=0,"selected spectrum speed is checked");
+        const auto peaks=[&](){return GetMenuState(GetSubMenu(GetMenu(window),3),6341,MF_BYCOMMAND);};
+        check(peaks()!=UINT(-1)&&!(peaks()&MF_CHECKED),"spectral peak hold starts disabled");
+        SendMessageW(window,WM_COMMAND,6341,0);
+        check((peaks()&MF_CHECKED)!=0,"enable live peak trace without freezing");
+        check(!(GetMenuState(GetSubMenu(GetMenu(window),3),6302,MF_BYCOMMAND)&MF_CHECKED),"freeze remains independent");
+        SendMessageW(window,WM_COMMAND,6341,0);
+        check(!(peaks()&MF_CHECKED),"remove peak trace");
         SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
         SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
         select(window,113,2); // Rock

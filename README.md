@@ -97,6 +97,12 @@ real y la escucha en el dispositivo siguen pendientes.
 
 `Preparar-actualizacion.ps1 -Novedades "Descripción"` prepara solo un candidato local y sus hashes; el canal público permanece reservado a la publicación verificada.
 
+## Retención de picos en Windows
+
+Con el espectro visible y la vista de fase desactivada, abre **Configuración → Retener picos del espectro · 1,5 s**. La línea ámbar conserva el máximo de cada frecuencia mostrada durante 1,5 segundos de audio y luego desciende a 12 dB por segundo. La línea azul sigue la señal en vivo. Los máximos se calculan sobre los cuadros mostrados, por lo que un transitorio entre dos cuadros puede pasar inadvertido.
+
+La opción se inicia desactivada en cada sesión. **Congelar espectro** detiene las dos líneas. Al reanudar o cambiar de salida se empieza una medición nueva. Estos controles solo afectan al gráfico.
+
 ## Audio y límites
 
 - En la salida automática, WASAPI mide la mezcla compartida. Para aplicar los filtros externos, Equalizer APO debe estar instalado, vinculado y activo en la salida física elegida. Guardar el perfil por sí solo no confirma el efecto audible. Las aplicaciones deben usar la mezcla compartida.

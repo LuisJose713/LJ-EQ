@@ -87,7 +87,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339,auto_device_profile_cmd=6340;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339,auto_device_profile_cmd=6340,spectrum_peak_cmd=6341;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
@@ -535,6 +535,8 @@ struct App {
     bool show_phase=false;
     std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
     ULONGLONG next_spectrum_sample=0;
+    bool peak_hold=false;
+    ljeq::analysis::SpectrumPeaks peaks;
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     HWND gain_slider{},tooltips{};
     bool gain_tracking=false;
@@ -619,6 +621,8 @@ bool install_main_menu(HWND hwnd,App& a){
         const unsigned periods[]={50,100,200};
         const wchar_t* names[]={L"Fluida (20 FPS)",L"Equilibrada (10 FPS)",L"Económica (5 FPS)"};
         for(unsigned i=0;ok&&i<3;++i)ok=AppendMenuW(speed,MF_STRING|(a.preferences.spectrum_ms==periods[i]?MF_CHECKED:0),spectrum_speed_base+i,names[i])!=FALSE;
+        if(ok)ok=AppendMenuW(config,MF_STRING|(a.peak_hold?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),
+            spectrum_peak_cmd,L"Retener picos del espectro · 1,5 s")!=FALSE;
         if(ok)ok=AppendMenuW(config,MF_STRING|(a.preferences.auto_updates?MF_CHECKED:0),auto_updates_cmd,L"Buscar actualizaciones automáticamente")!=FALSE;
         if(ok&&a.background_services&&!a.native_lab)ok=AppendMenuW(config,MF_STRING|(studio_ui::startup::enabled()?MF_CHECKED:0),startup_cmd,L"Iniciar con Windows · minimizado")!=FALSE;
     }
@@ -1433,26 +1437,34 @@ void publish_reading(App& a,const ljeq::StudioSession::Reading& next){
     a.reading=next;
     const auto now=GetTickCount64();
     if(!next.running||next.analysis.spectrum_status!=LJEQ_OK||!ljeq::analysis::valid(next.analysis.spectrum)){
+        if(!a.frozen_spectrum)a.peaks.clear();
         a.spectrum_display.reset();a.next_spectrum_sample=0;return;
     }
     if(!a.spectrum_display||now>=a.next_spectrum_sample){
         a.spectrum_display=next;
+        if(a.peak_hold&&a.workspace_view.spectrum&&!a.show_phase&&!a.frozen_spectrum)
+            a.peaks.observe(next.analysis.spectrum);
         a.next_spectrum_sample=now+a.preferences.spectrum_ms;
     }
 }
-constexpr unsigned spectrum_points=301;
+constexpr unsigned spectrum_points=ljeq::analysis::plot_points;
 template<class Point>
 bool spectrum_projection(const App& a,Point point){
     if(!a.workspace_view.spectrum||(!a.frozen_spectrum&&!a.spectrum_display))return false;
     const auto& r=a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display;const auto& spec=r.analysis.spectrum;
     if(a.show_phase||!r.running||r.analysis.spectrum_status!=LJEQ_OK||!ljeq::analysis::valid(spec))return false;
-    ljeq::analysis::project(spec,spectrum_points,[&](unsigned k,double hz,double mag){
-        const double level=std::clamp(mag>0?20*std::log10(mag):-100.,-100.,0.);
-        point(k,hz,(level+100)/100);
-    });
+    if(a.peak_hold&&a.peaks.ready()){
+        for(unsigned k=0;k<spectrum_points;++k)
+            point(k,ljeq::analysis::plot_frequency(double(k)/(spectrum_points-1)),a.peaks.live(k));
+    }else{
+        ljeq::analysis::project(spec,spectrum_points,[&](unsigned k,double hz,double mag){
+            point(k,hz,ljeq::analysis::plot_level(mag));
+        });
+    }
     return true;
 }
 void clear_spectrum_hold(HWND hwnd,App& a){
+    a.peaks.clear();
     a.spectrum_display.reset();a.next_spectrum_sample=0;
     if(!a.frozen_spectrum)return;
     a.frozen_spectrum.reset();
@@ -1516,12 +1528,12 @@ const wchar_t* graph_legend(const App& a,bool abbreviated){
     if(abbreviated){
         if(a.show_phase)return L"EQ dB / Fase °";
         if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
-            return a.frozen_spectrum?L"EQ dB / FFT fija":L"EQ dB / FFT dBFS";
+            return a.frozen_spectrum?L"EQ dB / FFT fija":a.peak_hold?L"FFT + picos":L"EQ dB / FFT dBFS";
         return L"EQ · dB";
     }
     if(a.show_phase)return L"EQ · dB     /     Fase · ±180°";
     if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
-        return a.frozen_spectrum?L"EQ en vivo · FFT congelada":L"EQ · dB     /     FFT · dBFS";
+        return a.frozen_spectrum?L"EQ en vivo · FFT congelada":a.peak_hold?L"FFT · dBFS + picos 1,5 s":L"EQ · dB     /     FFT · dBFS";
     return L"Mayús · ganancia    Ctrl · frecuencia";
 }
 COLORREF response_summary(const App& a,wchar_t (&label)[96]){
@@ -1762,6 +1774,13 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                 if(spectrum_projection(a,[&](unsigned k,double hz,double level){
                     spectrum[k]={px(hz),bottom-static_cast<LONG>(std::lround(level*(bottom-top)))};
                 })){
+                    if(a.peak_hold&&a.peaks.ready()){
+                        auto trace=spectrum;
+                        for(unsigned i=0;i<trace.size();++i)
+                            trace[i].y=bottom-static_cast<LONG>(std::lround(a.peaks.level(i)*(bottom-top)));
+                        auto peak_pen=CreatePen(PS_SOLID,1,palette::warning);
+                        if(peak_pen){auto prev=SelectObject(dc,peak_pen);Polyline(dc,trace.data(),static_cast<int>(trace.size()));SelectObject(dc,prev);DeleteObject(peak_pen);}
+                    }
                     auto pen=CreatePen(PS_SOLID,1,palette::spectrum);
                     if(pen){auto previous=SelectObject(dc,pen);Polyline(dc,spectrum.data(),static_cast<int>(spectrum.size()));SelectObject(dc,previous);DeleteObject(pen);}
                 }
@@ -1879,6 +1898,12 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             area[spectrum_points]=D2D1::Point2F(right,bottom);
             area[spectrum_points+1]=D2D1::Point2F(left,bottom);
             c.path(area,palette::spectrum,true,1.f,.18f);
+            if(a.peak_hold&&a.peaks.ready()){
+                auto trace=spectrum;
+                for(unsigned i=0;i<trace.size();++i)
+                    trace[i].y=bottom-static_cast<float>(a.peaks.level(i))*(bottom-top);
+                c.path(trace,palette::warning,false,1.f,.85f);
+            }
             c.path(spectrum,palette::spectrum,false,1.45f,.9f);
         }
         if(a.focus_valid){
@@ -3624,6 +3649,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 candidate=ljeq::workspace_from_mask(mask);
             }
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            if(a->workspace_view.spectrum!=candidate.spectrum)clear_spectrum_hold(hwnd,*a);
             a->workspace_view=candidate;
             layout(hwnd,*a);
             install_main_menu(hwnd,*a);
@@ -3638,6 +3664,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else if(id==view_frequencies_cmd)candidate.frequencies=!candidate.frequencies;
             else candidate.gain_labels=!candidate.gain_labels;
             if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            if(a->workspace_view.spectrum!=candidate.spectrum)clear_spectrum_hold(hwnd,*a);
             a->workspace_view=candidate;
             layout(hwnd,*a);
             install_main_menu(hwnd,*a);
@@ -3654,6 +3681,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(id==auto_updates_cmd&&candidate.auto_updates)a->next_update_check=0;
             install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Preferencias guardadas · Audio sin cambios");return 0;
+        }
+        if(id==spectrum_peak_cmd&&lp==0){
+            if(!a->workspace_view.spectrum)return 0;
+            a->peak_hold=!a->peak_hold;
+            a->peaks.clear();
+            const auto& display=a->frozen_spectrum?a->frozen_spectrum:a->spectrum_display;
+            if(a->peak_hold&&display&&!a->show_phase)a->peaks.observe(display->analysis.spectrum);
+            if(auto config=GetSubMenu(a->main_menu(hwnd),3))
+                CheckMenuItem(config,spectrum_peak_cmd,MF_BYCOMMAND|(a->peak_hold?MF_CHECKED:MF_UNCHECKED));
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
         }
         if(id==spectrum_hold_cmd){
             if(!a->workspace_view.spectrum)return 0;

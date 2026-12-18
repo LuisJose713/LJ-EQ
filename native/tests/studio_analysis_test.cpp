@@ -68,5 +68,44 @@ int main(){
     project(f,301,[&](unsigned,double,double mag){highest=std::max(mag,highest);});
     check(std::abs(highest-.5)<1e-5,"strongest channel retained in EQ overlay");
     check(std::abs(f.left[4]-.25)<1e-5&&std::abs(f.right[679]-.5)<1e-5,"linear peak scale");
+    // The trace follows the strongest channel at each plotted frequency,
+    // independently of the display period and the number of repaints.
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        for(unsigned period:{50u,100u,200u}){
+            SpectrumPeaks peaks;
+            f={};f.rate=rate;f.fft_size=2048;f.bins=1025;f.end_frame=2048;
+            f.left[120]=1.f;
+            peaks.observe(f);
+            unsigned ix=0;
+            for(unsigned i=0;i<plot_points;++i)if(peaks.live(i)>peaks.live(ix))ix=i;
+            check(peaks.ready()&&peaks.level(ix)==1.,"peak attack");
+            f.left[120]=0;
+            f.right[185]=.5f;
+            for(unsigned ms=period;ms<=2500;ms+=period){
+                f.end_frame=2048+uint64_t(ms)*rate/1000;
+                peaks.observe(f);
+                const double expected=1.-.12*std::max(0.,ms/1000.-1.5);
+                check(peaks.live(ix)==0&&std::abs(peaks.level(ix)-expected)<1.e-9,"audio-clock decay");
+                peaks.observe(f);
+                check(std::abs(peaks.level(ix)-expected)<1.e-9,"repainting cannot age peaks");
+            }
+            double right_peak=0;
+            for(unsigned i=0;i<plot_points;++i)right_peak=std::max(right_peak,peaks.live(i));
+            check(std::abs(right_peak-plot_level(.5))<1e-9,"independent right-hand peak");
+            f.gaps++;peaks.observe(f);
+            check(peaks.level(ix)==0,"gap clears old trace");
+            f.left[120]=1;f.end_frame+=2048;peaks.observe(f);
+            f.left[120]=0;f.dropped_frames++;peaks.observe(f);
+            check(peaks.level(ix)==0,"dropped audio clears old trace");
+            f.left[120]=1;f.end_frame+=2048;peaks.observe(f);
+            f.left[120]=0;f.end_frame=2048;peaks.observe(f);
+            check(peaks.level(ix)==0,"restarted stream clears old trace");
+            f.left[120]=1;f.end_frame+=2048;peaks.observe(f);
+            f.left[120]=0;f.rate=rate==48000?44100:48000;peaks.observe(f);
+            check(peaks.level(ix)==0,"sample rate change");
+            peaks.clear();check(!peaks.ready()&&peaks.live(ix)==0,"clear on endpoint change");
+            f.bins=0;peaks.observe(f);check(!peaks.ready(),"ignore malformed FFT");
+        }
+    }
     std::cout<<"PASS: signal validity, loudness history and EQ spectrum projection\n";
 }

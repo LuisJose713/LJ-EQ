@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <ljeq/api.h>
 #include <ljeq/console_meter.hpp>
 
@@ -30,19 +33,21 @@ inline bool valid(const ljeq_spectrum_v1& f) noexcept {
 }
 inline double magnitude(float x) noexcept {return std::isfinite(x)&&x>0?x:0.;}
 
+inline double plot_frequency(double pos) noexcept {
+    return 20.*std::exp(std::log(1000.)*std::clamp(pos,0.,1.));
+}
 // Preserve narrow treble peaks between the main EQ graph's logarithmic
 // samples. Use interpolation only where multiple points share one FFT bin.
 template<class Point>
 void project(const ljeq_spectrum_v1& f,unsigned points,Point emit){
     if(!valid(f)||points<2)return;
     const double step=double(f.rate)/f.fft_size;
-    const auto frequency=[](double pos){return 20.*std::exp(std::log(1000.)*std::clamp(pos,0.,1.));};
     const auto last=unsigned(std::floor(20000./step));
     const auto amplitude=[&](unsigned i){return std::max(magnitude(f.left[i]),magnitude(f.right[i]));};
     unsigned bin=unsigned(std::ceil(20./step));
     for(unsigned k=0;k<points;++k){
-        const double hz=frequency(double(k)/(points-1));
-        const double edge=frequency((k+.5)/(points-1));
+        const double hz=plot_frequency(double(k)/(points-1));
+        const double edge=plot_frequency((k+.5)/(points-1));
         const double index=hz/step;
         const unsigned j=unsigned(index);
         double value=std::lerp(amplitude(j),amplitude(j+1),index-j);
@@ -50,4 +55,45 @@ void project(const ljeq_spectrum_v1& f,unsigned points,Point emit){
         emit(k,hz,value);
     }
 }
+
+inline constexpr unsigned plot_points=301;
+inline double plot_level(double magnitude) noexcept {
+    const double db=magnitude>0?20*std::log10(magnitude):-100.;
+    return (std::clamp(db,-100.,0.)+100.)/100.;
+}
+
+// Display only. Use the end of each published FFT as the clock so repaints
+// and UI refresh speeds cannot extend a peak's lifetime.
+class SpectrumPeaks {
+    struct Point { double live=0,peak=0; uint64_t age=0; };
+    std::array<Point,plot_points> points{};
+    uint64_t last=0,gaps=0,dropped=0;
+    unsigned rate=0,size=0;
+public:
+    void clear() noexcept {last=0;}
+    bool ready() const noexcept {return last!=0;}
+    double level(unsigned i) const noexcept {return ready()&&i<points.size()?points[i].peak:0.;}
+    double live(unsigned i) const noexcept {return ready()&&i<points.size()?points[i].live:0.;}
+    void observe(const ljeq_spectrum_v1& f) noexcept {
+        if(!valid(f)){clear();return;}
+        const bool restart=!last||f.rate!=rate||f.fft_size!=size||f.end_frame<last||
+                           f.gaps!=gaps||f.dropped_frames!=dropped;
+        if(!restart&&f.end_frame==last)return;
+        const uint64_t delta=restart?0:f.end_frame-last;
+        const uint64_t hold=uint64_t(f.rate)*3/2;
+        project(f,plot_points,[&](unsigned i,double,double mag){
+            auto& p=points[i];
+            const double value=plot_level(mag);
+            if(restart){p={value,value,0};return;}
+            const auto held=std::min(delta,hold-p.age);
+            p.age+=held;
+            // Hold each point for 1.5 s, then fall at 12 dB/s. Never
+            // decay below the current spectrum or re-arm on a repaint.
+            p.peak-=.12*double(delta-held)/f.rate;
+            p.live=value;
+            if(value>=p.peak){p.peak=value;p.age=0;}
+        });
+        last=f.end_frame;rate=f.rate;size=f.fft_size;gaps=f.gaps;dropped=f.dropped_frames;
+    }
+};
 }

@@ -79,11 +79,16 @@ void rapid_left_edits(unsigned rate,const ljeq_settings_v1& flat){
     while(pos<rate/4)block();
     require(processed==1,"initial profile reached PCM");
     constexpr uint64_t last=257;
+    const auto gain=[](uint64_t rev){return rev==1?0.:rev==last?-9.:double(rev%13)-6.;};
     for(uint64_t rev=2;rev<=last;++rev){
-        left.bands[3].gain_db=rev==last?-9.:double(rev%13)-6.;
+        const auto previous=processed;
+        left.bands[3].gain_db=gain(rev);
         require(live.submit_native(LJEQ_EQ_LR,left,right,{},rev)==LJEQ_OK,"rapid left edit");
         block();
-        require(processed<rev,"acknowledged edit before fade");
+        // At 96/192 kHz the edit cycle can land on the already active gain
+        // after 39/78 blocks. Only an exact repeat may finish in one block.
+        require(processed<=rev,"future revision");
+        if(processed==rev)require(gain(previous)==gain(rev),"acknowledged changed gain before fade");
     }
     // At most the remainder of one transition and the final one, rounded
     // to whole callbacks. The high-Q filter on the right is still running.
@@ -100,6 +105,44 @@ void rapid_left_edits(unsigned rate,const ljeq_settings_v1& flat){
         }
     }
     require(std::abs(10*std::log10(wet/dry)+9)<.03,"last left gain");
+}
+void repeated_profile(unsigned rate,const ljeq_settings_v1& flat){
+    const unsigned fade=rate/50;
+    DirectEffect live;
+    auto a=flat,b=flat;
+    a.bands[3].gain_db=6;b.bands[3].gain_db=-4;
+    require(live.lock_split(rate,fade,LJEQ_EQ_MS,a,b)==LJEQ_OK&&live.bind_native(1)==LJEQ_OK,"repeat startup");
+    std::array<float,7680> x{},y{};
+    x.fill(.04f);
+    auto process=[&](unsigned frames,uint64_t expected){
+        require(live.process(x,y,frames).status==LJEQ_OK,"repeat PCM");
+        uint64_t rev=0;
+        require(live.processed_revision(rev)==LJEQ_OK&&rev==expected,"revision boundary");
+    };
+    process(1,1);
+    require(live.submit_native(LJEQ_EQ_MS,a,b,{},2)==LJEQ_OK,"repeat split");
+    process(0,1);process(1,2);
+    b.preamp_db=-6;
+    require(live.submit_native(LJEQ_EQ_MS,a,b,{},3)==LJEQ_OK,"side gain");
+    process(fade-1,2);
+    require(live.submit_native(LJEQ_EQ_MS,a,b,{},4)==LJEQ_OK,"repeat during fade");
+    process(1,3);process(0,3);process(1,4);
+    wire::NativeBands dynamic{};dynamic.back()=reduction;
+    require(live.submit_native(LJEQ_EQ_MS,a,b,dynamic,5)==LJEQ_OK,"dynamic-only edit");
+    process(fade-1,4);process(1,5);
+    require(live.submit_native(LJEQ_EQ_MS,a,b,dynamic,6)==LJEQ_OK,"repeat dynamic profile");
+    process(1,6);
+    require(live.submit_native(LJEQ_EQ_MS,a,b,{},7)==LJEQ_OK,"clear active dynamics");
+    process(fade-1,6);process(1,7);
+    live.unlock();
+    require(live.lock(rate,2,fade,flat)==LJEQ_OK&&live.bind_native(8)==LJEQ_OK,"routing startup");
+    process(1,8);
+    a=flat;a.balance=50;
+    require(live.submit_native(0,a,a,{},9)==LJEQ_OK,"balance-only edit");
+    process(fade-1,8);process(1,9);
+    require(std::abs(y[0]-.02f)<1.e-7f&&std::abs(y[1]-.04f)<1.e-7f,"new balance reaches PCM");
+    require(live.submit_native(0,a,a,{},10)==LJEQ_OK,"repeat balance");
+    process(1,10);
 }
 void audio(unsigned rate,const ljeq_settings_v1& flat){
     DirectEffect host;
@@ -160,5 +203,6 @@ int main(){
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);
         rapid_left_edits(rate,flat);
+        repeated_profile(rate,flat);
     }
 }

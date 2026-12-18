@@ -18,6 +18,7 @@ enum class Kind { low, bell, high };
 enum class Channels { stereo, mono, left, right, swap };
 struct Stereo {
     Channels mode=Channels::stereo; int balance=0,width=100;
+    bool operator==(const Stereo&) const noexcept = default;
     bool valid() const noexcept {
         return (mode==Channels::stereo||mode==Channels::mono||mode==Channels::left||mode==Channels::right||mode==Channels::swap)&&balance>=-100&&balance<=100&&width>=0&&width<=150;
     }
@@ -85,20 +86,27 @@ class Engine {
     };
     struct Bank : FilterState {
         Prepared p{};
-        double sample(double x,std::size_t ch) noexcept {
+        double filter(double x,std::size_t ch) noexcept {
             const bool secondary=ch==1&&p.domain!=EqDomain::linked;
             const auto& stages=secondary?p.second:p.stages;
             const auto count=secondary?p.second_count:p.count;
             for(std::size_t i=0;i<count;++i){const auto& c=stages[i];double y=c.b0*x+z1[ch][i];z1[ch][i]=c.b1*x-c.a1*y+z2[ch][i];z2[ch][i]=c.b2*x-c.a2*y;x=y;}
-            return x*(secondary?p.second_gain:p.gain);
+            return x;
         }
-        void pair(double l,double r,std::size_t channels,double& left,double& right) noexcept {
-            if(p.domain==EqDomain::mid_side&&channels==2){
-                const double mid=sample((l+r)*.5,0),side=sample((l-r)*.5,1);
-                left=mid+side;right=mid-side;
+        void filter_pair(double l,double r,std::size_t channels,double& first,double& second) noexcept {
+            if(p.domain==EqDomain::mid_side){
+                first=filter((l+r)*.5,0);second=filter((l-r)*.5,1);
             }else {
-                left=sample(l,0);right=channels==2?sample(r,1):left;
+                first=filter(l,0);second=channels==2?filter(r,1):first;
             }
+        }
+        // Apply independent gains before the M/S reconstruction. Gain and
+        // routing edits can reuse the same unscaled filter outputs.
+        void output(double first,double second,double& left,double& right) const noexcept {
+            first*=p.gain;
+            second*=p.domain==EqDomain::linked?p.gain:p.second_gain;
+            if(p.domain==EqDomain::mid_side){left=first+second;right=first-second;}
+            else {left=first;right=second;}
         }
     };
     DynamicEq dynamic;
@@ -107,7 +115,7 @@ class Engine {
     IntersampleGuard guard;
     bool use_lookahead=false,use_guard=false;
     double block_min_gain=1;
-    Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false;
+    Bank current{},next{};std::size_t channels=0,fade=0,fade_total=0;bool changing=false,shared_filters=false;
     // Inputs are sanitized float PCM. Store them losslessly at their original
     // precision, leaving room for double-precision filter state checkpoints.
     static constexpr std::size_t stride=128,max_history=192000/25+stride;
@@ -162,12 +170,12 @@ class Engine {
             const double l=history[0][replay_pos],r=channels==2?history[1][replay_pos]:l;
             if(replay_channel==max_channels){
                 double ignored_l=0,ignored_r=0;
-                next.pair(l,r,channels,ignored_l,ignored_r);
+                next.filter_pair(l,r,channels,ignored_l,ignored_r);
             }else{
                 const bool side=replay_channel==1;
                 const double x=next.p.domain==EqDomain::mid_side?
                     (side?(l-r)*.5:(l+r)*.5):(side?r:l);
-                next.sample(x,replay_channel);
+                next.filter(x,replay_channel);
             }
             advance(replay_pos);--replay_pending;
         }
@@ -221,16 +229,25 @@ public:
     // Returns false during warmup or fade; caller coalesces pending changes.
     // Bounded history replay: four historical frames by default; the
     // opt-in native policy budgets up to eight for smaller cascades.
-    bool transition(const Prepared& p) noexcept {
+    bool transition(const Prepared& p,bool dynamic_change=false) noexcept {
         if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||!p.valid_domain(channels)||p.count<5||p.count>max_bands)return false;
-        next={};next.p=p;fade=0;
-        replay_limit=adaptive_replay?adaptive_replay_limit(p,channels):replay_per_frame;
-        replay_channel=max_channels;
         const bool first_same=p.same_channel_filters(current.p,0);
         const bool second_same=p.domain==EqDomain::linked?first_same:p.same_channel_filters(current.p,1);
-        if(first_same&&second_same){
-            next.z1=current.z1;next.z2=current.z2;replay_pending=0;
+        shared_filters=first_same&&second_same;
+        fade=0;
+        if(shared_filters){
+            // An equivalent revision needs one real PCM block, not another
+            // fade. Dynamic changes still need the complete 20 ms interval.
+            if(!dynamic_change&&p.gain==current.p.gain&&p.stereo==current.p.stereo&&
+               (p.domain==EqDomain::linked||p.second_gain==current.p.second_gain)){
+                current.p.revision=p.revision;
+                return true;
+            }
+            next.p=p;replay_pending=0;
         }else {
+            next={};next.p=p;
+            replay_limit=adaptive_replay?adaptive_replay_limit(p,channels):replay_per_frame;
+            replay_channel=max_channels;
             if(first_same!=second_same){
                 replay_channel=first_same?1:0;
                 // At most 8 x 16 stages, the same bound as 4 stereo frames.
@@ -249,11 +266,15 @@ public:
             const double mix=fading?smooth_transition(fade+1,fade_total):0;
             double l=samples[f*channels],r=channels==2?samples[f*channels+1]:l;
             if(!std::isfinite(l)){l=0;over=true;}if(!std::isfinite(r)){r=0;over=true;}
-            if(head%stride==0)checkpoints[head/stride]=fading?next:current;
+            if(head%stride==0)checkpoints[head/stride]=fading&&!shared_filters?next:current;
             history[0][head]=static_cast<float>(l);if(channels==2)history[1][head]=static_cast<float>(r);
-            double old_l=0,old_r=0,new_l=0,new_r=0;
-            current.pair(l,r,channels,old_l,old_r);
-            if(fading)next.pair(l,r,channels,new_l,new_r);
+            double first,second,old_l,old_r,new_l=0,new_r=0;
+            current.filter_pair(l,r,channels,first,second);
+            current.output(first,second,old_l,old_r);
+            if(fading){
+                if(!shared_filters)next.filter_pair(l,r,channels,first,second);
+                next.output(first,second,new_l,new_r);
+            }
             double routed[2]{};
             for(std::size_t ch=0;ch<channels;++ch){double y=current.p.stereo.route(ch,channels,old_l,old_r);if(fading)y+=mix*(next.p.stereo.route(ch,channels,new_l,new_r)-y);if(!std::isfinite(y)){y=0;over=true;}routed[ch]=y;}
             if(channels==1)routed[1]=routed[0];
@@ -274,7 +295,11 @@ public:
             for(std::size_t ch=0;ch<channels;++ch){const double y=routed[ch];over|=std::abs(y)>1.;samples[f*channels+ch]=static_cast<float>(std::clamp(y,-1.,1.));}
             advance(head);if(filled<history_frames)++filled;
             if(changing&&!fading)++replay_pending; // live frame joins the history backlog
-            if(fading&&++fade==fade_total){current=next;changing=false;}
+            if(fading&&++fade==fade_total){
+                if(shared_filters)current.p=next.p;
+                else current=next;
+                changing=false;
+            }
         }
         return over;
     }

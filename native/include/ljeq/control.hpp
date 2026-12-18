@@ -74,6 +74,13 @@ class RealtimeControl {
     std::uint64_t current_revision=0,transition_revision=0;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::atomic<std::uint64_t> processed_revision{0};
+    bool begin_edit(const Prepared& p,bool dynamic_change=false) noexcept {
+        if(!engine.transition(p,dynamic_change))return false;
+        // Publication still happens after processing this nonempty block.
+        if(engine.transitioning())transition_revision=p.revision;
+        else current_revision=p.revision;
+        return true;
+    }
 public:
     bool reset(const Prepared& p,std::size_t channels) noexcept {
         if(!engine.reset(p,channels))return false;
@@ -110,13 +117,18 @@ public:
             // The static fade lasts at least as long as each dynamic fade.
             // Never acknowledge an edit while any part of it is still queued.
             auto& p=playback->incoming;
-            if(!engine.transitioning()&&playback->mailbox.pop(p)&&engine.transition(p.filters)){
-                for(std::size_t i=0;i<p.bands.size();++i){
-                    if(p.bands[i]==playback->active[i])continue;
-                    engine.offer_dynamic(p.bands[i]);
-                    playback->active[i]=p.bands[i];
+            if(!engine.transitioning()&&playback->mailbox.pop(p)){
+                static_assert(max_bands<=32);
+                std::uint32_t changes=0;
+                for(std::size_t i=0;i<p.bands.size();++i)
+                    if(p.bands[i]!=playback->active[i])changes|=1u<<i;
+                if(begin_edit(p.filters,changes!=0)&&changes){
+                    for(std::size_t i=0;i<p.bands.size();++i){
+                        if(!(changes&(1u<<i)))continue;
+                        engine.offer_dynamic(p.bands[i]);
+                        playback->active[i]=p.bands[i];
+                    }
                 }
-                transition_revision=p.filters.revision;
             }
         }else{
             DynamicEq::PreparedBand dynamic{};
@@ -125,7 +137,7 @@ public:
             for(std::size_t i=0;i<7&&queue.pop(value);++i){pending=value;has_pending=true;}
             if(latest_mode&&latest.pop(value)){pending=value;has_pending=true;}
             if(has_pending&&!engine.transitioning()){
-                if(engine.transition(pending))transition_revision=pending.revision;
+                begin_edit(pending);
                 has_pending=false;
             }
         }

@@ -2050,8 +2050,9 @@ void finish_graph_drag(HWND hwnd,App& a){
     if(!a.dragging)return;
     a.dragging=false;
     if(GetCapture()==hwnd)ReleaseCapture();
-    // Una selección sin cambios no debe forzar otra escritura al motor.
-    if(a.drag_recorded){a.system_dirty=true;submit_system_profile(a,true);}
+    // The final pointer position already went through refresh. Promote the
+    // external write or retry a pending native edit without duplicating CAPX.
+    if(a.drag_recorded)submit_system_profile(a,true);
     InvalidateRect(hwnd,nullptr,FALSE);
 }
 void reset_node(HWND hwnd,App& a,double x,double y){

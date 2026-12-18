@@ -368,7 +368,9 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
     const bool hot=hovered(d.hwndItem);
     const auto face=disabled?palette::panel:primary?(pressed?palette::pressed:hover_color(d.hwndItem,accent,palette::light)):
                     pressed?palette::pressed_surface:hover_color(d.hwndItem,chosen?palette::active:palette::raised,palette::hover);
-    const auto edge=disabled?palette::rule:primary||chosen?accent:hot?palette::pressed:palette::outline;
+    const bool focused=(d.itemState&ODS_FOCUS)!=0;
+    const auto edge=disabled?palette::rule:pressed?palette::pressed:focused?palette::light:
+        primary||chosen?accent:hot?palette::pressed:palette::outline;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);
     const int radius=chrome::px(d.hwndItem,11);
@@ -380,12 +382,13 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
     }
     if(pen)DeleteObject(pen);
     if(brush)DeleteObject(brush);
-    if(chosen){
+    if(chosen&&!disabled){
         const int pad=chrome::px(d.hwndItem,8);
         chrome::fill(dc,{r.left+pad,r.bottom-chrome::px(d.hwndItem,3),r.right-pad,r.bottom-1},ink);
     }
     const auto font=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));
     auto old=font?SelectObject(dc,font):nullptr;
+    if(pressed&&!disabled)OffsetRect(&r,0,chrome::px(d.hwndItem,1));
     wchar_t text[256]{};GetWindowTextW(d.hwndItem,text,256);
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
     DrawTextW(dc,text,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);

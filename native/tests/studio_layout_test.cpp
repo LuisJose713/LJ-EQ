@@ -75,6 +75,29 @@ void check_compact(const StudioLayout& l){
 }
 int main(){
     same_panel();
+    for(unsigned scale:{96u,120u,144u,168u,192u}){
+        const DpiGeometry d{scale};
+        for(int w:{420,460,711,899,900,992,1280,1920,3840})for(int h:{240,280,609,610,800,1080}){
+            StudioLayout l{w,h,true,false,0,true};
+            const auto g=l.graph();
+            check(g.valid());
+            if(l.compact()){
+                check(l.minimal()&&!l.graph_title().w&&!l.console().feedback().w);
+                for(double f:{20.,56.4775,630.,20000.})for(double db:{-24.,0.,7.5,24.}){
+                    const auto x=d.px(g.x(f)),y=d.px(g.y(db));
+                    check(x>=d.px(12)&&x<=d.px(w-12)&&y>=d.px(12)&&y<=d.px(h-12));
+                    check(std::abs(g.x(g.hz(d.dip(x)))-g.x(f))<=.51);
+                    check(std::abs(g.gain(d.dip(y))-db)<.2);
+                }
+            }else{
+                const auto c=l.console();
+                const auto u=c.system_usage(),info=c.feedback(),margin=c.margin_readout();
+                check(!l.minimal()&&info.w>=290&&d.px(u.x+u.w)<d.px(info.x));
+                check(d.px(info.x+info.w)<d.px(margin.x)&&margin.x+margin.w<=w);
+                check(margin.y+margin.h<=h&&margin.y>=c.footer().y+72);
+            }
+        }
+    }
     unsigned cases=0;
     // The menu bar uses a centered 16-DIP vector icon, a stable 6-DIP
     // icon/text gap, balanced outer margins and a touch target taller than

@@ -11,6 +11,8 @@ struct StudioLayout {
     // Test the space the full console would have with its menu attached.
     // The compact EQ panel gets the entire client area.
     int hidden_menu_height=0;
+    bool curve_only=false;
+    bool minimal()const noexcept{return curve_only&&compact()&&!graphic;}
     bool compact() const noexcept{return !console().enabled();}
     ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic,hidden_menu_height};}
     StudioRect graph_panel()const noexcept{
@@ -22,6 +24,7 @@ struct StudioLayout {
     bool stacked_legend()const noexcept{return compact()&&width<390+322;}
     GraphGeometry graph()const noexcept{
         if(!curve_visible())return {};
+        if(minimal())return {16.,12.,double(width-16),double(height-12)};
         const auto p=graph_panel();
         const int end=compact()?p.y+p.h:console().bank().y;
         return {double(p.x+46),double(p.y+(stacked_legend()?84:62)),double(p.x+p.w-45),double(end-47)};
@@ -36,7 +39,7 @@ struct StudioLayout {
     // también en las esquinas de la vista compacta.
     StudioRect band_readout(double hz,double db) const noexcept {
         const auto g=graph();
-        constexpr int w=164,h=28,gap=18,inset=4;
+        constexpr int w=186,h=28,gap=18,inset=4;
         if(g.right-g.left<w+2*inset||g.bottom-g.top<2*(h+gap+inset))return {};
         const auto cx=static_cast<int>(std::lround(g.x(hz)));
         const auto cy=static_cast<int>(std::lround(g.y(db)));
@@ -45,7 +48,7 @@ struct StudioLayout {
         return {x,y,w,h};
     }
     StudioRect graph_title()const noexcept{
-        if(!curve_visible())return {};
+        if(!curve_visible()||minimal())return {};
         const auto p=graph_panel();
         if(stacked_legend())return {p.x,p.y+45,p.w,24};
         return {p.x+202,p.y+12,p.w-390,30};

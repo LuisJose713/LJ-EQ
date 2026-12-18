@@ -92,7 +92,10 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     arc(1.,edge,3.f);arc(u,accent,3.2f);
     const float inner=radius-5.f;
     canvas.circle(cx,cy,inner,body,edge,.9f);
-    canvas.circle(cx,cy,inner-3.f,palette::panel,body,.8f);
+    if(inner>3.f){
+        canvas.circle(cx,cy,inner-2.f,palette::inset,body,.8f);
+        if(enabled)canvas.dial_face(cx,cy,inner-3.f,palette::raised);
+    }
     const std::array<D2D1_POINT_2F,2> pointer{{at(u,inner*.38f),at(u,std::max(1.f,inner-3.f))}};
     canvas.menu_path(pointer,enabled?palette::silver:palette::disabled,2.1f);
 

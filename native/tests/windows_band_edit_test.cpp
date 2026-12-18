@@ -526,6 +526,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto master_tick=SendMessageW(master,TBM_GETPOS,0,0);
         SetCapture(master);
         SetWindowPos(window,nullptr,0,0,compact_bounds.right-compact_bounds.left,compact_bounds.bottom-compact_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        check(!GetMenu(window),"curve-only compact detaches menu");
+        for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+            check(!IsWindowVisible(child),"curve-only view hides all controls");
+        check(GetCapture()!=master,"curve-only releases master");
+        SendMessageW(window,WM_COMMAND,6342,0); // F11
         check(only_panel(),"compact shows just the EQ panel, tabs, undo and redo");
         check(GetCapture()!=master,"compact releases the hidden master slider");
         SendMessageW(master,TBM_SETPOS,TRUE,master_tick<120?master_tick+10:master_tick-10);
@@ -605,12 +610,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(AdjustWindowRectExForDpi(&wide_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi),"dimensiones de la consola");
         check(SetWindowSubclass(window,allow_console_size,1,0),"preparar consola de prueba");
         // Reverse direction without pumping queued paints, as in a border drag.
+        SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
         bool resized=true;
         for(int offset:{0,72,18,64,0}){
             resized=resized&&SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left+dpi.px(offset),
                 wide_bounds.bottom-wide_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check_resize_background(window);
         }
+        SendMessageW(window,WM_EXITSIZEMOVE,0,0);
         RemoveWindowSubclass(window,allow_console_size,1);
         RECT wide_client{};
         check(resized&&GetClientRect(window,&wide_client),"redimensionar consola");
@@ -669,6 +676,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(GetDlgItem(window,6450))!=L"01","frequency preference restored");
         SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
         check(!IsWindowVisible(GetDlgItem(window,6420))&&value(hz)==prior_hz&&value(gain)==prior_gain,"return to parametric view");
+        SendMessageW(window,WM_COMMAND,403,0); // Save reference A
+        const auto overlay=[&](){return GetMenuState(GetSubMenu(GetMenu(window),3),6343,MF_BYCOMMAND);};
+        check(overlay()!=UINT(-1)&&(overlay()&MF_CHECKED),"comparison overlay enabled");
+        SendMessageW(window,WM_COMMAND,6343,0);UpdateWindow(window);
+        check(!(overlay()&MF_CHECKED)&&value(gain)==prior_gain,"overlay switch leaves gain intact");
+        SendMessageW(window,WM_COMMAND,6343,0);UpdateWindow(window);
+        check((overlay()&MF_CHECKED)&&value(hz)==prior_hz,"restored overlay preserves frequency");
         check_secondary_windows(window);
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}

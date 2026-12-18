@@ -38,6 +38,15 @@ public:
         if(dc&&w<=width&&h<=height)return dc;
         return acquire(reference,(std::max)(w,width),(std::max)(h,height));
     }
+    // Allow modest slack while dragging. Do not retain a large backing
+    // store after shrinking or combine peak dimensions from different frames.
+    HDC acquire_window(HDC reference,int w,int h,bool resizing) noexcept {
+        if(!resizing||w<=0||h<=0||w>32768||h>32768)return acquire(reference,w,h);
+        if(dc&&width>=w&&height>=h&&width-w<256&&height-h<192)return dc;
+        const int bw=(w+127)/128*128,bh=(h+63)/64*64;
+        if(auto expanded=acquire(reference,bw,bh))return expanded;
+        return acquire(reference,w,h);
+    }
     HDC acquire(HDC reference,int w,int h) noexcept {
         // Cap a single buffer at roughly 128 MiB for extreme virtual displays.
         if(!reference||w<=0||h<=0||static_cast<unsigned long long>(w)*h>33554432ull)return nullptr;
@@ -57,6 +66,19 @@ class Canvas {
     ComPtr<IDWriteFactory> writer;
     ComPtr<ID2D1DCRenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<ID2D1LinearGradientBrush> spectrum_brush,dial_brush;
+    ID2D1LinearGradientBrush* vertical(ComPtr<ID2D1LinearGradientBrush>& cached,
+                                      float top,float bottom,D2D1_COLOR_F hi,D2D1_COLOR_F lo){
+        const auto start=D2D1::Point2F(0,top),end=D2D1::Point2F(0,bottom);
+        if(!cached){
+            D2D1_GRADIENT_STOP stops[]={{0.f,hi},{1.f,lo}};
+            ComPtr<ID2D1GradientStopCollection> colors;
+            if(FAILED(target->CreateGradientStopCollection(stops,2,colors.GetAddressOf()))||
+               FAILED(target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(start,end),
+                                                        colors.Get(),cached.GetAddressOf())))return nullptr;
+        }else{cached->SetStartPoint(start);cached->SetEndPoint(end);}
+        return cached.Get();
+    }
     std::array<ComPtr<IDWriteTextFormat>,4> formats;
     std::array<ComPtr<IDWriteInlineObject>,4> ellipses;
     ComPtr<IDWriteTextFormat> menu_format;
@@ -104,7 +126,7 @@ public:
     // Never destroy an active drawing session. begin() recreates lazily.
     void release_surface() noexcept {
         if(active)return;
-        brush.Reset();target.Reset();
+        spectrum_brush.Reset();dial_brush.Reset();brush.Reset();target.Reset();
     }
     bool begin(HDC dc,const RECT& pixels,unsigned dpi){
         if(active||pixels.right<=pixels.left||pixels.bottom<=pixels.top||!initialize())return false;
@@ -115,7 +137,7 @@ public:
     }
     bool end(){
         if(!active)return false;active=false;
-        if(FAILED(target->EndDraw())){brush.Reset();target.Reset();return false;}return true;
+        if(FAILED(target->EndDraw())){spectrum_brush.Reset();dial_brush.Reset();brush.Reset();target.Reset();return false;}return true;
     }
     void clear(COLORREF c){target->Clear(rgba(c));}
     // Menu-only typography. Measurement and painting share the same DirectWrite
@@ -152,6 +174,13 @@ public:
     void circle(float x,float y,float radius,COLORREF fill,COLORREF edge,float width){
         const auto e=D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius);target->FillEllipse(e,color(fill));target->DrawEllipse(e,color(edge),width);
     }
+    void dial_face(float x,float y,float radius,COLORREF fallback){
+        if(radius<=0)return;
+        const auto e=D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius);
+        auto metal=vertical(dial_brush,y-radius,y+radius,rgba(RGB(50,63,79)),rgba(RGB(18,25,34)));
+        if(metal)target->FillEllipse(e,metal);
+        else target->FillEllipse(e,color(fallback));
+    }
     void label(const wchar_t* str,float x,float y,float w,float h,COLORREF c,Text font=body,bool center=false){
         if(w<=0||h<=0)return;
         auto* f=formats[font].Get();f->SetTextAlignment(center?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -174,13 +203,18 @@ public:
         if(numeric_typography)layout->SetTypography(numeric_typography.Get(),DWRITE_TEXT_RANGE{0,count});
         target->DrawTextLayout(D2D1::Point2F(x,y),layout.Get(),color(c),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
-    void path(std::span<const D2D1_POINT_2F> points,COLORREF c,bool fill,float width=2.f,float alpha=1.f){
+    void path(std::span<const D2D1_POINT_2F> points,COLORREF c,bool fill,float width=2.f,float alpha=1.f,float fade_top=0,float fade_bottom=0){
         if(points.size()<2)return;
         ComPtr<ID2D1PathGeometry> shape;ComPtr<ID2D1GeometrySink> sink;
         if(FAILED(factory->CreatePathGeometry(shape.GetAddressOf()))||FAILED(shape->Open(sink.GetAddressOf())))return;
         sink->BeginFigure(points.front(),fill?D2D1_FIGURE_BEGIN_FILLED:D2D1_FIGURE_BEGIN_HOLLOW);
         sink->AddLines(points.data()+1,static_cast<UINT32>(points.size()-1));sink->EndFigure(fill?D2D1_FIGURE_END_CLOSED:D2D1_FIGURE_END_OPEN);
         if(FAILED(sink->Close()))return;
+        if(fill&&fade_bottom>fade_top){
+            if(auto fade=vertical(spectrum_brush,fade_top,fade_bottom,rgba(c,alpha),rgba(c,.015f))){
+                target->FillGeometry(shape.Get(),fade);return;
+            }
+        }
         if(fill)target->FillGeometry(shape.Get(),color(c,alpha));else target->DrawGeometry(shape.Get(),color(c,alpha),width);
     }
     // Menu glyphs use rounded caps and joins to stay clean at small DPI sizes.

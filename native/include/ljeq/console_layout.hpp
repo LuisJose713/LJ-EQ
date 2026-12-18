@@ -134,8 +134,14 @@ struct ConsoleLayout {
         const int x=meters()?meter().x+meter().w+22:rail()+302;
         return {x,footer().y+32,preamp().x-x-12,28};
     }
-    // The bottom row is dedicated to system indicators; the compact EQ
-    // remains unchanged. The old status text is retained offscreen.
+    // The last row keeps system usage, signal source and EQ margin separate.
+    constexpr ConsoleRect feedback()const noexcept{
+        const auto u=system_usage();
+        return enabled()?ConsoleRect{u.x+u.w+12,u.y,width-u.x-u.w-12-16-158,u.h}:ConsoleRect{};
+    }
+    constexpr ConsoleRect margin_readout()const noexcept{
+        return enabled()?ConsoleRect{width-164,height-25,148,22}:ConsoleRect{};
+    }
     constexpr ConsoleRect system_usage()const noexcept{
         return enabled()?ConsoleRect{rail()+16,height-25,310,22}:ConsoleRect{};
     }

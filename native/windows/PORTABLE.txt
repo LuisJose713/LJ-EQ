@@ -172,3 +172,15 @@ Auto Preamp calcula el pico estimado de la respuesta combinada y ajusta
 el preamp con 1 dB de margen. Es una accion manual de un clic, no un limitador
 ni una compensacion continua; vuelve a pulsarla tras editar las bandas.
 Si -24 dB no bastan, muestra una advertencia y reduce los realces.
+
+Volumen por aplicación
+En Audio > Volumen por aplicación, cada fila controla las sesiones activas de
+una aplicación en una salida. Puedes ajustar de 0 a 100 % o silenciar sin
+perder el nivel. Los cambios se aplican inmediatamente en Windows. Cerrar el
+panel conserva los niveles y detiene la búsqueda de sesiones.
+
+El panel incluye CABLE y las salidas físicas. La propia salida de LJ-EQ se
+omite para evitar silenciar la mezcla completa. Si varias sesiones de una
+aplicación tienen niveles diferentes, se indica «Varios». Mover el control
+las ajusta al mismo porcentaje. El modo exclusivo queda fuera del mezclador
+de sesiones de Windows.

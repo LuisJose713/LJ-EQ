@@ -1,0 +1,324 @@
+#include "app_mixer.hpp"
+#include "stereo_dialog.hpp"
+#include <ljeq/session_mixer.hpp>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <propsys.h>
+#include <wrl/client.h>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <utility>
+
+namespace studio_ui {
+namespace {
+using Microsoft::WRL::ComPtr;
+using namespace ljeq::mixer;
+using namespace std::chrono_literals;
+struct Apartment {
+    HRESULT result=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    ~Apartment(){if(SUCCEEDED(result))CoUninitialize();}
+};
+struct Name {
+    LPWSTR value=nullptr;
+    ~Name(){CoTaskMemFree(value);}
+};
+struct Binding {
+    Session data;
+    ComPtr<IAudioSessionControl2> control;
+    ComPtr<ISimpleAudioVolume> volume;
+};
+using Bindings=std::vector<Binding>;
+std::wstring output_name(IMMDevice* device){
+    ComPtr<IPropertyStore> props;
+    std::wstring result=L"Salida de Windows";
+    if(SUCCEEDED(device->OpenPropertyStore(STGM_READ,props.GetAddressOf()))){
+        PROPVARIANT prop{};
+        if(SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName,&prop))&&prop.vt==VT_LPWSTR&&prop.pwszVal)
+            result=prop.pwszVal;
+        PropVariantClear(&prop);
+    }
+    return result;
+}
+void identify(Session& s,IAudioSessionControl2* control,DWORD pid){
+    if(control->IsSystemSoundsSession()==S_OK){
+        s.app=L"@system";s.name=L"Sonidos del sistema";return;
+    }
+    if(pid){
+        if(auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid)){
+            wchar_t path[2048]{};
+            DWORD size=static_cast<DWORD>(std::size(path));
+            const bool ok=QueryFullProcessImageNameW(process,0,path,&size)!=FALSE;
+            CloseHandle(process);
+            if(ok){
+                s.app.assign(path,size);
+                s.name=s.app.substr(s.app.find_last_of(L"\\/")+1);
+                if(s.name.size()>4&&!_wcsicmp(s.name.c_str()+s.name.size()-4,L".exe"))s.name.resize(s.name.size()-4);
+            }
+        }
+    }
+    Name label;
+    if(SUCCEEDED(control->GetDisplayName(&label.value))&&label.value&&*label.value&&*label.value!=L'@')
+        s.name=label.value;
+    if(s.app.empty())s.app=L"@instance:"+s.instance;
+    if(s.name.empty())s.name=L"Aplicación "+std::to_wstring(pid);
+}
+bool active(IAudioSessionControl* control){
+    AudioSessionState state{};
+    return SUCCEEDED(control->GetState(&state))&&state==AudioSessionStateActive;
+}
+bool read_level(Binding& b){
+    float volume=0;
+    BOOL muted=FALSE;
+    if(FAILED(b.volume->GetMasterVolume(&volume))||FAILED(b.volume->GetMute(&muted))||
+       !std::isfinite(volume)||volume<0||volume>1)return false;
+    b.data.percent=static_cast<int>(std::lround(volume*100));
+    b.data.muted=muted!=FALSE;
+    return true;
+}
+bool collect(IMMDevice* device,Bindings& out){
+    Name id;
+    ComPtr<IAudioSessionManager2> manager;
+    ComPtr<IAudioSessionEnumerator> list;
+    int count=0;
+    if(FAILED(device->GetId(&id.value))||!id.value||
+       FAILED(device->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(manager.GetAddressOf())))||
+       FAILED(manager->GetSessionEnumerator(list.GetAddressOf()))||FAILED(list->GetCount(&count)))return false;
+    const auto name=output_name(device);
+    for(int i=0;i<count;++i){
+        ComPtr<IAudioSessionControl> base;
+        Binding b;
+        if(FAILED(list->GetSession(i,base.GetAddressOf()))||!active(base.Get())||
+           FAILED(base.As(&b.control))||FAILED(base.As(&b.volume)))continue;
+        Name instance;
+        DWORD pid=0;
+        if(FAILED(b.control->GetProcessId(&pid))||pid==GetCurrentProcessId()||
+           FAILED(b.control->GetSessionInstanceIdentifier(&instance.value))||!instance.value||!read_level(b))continue;
+        b.data.device=id.value;b.data.output=name;b.data.instance=instance.value;
+        identify(b.data,b.control.Get(),pid);
+        out.push_back(std::move(b));
+    }
+    return true;
+}
+bool scan(Bindings& out){
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDeviceCollection> devices;
+    UINT n=0;
+    if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(enumerator.GetAddressOf())))||
+       FAILED(enumerator->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,devices.GetAddressOf()))||
+       FAILED(devices->GetCount(&n)))return false;
+    bool ok=true;
+    for(UINT i=0;i<n;++i){
+        ComPtr<IMMDevice> d;
+        if(FAILED(devices->Item(i,d.GetAddressOf()))||!collect(d.Get(),out))ok=false;
+    }
+    return ok;
+}
+struct Change { Row row;bool mute;int value; };
+struct Snapshot { std::vector<Row> rows;bool partial=false,failed=false; };
+struct Mixer {
+    HBRUSH background=CreateSolidBrush(palette::canvas);
+    std::mutex lock;
+    std::condition_variable signal;
+    std::vector<Change> pending;
+    Snapshot latest,visible;
+    bool ready=false,closing=false;
+    unsigned page=0;
+    std::jthread worker;
+    ~Mixer(){
+        {std::lock_guard guard(lock);closing=true;}
+        signal.notify_one();
+        if(worker.joinable())worker.join();
+        if(background)DeleteObject(background);
+    }
+    void send(const Row& r,bool mute,int value){
+        std::lock_guard guard(lock);
+        ready=false;
+        for(auto& c:pending)if(c.mute==mute&&c.row.device==r.device&&c.row.app==r.app){
+            c.value=value;return;
+        }
+        pending.push_back({r,mute,value});
+        signal.notify_one();
+    }
+    // All Core Audio objects are created, queried and released on this MTA.
+    // Neither WASAPI render nor the UI timer performs session discovery.
+    void run(){
+        Apartment apartment;
+        Bindings bindings;
+        bool partial=false;
+        auto next=std::chrono::steady_clock::now();
+        for(;;){
+            std::vector<Change> edits;
+            {
+                std::unique_lock guard(lock);
+                signal.wait_until(guard,next,[&]{return closing||!pending.empty();});
+                if(closing&&pending.empty())return;
+                edits.swap(pending);
+            }
+            bool failed=false;
+            for(const auto& c:edits){
+                unsigned applied=0;
+                for(auto& b:bindings)if(c.row.contains(b.data)&&active(b.control.Get())){
+                    const auto hr=c.mute?b.volume->SetMute(c.value!=0,nullptr):
+                        b.volume->SetMasterVolume(c.value/100.f,nullptr);
+                    if(SUCCEEDED(hr))++applied;
+                }
+                if(applied!=c.row.instances.size())failed=true;
+            }
+            if(std::chrono::steady_clock::now()>=next){
+                Bindings found;
+                partial=FAILED(apartment.result)||!scan(found);
+                bindings.swap(found);
+                next=std::chrono::steady_clock::now()+1500ms;
+            }
+            std::vector<Session> sessions;
+            for(auto& b:bindings)if(active(b.control.Get())&&read_level(b))sessions.push_back(b.data);
+            Snapshot result{group(sessions),partial,failed};
+            std::lock_guard guard(lock);
+            if(pending.empty()){
+                latest=std::move(result);
+                ready=true;
+            }
+        }
+    }
+};
+void label(HWND dlg,int id,const std::wstring& value){
+    wchar_t old[512]{};
+    GetDlgItemTextW(dlg,id,old,512);
+    if(old!=value)SetDlgItemTextW(dlg,id,value.c_str());
+}
+void display(HWND dlg,Mixer& s){
+    const auto& rows=s.visible.rows;
+    const unsigned pages=std::max(1u,static_cast<unsigned>((rows.size()+MIX_ROWS-1)/MIX_ROWS));
+    s.page=std::min(s.page,pages-1);
+    label(dlg,IDC_MIX_INFO,s.visible.failed?L"Una sesión cambió. Comprueba su nivel antes de volver a ajustarla.":
+          s.visible.partial?L"Alguna salida no respondió. Se muestran las sesiones disponibles.":
+          rows.empty()?L"Reproduce audio en una aplicación para que aparezca aquí.":
+          L"Sesiones activas por salida  ·  Los cambios se aplican al instante");
+    label(dlg,IDC_MIX_PAGE,std::to_wstring(s.page+1)+L" / "+std::to_wstring(pages));
+    EnableWindow(GetDlgItem(dlg,IDC_MIX_PREV),s.page>0);
+    EnableWindow(GetDlgItem(dlg,IDC_MIX_NEXT),s.page+1<pages);
+    for(int i=0;i<MIX_ROWS;++i){
+        const auto index=s.page*MIX_ROWS+i;
+        const bool show=index<rows.size();
+        if(show){
+            const auto& r=rows[index];
+            label(dlg,IDC_MIX_NAME+i,r.name);
+            label(dlg,IDC_MIX_DEVICE+i,r.output);
+            label(dlg,IDC_MIX_MUTE+i,r.muted?L"Activar":L"Silenciar");
+            label(dlg,IDC_MIX_PERCENT+i,r.mixed?L"Varios":std::to_wstring(r.percent)+L" %");
+            label(dlg,IDC_MIX_VOLUME+i,L"Volumen de "+r.name+L" · "+r.output);
+            if(SendDlgItemMessageW(dlg,IDC_MIX_VOLUME+i,TBM_GETPOS,0,0)!=r.percent)
+                SendDlgItemMessageW(dlg,IDC_MIX_VOLUME+i,TBM_SETPOS,TRUE,r.percent);
+        }
+        for(int id:{IDC_MIX_NAME,IDC_MIX_DEVICE,IDC_MIX_VOLUME,IDC_MIX_PERCENT,IDC_MIX_MUTE}){
+            const auto h=GetDlgItem(dlg,id+i);
+            if(((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)!=0)!=show)ShowWindow(h,show?SW_SHOWNA:SW_HIDE);
+        }
+    }
+}
+INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG){
+        auto& s=*reinterpret_cast<Mixer*>(lp);
+        SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        install_studio_chrome(dlg);studio_heading(dlg,IDC_STUDIO_HEADING);
+        for(int i=0;i<MIX_ROWS;++i){
+            auto h=GetDlgItem(dlg,IDC_MIX_VOLUME+i);
+            install_trackbar_paint(h);
+            SendMessageW(h,TBM_SETRANGE,TRUE,MAKELONG(0,100));
+            SendMessageW(h,TBM_SETPAGESIZE,0,5);
+        }
+        display(dlg,s);
+        label(dlg,IDC_MIX_INFO,L"Buscando sesiones de audio…");
+        if(!SetTimer(dlg,1,100,nullptr)){EndDialog(dlg,-1);return TRUE;}
+        try{
+            s.worker=std::jthread([&s]{
+                try{s.run();}catch(...){
+                    std::lock_guard guard(s.lock);s.latest={{},true,true};s.ready=true;
+                }
+            });
+        }catch(...){EndDialog(dlg,-1);}
+        return TRUE;
+    }
+    auto* s=reinterpret_cast<Mixer*>(GetWindowLongPtrW(dlg,DWLP_USER));
+    if(!s)return FALSE;
+    switch(msg){
+    case WM_TIMER:{
+        // Never reassign a row during a gesture, even if another app starts.
+        if(wp!=1||GetCapture())break;
+        {
+            std::lock_guard guard(s->lock);
+            if(!s->ready)return TRUE;
+            s->visible=std::move(s->latest);s->ready=false;
+        }
+        display(dlg,*s);return TRUE;
+    }
+    case WM_HSCROLL:{
+        if(!lp)break;
+        const int i=GetDlgCtrlID(reinterpret_cast<HWND>(lp))-IDC_MIX_VOLUME;
+        if(i<0||i>=MIX_ROWS)break;
+        const auto index=s->page*MIX_ROWS+i;
+        if(index>=s->visible.rows.size())return TRUE;
+        auto& r=s->visible.rows[index];
+        const int value=static_cast<int>(SendDlgItemMessageW(dlg,IDC_MIX_VOLUME+i,TBM_GETPOS,0,0));
+        if(r.percent!=value||r.mixed){
+            r.percent=value;r.mixed=false;
+            label(dlg,IDC_MIX_PERCENT+i,std::to_wstring(value)+L" %");
+            s->send(r,false,value);
+        }
+        return TRUE;
+    }
+    case WM_COMMAND:{
+        const auto id=LOWORD(wp);
+        if(id==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(id==IDC_MIX_PREV||id==IDC_MIX_NEXT){
+            if(id==IDC_MIX_PREV){if(s->page)--s->page;}else ++s->page;
+            display(dlg,*s);return TRUE;
+        }
+        if(id>=IDC_MIX_MUTE&&id<IDC_MIX_MUTE+MIX_ROWS){
+            const auto index=s->page*MIX_ROWS+(id-IDC_MIX_MUTE);
+            if(index>=s->visible.rows.size())return TRUE;
+            auto& r=s->visible.rows[index];
+            r.muted=!r.muted;
+            s->send(r,true,r.muted);
+            label(dlg,id,r.muted?L"Activar":L"Silenciar");
+            InvalidateRect(GetDlgItem(dlg,id),nullptr,FALSE);return TRUE;
+        }
+        break;
+    }
+    case WM_NOTIFY:if(lp&&reinterpret_cast<NMHDR*>(lp)->code==NM_CUSTOMDRAW&&
+        stereo_detail::draw_slider(dlg,*reinterpret_cast<NMCUSTOMDRAW*>(lp)))return TRUE;break;
+    case WM_DRAWITEM:if(lp){
+        const auto id=static_cast<int>(wp);
+        bool chosen=false;
+        if(id>=IDC_MIX_MUTE&&id<IDC_MIX_MUTE+MIX_ROWS){
+            const auto index=s->page*MIX_ROWS+(id-IDC_MIX_MUTE);
+            chosen=index<s->visible.rows.size()&&s->visible.rows[index].muted;
+        }
+        return dialog_action(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),wp==IDCANCEL,chosen);
+    }break;
+    case WM_ERASEBKGND:{RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
+    case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(s->background);
+    case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:{
+        const auto id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));const auto dc=reinterpret_cast<HDC>(wp);
+        SetBkColor(dc,palette::canvas);
+        SetTextColor(dc,id>=IDC_MIX_PERCENT&&id<IDC_MIX_PERCENT+MIX_ROWS?palette::aqua:
+            id>=IDC_MIX_NAME&&id<IDC_MIX_NAME+MIX_ROWS?palette::silver:palette::muted);
+        return reinterpret_cast<INT_PTR>(s->background);
+    }
+    case WM_CLOSE:EndDialog(dlg,IDCANCEL);return TRUE;
+    case WM_DESTROY:KillTimer(dlg,1);return TRUE;
+    }
+    return FALSE;
+}
+}
+void show_app_mixer(HWND owner){
+    Mixer s;
+    if(!s.background||DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_APP_MIXER),
+       owner,mixer_proc,reinterpret_cast<LPARAM>(&s))==-1)
+        MessageBoxW(owner,L"No se pudo abrir el mezclador.",L"LJ-EQ Studio",MB_OK|MB_ICONWARNING);
+}
+}

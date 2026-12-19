@@ -165,6 +165,9 @@ int32_t ljeq_create_playback(uint32_t rate,uint32_t channels,const ljeq_playback
     (*out)->owned_playback=std::move(playback);
     (*out)->playback=(*out)->owned_playback.get();
 #endif
+    // Cable playback can use the native bounded replay policy as well.
+    // Only catch up faster when the cascade fits the same work budget.
+    (*out)->control.enable_native_adaptive_replay();
     (*out)->control.initialize_playback(*(*out)->playback,initial);
     return LJEQ_OK;
 }

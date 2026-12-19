@@ -54,6 +54,7 @@
 #include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
 #include "tone_dialog.hpp"
+#include "app_mixer.hpp"
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
 #include "route_dialog.hpp"
@@ -83,7 +84,7 @@ namespace palette=studio_ui::palette;
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,gain_slider_id=126;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43,notice_timer=44;
 constexpr UINT curve_only_cmd=6342,overlay_cmd=6343;
-constexpr UINT tone_cmd=6344;
+constexpr UINT tone_cmd=6344,mixer_cmd=6345;
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
 static_assert(scene_base+scene_count<=6400);
@@ -664,7 +665,7 @@ bool install_main_menu(HWND hwnd,App& a){
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&
-        separate(audio)&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -4349,6 +4350,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
+        if(id==mixer_cmd&&!lp){studio_ui::show_app_mixer(hwnd);return 0;}
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();
             if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab){
@@ -4873,7 +4875,11 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     const ljeq::DpiGeometry initial_dpi{GetDpiForSystem()};RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     const int ww=work.right-work.left,wh=work.bottom-work.top;
     const int width=ww>0?std::min(initial_dpi.px(1280),ww):initial_dpi.px(1280),height=wh>0?std::min(initial_dpi.px(820),wh):initial_dpi.px(820);
-    App app;
+    // Keep the 128 undo/redo snapshots, meters and curve caches off the
+    // Windows message stack. Nested paint and dialog callbacks need it too.
+    auto storage=std::unique_ptr<App>(new(std::nothrow) App{});
+    if(!storage)return 1;
+    auto& app=*storage;
     app.native_lab=native_lab&&background_services;
     app.minimized=login_start;
     app.startup_deadline=0;

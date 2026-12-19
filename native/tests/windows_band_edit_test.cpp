@@ -303,6 +303,8 @@ void check_secondary_windows(HWND owner){
     studio_ui::tone_dialog::State tone{{settings,settings,{40,60}},48000};
     check_dialog(owner,IDD_TONE,studio_ui::tone_dialog::proc,&tone);
     check(tone.draft.knobs.bass==40&&tone.draft.knobs.fidelity==60,"tone sliders retain independent values");
+    // All five rows visible, no access to real audio sessions in CI.
+    check_dialog(owner,IDD_APP_MIXER,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
     studio_ui::stereo_detail::State stereo(settings);
     check_dialog(owner,IDD_STEREO,studio_ui::stereo_detail::proc,&stereo);
     studio_ui::dynamic_detail::State dynamics{{},settings,48000,0};

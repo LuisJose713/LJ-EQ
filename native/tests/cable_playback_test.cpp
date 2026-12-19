@@ -135,6 +135,25 @@ void verify_extreme_edits(unsigned rate){
     REQUIRE(std::abs(p.first.preamp_db-p.second.preamp_db-4)<1.e-8);
     std::cout<<rate<<" Hz: 31 bands, alternating bass edits, no missing or dropped frames, no limiter tail\n";
 }
+void verify_edit_time(unsigned rate,unsigned count){
+    auto profile=flat();
+    EditorModel model;
+    REQUIRE(model.bind(rate,profile.first)&&model.new_flat_layout(count));
+    profile.first=model.draft();
+    CablePlayback player;
+    REQUIRE(player.start(rate,2,profile));
+    std::vector<float> frames(2*(rate/25),.04f);
+    REQUIRE(ljeq_process(player.get(),frames.data(),rate/25)==LJEQ_OK);
+    profile.first.bands[0].gain_db=5.;
+    REQUIRE(player.update(profile));
+    const unsigned limit=count==12?8:4;
+    const unsigned expected=(rate/25-2)/(limit-1)+rate/50;
+    REQUIRE(ljeq_process(player.get(),frames.data(),expected-1)==LJEQ_OK);
+    REQUIRE(player.processed()==1);
+    REQUIRE(ljeq_process(player.get(),frames.data(),1)==LJEQ_OK);
+    REQUIRE(player.processed()==2);
+    std::cout<<count<<" bands at "<<rate<<" Hz: "<<1000.*expected/rate<<" ms DSP transition\n";
+}
 void verify_startup(){
     constexpr unsigned block=480,rate=48000;
     const WaveFormat format{SampleType::ieee_float,rate,1,32,32,4};
@@ -283,7 +302,7 @@ int main(int argc,char** argv){
         REQUIRE(argc==1);
         verify_startup();
         verify_control();
-        for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);}
+        for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);verify_edit_time(rate,12);verify_edit_time(rate,31);}
         stress();
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}
 }

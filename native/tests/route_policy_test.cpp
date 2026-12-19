@@ -39,5 +39,28 @@ int main(){
     b=out;b.mix.reset();check(!same_render_binding(out,b)&&!same_render_binding(b,b));
     b=out;b.active=false;check(!same_render_binding(out,b));
     check(!same_render_binding(in,in)&&same_render_binding(out,out));
+    const auto bt=playback_priority(L"BTHENUM\\DEVICE",L"buds",true,false);
+    const auto usb=playback_priority(L"USB\\VID",L"altavoces (redmi headphones neo)",false,true);
+    const auto phones=playback_priority(L"HDAUDIO\\FUNC",L"auriculares",true,false);
+    const auto speakers=playback_priority(L"INTELAUDIO\\FUNC",L"altavoces",false,true);
+    check(bt>usb&&usb==phones&&phones>speakers&&speakers>0);
+    check(playback_priority(L"HDAUDIO\\FUNC",L"hdmi",false,false)<speakers);
+    check(playback_priority(L"ROOT\\MEDIA",L"speakers",false,true)==0);
+    check(playback_priority(L"USB\\VID",L"virtual cable",false,true)==0);
+    check(playback_priority(L"",L"headphones",true,false)==0);
+    check(playback_priority(L"BTHHFENUM\\DEV",L"headset",true,false)==bt);
+    check(cable_gain(true,1,0)==0&&cable_gain(false,0,-96)==0);
+    check(cable_gain(false,1,0)==1&&cable_gain(false,1,5)==1);
+    check(std::abs(cable_gain(false,.5f,-6.0206f)-.5f)<.0001f);
+    check(cable_gain(false,.3f,-12)<cable_gain(false,.9f,-2));
+    check(cable_gain(false,NAN,0)==0&&cable_gain(false,.4f,NAN)==0);
+    check(cable_compatible(in,out));
+    b=out;b.mix->rate=44100;
+    check(cable_compatible(in,b)&&validate_route(in,b,true,true)==RouteError::rate_mismatch);
+    b.mix->rate=8000;check(!cable_compatible(in,b));
+    b.mix->rate=44100;b.mix->channels=1;b.mix->frame_bytes=4;check(!cable_compatible(in,b));
+    b=out;b.active=false;check(!cable_compatible(in,b));
+    b=out;b.id=in.id;check(!cable_compatible(in,b));
+    b=out;b.mix.reset();check(!cable_compatible(in,b));
     std::cout<<"OK: route validation and same-ID mix changes\n";
 }

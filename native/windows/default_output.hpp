@@ -285,6 +285,7 @@ class DefaultOutput {
     }
 public:
     ~DefaultOutput(){stop();}
+    bool cable_default(){std::lock_guard lock(mutex);return latest.cable;}
     bool start(){
         if(active.load(std::memory_order_acquire))return true;
         if(worker.joinable())worker.join();

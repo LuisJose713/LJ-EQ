@@ -15,6 +15,7 @@
 #include "child_layout.hpp"
 #include "system_usage.hpp"
 #include "default_output.hpp"
+#include "auto_output.hpp"
 #include "apo_link.hpp"
 #include "dependency_install.hpp"
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
@@ -491,6 +492,11 @@ struct App {
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
     studio_ui::DefaultOutput monitor;
+    std::future<studio_ui::auto_output::Route> output_scan;
+    std::wstring auto_output_id,auto_master_id,auto_capture_id;
+    bool auto_paused=false;
+    ULONGLONG next_output_scan=0,retry_output_after=0;
+    std::wstring failed_output;
     studio_ui::ApoLink apo;
     studio_ui::DependencyInstall dependency;
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
@@ -3049,7 +3055,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
     else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
-    else if(m.cable)status+=L" · Para oír el EQ, inicia la ruta con cable o selecciona tus audífonos en Windows";
+    else if(m.cable)status+=L" · Buscando salida física para VB-CABLE";
     else if(a.dependency.running())status+=L" · Instalando motor de respaldo";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
@@ -3149,6 +3155,7 @@ void toggle_signal(HWND hwnd,App& a){
     SetWindowTextW(a.status,L"Prueba interna | Sin reproducción ni captura");
 }
 void finish_route(HWND hwnd,App& a,const wchar_t* message){
+    a.auto_output_id.clear();a.auto_master_id.clear();a.auto_capture_id.clear();
     clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
     const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;a.curve_valid=false;
     SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
@@ -3166,6 +3173,8 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";
         if(a.live.active()){
             report+=L"Cable WASAPI: "+a.live_format;
+            report+=L"\r\nAutomatic routing: ";report+=a.auto_output_id.empty()?L"no":L"yes";
+            report+=L"\r\nSource rate: "+std::to_wstring(a.live_rate);
             report+=L"\r\nDSP requested / processed: "+std::to_wstring(a.live.requested())+L" / "+std::to_wstring(a.live.processed());
             report+=L"\r\nDSP edit rejected: ";report+=a.live.edit_rejected()?L"yes":L"no";
             report+=L"\r\nMissing / dropped / discontinuities: "+std::to_wstring(a.live.missing_frames())+L" / "+std::to_wstring(a.live.dropped_frames())+L" / "+std::to_wstring(a.live.discontinuities());
@@ -3349,6 +3358,62 @@ void audio_diagnostic(HWND hwnd,App& a){
     a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;if(a.gain_slider)EnableWindow(a.gain_slider,FALSE);sync_console_bank(a);a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
     SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
 }
+void open_cable(HWND hwnd,App& a,const studio_ui::auto_output::Route& route,bool automatic){
+    if(!route.input.mix||!route.output.mix)return;
+    if(a.domain&&route.input.mix->channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
+    if(a.live.active()){
+        a.live.stop();a.reading={};clear_spectrum_hold(hwnd,a);
+    }else if(!pause_default(hwnd,a))return;
+    const auto settings=a.model.draft();a.live_rate=route.input.mix->rate;a.curve_valid=false;
+    if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,advanced(a),route.master)){
+        finish_route(hwnd,a,L"No se pudo iniciar la ruta");return;
+    }
+    if(automatic){
+        a.auto_output_id=route.output.id;a.auto_master_id=route.master;a.auto_capture_id=route.input.id;
+    }else a.auto_paused=true;
+    const auto& fmt=*route.output.mix;
+    a.live_device=route.output.name;
+    a.live_format=std::to_wstring(fmt.rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
+    if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
+    SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.domain_button,a.live.supports_split());EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
+}
+void automatic_output_tick(HWND hwnd,App& a){
+    if(!a.background_services||a.native_lab||a.auto_paused||a.session.running()||
+       a.dependency_prompt||a.dependency.running()||!IsWindowEnabled(hwnd))return;
+    const bool following=!a.auto_output_id.empty();
+    if(!following&&(a.live.active()||!a.monitor.cable_default()))return;
+    if(following&&!a.live.active())return; // signal_tick owns worker failure cleanup
+    const auto now=GetTickCount64();
+    try{
+        if(!a.output_scan.valid()){
+            if(now<a.next_output_scan)return;
+            a.next_output_scan=now+1200;
+            if(now>=a.retry_output_after)a.failed_output.clear();
+            a.output_scan=std::async(std::launch::async,studio_ui::auto_output::discover,
+                                     a.auto_output_id,a.failed_output);
+            return;
+        }
+        if(a.output_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        const auto route=a.output_scan.get();
+        if(route.direct){
+            if(following)finish_route(hwnd,a,L"Salida directa de Windows");
+            return;
+        }
+        if(route.output.id.empty()){
+            if(!following){
+                a.monitor_label=L"Buscando salida física";
+                set_text_if_changed(a.status,L"Buscando CABLE Output y una salida física compatible");
+            }
+            return;
+        }
+        if(following&&a.auto_output_id==route.output.id&&a.auto_master_id==route.master&&
+           a.auto_capture_id==route.input.id)return;
+        if(!following&&a.monitor.read().id!=route.master)return;
+        if(route.output.id==a.failed_output&&now<a.retry_output_after)return;
+        open_cable(hwnd,a,route,true);
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }catch(...){a.next_output_scan=now+3000;}
+}
 void toggle_route(HWND hwnd,App& a){
     if(a.native_lab){
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -3361,7 +3426,7 @@ void toggle_route(HWND hwnd,App& a){
         return;
     }
     using LR=studio_ui::live_detail::LiveRoute;
-    if(a.live.active()){finish_route(hwnd,a,L"Audio detenido | Restaura la salida original de Windows si es necesario");return;}
+    if(a.live.active()){a.auto_paused=true;finish_route(hwnd,a,L"Audio detenido · Selección automática en pausa hasta reiniciar");return;}
     cancel_audio_probe(a);
     if(a.session.running())stop_signal(hwnd,a,L"Prueba de señal detenida");
     try{
@@ -3394,23 +3459,22 @@ void toggle_route(HWND hwnd,App& a){
             if(result!=IDCANCEL)SetWindowTextW(a.status,L"No se pudo abrir la selección de dispositivos");
             return;
         }
-        if(!route.input.mix||!route.output.mix)return;
-        if(a.domain&&route.input.mix->channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
-        if(!pause_default(hwnd,a))return;
-        const auto settings=a.model.draft();a.live_rate=route.input.mix->rate;a.curve_valid=false;
-        if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,advanced(a))){
-            finish_route(hwnd,a,L"No se pudo iniciar la ruta");return;
-        }
-        const auto& fmt=*route.output.mix;
-        a.live_device=route.output.name;
-        a.live_format=std::to_wstring(a.live_rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
-        if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
-        SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.domain_button,a.live.supports_split());EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
+        const auto current=a.monitor.read();
+        studio_ui::auto_output::Route chosen;
+        chosen.input=route.input;chosen.output=route.output;
+        if(current.cable)chosen.master=current.id;
+        open_cable(hwnd,a,chosen,false);
     }catch(...){finish_route(hwnd,a,L"Error al configurar la ruta de audio");}
 }
 void signal_tick(HWND hwnd,App& a){
     using LR=studio_ui::live_detail::LiveRoute;
     if(a.live.status()==LR::State::failed){
+        // A disconnected or busy headset must not block the other outputs.
+        if(!a.auto_output_id.empty()){
+            a.failed_output=a.auto_output_id;
+            a.retry_output_after=GetTickCount64()+5000;
+            a.next_output_scan=0;
+        }
         wchar_t text[160]{};swprintf_s(text,L"Ruta detenida | HRESULT 0x%08lX | fallo %u",static_cast<unsigned long>(a.live.last_error()),a.live.fault_code());
         finish_route(hwnd,a,text);return;
     }
@@ -3616,7 +3680,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(wp==notice_timer){
             KillTimer(hwnd,notice_timer);a->notice[0]=0;InvalidateRect(hwnd,nullptr,FALSE);return 0;
         }
-        if(wp==system_timer){monitor_tick(hwnd,*a);if(!a->minimized){update_tick(*a);system_usage_tick(hwnd,*a);}return 0;}
+        if(wp==system_timer){automatic_output_tick(hwnd,*a);monitor_tick(hwnd,*a);if(!a->minimized){update_tick(*a);system_usage_tick(hwnd,*a);}return 0;}
         if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}
         if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a)){SetWindowTextW(a->status,L"Falló el guardado automático | Guarda un perfil manualmente");notify_editor(hwnd,*a,L"Error de guardado automático",true);}return 0;}
         break;
@@ -3624,7 +3688,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows y TIDAL",L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular Equalizer APO» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Si usas VB-CABLE, elige CABLE Input en Windows e inicia la ruta con cable desde LJ-EQ.",L"Entendido");return 0;
+        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows y TIDAL",L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular Equalizer APO» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Con CABLE Input como salida de Windows, Studio inicia la ruta automáticamente y sigue su volumen. Prioridad de salida: Bluetooth, audífonos y altavoces. Desactiva Escuchar este dispositivo en CABLE Output para evitar duplicados.",L"Entendido");return 0;
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;
@@ -4274,7 +4338,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     App app;
     app.native_lab=native_lab&&background_services;
     app.minimized=login_start;
-    app.startup_deadline=login_start?GetTickCount64()+3000:0;
+    app.startup_deadline=0;
     app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     app.auto_device_profiles=background_services&&!app.native_lab&&studio_ui::automatic_device_preference(session_path);

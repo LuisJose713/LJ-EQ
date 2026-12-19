@@ -144,7 +144,24 @@ class Engine {
     // the only cascade being rebuilt in the current L/R or M/S domain.
     std::size_t replay_channel=max_channels;
     void advance(std::size_t& pos) const noexcept {if(++pos==history_size)pos=0;}
-    std::size_t common_prefix(std::size_t ch) const noexcept {
+    // A small gain nudge must not restart a long bass resonance on every
+    // pointer event. For a peaking biquad, -a1/(1+a2) is cos(omega),
+    // (b0-b2)/(1-a2) is the linear gain at centre, and the product
+    // (b0-b2)*(1-a2)/(1+a2)^2 is alpha^2, independent of that gain.
+    // Match the shape without trigonometry or new coefficient storage.
+    static bool bell_nudge(const Coeff& x,const Coeff& y) noexcept {
+        if(x.b1!=x.a1||y.b1!=y.a1||x.a2>=1||y.a2>=1||
+           x.a2<=-1||y.a2<=-1||(x.b0-1)*(y.b0-1)<=0)return false;
+        const double a=1+x.a2,b=1+y.a2;
+        if(std::abs(x.a1*b-y.a1*a)>1e-13*a*b)return false;
+        const double u=x.b0-x.b2,v=y.b0-y.b2;
+        if(u<=0||v<=0)return false;
+        const double ax=u*(1-x.a2)*b*b,ay=v*(1-y.a2)*a*a;
+        if(std::abs(ax-ay)>1e-9*std::max(ax,ay))return false;
+        const double gx=u*(1-y.a2),gy=v*(1-x.a2);
+        return std::max(gx,gy)<=1.12202*std::min(gx,gy); // about 1 dB
+    }
+    std::size_t reusable_prefix(std::size_t ch) const noexcept {
         const auto& a=current.p;
         const auto& b=next.p;
         if(a.domain!=b.domain||ch>=channels)return 0;
@@ -153,16 +170,24 @@ class Engine {
         const auto& after=second?b.second:b.stages;
         const auto n=second?std::min(a.second_count,b.second_count):std::min(a.count,b.count);
         std::size_t count=0;
-        for(std::size_t i=0;i<n&&before[i]==after[i];++i)
+        for(std::size_t i=0;i<n;++i){
+            if(before[i]!=after[i]){
+                // Carry over the checkpoint only for one fine edit. Replay
+                // through the new cascade, including its unchanged tail.
+                if(bell_nudge(before[i],after[i])&&
+                   std::equal(before.begin()+i+1,before.end(),after.begin()+i+1))return n;
+                break;
+            }
             if(before[i]!=Coeff{})count=i+1;
+        }
         return count;
     }
     void start_replay() noexcept {
         replay_pos=(head+history_size-filled)%history_size;
         replay_pending=filled;
         if(!filled)return;
-        const auto first=replay_channel==1?0:common_prefix(0);
-        const auto second=replay_channel==0?0:common_prefix(1);
+        const auto first=replay_channel==1?0:reusable_prefix(0);
+        const auto second=replay_channel==0?0:reusable_prefix(1);
         if(!first&&!second)return;
         // Begin at the preceding checkpoint, keeping the full 40 ms history.
         // At most 127 extra frames, still subject to the same per-frame cap.

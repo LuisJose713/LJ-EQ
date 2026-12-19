@@ -135,6 +135,46 @@ void verify_extreme_edits(unsigned rate){
     REQUIRE(std::abs(p.first.preamp_db-p.second.preamp_db-4)<1.e-8);
     std::cout<<rate<<" Hz: 31 bands, alternating bass edits, no missing or dropped frames, no limiter tail\n";
 }
+// A high-Q 25 Hz bell rings for much longer than the 40 ms history.
+// Repeated 0.1 dB edits used to cost over 5 dB even at constant input.
+// Use 31 non-neutral stages and compare complete cycles at fixed level.
+void verify_bass_continuity(unsigned rate,double q,double gain){
+    auto p=flat();
+    EditorModel model;
+    REQUIRE(model.bind(rate,p.first)&&model.new_flat_layout(31));
+    p.first=model.draft();
+    for(unsigned j=0;j<31;++j)p.first.bands[j].gain_db=j%2?-.3:-.1;
+    auto& bass=p.first.bands[1];
+    bass={25.,gain,q,.85,LJEQ_BELL,1};
+    CablePlayback player;
+    REQUIRE(player.start(rate,2,p));
+    const unsigned block=rate/100;
+    std::vector<float> pcm(block*2);
+    double before=0,during=0;
+    for(unsigned n=0;n<400;++n){
+        if(n>=200&&n%4==0){
+            bass.gain_db=gain+(n%8?0.:.1);
+            REQUIRE(player.update(p));
+        }
+        for(unsigned i=0;i<block;++i){
+            const auto x=float(.32*std::sin(2*std::numbers::pi*25*(n*block+i)/rate));
+            pcm[2*i]=x;pcm[2*i+1]=-x;
+        }
+        REQUIRE(ljeq_process(player.get(),pcm.data(),block)==LJEQ_OK);
+        double power=0;
+        for(unsigned i=0;i<block;++i){
+            REQUIRE(std::isfinite(pcm[2*i])&&pcm[2*i]==-pcm[2*i+1]);
+            power+=double(pcm[2*i])*pcm[2*i];
+        }
+        if(n>=100&&n<200)before+=power;
+        if(n>=300)during+=power;
+        if(n>=200&&n%4==3)REQUIRE(player.processed()==player.requested());
+    }
+    const double delta=10*std::log10(during/before);
+    std::cout<<rate<<" Hz: 31 active bands, 25 Hz Q="<<q<<" gain="<<gain
+             <<" dB, change during fine edits "<<delta<<" dB\n";
+    REQUIRE(std::abs(delta)<.12);
+}
 void verify_edit_time(unsigned rate,unsigned count){
     auto profile=flat();
     EditorModel model;
@@ -303,6 +343,11 @@ int main(int argc,char** argv){
         verify_startup();
         verify_control();
         for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);verify_edit_time(rate,12);verify_edit_time(rate,31);}
+        for(unsigned rate:{44100u,48000u,96000u,192000u}){
+            verify_bass_continuity(rate,10.,10.);
+            verify_bass_continuity(rate,1.4,10.);
+            verify_bass_continuity(rate,10.,-10.);
+        }
         stress();
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}
 }

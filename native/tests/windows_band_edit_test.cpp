@@ -19,6 +19,7 @@
 #include <ljeq/studio_layout.hpp>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -298,6 +299,7 @@ LRESULT CALLBACK observe_band_label(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR
     return DefSubclassProc(h,msg,wp,lp);
 }
 void check_secondary_windows(HWND owner){
+    std::cerr<<"[editor] tone dialogs\n";
     ljeq_settings_v1 settings{};
     check(ljeq_defaults(&settings,sizeof(settings))==LJEQ_OK,"dialog test defaults");
     studio_ui::tone_dialog::State tone{{settings,settings,{40,60}},48000};
@@ -330,6 +332,7 @@ void check_secondary_windows(HWND owner){
         check(ljeq::same_curve(live.draft.rendered,settings),"preview leaves committed curve intact");
     }
     check(tone.draft.knobs.bass==40&&tone.draft.knobs.fidelity==60,"tone sliders retain independent values");
+    std::cerr<<"[editor] mixer and secondary dialogs\n";
     // All five rows visible, no access to real audio sessions in CI.
     check_dialog(owner,IDD_APP_MIXER,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
     studio_ui::stereo_detail::State stereo(settings);
@@ -344,9 +347,11 @@ void check_secondary_windows(HWND owner){
     studio_ui::native_advanced_detail::State advanced{{},48000};
     check_dialog(owner,IDD_NATIVE_ADVANCED,studio_ui::native_advanced_detail::proc,&advanced);
 #endif
+    std::cerr<<"[editor] Hi-Fi workspace\n";
     // Empty directory keeps this fixture independent of all saved profiles.
-    studio_ui::HiFiWorkspaceWindow workspace;
-    check(workspace.show(owner,{}),"open offline Hi-Fi workspace");
+    // Keep all six multichannel drafts off the nested Win32 callback stack.
+    auto workspace=std::make_unique<studio_ui::HiFiWorkspaceWindow>();
+    check(workspace->show(owner,{}),"open offline Hi-Fi workspace");
     HWND panel=nullptr;
     EnumThreadWindows(GetCurrentThreadId(),find_hifi,reinterpret_cast<LPARAM>(&panel));
     check(panel&&GetWindow(panel,GW_OWNER)==owner,"owned Hi-Fi panel");
@@ -611,6 +616,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto end=point(1100,5);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);
         check(GetCapture()==window,"band captures mouse");
+        std::cerr<<"[editor] captured drag\n";
         const auto held_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         select(window,113,5); // Synthetic menu/combobox event during capture.
         check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==held_preset&&value(hz)==initial_hz&&value(gain)==initial_gain,
@@ -639,6 +645,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,401,0);
         // Modifier keys are latched for one gesture, including mouse-up
         // after the modifier is released. Each gesture remains undoable.
+        std::cerr<<"[editor] modifier gestures\n";
         const auto free_hz=value(hz),free_gain=value(gain);
         const auto start=point(dragged_hz,dragged_gain);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_SHIFT,start);
@@ -653,6 +660,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(gain)==free_gain&&std::abs(std::stod(value(hz))-2000)<80,"Ctrl locks gain through release");
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==free_hz&&value(gain)==free_gain,"undo frequency-only gesture");
+        std::cerr<<"[editor] phase and navigation\n";
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
         for(bool wide:{false,true})for(unsigned i=0;i<8;++i)check_rail(window,i,i==0,wide);
         SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
@@ -668,6 +676,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         UpdateWindow(window);SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button)==L"Fase","phase view disabled");
         check_rail(window,3,false);
         check(!phase_checked(),"menu clears inactive phase overlay");
+        std::cerr<<"[editor] 31-band layout\n";
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCOUNT,0,0)==20,"12 to 31 bands");
         select(window,100,19); // 31 bands, no modal
@@ -678,6 +687,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==19,"undo resize");
         if(original_count!=19)SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==original_count,"restore original layout");
+        std::cerr<<"[editor] split channels\n";
         const auto domain=GetDlgItem(window,122),channel=GetDlgItem(window,123);
         check(domain&&channel&&!IsWindowEnabled(channel),"linked editor controls");
         SendMessageW(domain,BM_CLICK,0,0);
@@ -727,6 +737,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             }
             return true;
         };
+        std::cerr<<"[editor] compact editor\n";
         RECT normal{};GetWindowRect(window,&normal);
         RECT compact_bounds{0,0,dpi.px(460),dpi.px(280)};
         AdjustWindowRectExForDpi(&compact_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi);
@@ -856,6 +867,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(within(6420,graphic.bank())&&within(6500,graphic.bank()),"faders view expands the bank");
         check(value(hz)==prior_hz&&value(gain)==prior_gain,"view switch preserves selection and gain");
         check_fader_tracking(window,gain,hz);
+        std::cerr<<"[editor] precision dial\n";
         const auto dial=GetDlgItem(window,6491);
         check(dial!=nullptr,"crear perilla de ganancia");
         check(IsWindowVisible(dial),"perilla de ganancia visible");
@@ -893,6 +905,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(GetDlgItem(window,6500))!=L"01","frequency preference restored");
         SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
         check(!IsWindowVisible(GetDlgItem(window,6420))&&value(hz)==prior_hz&&value(gain)==prior_gain,"return to parametric view");
+        std::cerr<<"[editor] comparison and workspace\n";
         SendMessageW(window,WM_COMMAND,403,0); // Save reference A
         const auto overlay=[&](){return GetMenuState(GetSubMenu(GetMenu(window),3),6343,MF_BYCOMMAND);};
         check(overlay()!=UINT(-1)&&(overlay()&MF_CHECKED),"comparison overlay enabled");
@@ -913,6 +926,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(!(curve_only()&MF_CHECKED)&&!(overlay()&MF_CHECKED),"restore both view settings");
         check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"saved layout excludes EQ values");
         check_secondary_windows(window);
+        std::cerr<<"[editor] tray and shutdown\n";
         check_tray();
         check(GetMenuState(GetSubMenu(GetMenu(window),0),studio_ui::exit_studio,MF_BYCOMMAND)!=UINT(-1),
               "explicit exit remains accessible");

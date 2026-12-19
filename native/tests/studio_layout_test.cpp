@@ -75,6 +75,34 @@ void check_compact(const StudioLayout& l){
 }
 int main(){
     same_panel();
+    const std::array<double,4> response{{-3.,4.,2.,-8.}};
+    check(plotted_gain(response,20)==-3.&&plotted_gain(response,20000)==-8.);
+    check(std::abs(*plotted_gain(response,200)-4.)<1.e-9);
+    check(std::abs(*plotted_gain(response,std::sqrt(200.*2000.))-3.)<1.e-9);
+    check(!plotted_gain(response,0.)&&!plotted_gain({},1000.)&&!plotted_gain(response,NAN));
+    check(!plotted_gain(std::array<double,2>{0.,NAN},630.));
+    for(unsigned i=0;i<zone_names.size();++i){
+        check(frequency_zone(zone_edges[i])==i);
+        check(frequency_zone(zone_edges[i+1]-.01)==i);
+    }
+    check(frequency_zone(20000)==6);
+    for(int width:{420,711,712,899,900,992,1240,1920,3840})
+    for(int height:{240,344,345,550,609,610,720,768,1024,1200})
+    for(bool graphic:{false,true})for(bool minimal:{false,true})for(bool meters:{false,true}){
+        const StudioLayout l{width,height,meters,graphic,0,minimal};
+        const auto plot=l.graph();
+        if(!l.zone_ruler()){check(!l.zone_cell(0).w);continue;}
+        check(!l.minimal()&&plot.valid()&&plot.bottom-plot.top>=210);
+        int edge=int(plot.left);
+        for(unsigned i=0;i<zone_names.size();++i){
+            const auto cell=l.zone_cell(i);
+            check(cell.x==edge&&cell.w>=36&&cell.h>0&&cell.y+cell.h<plot.top);
+            check(cell.y>l.graph_title().y+l.graph_title().h);
+            check(cell.y>l.console().view(0).y+l.console().view(0).h);
+            edge=cell.x+cell.w;
+        }
+        check(edge==plot.right&&!l.zone_cell(7).w);
+    }
     for(unsigned scale:{96u,120u,144u,168u,192u}){
         const DpiGeometry d{scale};
         for(int w:{420,460,711,899,900,992,1280,1920,3840})for(int h:{240,280,609,610,800,1080}){

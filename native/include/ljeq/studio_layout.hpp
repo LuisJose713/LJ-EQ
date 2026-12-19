@@ -1,8 +1,28 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <optional>
+#include <span>
 #include <ljeq/console_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
 namespace ljeq {
+// Share the same boundaries between the logarithmic ruler and the inspector.
+inline constexpr std::array<double,8> zone_edges{20,60,200,500,2200,6000,10000,20000};
+inline constexpr std::array<const wchar_t*,7> zone_names{
+    L"Subgraves",L"Graves",L"Cuerpo",L"Medios",L"Presencia",L"Brillo",L"Aire"};
+inline constexpr unsigned frequency_zone(double hz) noexcept {
+    for(unsigned i=1;i<zone_names.size();++i)if(hz<zone_edges[i])return i-1;
+    return unsigned(zone_names.size()-1);
+}
+// Read only the plotted response. Its samples are uniformly spaced in log Hz.
+// Band gain alone does not include the other filters or the preamp.
+inline std::optional<double> plotted_gain(std::span<const double> curve,double hz) noexcept {
+    if(curve.size()<2||!std::isfinite(hz)||hz<20||hz>20000)return {};
+    const double at=std::clamp(std::log10(hz/20.)/3.,0.,1.)*(curve.size()-1);
+    const auto i=std::min(static_cast<std::size_t>(at),curve.size()-2);
+    if(!std::isfinite(curve[i])||!std::isfinite(curve[i+1]))return {};
+    return std::lerp(curve[i],curve[i+1],at-i);
+}
 struct StudioRect {int x,y,w,h;};
 // Drawing, native child placement and pointer input use the same logical units.
 struct StudioLayout {
@@ -22,12 +42,25 @@ struct StudioLayout {
     // A single row needs 390 DIPs for tabs, commands and gaps, plus
     // 322 DIPs for the three keys. Move the keys together on small screens.
     bool stacked_legend()const noexcept{return compact()&&width<390+322;}
+    bool zone_ruler()const noexcept{
+        if(minimal()||!curve_visible()||stacked_legend())return false;
+        const auto p=graph_panel();
+        const int end=compact()?p.y+p.h:console().bank().y;
+        return p.w>=600&&end-p.y>=345;
+    }
     GraphGeometry graph()const noexcept{
         if(!curve_visible())return {};
         if(minimal())return {16.,12.,double(width-16),double(height-12)};
         const auto p=graph_panel();
         const int end=compact()?p.y+p.h:console().bank().y;
-        return {double(p.x+46),double(p.y+(stacked_legend()?84:62)),double(p.x+p.w-45),double(end-47)};
+        return {double(p.x+46),double(p.y+(stacked_legend()||zone_ruler()?84:62)),double(p.x+p.w-45),double(end-47)};
+    }
+    StudioRect zone_cell(unsigned i)const noexcept{
+        if(!zone_ruler()||i>=zone_names.size())return {};
+        const auto g=graph();
+        const int x=int(std::lround(g.x(zone_edges[i])));
+        const int end=int(std::lround(g.x(zone_edges[i+1])));
+        return {x,int(g.top)-31,end-x,23};
     }
     bool short_units()const noexcept{return compact()&&width<560;}
     int summary_width()const noexcept{
@@ -39,7 +72,8 @@ struct StudioLayout {
     // también en las esquinas de la vista compacta.
     StudioRect band_readout(double hz,double db) const noexcept {
         const auto g=graph();
-        constexpr int w=186,h=28,gap=18,inset=4;
+        constexpr int h=28,gap=18,inset=4;
+        const int w=minimal()?186:300;
         if(g.right-g.left<w+2*inset||g.bottom-g.top<2*(h+gap+inset))return {};
         const auto cx=static_cast<int>(std::lround(g.x(hz)));
         const auto cy=static_cast<int>(std::lround(g.y(db)));

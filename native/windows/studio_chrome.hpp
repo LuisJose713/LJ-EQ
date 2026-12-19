@@ -253,16 +253,17 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);
         RECT r{};GetClientRect(h,&r);
-        const int pad=chrome::px(h,20),mid=r.bottom/2;
+        const int pad=chrome::px(h,20);
         const auto accent=caution?palette::warning:palette::aqua;
         chrome::fill(dc,r,palette::panel);
         chrome::fill(dc,{0,r.bottom-1,r.right,r.bottom},palette::rule);
-        chrome::fill(dc,{pad,mid-chrome::px(h,12),pad+chrome::px(h,4),mid+chrome::px(h,12)},accent);
+        // Section marker stays outside the title, including at fractional DPI.
+        chrome::fill(dc,{pad,r.bottom-chrome::px(h,2),pad+chrome::px(h,38),r.bottom},accent);
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=CreateFontW(-chrome::px(h,21),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,
             DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         const auto old=font?SelectObject(dc,font):nullptr;
-        r.left=pad+chrome::px(h,14);r.right-=pad;
+        r.left=pad;r.right-=pad;
         SetTextColor(dc,caution?accent:palette::silver);SetBkMode(dc,TRANSPARENT);
         DrawTextW(dc,title,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         if(font){SelectObject(dc,old);DeleteObject(font);}
@@ -370,7 +371,7 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
                     pressed?palette::pressed_surface:hover_color(d.hwndItem,chosen?palette::active:palette::raised,palette::hover);
     const bool focused=(d.itemState&ODS_FOCUS)!=0;
     const auto edge=disabled?palette::rule:pressed?palette::pressed:focused?palette::light:
-        primary||chosen?accent:hot?palette::pressed:palette::outline;
+        primary||chosen?accent:hot?palette::pressed:face;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);
     const int radius=chrome::px(d.hwndItem,11);

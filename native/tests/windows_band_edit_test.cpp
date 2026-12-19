@@ -283,11 +283,11 @@ void check_secondary_windows(HWND owner){
 }
 // Exercise the owner-draw callback independently of window occlusion.
 // Sample only the icon box, excluding the button label and active bar.
-void check_rail(HWND window,unsigned index,bool active){
+void check_rail(HWND window,unsigned index,bool active,bool wide=false){
     const auto child=GetDlgItem(window,6400+index);
     check(child!=nullptr,"navigation control exists");
     const ljeq::DpiGeometry scale{GetDpiForWindow(child)};
-    const int width=scale.px(68),height=scale.px(58);
+    const int width=scale.px(wide?146:68),height=scale.px(wide?48:58);
     const auto screen=GetDC(window);
     const auto memory=screen?CreateCompatibleDC(screen):nullptr;
     const auto bitmap=memory?CreateCompatibleBitmap(screen,width,height):nullptr;
@@ -299,14 +299,21 @@ void check_rail(HWND window,unsigned index,bool active){
     sample.itemAction=ODA_DRAWENTIRE;sample.hDC=memory;sample.rcItem={0,0,width,height};
     const auto painted=SendMessageW(window,WM_DRAWITEM,sample.CtlID,reinterpret_cast<LPARAM>(&sample));
     unsigned visible=0;
-    for(int y=scale.px(7);y<scale.px(29);++y)
-        for(int x=scale.px(23);x<scale.px(45);++x){
+    for(int y=scale.px(wide?13:7);y<scale.px(wide?35:29);++y)
+        for(int x=scale.px(wide?13:23);x<scale.px(wide?35:45);++x){
             const auto pixel=GetPixel(memory,x,y);
             if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++visible;
         }
+    unsigned letters=0;
+    if(wide)for(int y=scale.px(12);y<scale.px(36);++y)
+        for(int x=scale.px(44);x<width-scale.px(5);++x){
+            const auto pixel=GetPixel(memory,x,y);
+            if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++letters;
+        }
     const auto marker=GetPixel(memory,scale.px(3),height/2);
     SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
-    check(painted==TRUE&&visible>=10,"sidebar icon visible above its label");
+    check(painted==TRUE&&visible>=10,"sidebar icon visible in both layouts");
+    if(wide)check(letters>=10,"wide navigation text visible beside the icon");
     check(marker!=CLR_INVALID&&(GetGValue(marker)>150)==active,"sidebar active indicator");
 }
 LRESULT CALLBACK count_position_reads(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
@@ -530,7 +537,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==free_hz&&value(gain)==free_gain,"undo frequency-only gesture");
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
-        for(unsigned i=0;i<8;++i)check_rail(window,i,i==0);
+        for(bool wide:{false,true})for(unsigned i=0;i<8;++i)check_rail(window,i,i==0,wide);
         SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
         check_rail(window,3,true);
         UpdateWindow(window);SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button)==L"Fase","phase view disabled");
@@ -685,7 +692,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         // Reverse direction without pumping queued paints, as in a border drag.
         SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
         bool resized=true;
-        for(int offset:{0,72,-230,18,-318,64,0}){
+        for(int offset:{0,72,-230,18,-318,64,101,320,99,100,0}){
             resized=resized&&SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left+dpi.px(offset),
                 wide_bounds.bottom-wide_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check_resize_background(window);

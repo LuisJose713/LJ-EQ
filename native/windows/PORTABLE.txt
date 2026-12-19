@@ -89,8 +89,11 @@ Ruta con VB-CABLE y el motor nativo de Studio
    el cable automáticamente, también al iniciar sesión si está habilitado
    «Iniciar con Windows». Elige Bluetooth, audífonos, salidas USB o parlantes
    en ese orden. Al desconectar los audífonos podrían sonar los parlantes.
-2. La barra inferior indica el volumen de CABLE Input y el destino. Prueba
-   el silencio a volumen bajo. El volumen físico de cada salida se conserva.
+2. La barra inferior indica el destino y el volumen de CABLE Input en %.
+   Preamp ajusta la ganancia previa del ecualizador en dB. Con la ruta en
+   marcha, pulsa Audio en la barra lateral para consultar el destino y el
+   estado del motor sin interrumpir la música. Usa «Detener audio» en la
+   barra inferior si quieres detener el envío. Prueba a volumen bajo.
    Usa el mismo número de canales en el cable y el destino. Si difieren las
    frecuencias, Studio solicita la conversión en modo compartido a Windows.
 3. En estéreo puedes alternar EQ enlazado, L/R y M/S en marcha. En mono

@@ -825,13 +825,22 @@ void install_tooltips(HWND hwnd,App& a){
     add(a.dynamic_button,L"Abrir los controles de ecualización dinámica.");
     add(a.view_buttons[0],L"Mostrar la curva paramétrica.");
     add(a.view_buttons[1],L"Mostrar los faders de las bandas.");
-    add(a.route,L"Configurar la ruta de audio. Consulta Audio → Estado del audio y edición para ver los mensajes detallados.");
+    add(a.route,L"Abre la ruta de audio o detiene el envío a la salida física si ya está en marcha.");
+    add(a.gain_slider,L"Ajusta el preamplificador del EQ entre −24 y 0 dB. El volumen de Windows se controla por separado.");
+    constexpr const wchar_t* navigation_help[]={
+        L"Volver a la curva del ecualizador.",L"Editar perfiles de altavoces en el espacio Hi-Fi.",
+        L"Configurar la ecualización dinámica.",L"Mostrar u ocultar la fase de los filtros.",
+        L"Comparar la edición actual con la referencia guardada.",L"Abrir un perfil guardado.",
+        L"Consultar el dispositivo y el estado del audio o configurar una ruta si está detenida.",
+        L"Revisar el análisis de la señal."};
+    static_assert(std::size(navigation_help)==console_commands.size());
+    for(unsigned i=0;i<console_commands.size();++i)add(a.console_nav[i],navigation_help[i]);
     add(a.count,L"Seleccionar el número de bandas.");
     add(a.kind,L"Seleccionar el tipo de filtro.");
     add(a.preset,L"Seleccionar un perfil de ecualización.");
     add(a.precision_dials[0],L"Frecuencia: arrastra verticalmente; Mayús para ajuste fino.");
     add(a.precision_dials[1],L"Ganancia: arrastra verticalmente; Mayús para ajuste fino.");
-    add(a.precision_dials[2],L"Q: arrastra verticalmente; Mayús para ajuste fino.");
+    add(a.precision_dials[2],L"Arrastra para ajustar Q o la pendiente. Mantén Mayús para un ajuste fino.");
 }
 bool set_text_if_changed(HWND h,const wchar_t* text){
     // Engine diagnostic/status lines routinely exceed 255 characters.
@@ -1219,7 +1228,7 @@ bool create(HWND hwnd,App& a){
     a.save=control(hwnd,L"BUTTON",L"Guardar",BS_OWNERDRAW|WS_TABSTOP,save_id);
     a.load=control(hwnd,L"BUTTON",L"Mis perfiles",BS_OWNERDRAW|WS_TABSTOP,load_id);
     a.test=control(hwnd,L"BUTTON",L"Probar señal",BS_OWNERDRAW|WS_TABSTOP,test_id);
-    a.route=control(hwnd,L"BUTTON",L"Audio · Auto",BS_OWNERDRAW|WS_TABSTOP,route_id);
+    a.route=control(hwnd,L"BUTTON",L"Ruta de audio",BS_OWNERDRAW|WS_TABSTOP,route_id);
     a.stereo=control(hwnd,L"BUTTON",L"Estéreo",BS_OWNERDRAW|WS_TABSTOP,stereo_id);
     constexpr const wchar_t* names_history[]={L"Deshacer",L"Rehacer",L"A/B",L"Guardar A"};
     for(unsigned i=0;i<a.history_buttons.size();++i){
@@ -1294,7 +1303,7 @@ bool create(HWND hwnd,App& a){
         }
         if(!has_precision_dials(a))for(auto& h:a.precision_dials){if(h)DestroyWindow(h);h=nullptr;}
     }
-    const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Q",L"Pendiente",L"Preamp (dB)"};
+    const wchar_t* names[]={L"Tipo de filtro",L"Frecuencia (Hz)",L"Ganancia (dB)",L"Factor Q",L"Pendiente",L"Preamp (dB)"};
     for(unsigned i=0;i<6;++i)a.labels[i]=control(hwnd,L"STATIC",names[i],SS_LEFT);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(!h)return false;
     for(auto h:a.labels)if(!h)return false;
@@ -1656,15 +1665,8 @@ COLORREF response_summary(const App& a,wchar_t (&label)[96]){
     }else swprintf_s(label,L"Curva plana · %+.1f dB",r.peak_db);
     return r.limited?palette::overload:r.boost?RGB(235,184,104):accent;
 }
-const wchar_t* output_label(const App& a,wchar_t (&text)[256]){
-    if(a.live.active()){
-        const auto device=a.live_device.empty()?L"Salida WASAPI":a.live_device.c_str();
-        const int level=a.live.cable_level();
-        if(level==-1)return device;
-        if(level==-2)_snwprintf_s(text,_TRUNCATE,L"Silencio · %ls",device);
-        else _snwprintf_s(text,_TRUNCATE,L"%d%% · %ls",level,device);
-        return text;
-    }
+const wchar_t* output_label(const App& a){
+    if(a.live.active())return a.live_device.empty()?L"Salida WASAPI":a.live_device.c_str();
     if(a.session.running())return L"PCM interno · sin salida física";
     if(!a.monitor.running()||a.display_output.empty())return L"Salida de Windows";
     return a.display_output.c_str();
@@ -1764,9 +1766,18 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     box(c.rail(),p.y-1,f.w,1,grid);box(f.x,f.y,f.w,1,grid);
     // Studio mark. All elements are logical pixels on both backends.
     constexpr int bars[]={10,24,36,18,28,12};
-    for(int i=0;i<6;++i)box(c.rail()/2-17+6*i,34-bars[i]/2,4,bars[i],i==4?palette::selection:accent);
-    const auto anchor=c.navigation_item(4);
-    box(17,anchor.y-8,c.rail()-34,1,grid);
+    for(int i=0;i<6;++i)box((c.expanded_nav()?17:c.rail()/2-17)+6*i,34-bars[i]/2,4,bars[i],i==4?palette::selection:accent);
+    if(c.expanded_nav()){
+        label(L"LJ-EQ",61,14,c.rail()-70,39,fg,F::value,false);
+        constexpr const wchar_t* sections[]={L"EDICIÓN",L"SESIÓN",L"SISTEMA"};
+        for(unsigned i=0;i<3;++i){
+            const auto heading=c.navigation_heading(i);
+            caption(sections[i],heading.x,heading.y,heading.w,muted);
+            box(heading.x+64,heading.y+9,heading.w-64,1,grid);
+        }
+    }else for(unsigned index:{4u,6u}){
+        box(17,c.navigation_item(index).y-10,c.rail()-34,1,grid);
+    }
     label(layout.graphic?L"EQ gráfico":L"EQ paramétrico",c.rail()+18,5,178,34,fg,F::value,false);
     wchar_t mode[64]{};
     caption(response_mode(a,mode),c.rail()+19,38,178,a.model.draft().bypass?palette::warning:muted);
@@ -1776,32 +1787,62 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     wchar_t name[64]{};
     swprintf_s(name,L"%02u",a.selected+1);
     const auto selection_fill=tint(selected,panel,14);
+    const auto state_ink=s.bypass||!chosen.enabled?muted:a.solo?palette::warning:selected;
+    const wchar_t* state=s.bypass?L"Bypass":!chosen.enabled?L"Inactiva":a.solo?L"Solo":L"Activa";
     box(r.x+16,r.y+11,31,25,selection_fill);
     label(name,r.x+16,r.y+11,31,25,selected,F::body,true);
-    label(ljeq::zone_names[zone],r.x+56,r.y+11,r.w-68,25,selected,F::body,false);
+    label(ljeq::zone_names[zone],r.x+56,r.y+11,r.w-137,25,selected,F::body,false);
+    box(r.x+r.w-76,r.y+14,60,20,tint(state_ink,panel,10));
+    label(state,r.x+r.w-76,r.y+14,60,20,state_ink,F::caption,true);
     if(r.h>=530){
         wchar_t frequency[32]{};frequency_label(frequency,chosen.hz);
-        label(frequency,r.x+15,r.y+34,r.w-30,34,fg,F::title,false);
+        const bool paired=r.w>=250;
+        label(frequency,r.x+15,r.y+34,r.w-(paired?111:30),34,fg,paired?F::value:F::title,false);
+        if(paired){
+            wchar_t gain[32]{};
+            swprintf_s(gain,L"%+.1f dB",std::abs(chosen.gain_db)<.05?0.:chosen.gain_db);
+            label(gain,r.x+r.w-94,r.y+36,78,32,selected,F::body,true);
+        }
     }
     const auto frame=[&](ljeq::ConsoleRect rect,HWND h){
         const bool focused=GetFocus()==h;
-        const auto ink=focused&&a.invalid_field==h?palette::warning:focused?accent:palette::outline;
-        box(rect.x,rect.y+rect.h,rect.w,focused?2:1,ink);
+        const auto ink=focused&&a.invalid_field==h?palette::warning:focused?accent:grid;
+        // Keep native edits in place and outside the decorative edges.
+        box(rect.x-1,rect.y-1,rect.w+2,1,ink);
+        box(rect.x-1,rect.y,1,rect.h,ink);
+        box(rect.x+rect.w,rect.y,1,rect.h,ink);
+        box(rect.x-1,rect.y+rect.h,rect.w+2,focused?2:1,ink);
     };
     const HWND editors[]={a.hz,a.gain,chosen.kind==LJEQ_BELL?a.q:a.slope};
     for(unsigned i=0;i<3;++i){
-        if(i)box(c.field(i).x,c.parameter(i).y,c.field(i).w,1,grid);
+        const auto scale=c.parameter_range(i);
+        if(scale.w){
+            const wchar_t* bounds=i==0?L"20 Hz – 20 kHz":i==1?L"−24 a +24 dB":
+                chosen.kind==LJEQ_BELL?L"0,25 a 10":L"0,1 a 1";
+            caption(bounds,scale.x+1,scale.y,scale.w-1,muted);
+        }
         frame(c.field(i),editors[i]);
     }
     const int gap=c.command(0).y-c.parameter(2).y-c.parameter(2).h;
     if(gap>50){
         box(filter.x,c.command(0).y-45,filter.w,1,grid);
-        caption(L"Controles de banda",filter.x,c.command(0).y-30,filter.w,muted);
+        caption(L"Banda y canal",filter.x,c.command(0).y-30,filter.w,muted);
     }
-    const auto pre=c.preamp(),route=c.route();
-    wchar_t output[256]{};
-    const bool silent=a.live.active()&&a.live.cable_level()==-2;
-    const auto indicator=silent?palette::warning:a.live.active()?accent:muted;
+    if(const auto tips=c.tips();tips.w){
+        box(tips.x,tips.y,tips.w,1,grid);
+        caption(L"Al arrastrar un punto",tips.x,tips.y+11,tips.w,fg);
+        for(int row=0;row<2;++row){
+            const int y=tips.y+37+row*27;
+            box(tips.x,y,54,21,palette::raised);
+            label(row?L"Ctrl":L"Mayús",tips.x,y,54,21,fg,F::caption,true);
+            caption(row?L"Solo frecuencia":L"Solo ganancia",tips.x+65,y+1,tips.w-65,muted);
+        }
+    }
+    const auto pre=c.preamp(),output=c.output(),route=c.route();
+    const bool live=a.live.active();
+    const int level=live?a.live.cable_level():-1;
+    const bool silent=level==-2||level==0;
+    const auto indicator=silent?palette::warning:live?accent:muted;
     // A speaker silhouette identifies the output independently of the device name.
     box(route.x+1,f.y+16,4,6,indicator);
     for(int i=0;i<5;++i)box(route.x+5+i,f.y+16-i,1,6+2*i,indicator);
@@ -1811,7 +1852,17 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
             box(route.x+12+i,f.y+21-i,1,1,indicator);
         }
     }else box(route.x+12,f.y+16,2,6,indicator);
-    caption(output_label(a,output),route.x+22,f.y+9,236,silent?palette::warning:fg);
+    const int badge=level==-1?0:output.w>=325?98:62;
+    if(badge){
+        const int right=output.x+output.w-badge;
+        wchar_t volume[32]{};
+        if(level==-2)wcscpy_s(volume,L"Silencio");
+        else swprintf_s(volume,badge>62?L"CABLE  %d%%":L"%d%%",level);
+        box(right,output.y+2,badge,output.h-4,tint(indicator,panel,12));
+        label(volume,right,output.y+2,badge,output.h-4,indicator,F::caption,true);
+    }
+    label(output_label(a),output.x+22,output.y,output.w-26-badge,output.h,
+          silent?palette::warning:fg,output.w>=348?F::body:F::caption,false);
 
     if(c.meters()){
         const auto m=c.meter();
@@ -1821,9 +1872,11 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         });
     }
     box(g.x-12,f.y+10,1,53,grid);
-    const wchar_t* scope=a.domain==LJEQ_EQ_MS?(a.active?L"PREAMP   /   SIDE":L"PREAMP   /   MID"):
-        a.domain==LJEQ_EQ_LR?(a.active?L"PREAMP   /   DERECHA":L"PREAMP   /   IZQUIERDA"):L"PREAMP   /   MASTER";
-    caption(scope,g.x+4,f.y+9,pre.x+pre.w-g.x-4,muted);
+    const auto title=c.gain_title();
+    const wchar_t* scope=a.domain==LJEQ_EQ_MS?(a.active?L"Preamp · Side":L"Preamp · Mid"):
+        a.domain==LJEQ_EQ_LR?(a.active?L"Preamp · Derecho":L"Preamp · Izquierdo"):L"Preamp · Máster";
+    label(scope,title.x,title.y,title.w,title.h,fg,title.w<175?F::caption:F::body,false);
+    if(title.w>=235)caption(L"−24 a 0 dB",title.x+title.w-76,title.y+1,76,muted);
     frame(pre,a.preamp);caption(L"dB",pre.x+pre.w+5,pre.y+4,28,muted);
     box(f.x,f.y+71,f.w,1,grid);
     box(f.x,f.y+72,f.w,f.h-72,palette::rail);
@@ -2354,7 +2407,7 @@ void drag(HWND hwnd,App& a,double x,double y){
 // Share glyphs, active indicators and text placement across Direct2D and
 // the software fallback. All coordinates here are logical pixels.
 struct RailStyle {
-    bool current;
+    bool current,horizontal;
     COLORREF fill,ink,text;
     float x,y;
 };
@@ -2366,8 +2419,10 @@ RailStyle rail_style(const DRAWITEMSTRUCT& d,const App& a,float width,float heig
     const auto fill=disabled?palette::rail:down?palette::pressed_surface:
         studio_ui::hover_color(d.hwndItem,current?palette::active:palette::rail,palette::hover);
     const auto ink=disabled?palette::disabled:current||down||studio_ui::hovered(d.hwndItem)?accent:muted;
-    return {current,fill,ink,disabled?palette::disabled:current?palette::light:fg,
-            (width-20.f)*.5f,(height-43.f)*.5f};
+    // Allow for the two independent pixel roundings of the child edges.
+    const bool horizontal=width>=ljeq::ConsoleLayout::horizontal_nav_width-1.f;
+    return {current,horizontal,fill,ink,disabled?palette::disabled:current?palette::light:fg,
+            horizontal?14.f:(width-20.f)*.5f,(height-(horizontal?20.f:43.f))*.5f};
 }
 template<class Surface>
 void paint_console_nav_icon(Surface& c,unsigned index,float x,float y,COLORREF color,COLORREF backdrop){
@@ -2429,10 +2484,16 @@ void draw_rail_gdi(const DRAWITEMSTRUCT& d,const App& a){
     SelectObject(dc,GetStockObject(NULL_PEN));
     if(pen)DeleteObject(pen);
     wchar_t label[128]{};GetWindowTextW(d.hwndItem,label,128);
-    if(a.caption_font)SelectObject(dc,a.caption_font);
+    const auto font=style.horizontal?a.body:a.caption_font;
+    if(font)SelectObject(dc,font);
     SetBkMode(dc,TRANSPARENT);SetTextColor(dc,style.text);
-    auto text=r;text.top+=std::lround(style.y)+23;text.bottom=text.top+20;
-    DrawTextW(dc,label,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+    auto text=r;
+    if(style.horizontal){
+        text.left+=44;text.right-=5;
+        if(d.CtlID==console_nav_base)wcscpy_s(label,L"Ecualizador");
+        if(d.CtlID==console_nav_base+4)wcscpy_s(label,L"Comparar");
+    }else{text.top+=std::lround(style.y)+23;text.bottom=text.top+20;}
+    DrawTextW(dc,label,-1,&text,DT_SINGLELINE|DT_VCENTER|(style.horizontal?DT_LEFT:DT_CENTER)|DT_NOPREFIX|DT_END_ELLIPSIS);
     if(d.itemState&ODS_FOCUS){auto focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
 }
 bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
@@ -2491,7 +2552,10 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             c.menu_fill(2,1,w-4,height-2,style.fill,8);
             if(style.current)c.menu_fill(2,(height-24)*.5f,3,24,accent,1.5f);
             paint_console_nav_icon(c,index,style.x,style.y,style.ink,style.fill);
-            c.label(label,0,style.y+23,w,20,style.text,F::caption,true);
+            if(style.horizontal){
+                const auto* name=index==0?L"Ecualizador":index==4?L"Comparar":label;
+                c.label(name,44,0,w-49,height,style.text,F::body);
+            }else c.label(label,0,style.y+23,w,20,style.text,F::caption,true);
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
             const bool current=(d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic;
             c.clear(bg);
@@ -2516,6 +2580,17 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             const std::array<D2D1_POINT_2F,6> arrow{{{x(6),y+5},{x(6),y+2},{x(4),y-1},{x(1),y-2},{x(-6),y-2},{x(-2),y-6}}};
             c.menu_path(arrow,ink,1.5f);c.line(x(-6),y-2,x(-2),y+2,ink,1.5f);
             c.label(label,21,down?1.f:0.f,w-22,height,ink,F::caption,true);
+        }else if(button&&(d.CtlID==route_id||d.CtlID==test_id)){
+            const bool route=d.CtlID==route_id;
+            const bool stop=route?a.live.active():a.session.running();
+            const auto ink=disabled?palette::disabled:stop?palette::warning:highlighted?palette::light:fg;
+            const auto face=disabled?panel:down?palette::pressed_surface:
+                studio_ui::hover_color(d.hwndItem,stop?palette::selected:palette::raised,palette::hover);
+            c.surface(0,0,w,height,face,disabled?grid:highlighted?ink:face,5);
+            const float y=height*.5f;
+            if(stop)c.menu_fill(11,y-4.5f,9,9,ink,1.5f);
+            else paint_menu_vector(c,8,y-8,16,route?2:1,disabled?ink:accent,face);
+            c.label(label,25,down?1.f:0.f,w-30,height,ink,w<142?F::caption:F::body,true);
         }else if(button&&d.CtlID==bypass_id){
             const auto ink=disabled?palette::disabled:on?palette::warning:accent;
             const auto face=disabled?panel:down?palette::pressed_surface:studio_ui::hover_color(d.hwndItem,on?palette::selected:palette::active,palette::hover);
@@ -3239,7 +3314,7 @@ void finish_route(HWND hwnd,App& a,const wchar_t* message){
     a.output_recovery.next=0;a.stale_output_scan=true;
     clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
     const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;a.curve_valid=false;
-    SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
+    SetWindowTextW(a.route,L"Ruta de audio");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
     SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
 }
 // Manual, read-only diagnostic. No GUIDs, device names, paths, account
@@ -4101,7 +4176,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id==status_details_cmd&&lp==0){
             wchar_t status[1024]{},hint[256]{};
             GetWindowTextW(a->status,status,1024);GetWindowTextW(a->edit_hint,hint,256);
-            std::wstring details=status;
+            std::wstring details=output_label(*a);
+            if(a->live.active()){
+                const auto level=a->live.cable_level();
+                if(level==-2)details+=L"\nCABLE Input en silencio";
+                else if(level>=0)details+=L"\nVolumen de CABLE Input al "+std::to_wstring(level)+L"%";
+            }
+            details+=L"\n\n";details+=status;
             if(*hint){details+=L"\n\nEdición: ";details+=hint;}
             if(a->curve_valid&&a->curve_readout.valid&&a->curve_readout.peak_db>0.5)
                 details+=L"\n\nRiesgo de saturación: baja Preamp o reduce los realces.";
@@ -4420,7 +4501,13 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 SetWindowTextW(a->status,L"Configuración estéreo actualizada");
             }
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
-        else if(id==route_id&&event==BN_CLICKED)toggle_route(hwnd,*a);
+        else if(id==route_id&&event==BN_CLICKED){
+            // Generic Audio navigation is informational during playback.
+            // Only the visible, explicitly labelled stop button may interrupt it.
+            if(a->live.active()&&reinterpret_cast<HWND>(lp)!=a->route)
+                SendMessageW(hwnd,WM_COMMAND,status_details_cmd,0);
+            else toggle_route(hwnd,*a);
+        }
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
         else if((id==device_save_cmd||id==device_load_cmd)&&lp==0)device_profile_command(hwnd,*a,id==device_save_cmd);
         else if(id==retry_recovery_cmd&&lp==0){

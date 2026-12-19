@@ -104,15 +104,50 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
         if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}
         return CDRF_SKIPDEFAULT;
     }
-    fill(client,background);
-    const int left=std::clamp(static_cast<int>(channel.left),static_cast<int>(client.left),static_cast<int>(client.right));
-    const int right=std::clamp(static_cast<int>(channel.right),left,static_cast<int>(client.right));
-    if(right>left){
-        const int x=std::clamp(cx,left,right);
+    // Both horizontal preamps span 24 dB. Map ticks to the native thumb
+    // travel, not to the ends of the decorative channel, so the end marks
+    // stay reachable at fractional DPI and with different Windows themes.
+    const int w=client.right-client.left,height=client.bottom-client.top;
+    const int half=std::max(1,int(thumb.right-thumb.left)/2);
+    const int left=std::max(0,int(channel.left)+half);
+    const int right=std::min(w,int(channel.right)-half);
+    if(right<=left||height<px(14)){
+        fill(client,background);
+        return CDRF_SKIPDEFAULT;
+    }
+    const int x=std::clamp(cx,left,right);
+    const bool focused=GetFocus()==h;
+    const auto face=enabled?palette::silver:palette::steel;
+    static thread_local Canvas master;
+    static thread_local BackBuffer master_buffer;
+    auto mem=master_buffer.acquire_at_least(d.hdc,w,height);
+    bool painted=false;
+    if(mem&&master.begin(mem,client,dpi?dpi:96)){
+        const float q=96.f/float(dpi?dpi:96);
+        const float xx=x*q,yy=cy*q,l=left*q,r=right*q;
+        master.clear(background);
+        for(int i=0;i<=24;++i){
+            if((right-left)<px(180)&&i%2)continue;
+            const float mark=l+(r-l)*i/24.f;
+            const bool major=i%6==0;
+            master.line(mark,yy-5.f,mark,yy-(major?10.f:7.f),major?palette::muted:palette::steel);
+        }
+        master.menu_fill(l-3.f,yy-3.f,r-l+6.f,6.f,track,3.f);
+        master.menu_fill(l-1.5f,yy-1.5f,xx-l+3.f,3.f,accent,1.5f);
+        master.surface(xx-5.5f,yy-9.f,11,18,face,focused?accent:palette::muted,3);
+        master.line(xx,yy-4,xx,yy+4,palette::inset,1.5f);
+        painted=master.end()&&BitBlt(d.hdc,0,0,w,height,mem,0,0,SRCCOPY);
+    }
+    if(!painted){
+        fill(client,background);
+        for(int i=0;i<=4;++i){
+            const int mark=left+(right-left)*i/4;
+            fill(RECT{mark,cy-px(10),mark+px(1),cy-px(5)},palette::muted);
+        }
         fill(RECT{left,cy-px(2),right,cy+px(2)},track);
         fill(RECT{left,cy-px(2),x,cy+px(2)},accent);
-        fill(RECT{x-px(5),cy-px(9),x+px(5),cy+px(9)},accent);
-        fill(RECT{x-px(1),cy-px(4),x+px(1),cy+px(4)},background);
+        fill(RECT{x-px(5),cy-px(9),x+px(5),cy+px(9)},face);
+        fill(RECT{x-px(1),cy-px(4),x+px(1),cy+px(4)},track);
     }
     if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}
     return CDRF_SKIPDEFAULT;

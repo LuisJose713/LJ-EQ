@@ -50,7 +50,9 @@ void verify(ConsoleLayout c){
     check(b.y+b.h+c.metric_height()==p.y+p.h&&b.y-p.y>=240);
     check(f.y+f.h==c.height&&f.x==c.rail()&&f.w+f.x==c.width);
     check(c.meters()==c.show_meters);
-    std::vector<ConsoleRect> foot{c.route(),c.test(),c.gain(),c.preamp()};
+    std::vector<ConsoleRect> foot{c.route(),c.test(),c.output(),c.gain(),c.gain_title(),c.preamp(),c.feedback(),c.margin_readout()};
+    check(c.output().w>=250&&c.output().x==c.route().x&&c.test().x+c.test().w==c.output().x+c.output().w);
+    check(c.route().w>=117&&c.test().w>=120);
     if(c.meters()){foot.push_back(c.meter());check(c.meter().w>=240);}
     const auto usage=c.system_usage();
     check(usage.w==310&&usage.y==c.height-25);
@@ -59,6 +61,10 @@ void verify(ConsoleLayout c){
     check(c.gain().w>=130&&c.status().w>=570);
     std::vector<ConsoleRect> nav;
     for(unsigned k=0;k<8;++k)nav.push_back(c.navigation_item(k));
+    for(unsigned group=0;group<3;++group){
+        const auto heading=c.navigation_heading(group);
+        if(c.expanded_nav())nav.push_back(heading);else check(!heading.w);
+    }
     group(n,nav);
     std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass()};
     if(c.history(3).w)head.push_back(c.history(3));
@@ -72,6 +78,8 @@ void verify(ConsoleLayout c){
         controls.push_back(d);controls.push_back(r);controls.push_back({r.x,r.y-23,r.w,18});
     }
     for(unsigned k=0;k<6;++k)controls.push_back(c.command(k));
+    if(c.tips().w)controls.push_back(c.tips());
+    for(unsigned k=0;k<3;++k)if(c.parameter_range(k).w)controls.push_back(c.parameter_range(k));
     group(i,controls);
     check(!c.lane(0,0).w&&!c.lane(16,16).w&&!c.lane(4,4).w&&!c.field(3).w&&!c.command(6).w);
     for(unsigned count=5;count<=16;++count){
@@ -99,6 +107,14 @@ int main(){
         for(int h=610;h<=4320;++h){
             const ConsoleLayout c{w,h};
             const auto last=c.parameter(2);
+            const auto end=c.navigation_item(7);
+            check(contains(c.navigation(),end)&&end.h>=45);
+            for(unsigned k=0;k<3;++k){
+                const auto scale=c.parameter_range(k);
+                if(scale.w)check(contains(c.parameter(k),scale)&&!overlaps(scale,c.field(k)));
+            }
+            if(c.tips().w)check(contains(c.inspector(),c.tips())&&c.tips().y>=c.command(5).y+c.command(5).h);
+
             const int gap=c.command(0).y-last.y-last.h;
             check(gap>=6&&gap<=64);
             for(unsigned k=0;k<6;++k){
@@ -107,6 +123,13 @@ int main(){
                 if(k>=2)check(action.y>=c.command(k-2).y+c.command(k-2).h+6);
             }
         }
+    for(int w=900;w<2500;++w){
+        const ConsoleLayout c{w,610},next{w+1,610};
+        check(next.rail()>=c.rail()&&next.rail()-c.rail()<=1);
+        check(c.expanded_nav()==(c.navigation_item(0).w>=ConsoleLayout::horizontal_nav_width));
+        check(c.navigation_item(0).w>=66&&c.gain().w>=130&&c.meter().w>=240);
+        check(c.feedback().w>=290);
+    }
     check(system_cpu_percent({0,0,0},{50,80,20})==50);
     check(system_cpu_percent({0,0,0},{100,100,0})==0);
     check(system_cpu_percent({0,0,0},{0,50,50})==100);

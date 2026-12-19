@@ -26,7 +26,11 @@ a la estable. No se ha publicado el instalador ni cambiado la versión.
 
 ## 1. Preparación y actualización
 
-- Cierra Studio. Conserva una copia completa de
+- Usa la orden explícita de salir de Studio (no X ni Alt+F4, que cierran
+  a la bandeja). Si el traspaso de audio falla, no fuerces el cierre ni
+  continúes con la instalación. Confirma que el proceso terminó y que
+  Windows reproduce directamente por la salida física esperada.
+  Conserva una copia completa de
   `%LOCALAPPDATA%\LJ-EQ\Profiles` fuera de esa carpeta.
 - Conserva por separado el Setup estable que ya probaste. El candidato
   todavía usa el mismo nombre de archivo 0.6.5 y el script lo reemplaza.
@@ -94,16 +98,35 @@ CPU total del sistema. Working set, pico y private commit son métricas del
 proceso Studio; no incluyen el proceso de audio de Windows ni el APO externo.
 No establecer límites de aceptación sin mediciones reales comparables.
 
-### Comparación visible/minimizado sin muestreador permanente
+### Cierre, bandeja y recuperación de salida
+
+Con volumen físico moderado y una pista continua, registra la salida de
+Windows, la salida física y el estado del puente antes y después de cada caso.
+
+| Caso | Criterio de aceptación |
+|---|---|
+| X y Alt+F4 | Studio permanece activo en la bandeja; el audio y la curva siguen funcionando |
+| Reabrir desde bandeja o acceso directo | Se recupera la ventana sin duplicar el proceso ni interrumpir la escucha |
+| Desconectar salida activa con Studio oculto | Se recupera una salida disponible; anotar tiempo de recuperación y cualquier silencio |
+| Salida explícita con VB-CABLE activo | Windows recupera la reproducción directa antes de detener el puente; no hay aumento inesperado de volumen |
+| Traspaso rechazado | El puente permanece activo; no forzar la terminación para completar la prueba |
+| Reiniciar Studio | Se recupera el puente solo si corresponde al par guardado y la reproducción está operativa |
+
+La salida completa no exige que la ecualización del puente siga activa;
+exige que el audio de Windows siga disponible. Registra por separado el
+estado de la ruta externa y cualquier pérdida de ecualización.
+
+### Comparación visible/minimizado/bandeja sin muestreador permanente
 
 Usa el mismo dispositivo, pista o lista, curva, volumen, alimentación y plan
-de energía en ambos intervalos. Desactiva la selección automática si no
+de energía en los tres estados. Desactiva la selección automática si no
 forma parte de la prueba. Espera un minuto tras cada cambio de visibilidad.
 
 Para cada intervalo de cinco minutos, toma el diagnóstico al inicio y al
 final. Para el intervalo minimizado, toma la primera muestra inmediatamente
 antes de minimizar y la segunda inmediatamente después de restaurar;
-anota ambos tiempos de transición. No abras Studio durante el intervalo.
+anota ambos tiempos de transición. Para bandeja, usa X después de la primera muestra y reabre solo al final.
+No abras Studio durante el intervalo oculto.
 Estas muestras incluyen el coste de las transiciones y no son una medición
 pura del estado minimizado. Repite tres veces, alternando el orden.
 
@@ -111,6 +134,7 @@ pura del estado minimizado. Repite tres veces, alternando el orden.
 |---|---|---|---|---|---|---|
 | Visible | | | | | | |
 | Minimizado | | | | | | |
+| Bandeja | | | | | | |
 
 Descarta y repite un intervalo si Studio se reinicia, el delta monotónico
 no es positivo o un contador acumulativo disminuye. Compara la mediana
@@ -127,7 +151,8 @@ No cambies el plan de energía ni instales herramientas para esta prueba.
 ## 4. Reparación y regreso a la estable
 
 Si una actualización falla, conserva diagnósticos y los perfiles actuales
-en otra copia. Cierra Studio, reinstala el Setup estable conservado y
+en otra copia. Sal explícitamente de Studio y verifica el traspaso de audio
+como en la sección 1. Si falla, detén el procedimiento. Reinstala el Setup estable conservado y
 verifica la escucha antes de restaurar archivos. No borres el directorio de
 perfiles ni sustituyas configuraciones de Equalizer APO de forma automática.
 La restauración de perfiles es una operación explícita con Studio cerrado;

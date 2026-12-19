@@ -62,10 +62,11 @@ inline bool draw_button(const DRAWITEMSTRUCT& d,const State& s){
     const bool chosen=mode&&s.mode==d.CtlID-IDC_MODE_STEREO;
     return dialog_action(d,d.CtlID==IDOK,chosen);
 }
-inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d,const State&){
+inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d){
     const HWND h=d.hdr.hwndFrom;
     const auto id=GetDlgCtrlID(h);
-    if((id!=IDC_BALANCE&&id!=IDC_WIDTH)||d.dwDrawStage!=CDDS_PREPAINT)return false;
+    const bool tone=id==IDC_TONE_BASS||id==IDC_TONE_DETAIL;
+    if((!tone&&id!=IDC_BALANCE&&id!=IDC_WIDTH)||d.dwDrawStage!=CDDS_PREPAINT)return false;
     RECT all{},track{},thumb{};GetClientRect(h,&all);
     SendMessageW(h,TBM_GETCHANNELRECT,0,reinterpret_cast<LPARAM>(&track));
     SendMessageW(h,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
@@ -76,14 +77,14 @@ inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d,const State&){
     const int half=std::max(2,px(h,3));
     RECT rail{x1,cy-half,x2,cy+half};
     rounded(dc,rail,edge,edge,2*half);
-    const int neutral=id==IDC_BALANCE?(x1+x2)/2:x1+(x2-x1)*2/3;
+    const int neutral=tone?x1:id==IDC_BALANCE?(x1+x2)/2:x1+(x2-x1)*2/3;
     RECT active{std::max(x1,std::min(neutral,point)),cy-half,std::min(x2,std::max(neutral,point)),cy+half};
     if(active.right>active.left)rounded(dc,active,accent,accent,2*half);
     const int mark=std::max(1,px(h,1));
     // One graduation per 25 percentage points, with a longer neutral marker.
-    const int steps=id==IDC_BALANCE?8:6;
+    const int steps=tone?4:id==IDC_BALANCE?8:6;
     for(int i=0;i<=steps;++i){
-        if(i==4)continue;
+        if(i==(tone?0:4))continue;
         const int x=x1+MulDiv(x2-x1,i,steps);
         fill(dc,{x,cy+half+mark,x+mark,cy+half+px(h,i%2?3:5)},i%2?edge:muted);
     }
@@ -121,7 +122,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         return reinterpret_cast<INT_PTR>(s->background);
     }
     case WM_DRAWITEM:if(lp&&draw_button(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),*s))return TRUE;break;
-    case WM_NOTIFY:if(lp&&reinterpret_cast<NMHDR*>(lp)->code==NM_CUSTOMDRAW&&draw_slider(dlg,*reinterpret_cast<NMCUSTOMDRAW*>(lp),*s))return TRUE;break;
+    case WM_NOTIFY:if(lp&&reinterpret_cast<NMHDR*>(lp)->code==NM_CUSTOMDRAW&&draw_slider(dlg,*reinterpret_cast<NMCUSTOMDRAW*>(lp)))return TRUE;break;
     case WM_HSCROLL:{
         const auto h=reinterpret_cast<HWND>(lp);
         if(h==GetDlgItem(dlg,IDC_BALANCE))s->balance=static_cast<int>(SendMessageW(h,TBM_GETPOS,0,0));

@@ -135,3 +135,23 @@ BEGIN
     CONTROL "Cancelar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 236, 265, 86, 21
     CONTROL "Aceptar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 328, 265, 88, 21
 END
+
+IDD_TONE DIALOGEX 0, 0, 354, 224
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN
+CAPTION "LJ-EQ Studio · Graves y fidelidad"
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "Graves y fidelidad", IDC_STUDIO_HEADING, 0, 0, 354, 33
+    LTEXT "BASS BOOST", IDC_SECTION_HEADING, 16, 43, 150, 12
+    RTEXT "0 %", IDC_BASS_AMOUNT, 175, 43, 163, 12
+    LTEXT "Refuerza el peso de los graves y el golpe del bombo.", -1, 16, 58, 322, 12
+    CONTROL "Bass Boost", IDC_TONE_BASS, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 16, 72, 322, 22
+    LTEXT "FIDELIDAD", IDC_SECTION_SECOND, 16, 103, 150, 12
+    RTEXT "0 %", IDC_DETAIL_AMOUNT, 175, 103, 163, 12
+    LTEXT "Da presencia a las voces y definición a los agudos.", -1, 16, 118, 322, 12
+    CONTROL "Fidelidad", IDC_TONE_DETAIL, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 16, 132, 322, 22
+    LTEXT "El preamplificador se ajusta al aplicar los efectos.", IDC_TONE_STATUS, 16, 163, 322, 23
+    CONTROL "Poner a cero", IDC_TONE_RESET, "Button", BS_OWNERDRAW | WS_TABSTOP, 16, 191, 90, 22
+    CONTROL "Cancelar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 172, 191, 78, 22
+    CONTROL "Aplicar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 258, 191, 80, 22
+END

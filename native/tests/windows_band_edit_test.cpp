@@ -1,4 +1,5 @@
 #include "../windows/editor_window.hpp"
+#include "../windows/tone_dialog.hpp"
 #include "../windows/studio_tray.hpp"
 #include "../windows/child_layout.hpp"
 #include "../windows/studio_theme.hpp"
@@ -299,6 +300,9 @@ LRESULT CALLBACK observe_band_label(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR
 void check_secondary_windows(HWND owner){
     ljeq_settings_v1 settings{};
     check(ljeq_defaults(&settings,sizeof(settings))==LJEQ_OK,"dialog test defaults");
+    studio_ui::tone_dialog::State tone{{settings,settings,{40,60}},48000};
+    check_dialog(owner,IDD_TONE,studio_ui::tone_dialog::proc,&tone);
+    check(tone.draft.knobs.bass==40&&tone.draft.knobs.fidelity==60,"tone sliders retain independent values");
     studio_ui::stereo_detail::State stereo(settings);
     check_dialog(owner,IDD_STEREO,studio_ui::stereo_detail::proc,&stereo);
     studio_ui::dynamic_detail::State dynamics{{},settings,48000,0};

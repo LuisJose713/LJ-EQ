@@ -53,6 +53,7 @@
 #include <ljeq/listening_scene.hpp>
 #include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
+#include "tone_dialog.hpp"
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
 #include "route_dialog.hpp"
@@ -82,6 +83,7 @@ namespace palette=studio_ui::palette;
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,gain_slider_id=126;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43,notice_timer=44;
 constexpr UINT curve_only_cmd=6342,overlay_cmd=6343;
+constexpr UINT tone_cmd=6344;
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
 static_assert(scene_base+scene_count<=6400);
@@ -213,7 +215,7 @@ bool save_advisor_visibility(const std::filesystem::path& session,bool visible){
         return !path.empty()&&studio_ui::save_profile(path,visible?"LJEQ-ADVISOR-1\nvisible\n":"LJEQ-ADVISOR-1\nhidden\n");
     }catch(...){return false;}
 }
-struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};};
+struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};std::shared_ptr<const ljeq::ToneLayer> tone{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=palette::canvas, panel=palette::panel, grid=palette::rule, fg=palette::silver, muted=palette::muted, accent=palette::aqua;
 constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
@@ -499,6 +501,7 @@ struct App {
     ljeq::DynamicBands dynamic{};
     ljeq::EditHistory<EditSnapshot> history;
     std::optional<EditSnapshot> compare_slot;
+    std::shared_ptr<const ljeq::ToneLayer> tone;
     bool editing_a=false;
     HWND invalid_field=nullptr;
     const wchar_t* allowed_range=nullptr;
@@ -658,7 +661,7 @@ bool install_main_menu(HWND hwnd,App& a){
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&
-        separate(audio)&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        separate(audio)&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -1118,7 +1121,7 @@ void fields(App& a,HWND typing=nullptr){
     sync_console_bank(a);
     a.syncing_fields=false;
 }
-EditSnapshot snapshot(const App& a){return {a.model.draft(),a.selected,a.other,a.other_selected,a.domain,a.active,a.dynamic};}
+EditSnapshot snapshot(const App& a){return {a.model.draft(),a.selected,a.other,a.other_selected,a.domain,a.active,a.dynamic,a.tone};}
 ljeq::AdvancedProfile advanced(const App& a){
     ljeq::AdvancedProfile p{};p.domain=a.domain;p.active=a.active;
     p.first=a.active?a.other:a.model.draft();p.second=a.active?a.model.draft():a.other;
@@ -1127,7 +1130,7 @@ ljeq::AdvancedProfile advanced(const App& a){
 }
 bool restore(App& a,const EditSnapshot& s){
     if(!a.model.edit(s.settings))return false;
-    a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;a.dynamic=s.dynamic;return true;
+    a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;a.dynamic=s.dynamic;a.tone=s.tone;return true;
 }
 bool edit_recorded(App& a,const ljeq_settings_v1& settings){
     const auto before=snapshot(a);
@@ -1265,6 +1268,9 @@ void cancel_audio_probe(App& a){
     a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
 }
 void publish_editor_change(App& a,HWND typing){
+    // A manual filter edit commits the visible curve. Never undo a user's
+    // subsequent changes by applying an obsolete tone snapshot.
+    if(a.tone&&(a.domain||!ljeq::same_curve(a.tone->rendered,a.model.draft())))a.tone.reset();
     keep_current_device_curve(a);
     cancel_audio_probe(a);
     a.system_dirty=true;
@@ -4047,6 +4053,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 CheckMenuItem(menu,command,MF_BYCOMMAND|(on?MF_CHECKED:MF_UNCHECKED));
             };
             mark(phase_id,a->show_phase);mark(bypass_id,a->model.draft().bypass!=0);
+        }else if(!HIWORD(lp)&&menu&&root&&menu==GetSubMenu(root,1)){
+            CheckMenuItem(menu,tone_cmd,MF_BYCOMMAND|(a->tone?MF_CHECKED:MF_UNCHECKED));
         }else if(!HIWORD(lp)&&menu){
             const auto first=GetMenuItemID(menu,0);
             if(first>=scene_base&&first<scene_base+scene_count){
@@ -4317,6 +4325,36 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id==tone_cmd&&!lp){
+            const auto current=a->model.draft();
+            if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab){
+                notify_editor(hwnd,*a,L"Activa el EQ estéreo enlazado sin Solo ni pruebas para usar estos efectos",true);return 0;
+            }
+            const auto rate=a->live_rate;
+            const auto old=a->tone;
+            const auto original=old?old->knobs:ljeq::ToneControls{};
+            auto base=old?old->base:current;
+            base.mode=current.mode;base.balance=current.balance;base.width=current.width;base.bypass=current.bypass;
+            studio_ui::tone_dialog::State dialog{{base,current,original},rate};
+            if(!dialog.background||DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
+               hwnd,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&dialog))!=IDOK)return 0;
+            const auto knobs=dialog.draft.knobs;
+            if(knobs==original)return 0;
+            // Device and session timers continue while the modal window is open.
+            const auto& now=a->model.draft();
+            if(a->domain||a->tone!=old||now.bypass||a->live_rate!=rate||!ljeq::same_curve(current,now)||
+               current.mode!=now.mode||current.balance!=now.balance||current.width!=now.width){
+                notify_editor(hwnd,*a,L"Cambió el perfil de audio. Se conservan los ajustes actuales.",true);return 0;
+            }
+            auto layer=knobs.active()?std::make_shared<const ljeq::ToneLayer>(dialog.draft):nullptr;
+            if(!edit_recorded(*a,dialog.draft.rendered))return 0;
+            a->tone=layer;a->active_preset=0;a->saved_name.clear();
+            refresh(hwnd,*a);
+            wchar_t message[128]{};
+            swprintf_s(message,L"Graves %u %% · Fidelidad %u %% · Preamp %+.1f dB",knobs.bass,knobs.fidelity,dialog.draft.rendered.preamp_db);
+            notify_editor(hwnd,*a,knobs.active()?message:L"Curva original recuperada");
+            return 0;
         }
         if(id>=scene_base&&id<scene_base+scene_count&&!lp){
             choose_listening_scene(hwnd,*a,id-scene_base);return 0;

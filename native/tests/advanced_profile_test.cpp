@@ -7,16 +7,16 @@ void check(bool ok){if(!ok)throw std::runtime_error("advanced profile regression
 int main(){
     ljeq_settings_v1 flat{};check(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK);
     EditorModel model;check(model.bind(48000,flat));
-    for(unsigned count=5;count<=16;++count){
+    for(unsigned count=5;count<=LJEQ_MAX_BANDS;++count){
         check(model.new_flat_layout(count));
         AdvancedProfile p{};p.first=model.draft();p.first.bands[0].gain_db=-24;p.first.bands[count-1].q=1.234567890123;
         p.first_selected=count-1;
-        check(model.new_flat_layout(21-count));p.second=model.draft();p.second.bands[2].gain_db=24;p.second.preamp_db=-7.3;p.second_selected=2;
+        check(model.new_flat_layout(LJEQ_MAX_BANDS+5-count));p.second=model.draft();p.second.bands[2].gain_db=24;p.second.preamp_db=-7.3;p.second_selected=2;
         for(auto domain:{LJEQ_EQ_LR,LJEQ_EQ_MS}){
             p.domain=domain;p.active=count%2;
             const auto raw=AdvancedProfileCodec::encode(p,48000);check(!raw.empty());
             AdvancedProfile decoded{};check(AdvancedProfileCodec::decode(raw,48000,decoded));
-            check(decoded.domain==domain&&decoded.active==p.active&&decoded.first.count==count&&decoded.second.count==21-count);
+            check(decoded.domain==domain&&decoded.active==p.active&&decoded.first.count==count&&decoded.second.count==LJEQ_MAX_BANDS+5-count);
             check(decoded.first.bands[0].gain_db==-24&&decoded.second.bands[2].gain_db==24);
             check(AdvancedProfileCodec::encode(decoded,48000)==raw);
             ljeq_settings_v1 legacy{};unsigned selected=0;check(!ProfileCodec::decode(raw,48000,legacy,selected));

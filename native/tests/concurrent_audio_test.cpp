@@ -17,7 +17,7 @@ int main(){
         ljeq_settings_v1 flat{};check(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK);
         flat.count=LJEQ_MAX_BANDS;
         for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
-            flat.bands[i].kind=LJEQ_BELL;flat.bands[i].hz=40*std::pow(400.,i/15.);
+            flat.bands[i].kind=LJEQ_BELL;flat.bands[i].hz=40*std::pow(400.,i/double(LJEQ_MAX_BANDS-1));
             flat.bands[i].gain_db=0;flat.bands[i].q=1;flat.bands[i].enabled=1;
         }
         DirectEffect effect;

@@ -97,7 +97,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
 constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339,auto_device_profile_cmd=6340,spectrum_peak_cmd=6341;
-constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6440,console_select_base=6450,view_curve=6470,view_graphic=6471;
+constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6490,console_select_base=6500,view_curve=6470,view_graphic=6471;
 constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
@@ -218,7 +218,10 @@ bool save_advisor_visibility(const std::filesystem::path& session,bool visible){
 struct EditSnapshot {ljeq_settings_v1 settings{};unsigned selected=0;ljeq_settings_v1 other{};unsigned other_selected=0,domain=0,active=0;ljeq::DynamicBands dynamic{};std::shared_ptr<const ljeq::ToneLayer> tone{};};
 constexpr unsigned test_rate=48000,test_frames=2400;
 constexpr COLORREF bg=palette::canvas, panel=palette::panel, grid=palette::rule, fg=palette::silver, muted=palette::muted, accent=palette::aqua;
-constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
+constexpr std::array<COLORREF,LJEQ_MAX_BANDS> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255),
+    RGB(245,157,101),RGB(247,184,112),RGB(226,200,117),RGB(192,212,130),RGB(139,219,154),
+    RGB(91,216,188),RGB(81,205,218),RGB(91,183,239),RGB(129,162,252),RGB(160,151,246),
+    RGB(191,143,239),RGB(223,143,216),RGB(245,142,182),RGB(244,146,152),RGB(245,180,132)};
 HFONT font(int size,int weight=FW_NORMAL){return CreateFontW(-size,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");}
 COLORREF tint(COLORREF c,COLORREF base,int percent){
     const auto mix=[&](int a,int b){return (a*percent+b*(100-percent))/100;};
@@ -598,7 +601,7 @@ struct App {
     HWND count{},kind{},hz{},gain{},q{},slope{},enabled{},preamp{},bypass{},edit_hint{},headroom{},phase{},domain_button{},channel_button{},dynamic_button{},solo_button{},flat{},status{},preset{},save{},load{},test{},route{},stereo{},update{};
     HWND gain_slider{},tooltips{};
     bool gain_tracking=false;
-    std::array<HWND,16> band_faders{},band_values{};
+    std::array<HWND,LJEQ_MAX_BANDS> band_faders{},band_values{};
     std::array<HWND,3> precision_dials{};
     int dial_tracking=-1;
     std::array<HWND,8> console_nav{};
@@ -1016,7 +1019,8 @@ void sync_frequency_label(App& a,unsigned i,const ljeq::ConsoleLayout& c){
     const auto& s=a.model.draft();
     const auto& b=s.bands[i];
     wchar_t value[32]{};
-    if(!a.workspace_view.frequencies)swprintf_s(value,L"%02u",i+1);
+    if(!a.workspace_view.frequencies||c.lane(i,s.count).w<34)swprintf_s(value,L"%02u",i+1);
+    else if(b.hz==31.5)wcscpy_s(value,L"31.5");
     else if(b.hz>=1000.)swprintf_s(value,c.lane(i,s.count).w<50?L"%.2gk":L"%.3gk",b.hz/1000.);
     else swprintf_s(value,L"%.0f",b.hz);
     if(a.band_values[i])set_text_if_changed(a.band_values[i],value);
@@ -1281,6 +1285,16 @@ void publish_editor_change(App& a,HWND typing){
     if(a.session.running())a.session_pending=true;
     if(a.live.active())a.live.update(advanced(a));
 }
+void sync_band_count(HWND combo,unsigned count){
+    constexpr auto options=LJEQ_MAX_BANDS-ljeq::studio_min_bands+1;
+    // Older sessions keep their exact filters until a new size is chosen.
+    if(SendMessageW(combo,CB_GETCOUNT,0,0)>options)SendMessageW(combo,CB_DELETESTRING,options,0);
+    if(count<ljeq::studio_min_bands){
+        const auto label=std::to_wstring(count)+L" bandas";
+        SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        set_combo_if_changed(combo,options);
+    }else set_combo_if_changed(combo,count-ljeq::studio_min_bands);
+}
 void refresh(HWND hwnd,App& a,HWND typing=nullptr){
     publish_editor_change(a,typing);
     set_text_if_changed(a.dynamic_button,advanced(a).dynamic_enabled()?L"Dinámica activa":L"EQ dinámica");
@@ -1288,7 +1302,7 @@ void refresh(HWND hwnd,App& a,HWND typing=nullptr){
     set_text_if_changed(a.channel_button,a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):L"Enlazados");
     EnableWindow(a.channel_button,a.domain!=0);EnableWindow(a.stereo,a.domain==0);EnableWindow(a.domain_button,!a.live.active()||a.live.supports_split());
     const auto& s=a.model.draft();a.selected=std::min(a.selected,s.count-1);
-    set_combo_if_changed(a.count,s.count-5);
+    sync_band_count(a.count,s.count);
     const std::wstring label=a.saved_name.empty()?L"Personalizado":a.saved_name.substr(0,48);
     if(label!=a.custom_label){
         SendMessageW(a.preset,CB_DELETESTRING,0,0);
@@ -1301,7 +1315,8 @@ void notify_editor(HWND hwnd,App& a,const wchar_t* message,bool warning=false);
 bool create(HWND hwnd,App& a){
     if(!a.background||!a.field_background)return false;
     ljeq_settings_v1 initial{};
-    if(ljeq_defaults(&initial,sizeof(initial))!=LJEQ_OK||!a.model.bind(48000,initial))return false;
+    if(ljeq_defaults(&initial,sizeof(initial))!=LJEQ_OK||!a.model.bind(48000,initial)||
+       !a.model.new_flat_layout(ljeq::studio_min_bands))return false;
     try{
         if(!a.session_path.empty()){
             ljeq::AdvancedProfile restored{};
@@ -1404,7 +1419,7 @@ bool create(HWND hwnd,App& a){
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.q,a.slope,a.enabled,a.preamp,a.bypass,a.edit_hint,a.headroom,a.phase,a.domain_button,a.channel_button,a.dynamic_button,a.solo_button,a.flat,a.status,a.preset,a.save,a.load,a.test,a.route,a.stereo,a.update})if(a.body)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.body),FALSE);
     for(auto h:a.labels)if(a.caption_font)SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(a.caption_font),FALSE);
     for(auto h:{a.hz,a.gain,a.q,a.slope,a.preamp})SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
-    for(unsigned n=5;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
+    for(unsigned n=ljeq::studio_min_bands;n<=LJEQ_MAX_BANDS;++n){auto s=std::to_wstring(n)+L" bandas";SendMessageW(a.count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(s.c_str()));}
     for(unsigned n=0;n<3;++n)SendMessageW(a.kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(kind_name(n)));
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
     if(!(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON)))
@@ -1796,7 +1811,7 @@ void paint_eq_panel(const App& a,const ljeq::StudioLayout& layout,Box box,Label 
     const auto p=c.panel(),b=c.bank();
     // Frequencies select a band without moving a gain fader.
     box(b.x,b.y,b.w,b.h,panel);box(b.x,b.y,b.w,1,grid);
-    if(b.w>=760){
+    if(b.w>=760&&c.lane(0,s.count).h>=60){
         const auto freq=c.frequency(0,s.count),value=c.value(0,s.count),slider=c.fader(0,s.count);
         label(a.workspace_view.frequencies?L"Hz":L"Nº",b.x,freq.y,42,freq.h,muted,F::caption,true);
         if(a.workspace_view.gain_labels){
@@ -1819,7 +1834,7 @@ void paint_eq_panel(const App& a,const ljeq::StudioLayout& layout,Box box,Label 
         wchar_t value[32]{};
         if(!band.enabled)wcscpy_s(value,L"OFF");
         else if(a.workspace_view.gain_labels)swprintf_s(value,L"%+.1f",band.gain_db);
-        if(value[0])label(value,v.x,v.y,v.w,v.h,i==a.selected?ink:muted,lane.w<53?F::caption:F::body,true);
+        if(value[0]&&v.w)label(value,v.x,v.y,v.w,v.h,i==a.selected?ink:muted,lane.w<53?F::caption:F::body,true);
         if(!c.graphic&&a.workspace_view.gain_labels){
             const int x=lane.x+lane.w/2;const int d=int((lane.w-10)*band.gain_db/48.);
             box(lane.x+5,lane.y+lane.h-6,lane.w-10,2,palette::outline);
@@ -4270,7 +4285,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(id==preset_id&&event==CBN_SELCHANGE)
                 set_combo_if_changed(a->preset,a->active_preset);
             if(id==count_id&&event==CBN_SELCHANGE)
-                set_combo_if_changed(a->count,a->model.draft().count-5);
+                sync_band_count(a->count,a->model.draft().count);
             if(id==kind_id&&event==CBN_SELCHANGE)
                 set_combo_if_changed(a->kind,a->model.draft().bands[a->selected].kind);
             return 0;
@@ -4789,17 +4804,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         else if(id==count_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
             const auto before=snapshot(*a);
-            if(index>=0&&index<static_cast<LRESULT>(LJEQ_MAX_BANDS-4)){
-                const auto count=static_cast<unsigned>(index)+5;
+            if(index>=0&&index<static_cast<LRESULT>(LJEQ_MAX_BANDS-ljeq::studio_min_bands+1)){
+                const auto count=static_cast<unsigned>(index)+ljeq::studio_min_bands;
                 if(count==before.settings.count)return 0;
-                if(a->model.resize_bands(count)){
+                const auto& s=before.settings;
+                const bool flat=std::all_of(s.bands,s.bands+s.count,[](const auto& b){return b.enabled&&b.gain_db==0;});
+                if(flat?a->model.new_flat_layout(count):a->model.resize_bands(count)){
                     a->history.record(before);a->selected=std::min(a->selected,count-1);
                     a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
                     const auto message=std::to_wstring(count)+L" bandas activas | Deshacer en Herramientas";
                     SetWindowTextW(a->status,message.c_str());return 0;
                 }
             }
-            set_combo_if_changed(a->count,before.settings.count-5);
+            sync_band_count(a->count,before.settings.count);
         }else if(id==flat_id&&event==BN_CLICKED){
             auto settings=a->model.draft();
             // Reset the complete static EQ, not just the visible split channel.

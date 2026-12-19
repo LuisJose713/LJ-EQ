@@ -25,10 +25,10 @@ class DirectEffect {
     uint32_t last_domain=0;
     uint64_t last_revision=0;
     uint32_t peak_enabled=0,spectrum_size=0,loudness_enabled=0;
-    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
+    std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS> dynamic_bands{};
 #if defined(LJEQ_STATIC_API)
     bool native_mode=false;
-    using Bands=std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>;
+    using Bands=std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>;
     static ljeq_playback_v1 packet(uint32_t domain,const ljeq_settings_v1& a,
                                    const ljeq_settings_v1& b,const Bands& bands) noexcept {
         ljeq_playback_v1 p{};p.struct_size=sizeof(p);p.domain=domain;p.first=a;p.second=b;

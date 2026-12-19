@@ -105,7 +105,7 @@ int main(){
         check(m.draft().bands[2].gain_db==7&&m.draft().bands[2].q==2&&m.draft().preamp_db==-5);
         check(m.resize_bands(16)&&m.draft().count==16);
         for(unsigned i=12;i<16;++i)check(m.draft().bands[i].gain_db==0&&m.draft().bands[i].hz>=20&&m.draft().bands[i].hz<=20000);
-        check(!m.resize_bands(4)&&!m.resize_bands(17)&&m.new_flat_layout(16));
+        check(!m.resize_bands(4)&&!m.resize_bands(LJEQ_MAX_BANDS+1)&&m.new_flat_layout(16));
         check(!m.new_flat_layout(LJEQ_MAX_BANDS+1));auto v=m.draft();v.bands[3].kind=LJEQ_BELL;v.bands[3].hz=2000;v.bands[3].gain_db=6;v.preamp_db=-3;
         std::array<double,301> phase{};
         check(m.edit(v)&&m.curve(db,phase)&&std::abs(db[200]-3)<1e-8);

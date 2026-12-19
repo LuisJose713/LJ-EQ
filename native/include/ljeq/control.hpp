@@ -53,13 +53,13 @@ public:
 // consumer scratch or the current bank. All filters arrive in one exchange.
 struct PlaybackPacket {
     Prepared filters{};
-    std::array<DynamicEq::PreparedBand,max_bands> bands{};
+    std::array<DynamicEq::PreparedBand,LJEQ_DYNAMIC_SLOTS> bands{};
 };
 struct PlaybackControl {
     LatestSnapshot<PlaybackPacket> mailbox;
     std::uint64_t submitted=0; // producer only
     PlaybackPacket incoming{}; // audio thread only
-    std::array<DynamicEq::PreparedBand,max_bands> active{};
+    std::array<DynamicEq::PreparedBand,LJEQ_DYNAMIC_SLOTS> active{};
 };
 // Drain only a bounded number of queued updates at each block boundary.
 // Use only prepared snapshots at the current sample rate.
@@ -118,7 +118,7 @@ public:
             // Never acknowledge an edit while any part of it is still queued.
             auto& p=playback->incoming;
             if(!engine.transitioning()&&playback->mailbox.pop(p)){
-                static_assert(max_bands<=32);
+                static_assert(LJEQ_DYNAMIC_SLOTS<=32);
                 std::uint32_t changes=0;
                 for(std::size_t i=0;i<p.bands.size();++i)
                     if(p.bands[i]!=playback->active[i])changes|=1u<<i;

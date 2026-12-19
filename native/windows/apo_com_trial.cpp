@@ -69,7 +69,7 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
     unsigned processing_rate=0;
     bool peak_guard=false;
     double guard_ceiling=-1.,guard_release=100.;
-    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
+    std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS> dynamic_bands{};
     // Only non-RT lifecycle and control callbacks take this mutex.
     std::mutex control_gate;
 public:
@@ -163,7 +163,7 @@ public:
     HRESULT STDMETHODCALLTYPE SetDynamicBand(UINT32 slot,const ljeq_dynamic_band_v1* band) override {
         std::lock_guard guard(control_gate);
         if(!initialized||system_host)return E_UNEXPECTED;
-        if(!band||slot>=LJEQ_MAX_BANDS)return E_INVALIDARG;
+        if(!band||slot>=LJEQ_DYNAMIC_SLOTS)return E_INVALIDARG;
         ljeq::DynamicEq::PreparedBand validated{};
         if(!ljeq::DynamicEq::prepare(locked?processing_rate:44100,slot,*band,validated))return E_INVALIDARG;
         if(locked){

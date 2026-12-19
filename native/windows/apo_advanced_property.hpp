@@ -10,7 +10,7 @@ inline constexpr PROPERTYKEY advanced_key={profile_context,3};
 struct AdvancedProfile {
     bool peak_guard=false;
     double ceiling=-1.,release=100.;
-    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> bands{};
+    std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS> bands{};
 };
 inline bool valid_advanced(const AdvancedProfile& p,unsigned rate) noexcept {
     if(rate<44100||rate>192000||!wire::range(p.ceiling,-12,0)||!wire::range(p.release,10,1000))return false;
@@ -24,11 +24,11 @@ inline bool valid_advanced(const AdvancedProfile& p,unsigned rate) noexcept {
 }
 inline constexpr uint32_t advanced_magic=0x41514a4c;
 inline constexpr std::size_t advanced_header=32,advanced_band_bytes=56;
-inline constexpr std::size_t advanced_max=advanced_header+2*wire::endpoint_limit+LJEQ_MAX_BANDS*advanced_band_bytes+4;
+inline constexpr std::size_t advanced_max=advanced_header+2*wire::endpoint_limit+LJEQ_DYNAMIC_SLOTS*advanced_band_bytes+4;
 using AdvancedBytes=std::array<uint8_t,advanced_max>;
 inline std::size_t encode_advanced(std::u16string_view id,const AdvancedProfile& value,AdvancedBytes& bytes) noexcept {
     if(!wire::valid_endpoint(id)||!valid_advanced(value,44100))return 0;
-    const auto n=advanced_header+2*id.size()+LJEQ_MAX_BANDS*advanced_band_bytes+4;
+    const auto n=advanced_header+2*id.size()+LJEQ_DYNAMIC_SLOTS*advanced_band_bytes+4;
     std::span<uint8_t> out(bytes);std::size_t p=0;
     auto u32=[&](uint32_t v){wire::put(out,p,v,4);};
     auto f64=[&](double v){wire::put(out,p,std::bit_cast<uint64_t>(v),8);};
@@ -43,7 +43,7 @@ inline std::size_t encode_advanced(std::u16string_view id,const AdvancedProfile&
     u32(wire::crc(out.first(p)));return p==n?n:0;
 }
 inline bool decode_advanced(std::span<const uint8_t> in,std::u16string_view id,unsigned rate,AdvancedProfile& out) noexcept {
-    if(!wire::valid_endpoint(id)||in.size()!=advanced_header+2*id.size()+LJEQ_MAX_BANDS*advanced_band_bytes+4)return false;
+    if(!wire::valid_endpoint(id)||in.size()!=advanced_header+2*id.size()+LJEQ_DYNAMIC_SLOTS*advanced_band_bytes+4)return false;
     std::size_t p=0;auto u32=[&](){return static_cast<uint32_t>(wire::get(in,p,4));};
     auto f64=[&](){return std::bit_cast<double>(wire::get(in,p,8));};
     if(u32()!=advanced_magic||u32()!=1||u32()!=id.size())return false;

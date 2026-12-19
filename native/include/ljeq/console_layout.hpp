@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/api.h>
 #include <algorithm>
 namespace ljeq {
 struct ConsoleRect {int x,y,w,h;};
@@ -69,12 +70,12 @@ struct ConsoleLayout {
         return {p.x,p.y+p.h-metric_height()-h,p.w,h};
     }
     constexpr ConsoleRect lane(unsigned index,unsigned count)const noexcept{
-        if(!bank_visible()||count<5||count>16||index>=count)return {};
+        if(!bank_visible()||count<5||count>LJEQ_MAX_BANDS||index>=count)return {};
         const auto b=bank();
         const int inset=b.w<760?4:43,span=b.w-inset-(b.w<760?4:13);
-        // Only split the compact faders when a single row would clip the
+        // Split the bank when a single row would clip the
         // frequency, gain or thumb. Each row keeps the same band ordering.
-        if(!enabled()&&span<40*int(count)){
+        if(span<(enabled()?36:40)*int(count)){
             const unsigned split=(count+1)/2;
             const bool second=index>=split;
             const int n=int(second?count-split:split),i=int(second?index-split:index);
@@ -85,7 +86,7 @@ struct ConsoleLayout {
         return {x,b.y+5,b.x+inset+span*int(index+1)/int(count)-x,b.h-10};
     }
     constexpr unsigned band_at(double x,double y,unsigned count)const noexcept{
-        if(bank_visible()&&y>=bank().y&&y<bank().y+bank().h&&count>=5&&count<=16){
+        if(bank_visible()&&y>=bank().y&&y<bank().y+bank().h&&count>=5&&count<=LJEQ_MAX_BANDS){
             for(unsigned i=0;i<count;++i){
                 const auto r=lane(i,count);
                 if(x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)return i;
@@ -95,17 +96,19 @@ struct ConsoleLayout {
     }
     constexpr ConsoleRect frequency(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
-        if(r.w&&!enabled()&&r.h<140)return {r.x+1,r.y,r.w-2,19};
+        if(r.w&&!graphic&&r.h<60)return {r.x+1,r.y+2,r.w-2,r.h-8};
+        if(r.w&&graphic&&r.h<140)return {r.x+1,r.y,r.w-2,19};
         return r.w?ConsoleRect{r.x+1,r.y+3,r.w-2,graphic?24:29}:ConsoleRect{};
     }
     constexpr ConsoleRect fader(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
-        if(r.w&&!enabled()&&r.h<140)return {r.x+1,r.y+20,r.w-2,r.h-39};
+        if(r.w&&graphic&&r.h<140)return {r.x+1,r.y+20,r.w-2,r.h-39};
         return r.w&&graphic?ConsoleRect{r.x+1,r.y+28,r.w-2,r.h-52}:ConsoleRect{};
     }
     constexpr ConsoleRect value(unsigned index,unsigned count)const noexcept{
         const auto r=lane(index,count);
-        if(r.w&&!enabled()&&r.h<140)return {r.x+1,r.y+r.h-18,r.w-2,18};
+        if(r.w&&!graphic&&r.h<60)return {};
+        if(r.w&&graphic&&r.h<140)return {r.x+1,r.y+r.h-18,r.w-2,18};
         return r.w?ConsoleRect{r.x+1,r.y+r.h-(graphic?24:31),r.w-2,22}:ConsoleRect{};
     }
     constexpr ConsoleRect filter()const noexcept{

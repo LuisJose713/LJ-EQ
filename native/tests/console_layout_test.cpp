@@ -30,11 +30,11 @@ void verify(ConsoleLayout c){
         std::vector<ConsoleRect> controls{c.view(0),c.view(1),c.history(0),c.history(1)};
         if(!c.graphic){group(p,controls);check(!c.lane(0,16).w);return;}
         controls.push_back(c.bank());group(p,controls);
-        for(unsigned count=5;count<=16;++count){
+        for(unsigned count=5;count<=LJEQ_MAX_BANDS;++count){
             std::vector<ConsoleRect> lanes;
             for(unsigned i=0;i<count;++i){
                 const auto lane=c.lane(i,count),slider=c.fader(i,count);
-                check(lane.w>=40&&slider.h>=48);
+                check(lane.w>=(count<=16?40:25)&&slider.h>=48);
                 group(lane,{slider,c.frequency(i,count),c.value(i,count)});
                 check(c.band_at(lane.x+lane.w/2,lane.y+lane.h/2,count)==i);
                 lanes.push_back(lane);
@@ -82,20 +82,25 @@ void verify(ConsoleLayout c){
     for(unsigned k=0;k<3;++k)if(c.parameter_range(k).w)controls.push_back(c.parameter_range(k));
     group(i,controls);
     check(!c.lane(0,0).w&&!c.lane(16,16).w&&!c.lane(4,4).w&&!c.field(3).w&&!c.command(6).w);
-    for(unsigned count=5;count<=16;++count){
+    for(unsigned count=5;count<=LJEQ_MAX_BANDS;++count){
         for(unsigned k=0;k<count;++k){
             const auto lane=c.lane(k,count),slider=c.fader(k,count);
             check(contains(b,lane)&&lane.w>=36);
             check(c.band_at(lane.x+lane.w/2,lane.y+lane.h/2,count)==k);
             check(c.band_at(lane.x,f.y,count)==count);
             if(c.graphic){
-                check(slider.h>=80);
+                check(slider.h>=(count<=16?80:28));
                 group(lane,{slider,c.frequency(k,count),c.value(k,count)});
             }else{
                 check(!slider.w);
-                group(lane,{c.frequency(k,count),c.value(k,count)});
+                if(lane.h<60)check(contains(lane,c.frequency(k,count))&&!c.value(k,count).w);
+                else group(lane,{c.frequency(k,count),c.value(k,count)});
             }
-            if(k)check(lane.x==c.lane(k-1,count).x+c.lane(k-1,count).w);
+            if(k){
+                const auto prev=c.lane(k-1,count);
+                if(lane.y==prev.y)check(lane.x==prev.x+prev.w);
+                else check(lane.y>=prev.y+prev.h&&lane.x==c.lane(0,count).x);
+            }
         }
     }
 }

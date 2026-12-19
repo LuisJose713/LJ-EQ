@@ -73,13 +73,13 @@ private:
         }
         bool active()const noexcept{return current.enabled||remaining||pending_frames;}
     };
-    std::array<Slot,LJEQ_MAX_BANDS> stages{};
+    std::array<Slot,LJEQ_DYNAMIC_SLOTS> stages{};
     unsigned active=0;
 public:
     void reset() noexcept {stages={};active=0;}
     static bool valid_band(double fs,unsigned slot,const ljeq_dynamic_band_v1& b) noexcept {
         const auto valid=[](double x,double lo,double hi){return std::isfinite(x)&&x>=lo&&x<=hi;};
-        return slot<LJEQ_MAX_BANDS&&b.struct_size==sizeof(b)&&b.enabled<=1&&
+        return slot<LJEQ_DYNAMIC_SLOTS&&b.struct_size==sizeof(b)&&b.enabled<=1&&
             valid(fs,44100,192000)&&valid(b.hz,20,20000)&&b.hz<fs*.5&&
             valid(b.q,.25,10)&&valid(b.threshold_db,-80,-6)&&valid(b.range_db,-24,0)&&
             valid(b.attack_ms,1,200)&&valid(b.release_ms,10,2000);

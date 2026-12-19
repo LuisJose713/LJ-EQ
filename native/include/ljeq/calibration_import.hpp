@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/api.h>
 #include <array>
 #include <cmath>
 #include <locale>
@@ -11,7 +12,7 @@ namespace ljeq {
 // Strict subset of Equalizer APO / AutoEQ / REW Generic text exports (PK only).
 struct CalibrationBand { double hz=1000, gain_db=0, q=1; bool enabled=true; };
 struct CalibrationDraft {
-    std::array<CalibrationBand,16> bands{};
+    std::array<CalibrationBand,LJEQ_MAX_BANDS> bands{};
     unsigned count=0;
     double preamp_db=0;
     bool has_preamp=false;
@@ -50,7 +51,7 @@ inline CalibrationResult parse_calibration(std::string_view raw, CalibrationDraf
         std::istringstream index{std::string(key.substr(7))};
         index.imbue(std::locale::classic());
         unsigned slot=0;
-        if(!(index>>slot)||(index>>extra)||slot<1||slot>16)return {CalibrationError::range,line};
+        if(!(index>>slot)||(index>>extra)||slot<1||slot>LJEQ_MAX_BANDS)return {CalibrationError::range,line};
         const unsigned bit=1u<<(slot-1);
         if(seen&bit)return {CalibrationError::duplicate,line};
         if(draft.count==draft.bands.size())return {CalibrationError::too_many,line};

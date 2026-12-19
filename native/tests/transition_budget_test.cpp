@@ -152,12 +152,12 @@ int main(){
     // Exercise the opt-in replay policy with the same historical samples,
     // exact fade and reference bank as the original default policy.
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
-      for(unsigned count:{5u,8u,12u,16u}){
+      for(unsigned count:{5u,8u,12u,16u,24u,LJEQ_MAX_BANDS}){
         for(auto domain:{EqDomain::linked,EqDomain::independent,EqDomain::mid_side}){
-          Settings a{},b{},s{};a.count=b.count=count;s.count=16;
+          Settings a{},b{},s{};a.count=b.count=count;s.count=max_bands;
           a.preamp=b.preamp=s.preamp=-12;
-          for(unsigned i=0;i<16;++i){
-              a.bands[i].hz=b.bands[i].hz=s.bands[i].hz=40*std::pow(400.,i/15.);
+          for(unsigned i=0;i<max_bands;++i){
+              a.bands[i].hz=b.bands[i].hz=s.bands[i].hz=40*std::pow(400.,i/double(max_bands-1));
               a.bands[i].gain=i%2?3:-3;b.bands[i].gain=i%2?-6:6;s.bands[i].gain=i%2?2:-2;
           }
           Prepared pa{},pb{},ps{};check(prepare(a,rate,pa)&&prepare(b,rate,pb)&&prepare(s,rate,ps));
@@ -167,9 +167,9 @@ int main(){
               pa.second_count=pb.second_count=ps.count;pa.second_gain=pb.second_gain=ps.gain;
           }
           const auto limit=Engine::adaptive_replay_limit(pb,2);
-          const auto stages=count+(domain==EqDomain::linked?count:16u);
+          const auto stages=count+(domain==EqDomain::linked?count:max_bands);
           check(limit>=4&&limit<=8&&limit*stages<=4*max_bands*2);
-          if(count==16)check(limit==4);
+          if(count==max_bands)check(limit==4);
           if(count==8&&domain==EqDomain::linked)check(limit==8);
           const std::size_t h=rate/25,pre=h*2+17,fade=rate/50;
           const std::size_t warm=(h-2)/(limit-1),post=(h-2)/3+fade+100;

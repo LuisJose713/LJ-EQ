@@ -21,11 +21,11 @@ inline bool apply_music_preset(EditorModel& model,unsigned index) noexcept {
     constexpr std::array<double,16> sixteen{25,38,58,90,140,220,340,530,820,1250,1900,2900,4400,6700,10300,17000};
     const auto& g=music_presets[index].gain;double total=0;
     for(unsigned i=0;i<s.count;++i){
-        const double hz=s.count==5?centres[i]:s.count==8?eight[i]:s.count==12?twelve[i]:s.count==16?sixteen[i]:std::round(30*std::pow(17000./30,i/double(s.count-1)));
+        const double hz=s.count==5?centres[i]:s.count==8?eight[i]:s.count==12?twelve[i]:s.count==16?sixteen[i]:s.count==31?third_octave[i]:std::round(30*std::pow(17000./30,i/double(s.count-1)));
         double gain=g.back();if(hz<=centres.front())gain=g.front();else for(unsigned j=1;j<centres.size();++j)if(hz<=centres[j]){
             const double t=std::log(hz/centres[j-1])/std::log(centres[j]/centres[j-1]);gain=std::floor((g[j-1]+t*(g[j]-g[j-1]))*10+.5)/10;break;
         }
-        s.bands[i]={hz,gain,1,.85,i==0?LJEQ_LOW:i==s.count-1?LJEQ_HIGH:LJEQ_BELL,1};total+=std::max(0.,gain);
+        s.bands[i]={hz,gain,s.count>16?1./(2*std::sinh(std::log(1000.)/(2*(s.count-1)))):1.,.85,i==0?LJEQ_LOW:i==s.count-1?LJEQ_HIGH:LJEQ_BELL,1};total+=std::max(0.,gain);
     }
     // Conservative listening headroom, not a true-peak or clipping guarantee.
     s.preamp_db=index==0?0:std::clamp(-std::ceil((total+1)*10)/10,-24.,0.);

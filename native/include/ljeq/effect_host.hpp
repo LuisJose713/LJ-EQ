@@ -52,7 +52,7 @@ public:
 #if defined(LJEQ_STATIC_API)
     int32_t bind_native(uint64_t revision) noexcept {return effect.bind_native(revision);}
     int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,
-                          const std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>& bands,uint64_t revision) noexcept {
+                          const std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>& bands,uint64_t revision) noexcept {
         return effect.submit_native(domain,a,b,bands,revision);
     }
 #endif

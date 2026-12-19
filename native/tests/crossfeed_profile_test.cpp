@@ -25,7 +25,7 @@ double measure(DirectEffect& effect,unsigned fs,double hz,bool side){
 }
 int main(){
     unsigned profiles=0,pcm=0;
-    for(unsigned fs:{44100u,48000u,96000u,192000u})for(unsigned count=5;count<=16;++count){
+    for(unsigned fs:{44100u,48000u,96000u,192000u})for(unsigned count=5;count<=LJEQ_MAX_BANDS;++count){
         ljeq_settings_v1 initial{};check(ljeq_defaults(&initial,sizeof(initial))==LJEQ_OK);
         EditorModel model;check(model.bind(fs,initial)&&model.new_flat_layout(count));
         AdvancedProfile source{};source.first=source.second=model.draft();
@@ -35,7 +35,7 @@ int main(){
             check(crossfeed_profile(source,fs,count-1,level,p));
             check(p.domain==LJEQ_EQ_MS&&p.active==1&&p.first_selected==count-1);
             check(p.first.count==count&&p.first.preamp_db==-4&&p.second.preamp_db==-4);
-            check(p.second.count==std::min(16u,count+1));
+            check(p.second.count==std::min(LJEQ_MAX_BANDS,count+1));
             check(ProfileCodec::encode(p.first,p.first_selected,fs)==ProfileCodec::encode(source.first,count-1,fs));
             const auto& slot=p.second.bands[p.second_selected];
             check(slot.kind==LJEQ_LOW&&slot.hz==700&&slot.gain_db==-3.*level);
@@ -43,7 +43,7 @@ int main(){
             check(AdvancedProfileCodec::decode(AdvancedProfileCodec::encode(p,fs),fs,restored));
             check(!system_profile(restored,fs,2,"{99887766-5544-3322-1100-AABBCCDDEEFF}").empty());
             ++profiles;
-            if(count!=16)continue;
+            if(count!=16&&count!=LJEQ_MAX_BANDS)continue;
             for(bool side:{false,true})for(double hz:{40.,12000.}){
                 DirectEffect reference,effect;
                 check(reference.lock(fs,2,32,source.first)==LJEQ_OK);

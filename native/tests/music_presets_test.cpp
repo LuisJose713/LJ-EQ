@@ -44,7 +44,7 @@ void verify_rendered_curves(){
         ljeq_settings_v1 s{};
         check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
         EditorModel model;
-        check(model.bind(rate,s)&&model.new_flat_layout(16));
+        check(model.bind(rate,s)&&model.new_flat_layout(LJEQ_MAX_BANDS));
         for(unsigned preset:{1u,2u,5u}){ // Rock, Metal y Jazz
             check(apply_music_preset(model,preset));
             std::array<double,601> curve{},phase{};

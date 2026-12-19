@@ -31,14 +31,14 @@ int main(){
     ljeq_settings_v1 initial{};
     check(ljeq_defaults(&initial,sizeof(initial))==LJEQ_OK,"defaults");
     ljeq::EditorModel model;
-    check(model.bind(48000,initial)&&model.new_flat_layout(16),"sixteen bands");
+    check(model.bind(48000,initial)&&model.new_flat_layout(LJEQ_MAX_BANDS),"full bank");
     auto s=model.draft();s.preamp_db=-3.5;
     for(unsigned i=0;i<s.count;++i){s.bands[i].gain_db=i%2?4.5:-7.25;s.bands[i].q=.5+i*.2;s.bands[i].slope=.7;}
     const auto text=ljeq::system_profile(s,48000,2,device);
     check(text.starts_with(ljeq::system_profile_header)&&text.find("Device: "+std::string(device))!=text.npos,"target endpoint");
     check(text.find("sampleRate ==")==text.npos&&text.find("Preamp: -3.500000000000 dB")!=text.npos,"no exact-rate gate");
-    check(text.size()<=ljeq::ProfileCodec::max_bytes,"profile size");
-    auto filters=parse(text,16);
+    check(text.size()<=ljeq::AdvancedProfileCodec::max_bytes,"profile size");
+    auto filters=parse(text,s.count);
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         check(ljeq::system_profile(s,rate,2,device)==text,"identical parameter export at different rates");
         auto decoded=s;
@@ -56,11 +56,11 @@ int main(){
     }
     for(unsigned i=0;i<s.count;++i){
         auto changed=s;changed.bands[i].gain_db=i%2?24:-24;
-        const auto f=parse(ljeq::system_profile(changed,48000,2,device),16);
+        const auto f=parse(ljeq::system_profile(changed,48000,2,device),s.count);
         check(f[i].gain==changed.bands[i].gain_db&&f[i].gain!=filters[i].gain,"manual edit reaches exported filter");
         for(unsigned j=0;j<s.count;++j)if(j!=i)check(f[j].gain==filters[j].gain&&f[j].hz==filters[j].hz&&f[j].q==filters[j].q,"other bands unchanged");
     }
-    s.bands[14].enabled=0;check(!parse(ljeq::system_profile(s,48000,2,device),15)[14].enabled,"disabled band omitted");
+    s.bands[14].enabled=0;check(!parse(ljeq::system_profile(s,48000,2,device),s.count-1)[14].enabled,"disabled band omitted");
     s.bypass=1;check(parse(ljeq::system_profile(s,48000,2,device),0)[0].enabled==false,"bypass");
     check(ljeq::system_profile(s,48000,8,device).empty()&&ljeq::system_profile(s,8000,2,device).empty(),"invalid formats");
     check(ljeq::system_profile(s,48000,2,"all\r\nPreamp: 12 dB").empty(),"reject injected commands");
@@ -98,5 +98,5 @@ int main(){
     split.second.width=100;
     check(ljeq::safe_system_profile(split,48000,0,next_device)==ljeq::system_profile_header,"unknown channels cannot publish split filters");
     check(ljeq::safe_system_profile(split,48000,1,next_device)==ljeq::system_profile_header,"mono cannot retain old split filters");
-    std::cout<<"16 manual band edits, four rates and independent stereo export ordering.\n";
+    std::cout<<"31 manual band edits, four rates and independent stereo export ordering.\n";
 }

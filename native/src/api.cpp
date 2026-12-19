@@ -58,7 +58,7 @@ bool prepare_playback(const ljeq_playback_v1* p,uint32_t rate,uint32_t channels,
         if(channels!=2||!convert_split(rate,p->domain,&p->first,&p->second,packet.filters))return false;
     }else if(!convert(&p->first,rate,packet.filters))return false;
     packet.filters.revision=revision;
-    for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
+    for(unsigned i=0;i<LJEQ_DYNAMIC_SLOTS;++i){
         const auto& b=p->dynamic_bands[i];
         auto& prepared=packet.bands[i];
         if(b.struct_size){

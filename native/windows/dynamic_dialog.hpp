@@ -63,7 +63,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         install_studio_field(GetDlgItem(dlg,IDC_DYN_ENABLE),false);
         SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),px(dlg,24));
         SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_SETITEMHEIGHT,0,px(dlg,25));
-        for(unsigned i=0;i<LJEQ_MAX_BANDS;++i){
+        for(unsigned i=0;i<LJEQ_DYNAMIC_SLOTS;++i){
             wchar_t label[32]{};swprintf_s(label,L"Banda dinámica %u",i+1);
             SendDlgItemMessageW(dlg,IDC_DYN_SLOT,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
         }
@@ -85,7 +85,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             const bool selected=(d.itemState&ODS_SELECTED)!=0;
             fill(d.hDC,d.rcItem,selected?chrome::hover:chrome::line);
             wchar_t label[64]{};
-            if(d.itemID!=UINT(-1)&&d.itemID<LJEQ_MAX_BANDS)swprintf_s(label,L"Banda dinámica %u",d.itemID+1);
+            if(d.itemID!=UINT(-1)&&d.itemID<LJEQ_DYNAMIC_SLOTS)swprintf_s(label,L"Banda dinámica %u",d.itemID+1);
             RECT r=d.rcItem;r.left+=px(dlg,9);
             text(d.hDC,r,label,fg,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);return TRUE;
         }
@@ -96,7 +96,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         const auto id=LOWORD(wp);
         if(id==IDC_DYN_SLOT&&HIWORD(wp)==CBN_SELCHANGE){
             const auto next=SendDlgItemMessageW(dlg,id,CB_GETCURSEL,0,0);
-            if(next>=0&&next<LJEQ_MAX_BANDS&&store(dlg,*s)){s->slot=static_cast<unsigned>(next);show(dlg,*s);}
+            if(next>=0&&next<LJEQ_DYNAMIC_SLOTS&&store(dlg,*s)){s->slot=static_cast<unsigned>(next);show(dlg,*s);}
             else SendDlgItemMessageW(dlg,id,CB_SETCURSEL,s->slot,0);
             return TRUE;
         }
@@ -109,7 +109,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
 }
 }
 inline bool edit_dynamic(HWND owner,ljeq::DynamicBands& bands,const ljeq_settings_v1& reference,unsigned rate,unsigned selected){
-    dynamic_detail::State state{bands,reference,rate,std::min(selected,unsigned(LJEQ_MAX_BANDS-1))};
+    dynamic_detail::State state{bands,reference,rate,std::min(selected,unsigned(LJEQ_DYNAMIC_SLOTS-1))};
     if(!state.background||!state.field)return false;
     if(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_DYNAMIC),owner,dynamic_detail::proc,reinterpret_cast<LPARAM>(&state))!=IDOK)return false;
     bands=state.draft;return true;

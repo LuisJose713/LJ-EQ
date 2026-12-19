@@ -29,7 +29,7 @@ double transfer(const AdvancedProfile& p,unsigned fs,bool side,double hz){
 }
 int main(){
     unsigned cases=0;
-    for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned count:{5u,8u,14u,15u,16u}){
+    for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned count:{5u,8u,14u,15u,16u,29u,30u,31u}){
         ljeq_settings_v1 s{};
         check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
         EditorModel m;check(m.bind(rate,s)&&m.new_flat_layout(count));
@@ -38,7 +38,7 @@ int main(){
             AdvancedProfile p{};
             check(render_tone(s,rate,knobs,p.first)==ToneResult::ok);
             // Headroom rounds attenuation up to a tenth of a dB, including numerical residue at DC.
-            check(p.first.preamp_db<=-7&&p.first.preamp_db>=-7.1&&p.first.count<=16&&p.first.bands[2].enabled==0&&p.first.bands[2].gain_db==5);
+            check(p.first.preamp_db<=-7&&p.first.preamp_db>=-7.1&&p.first.count<=LJEQ_MAX_BANDS&&p.first.bands[2].enabled==0&&p.first.bands[2].gain_db==5);
             check(p.first.width==s.width&&p.first.mode==s.mode&&p.first.balance==s.balance);
             check(same_curve(p.first,s)==!knobs.active());
             check(m.bind(rate,p.first));std::array<double,3001> db{};check(m.curve(db));
@@ -59,7 +59,7 @@ int main(){
     check(render_tone(s,48000,{100,100},out)==ToneResult::ok&&out.preamp_db<=-7.);
     const auto saved=out;
     check(render_tone(s,48000,{101,0},out)==ToneResult::invalid&&same_curve(saved,out));
-    s.count=16;for(auto& b:s.bands)b={500,1,1,.85,LJEQ_BELL,1};
+    s.count=LJEQ_MAX_BANDS;for(auto& b:s.bands)b={500,1,1,.85,LJEQ_BELL,1};
     check(render_tone(s,48000,{80,50},out)==ToneResult::capacity&&same_curve(saved,out));
     s.count=5;s.bands[0].gain_db=24;
     check(render_tone(s,48000,{80,50},out)==ToneResult::headroom&&same_curve(saved,out));

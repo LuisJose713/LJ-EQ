@@ -5,7 +5,7 @@
 namespace ljeq {
 // Separate versioned stereo document; linked EQ retains its exact v4 format.
 // Never interpret a split document as a single-channel legacy profile.
-using DynamicBands=std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>;
+using DynamicBands=std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>;
 inline ljeq_dynamic_band_v1 default_dynamic_band(double hz=1000,double q=1) noexcept {
     return {sizeof(ljeq_dynamic_band_v1),0,hz,q,-30,-6,10,100};
 }
@@ -81,7 +81,7 @@ struct AdvancedProfileCodec {
         if(!ProfileCodec::split(raw,'|',sections,n)||n!=4||sections[0]!="LJEQ-DYNAMIC/1")return false;
         uint32_t crc=0;if(!ProfileCodec::number(sections[3],crc)||crc!=checksum(raw.substr(0,raw.size()-sections[3].size())))return false;
         AdvancedProfile p{};if(!decode_static(sections[1],rate,p))return false;
-        std::array<std::string_view,LJEQ_MAX_BANDS> rows{};unsigned count=0;
+        std::array<std::string_view,LJEQ_DYNAMIC_SLOTS> rows{};unsigned count=0;
         if(sections[2].empty()||!ProfileCodec::split(sections[2],';',rows,count))return false;
         for(unsigned i=0;i<count;++i){
             std::array<std::string_view,8> v{};unsigned size=0,slot=0;

@@ -2,7 +2,11 @@
 
 **Proyecto de uso personal.** LJ-EQ se desarrolla para el entorno de audio, los equipos y las necesidades de su propietario. No tiene como objetivo convertirse en un producto comercial, ofrecer soporte a terceros ni mantener un canal de distribución pública. Las compilaciones e instaladores se consideran artefactos personales de prueba/uso.
 
-Ecualizador paramétrico nativo C++20 para Windows x64. Hasta 16 bandas, DSP de doble precisión y perfiles locales.
+Ecualizador paramétrico nativo C++20 para Windows x64. De 12 a 31 bandas en el editor principal, DSP de doble precisión y perfiles locales.
+
+En el selector de bandas puedes elegir cualquier cantidad entre 12 y 31. Las sesiones nuevas empiezan con 12. El editor conserva los perfiles antiguos de 5 a 11 bandas. Al ampliar una curva con ajustes de ganancia, los filtros añadidos empiezan a 0 dB. Al reducirla se retiran los últimos filtros y puedes recuperar la curva anterior con Deshacer. Con la curva plana, 31 bandas distribuyen los controles de 20 Hz a 20 kHz en tercios de octava. La vista de faders usa dos filas cuando hace falta.
+
+La EQ dinámica y el espacio Hi-Fi multicanal mantienen 16 bandas. La ABI 3 amplía el tamaño de los ajustes. Actualiza el ejecutable y la DLL juntos.
 
 La [definición de uso personal](docs/PERSONAL-USE.md) fija las prioridades y los límites del proyecto. La [auditoría de Windows](docs/AUDITORIA-WINDOWS.md) detalla las funciones verificadas, el estado de cada ruta y las pruebas pendientes en hardware. Consulta la [guía de rutas, bandas y pruebas de audio](docs/REVISION-AUDIO.md) para interpretar el estado de Windows, comparar los perfiles y reproducir la medición de 252 tonos. Las ediciones de [macOS](https://github.com/LuisJose713/LJ-EQ/tree/development/macos-native/native/macos) e [iOS](https://github.com/LuisJose713/LJ-EQ/tree/feature/ios-studio-mvp/ios) se desarrollan en ramas independientes.
 

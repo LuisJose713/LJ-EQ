@@ -190,7 +190,7 @@ void check_hidden_layout(HWND parent,HWND hidden){
     check(!shows&&!(GetWindowLongPtrW(hidden,GWL_STYLE)&WS_VISIBLE),"repeated layout never exposes hidden control");
 }
 // Check the actual child controls without capturing the desktop.
-void check_resize_background(HWND window,std::initializer_list<int> ids={6440,6441,6442,126}){
+void check_resize_background(HWND window,std::initializer_list<int> ids={6490,6491,6492,126}){
     for(int id:ids){
         auto h=GetDlgItem(window,id);
         RECT r{};
@@ -206,7 +206,7 @@ void check_resize_background(HWND window,std::initializer_list<int> ids={6440,64
         // Exercise the actual Studio prepaint handler on a white bitmap. The
         // three dial surfaces and preamp must all cover their full rectangle.
         bool covered=true;
-        if(GetDlgItem(window,6440)){
+        if(GetDlgItem(window,6490)){
             PatBlt(dc,0,0,r.right,r.bottom,WHITENESS);
             NMCUSTOMDRAW draw{};
             draw.hdr={h,static_cast<UINT_PTR>(id),NM_CUSTOMDRAW};
@@ -396,7 +396,7 @@ void check_fader_tracking(HWND window,HWND gain,HWND hz){
     check(GetUpdateRect(slider,&dirty,FALSE)&&EqualRect(&dirty,&client),"repaint the full custom cap beyond the native thumb strip");
     check(std::abs(std::stod(value(gain))+3.1)<.0001&&value(hz)==original_hz,"gain follows the thumb before release");
     const int expected=ljeq::dial_ticks-ljeq::dial_position(ljeq::DialKind::gain,-3.1);
-    check(SendMessageW(GetDlgItem(window,6441),TBM_GETPOS,0,0)==expected,"gain dial follows fast edits");
+    check(SendMessageW(GetDlgItem(window,6491),TBM_GETPOS,0,0)==expected,"gain dial follows fast edits");
     move(210,TB_THUMBPOSITION);
     SendMessageW(window,WM_VSCROLL,TB_ENDTRACK,reinterpret_cast<LPARAM>(slider));
     check(std::abs(std::stod(value(gain))-3.)<.0001,"release keeps the final fader position");
@@ -524,7 +524,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto point=[&](double frequency,double db){return MAKELPARAM(dpi.px(graph.x(frequency)),dpi.px(graph.y(db)));};
         ljeq_settings_v1 initial{};
         ljeq::EditorModel reference;
-        check(ljeq_defaults(&initial,sizeof(initial))==LJEQ_OK&&reference.bind(48000,initial)&&ljeq::apply_music_preset(reference,1),"reference Rock curve");
+        check(ljeq_defaults(&initial,sizeof(initial))==LJEQ_OK&&reference.bind(48000,initial)&&reference.new_flat_layout(12)&&ljeq::apply_music_preset(reference,1),"reference Rock curve");
         const auto& target=reference.draft().bands[3];
         const auto target_point=point(target.hz,target.gain_db);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,target_point);
@@ -640,12 +640,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check_rail(window,3,false);
         check(!phase_checked(),"menu clears inactive phase overlay");
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
-        select(window,100,11); // 16 bands, no modal
-        select(window,100,7); // 12 bands, no modal
+        check(SendMessageW(GetDlgItem(window,100),CB_GETCOUNT,0,0)==20,"12 to 31 bands");
+        select(window,100,19); // 31 bands, no modal
+        check(IsWindowVisible(GetDlgItem(window,6530)),"last frequency button");
+        select(window,100,0); // 12 bands, no modal
         check(std::abs(std::stod(value(gain))-dragged_gain)<.0001,"resize preserves existing band");
         SendMessageW(window,WM_COMMAND,400,0);
-        check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==11,"undo resize");
-        if(original_count!=11)SendMessageW(window,WM_COMMAND,400,0);
+        check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==19,"undo resize");
+        if(original_count!=19)SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==original_count,"restore original layout");
         const auto domain=GetDlgItem(window,122),channel=GetDlgItem(window,123);
         check(domain&&channel&&!IsWindowEnabled(channel),"linked editor controls");
@@ -743,7 +745,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(GetDlgItem(window,400),BM_CLICK,0,0);
         SendMessageW(GetDlgItem(window,6471),BM_CLICK,0,0);
         auto compact_fader=GetDlgItem(window,6423);
-        check(IsWindowVisible(compact_fader)&&IsWindowVisible(GetDlgItem(window,6453))&&
+        check(IsWindowVisible(compact_fader)&&IsWindowVisible(GetDlgItem(window,6503))&&
               !IsWindowVisible(GetDlgItem(window,113))&&!IsWindowVisible(GetDlgItem(window,126))&&
               !IsWindowVisible(gain)&&!GetMenu(window),"compact faders stay inside the EQ panel");
         const int compact_tick=static_cast<int>(SendMessageW(compact_fader,TBM_GETPOS,0,0));
@@ -817,15 +819,15 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             return bounds.left>=dpi.px(r.x)&&bounds.top>=dpi.px(r.y)&&
                    bounds.right<=dpi.px(r.x+r.w)&&bounds.bottom<=dpi.px(r.y+r.h);
         };
-        check(within(104,console.inspector())&&within(6441,console.inspector()),"gain and dial share precision strip");
+        check(within(104,console.inspector())&&within(6491,console.inspector()),"gain and dial share precision strip");
         check(within(108,console.footer())&&within(126,console.footer()),"numeric and slider preamp share footer");
-        check(!IsWindowVisible(GetDlgItem(window,6420))&&within(6450,console.bank()),"parametric view keeps the band selectors");
+        check(!IsWindowVisible(GetDlgItem(window,6420))&&within(6500,console.bank()),"parametric view keeps the band selectors");
         SendMessageW(GetDlgItem(window,6471),BM_CLICK,0,0);
         auto graphic=console;graphic.graphic=true;
-        check(within(6420,graphic.bank())&&within(6450,graphic.bank()),"faders view expands the bank");
+        check(within(6420,graphic.bank())&&within(6500,graphic.bank()),"faders view expands the bank");
         check(value(hz)==prior_hz&&value(gain)==prior_gain,"view switch preserves selection and gain");
         check_fader_tracking(window,gain,hz);
-        const auto dial=GetDlgItem(window,6441);
+        const auto dial=GetDlgItem(window,6491);
         check(dial!=nullptr,"crear perilla de ganancia");
         check(IsWindowVisible(dial),"perilla de ganancia visible");
         check(IsWindowEnabled(dial),"perilla de ganancia habilitada");
@@ -851,15 +853,15 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(gain)==prior_gain&&value(hz)==prior_hz,"un solo paso por arrastre");
         // Click a frequency without moving the fader, then return to the
         // original band. The selected profile and values must be unchanged.
-        SendMessageW(GetDlgItem(window,6450),BM_CLICK,0,0);
+        SendMessageW(GetDlgItem(window,6500),BM_CLICK,0,0);
         check(value(hz)!=prior_hz,"frequency button selects first band");
-        SendMessageW(GetDlgItem(window,6453),BM_CLICK,0,0);
+        SendMessageW(GetDlgItem(window,6503),BM_CLICK,0,0);
         check(value(hz)==prior_hz&&value(gain)==prior_gain,"frequency selection preserves gain");
         check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"frequency selection preserves profile");
         SendMessageW(window,WM_COMMAND,6322,0);
-        check(value(GetDlgItem(window,6450))==L"01"&&IsWindowVisible(GetDlgItem(window,6420)),"hidden frequencies keep numbered band controls");
+        check(value(GetDlgItem(window,6500))==L"01"&&IsWindowVisible(GetDlgItem(window,6420)),"hidden frequencies keep numbered band controls");
         SendMessageW(window,WM_COMMAND,6322,0);
-        check(value(GetDlgItem(window,6450))!=L"01","frequency preference restored");
+        check(value(GetDlgItem(window,6500))!=L"01","frequency preference restored");
         SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
         check(!IsWindowVisible(GetDlgItem(window,6420))&&value(hz)==prior_hz&&value(gain)==prior_gain,"return to parametric view");
         SendMessageW(window,WM_COMMAND,403,0); // Save reference A
@@ -936,7 +938,7 @@ int main(){
     unsigned selected=0;
     check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");
     ljeq::EditorModel rock;
-    check(ljeq_defaults(&defaults,sizeof(defaults))==LJEQ_OK&&rock.bind(48000,defaults)&&ljeq::apply_music_preset(rock,1),"reference profile");
+    check(ljeq_defaults(&defaults,sizeof(defaults))==LJEQ_OK&&rock.bind(48000,defaults)&&rock.new_flat_layout(12)&&ljeq::apply_music_preset(rock,1),"reference profile");
     auto expected=rock.draft();
     expected.bands[3].hz=result.bands[3].hz;
     expected.bands[3].gain_db=result.bands[3].gain_db;

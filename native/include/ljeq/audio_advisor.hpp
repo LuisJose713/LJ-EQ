@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/api.h>
 #include <algorithm>
 #include <cmath>
 #include <span>
@@ -12,7 +13,7 @@ struct AudioAdvice {
     bool margin_limited=false;
 };
 inline bool audio_advice(double peak,double preamp,std::span<const AdvisorBand> bands,AudioAdvice& out) noexcept {
-    if(!std::isfinite(peak)||peak<0||peak>384||!std::isfinite(preamp)||preamp< -24||preamp>0||bands.empty()||bands.size()>16)return false;
+    if(!std::isfinite(peak)||peak<0||peak>24*LJEQ_MAX_BANDS||!std::isfinite(preamp)||preamp< -24||preamp>0||bands.empty()||bands.size()>LJEQ_MAX_BANDS)return false;
     AudioAdvice next{};
     next.eq_peak_db=peak;next.current_preamp_db=preamp;
     const double needed=-std::ceil((peak+1)*10)/10;

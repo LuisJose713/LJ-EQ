@@ -37,7 +37,7 @@ inline bool place_child_pixels(HWND h,int left,int top,int width,int height,bool
 // before its placement can briefly paint its old rectangle after compact mode.
 class ChildLayoutBatch {
     struct Move { HWND h; int x,y,w,height; UINT flags; };
-    std::array<Move,96> moves;
+    std::array<Move,160> moves;
     unsigned count=0;
     Move* find(HWND h) noexcept {
         for(unsigned i=0;i<count;++i)if(moves[i].h==h)return &moves[i];

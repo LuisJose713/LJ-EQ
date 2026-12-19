@@ -13,7 +13,7 @@
 #include <ljeq/dynamic_eq.hpp>
 
 namespace ljeq {
-constexpr std::size_t max_bands=16, max_channels=2;
+constexpr std::size_t max_bands=LJEQ_MAX_BANDS, max_channels=2;
 enum class Kind { low, bell, high };
 enum class Channels { stereo, mono, left, right, swap };
 struct Stereo {
@@ -250,7 +250,7 @@ public:
             replay_channel=max_channels;
             if(first_same!=second_same){
                 replay_channel=first_same?1:0;
-                // At most 8 x 16 stages, the same bound as 4 stereo frames.
+                // At most 8 x 31 stages, the same bound as 4 stereo frames.
                 if(adaptive_replay)replay_limit=2*replay_per_frame;
             }
             start_replay();

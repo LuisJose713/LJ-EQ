@@ -15,11 +15,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define LJEQ_ABI_VERSION 2u
-#define LJEQ_MAX_BANDS 16u
+#define LJEQ_ABI_VERSION 3u
+#define LJEQ_MAX_BANDS 31u
+#define LJEQ_DYNAMIC_SLOTS 16u
 /* Per-band gain range; positive gain requires sufficient headroom. */
 #define LJEQ_MAX_BAND_GAIN_DB 24.0
-/* ABI 2 expands settings storage; rebuild all DLL clients together.
+/* ABI 3 expands settings storage; rebuild all DLL clients together.
    The historical settings type name is retained for source compatibility. */
 #define LJEQ_MAX_BLOCK_FRAMES 8192u
 #define LJEQ_OK 0
@@ -154,7 +155,7 @@ LJEQ_API int32_t ljeq_submit_split(ljeq_engine* engine, uint32_t domain, const l
 typedef struct ljeq_playback_v1 {
     uint32_t struct_size, domain;
     ljeq_settings_v1 first, second;
-    ljeq_dynamic_band_v1 dynamic_bands[LJEQ_MAX_BANDS];
+    ljeq_dynamic_band_v1 dynamic_bands[LJEQ_DYNAMIC_SLOTS];
 } ljeq_playback_v1;
 LJEQ_API int32_t ljeq_create_playback(uint32_t rate, uint32_t channels, const ljeq_playback_v1* profile, uint64_t revision, ljeq_engine** out);
 LJEQ_API int32_t ljeq_submit_playback(ljeq_engine* engine, const ljeq_playback_v1* profile, uint64_t revision);

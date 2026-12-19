@@ -1,4 +1,5 @@
 #pragma once
+#include <ljeq/api.h>
 #include <cmath>
 #include <span>
 namespace ljeq {
@@ -8,11 +9,11 @@ namespace ljeq {
 struct CrossfeedPlan {unsigned slot=0,count=0;double hz=700,gain_db=-3,slope=.85;};
 template<class Band>
 inline bool plan_crossfeed(std::span<const Band> bands,unsigned level,CrossfeedPlan& out) noexcept {
-    if(bands.size()<5||bands.size()>16||level<1||level>3)return false;
+    if(bands.size()<5||bands.size()>LJEQ_MAX_BANDS||level<1||level>3)return false;
     unsigned slot=static_cast<unsigned>(bands.size());
     // Reuse only a strictly neutral enabled filter; do not overwrite a
     // disabled filter that may hold a user's configuration. Prefer a new slot.
-    if(bands.size()==16){
+    if(bands.size()==LJEQ_MAX_BANDS){
         double distance=0;
         for(unsigned i=0;i<bands.size();++i){
             const auto& b=bands[i];

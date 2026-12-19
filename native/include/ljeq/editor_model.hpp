@@ -6,6 +6,11 @@
 #include <span>
 namespace ljeq {
 // UI-thread only. OK means queued, not necessarily audible.
+inline constexpr unsigned studio_min_bands=12;
+// Nominal one-third-octave centres, ordered from 20 Hz to 20 kHz.
+inline constexpr std::array<double,31> third_octave{
+    20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,
+    800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000};
 class EditorModel {
     ljeq_settings_v1 desired{},accepted{};
     unsigned rate=0;
@@ -56,7 +61,7 @@ public:
         if(!rate||count<5||count>LJEQ_MAX_BANDS)return false;
         auto s=desired;s.count=count;
         for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)s.bands[i]={1000,0,1,.85,LJEQ_BELL,1};
-        for(unsigned i=0;i<count;++i)s.bands[i]={40*std::pow(400.,double(i)/(count-1)),0,1,.85,i==0?LJEQ_LOW:i==count-1?LJEQ_HIGH:LJEQ_BELL,1};
+        for(unsigned i=0;i<count;++i)s.bands[i]={count==31?third_octave[i]:40*std::pow(400.,double(i)/(count-1)),0,count>16?std::sqrt(double(count)/16.):1.,.85,i==0?LJEQ_LOW:i==count-1?LJEQ_HIGH:LJEQ_BELL,1};
         return edit(s);
     }
     void discard() noexcept {desired=accepted;pending=false;}

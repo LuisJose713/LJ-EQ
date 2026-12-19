@@ -8,7 +8,7 @@ namespace ljeq::wire {
 // One CAPX user property, one revision. Older endpoint envelopes remain
 // readable and inherit the separately latched advanced settings. An explicit
 // empty bank clears all dynamics, including when returning to a static preset.
-using NativeBands=std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>;
+using NativeBands=std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>;
 struct NativeProfile {
     uint64_t sequence=0;
     uint32_t domain=0;
@@ -17,9 +17,9 @@ struct NativeProfile {
 };
 constexpr uint32_t native_magic=0x4e514a4c;
 constexpr std::size_t native_header=16,native_band_bytes=52;
-constexpr std::size_t native_max=native_header+endpoint_bytes+LJEQ_MAX_BANDS*native_band_bytes+checksum;
+constexpr std::size_t native_max=native_header+endpoint_bytes+LJEQ_DYNAMIC_SLOTS*native_band_bytes+checksum;
 using NativeBytes=std::array<uint8_t,native_max>;
-static_assert(LJEQ_MAX_BANDS==16);
+static_assert(LJEQ_DYNAMIC_SLOTS==16);
 inline bool valid_native_bands(const NativeBands& bands,unsigned rate) noexcept {
     for(unsigned i=0;i<bands.size();++i){
         const auto& b=bands[i];

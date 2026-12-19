@@ -39,7 +39,7 @@ int main(){
     check(nearest_band(GraphGeometry{0,0,0,1},nodes,3,0,0,0,13)==3);
     ljeq_settings_v1 settings{};
     constexpr double crossed[]={20000,20,20000,200,100,99.99,100.01,400,17000,180,60,60,5000,800,1200,1000};
-    for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)settings.bands[i].hz=crossed[i];
+    for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)settings.bands[i].hz=crossed[i%std::size(crossed)];
     for(settings.count=1;settings.count<=LJEQ_MAX_BANDS;++settings.count)
         for(unsigned n:{2u,3u,6u,601u,1025u,4096u})compare_segments(g,n,settings);
     settings.count=LJEQ_MAX_BANDS;

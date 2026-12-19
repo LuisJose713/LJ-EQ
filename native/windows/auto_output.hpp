@@ -5,10 +5,65 @@
 
 namespace studio_ui::auto_output {
 using namespace live_detail;
+// Callbacks run on system threads. They never touch the UI, enumerate
+// devices, hold locks, or open streams. The UI consumes a burst as one event.
+class Events:public IMMNotificationClient {
+    std::atomic<ULONG> refs{1};
+    std::atomic<unsigned> pending{0};
+public:
+    static constexpr unsigned changed=1,arrived=2;
+    unsigned take() noexcept {return pending.exchange(0);}
+    ULONG STDMETHODCALLTYPE AddRef() override {return ++refs;}
+    ULONG STDMETHODCALLTYPE Release() override {
+        const auto left=--refs;
+        if(!left)delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** result) override {
+        if(!result)return E_POINTER;
+        *result=nullptr;
+        if(iid!=__uuidof(IUnknown)&&iid!=__uuidof(IMMNotificationClient))return E_NOINTERFACE;
+        *result=static_cast<IMMNotificationClient*>(this);AddRef();return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR,DWORD state) override {
+        pending.fetch_or(state==DEVICE_STATE_ACTIVE?arrived:changed);return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {pending.fetch_or(arrived);return S_OK;}
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {pending.fetch_or(changed);return S_OK;}
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow,ERole role,LPCWSTR) override {
+        if(flow==eRender&&(role==eMultimedia||role==eConsole))pending.fetch_or(changed);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR,const PROPERTYKEY key) override {
+        if(IsEqualPropertyKey(key,PKEY_AudioEndpoint_FormFactor)||IsEqualPropertyKey(key,PKEY_Device_FriendlyName))
+            pending.fetch_or(changed);
+        return S_OK;
+    }
+};
+class Watcher {
+    Apartment apartment{COINIT_APARTMENTTHREADED};
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<Events> events;
+public:
+    Watcher(){
+        if(FAILED(apartment.hr)&&apartment.hr!=RPC_E_CHANGED_MODE)return;
+        if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,
+                 IID_PPV_ARGS(devices.GetAddressOf()))))return;
+        events.Attach(new(std::nothrow) Events);
+        if(events&&FAILED(devices->RegisterEndpointNotificationCallback(events.Get())))events.Reset();
+    }
+    ~Watcher(){
+        if(events)devices->UnregisterEndpointNotificationCallback(events.Get());
+    }
+    Watcher(const Watcher&)=delete;
+    Watcher& operator=(const Watcher&)=delete;
+    bool watching() const noexcept {return events.Get()!=nullptr;}
+    unsigned take() noexcept {return events?events->take():0;}
+};
 struct Route {
     std::wstring master;
     ljeq::Endpoint input{},output{};
-    bool direct=false;
+    bool direct=false,unchanged=false,blocked_present=false;
 };
 inline std::wstring parent_id(const std::wstring& id){
     auto path=L"SWD\\MMDEVAPI\\"+id;
@@ -28,7 +83,8 @@ inline std::wstring property(IPropertyStore* store,const PROPERTYKEY& key){
 }
 // Only pair a VB-CABLE render and capture from the very same audio adapter.
 // Do not initialize capture clients on microphones or unrelated devices.
-inline Route discover(const std::wstring& current,const std::wstring& cooling_down){
+inline Route discover(const std::wstring& current,const std::wstring& cooling_down,
+                      const std::wstring& previous_master,const std::wstring& previous_input){
     Apartment apartment;
     ComPtr<IMMDeviceEnumerator> en;
     Route r;
@@ -56,7 +112,8 @@ inline Route discover(const std::wstring& current,const std::wstring& cooling_do
             ComPtr<IMMDevice> item;LPWSTR raw=nullptr;
             if(FAILED(list->Item(i,item.GetAddressOf()))||FAILED(item->GetId(&raw))||!raw)continue;
             std::unique_ptr<wchar_t,TaskFree> owner(raw);
-            if(raw==r.master||raw==cooling_down)continue;
+            if(raw==r.master)continue;
+            if(raw==cooling_down){r.blocked_present=true;continue;}
             const auto bus=parent_id(raw);
             if(bus.empty()||(flow==eCapture)!=(bus==adapter))continue;
             ComPtr<IPropertyStore> info;
@@ -81,8 +138,8 @@ inline Route discover(const std::wstring& current,const std::wstring& cooling_do
         if((a.id==current)!=(b.id==current))return a.id==current;
         return a.id<b.id;
     });
-    if(!options.empty()&&options.front().id==current){
-        r.output.id=current;r.input.id=capture;return r;
+    if(!options.empty()&&options.front().id==current&&previous_master==r.master&&previous_input==capture){
+        r.unchanged=true;return r;
     }
     Stream input;
     if(FAILED(inspect(en.Get(),capture.c_str(),eCapture,input)))return {};

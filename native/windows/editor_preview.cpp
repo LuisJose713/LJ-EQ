@@ -495,8 +495,9 @@ struct App {
     std::future<studio_ui::auto_output::Route> output_scan;
     std::wstring auto_output_id,auto_master_id,auto_capture_id;
     bool auto_paused=false;
-    ULONGLONG next_output_scan=0,retry_output_after=0;
-    std::wstring failed_output;
+    std::unique_ptr<studio_ui::auto_output::Watcher> output_watcher;
+    ljeq::OutputRecovery output_recovery;
+    bool stale_output_scan=false;
     studio_ui::ApoLink apo;
     studio_ui::DependencyInstall dependency;
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
@@ -1642,8 +1643,15 @@ COLORREF response_summary(const App& a,wchar_t (&label)[96]){
     }else swprintf_s(label,L"Curva plana · %+.1f dB",r.peak_db);
     return r.limited?palette::overload:r.boost?RGB(235,184,104):accent;
 }
-const wchar_t* output_label(const App& a){
-    if(a.live.active())return a.live_device.empty()?L"Salida WASAPI":a.live_device.c_str();
+const wchar_t* output_label(const App& a,wchar_t (&text)[256]){
+    if(a.live.active()){
+        const auto device=a.live_device.empty()?L"Salida WASAPI":a.live_device.c_str();
+        const int level=a.live.cable_level();
+        if(level==-1)return device;
+        if(level==-2)_snwprintf_s(text,_TRUNCATE,L"Silencio · %ls",device);
+        else _snwprintf_s(text,_TRUNCATE,L"%d%% · %ls",level,device);
+        return text;
+    }
     if(a.session.running())return L"PCM interno · sin salida física";
     if(!a.monitor.running()||a.display_output.empty())return L"Salida de Windows";
     return a.display_output.c_str();
@@ -1762,7 +1770,8 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         caption(L"CONTROL DE BANDA",filter.x,c.command(0).y-30,filter.w,muted);
     }
     const auto pre=c.preamp(),route=c.route();
-    caption(output_label(a),route.x,f.y+9,258,fg);
+    wchar_t output[256]{};
+    caption(output_label(a,output),route.x,f.y+9,258,a.live.active()&&a.live.cable_level()==-2?palette::warning:fg);
 
     if(c.meters()){
         const auto m=c.meter();
@@ -2917,6 +2926,7 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.native_lab)a.monitor_label=a.native_lab_failed?L"APO propio · detenido":
         a.native_route?L"APO propio · prueba":L"APO propio · pendiente";
 #endif
+    else if(m.cable&&!a.native_lab)a.monitor_label=a.auto_paused?L"Audio en pausa":L"Buscando salida física";
     else if(m.native==ljeq::deployment::NativePresence::present)a.monitor_label=L"APO propio · detectado";
     else if(!ljeq::deployment::allow_external_profile(m.native))a.monitor_label=L"Efectos sin confirmar";
     else if(m.cable||guid.empty()||!a.apo.linked()||
@@ -3055,7 +3065,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
     else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
-    else if(m.cable)status+=L" · Buscando salida física para VB-CABLE";
+    else if(m.cable)status+=a.auto_paused?L" · Audio en pausa. Elige Usar salida automática para reanudar":L" · Buscando salida física para VB-CABLE";
     else if(a.dependency.running())status+=L" · Instalando motor de respaldo";
     else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
@@ -3156,6 +3166,7 @@ void toggle_signal(HWND hwnd,App& a){
 }
 void finish_route(HWND hwnd,App& a,const wchar_t* message){
     a.auto_output_id.clear();a.auto_master_id.clear();a.auto_capture_id.clear();
+    a.output_recovery.next=0;a.stale_output_scan=true;
     clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
     const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;a.curve_valid=false;
     SetWindowTextW(a.route,L"Audio · Auto");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
@@ -3175,6 +3186,12 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
             report+=L"Cable WASAPI: "+a.live_format;
             report+=L"\r\nAutomatic routing: ";report+=a.auto_output_id.empty()?L"no":L"yes";
             report+=L"\r\nSource rate: "+std::to_wstring(a.live_rate);
+            const auto level=a.live.cable_level();
+            report+=L"\r\nCABLE Input volume: ";
+            if(level<0)report+=level==-2?L"muted":L"not bound";
+            else report+=std::to_wstring(level)+L"%";
+            report+=L"\r\nDevice notifications: ";
+            report+=a.output_watcher&&a.output_watcher->watching()?L"active":L"unavailable";
             report+=L"\r\nDSP requested / processed: "+std::to_wstring(a.live.requested())+L" / "+std::to_wstring(a.live.processed());
             report+=L"\r\nDSP edit rejected: ";report+=a.live.edit_rejected()?L"yes":L"no";
             report+=L"\r\nMissing / dropped / discontinuities: "+std::to_wstring(a.live.missing_frames())+L" / "+std::to_wstring(a.live.dropped_frames())+L" / "+std::to_wstring(a.live.discontinuities());
@@ -3385,21 +3402,32 @@ void automatic_output_tick(HWND hwnd,App& a){
     if(following&&!a.live.active())return; // signal_tick owns worker failure cleanup
     const auto now=GetTickCount64();
     try{
+        if(!a.output_watcher)a.output_watcher=std::make_unique<studio_ui::auto_output::Watcher>();
+        auto& recovery=a.output_recovery;
+        if(const auto event=a.output_watcher->take()){
+            recovery.changed((event&studio_ui::auto_output::Events::arrived)!=0);
+            if(a.output_scan.valid())a.stale_output_scan=true;
+        }
         if(!a.output_scan.valid()){
-            if(now<a.next_output_scan)return;
-            a.next_output_scan=now+1200;
-            if(now>=a.retry_output_after)a.failed_output.clear();
+            if(!recovery.begin(now,following,a.output_watcher->watching()))return;
+            a.stale_output_scan=false;
             a.output_scan=std::async(std::launch::async,studio_ui::auto_output::discover,
-                                     a.auto_output_id,a.failed_output);
+                                     a.auto_output_id,recovery.unavailable,a.auto_master_id,a.auto_capture_id);
             return;
         }
         if(a.output_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
         const auto route=a.output_scan.get();
+        if(a.stale_output_scan){recovery.next=0;return;}
+        if(route.unchanged){
+            if(!route.blocked_present)recovery.unavailable.clear();
+            return;
+        }
         if(route.direct){
             if(following)finish_route(hwnd,a,L"Salida directa de Windows");
             return;
         }
         if(route.output.id.empty()){
+            recovery.next=now+1200;
             if(!following){
                 a.monitor_label=L"Buscando salida física";
                 set_text_if_changed(a.status,L"Buscando CABLE Output y una salida física compatible");
@@ -3409,10 +3437,10 @@ void automatic_output_tick(HWND hwnd,App& a){
         if(following&&a.auto_output_id==route.output.id&&a.auto_master_id==route.master&&
            a.auto_capture_id==route.input.id)return;
         if(!following&&a.monitor.read().id!=route.master)return;
-        if(route.output.id==a.failed_output&&now<a.retry_output_after)return;
+        if(route.output.id==recovery.unavailable)return;
         open_cable(hwnd,a,route,true);
         InvalidateRect(hwnd,nullptr,FALSE);
-    }catch(...){a.next_output_scan=now+3000;}
+    }catch(...){a.output_recovery.next=now+3000;}
 }
 void toggle_route(HWND hwnd,App& a){
     if(a.native_lab){
@@ -3426,7 +3454,7 @@ void toggle_route(HWND hwnd,App& a){
         return;
     }
     using LR=studio_ui::live_detail::LiveRoute;
-    if(a.live.active()){a.auto_paused=true;finish_route(hwnd,a,L"Audio detenido · Selección automática en pausa hasta reiniciar");return;}
+    if(a.live.active()){a.auto_paused=true;finish_route(hwnd,a,L"Audio detenido · Pulsa Usar salida automática para reanudar");return;}
     cancel_audio_probe(a);
     if(a.session.running())stop_signal(hwnd,a,L"Prueba de señal detenida");
     try{
@@ -3438,6 +3466,13 @@ void toggle_route(HWND hwnd,App& a){
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(result==IDC_NATIVE_STATUS){native_status_dialog(hwnd,a);return;}
 #endif
+        if(result==IDC_SYSTEM_USE){
+            a.auto_paused=false;a.output_recovery={};a.stale_output_scan=true;
+            if(a.monitor.cable_default()){
+                notify_editor(hwnd,a,L"Buscando salida automática");
+                automatic_output_tick(hwnd,a);return;
+            }
+        }
         if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
             if(!ljeq::deployment::allow_external_profile(a.monitor.read().native)){
                 studio_ui::message(hwnd,L"Motor de respaldo",
@@ -3471,9 +3506,8 @@ void signal_tick(HWND hwnd,App& a){
     if(a.live.status()==LR::State::failed){
         // A disconnected or busy headset must not block the other outputs.
         if(!a.auto_output_id.empty()){
-            a.failed_output=a.auto_output_id;
-            a.retry_output_after=GetTickCount64()+5000;
-            a.next_output_scan=0;
+            a.output_recovery.failed(a.auto_output_id,GetTickCount64());
+            a.stale_output_scan=true;
         }
         wchar_t text[160]{};swprintf_s(text,L"Ruta detenida | HRESULT 0x%08lX | fallo %u",static_cast<unsigned long>(a.live.last_error()),a.live.fault_code());
         finish_route(hwnd,a,text);return;

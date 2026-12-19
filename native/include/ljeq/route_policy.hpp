@@ -51,8 +51,28 @@ inline int playback_priority(std::wstring_view bus,std::wstring_view label,bool 
 }
 inline float cable_gain(bool muted,float scalar,float decibels) noexcept {
     if(muted||!std::isfinite(scalar)||scalar<=0||scalar>1||!std::isfinite(decibels))return 0.f;
-    return std::pow(10.f,std::min(0.f,decibels)/20.f);
+    // A driver may report a fixed 0 dB even as its scalar changes.
+    return std::min(scalar,std::pow(10.f,std::min(0.f,decibels)/20.f));
 }
+// Do not interrupt a working fallback to retry the same unavailable output.
+// If there is no working stream, allow a bounded periodic retry instead.
+struct OutputRecovery {
+    std::wstring unavailable;
+    std::uint64_t retry=0,next=0;
+    void failed(const std::wstring& id,std::uint64_t now){
+        unavailable=id;retry=now+5000;next=0;
+    }
+    void changed(bool arrived){
+        next=0;
+        if(arrived)unavailable.clear();
+    }
+    bool begin(std::uint64_t now,bool playing,bool watching){
+        if(now<next)return false;
+        if(!playing&&now>=retry)unavailable.clear();
+        next=now+(playing&&watching?15000:1200);
+        return true;
+    }
+};
 // A shared-mode renderer can convert sample rates. The DSP and bridge
 // still run at the source rate and channel count, with no channel remapping.
 inline bool cable_compatible(const Endpoint& input,const Endpoint& output){

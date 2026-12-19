@@ -1,5 +1,5 @@
 #include "../windows/route_dialog.hpp"
-#include "../windows/default_output.hpp"
+#include "../windows/auto_output.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -47,7 +47,12 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,EndpointList{{cable}});
         SendMessageW(output,CB_SETCURSEL,1,0);
         SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
-        check(!IsWindowEnabled(start),"mismatched rates should block start");
+        check(IsWindowEnabled(start),"shared mode permits a converted stereo rate");
+        auto mono=other;mono.mix->channels=1;mono.mix->frame_bytes=4;
+        studio_ui::set_endpoints(dlg,IDC_ROUTE_OUTPUT,route.outputs,EndpointList{{phones,mono}});
+        SendMessageW(output,CB_SETCURSEL,1,0);
+        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
+        check(!IsWindowEnabled(start),"incompatible channel layouts still block start");
 
         SendMessageW(output,CB_SETCURSEL,0,0);
         studio_ui::set_endpoints(dlg,IDC_ROUTE_OUTPUT,route.outputs,EndpointList{{other,phones}});
@@ -65,6 +70,23 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
 
 int main(){
     try{
+        // No host endpoints are changed. Exercise the callback contract,
+        // including simultaneous detach/attach and irrelevant notifications.
+        using studio_ui::auto_output::Events;
+        Microsoft::WRL::ComPtr<Events> events;
+        events.Attach(new Events);
+        events->OnDefaultDeviceChanged(eCapture,eMultimedia,L"mic");
+        events->OnDefaultDeviceChanged(eRender,eCommunications,L"call");
+        check(!events->take(),"unrelated defaults are ignored");
+        events->OnDeviceStateChanged(L"phones",DEVICE_STATE_UNPLUGGED);
+        events->OnDeviceRemoved(L"phones");
+        events->OnDeviceAdded(L"bt");
+        events->OnDeviceStateChanged(L"bt",DEVICE_STATE_ACTIVE);
+        check(events->take()==(Events::changed|Events::arrived)&&!events->take(),"combine hot-plug events");
+        events->OnDefaultDeviceChanged(eRender,eConsole,nullptr);
+        check(events->take()==Events::changed,"no default output");
+        events->OnPropertyValueChanged(L"changed",PKEY_AudioEndpoint_FormFactor);
+        check(events->take()==Events::changed,"re-evaluate a changed jack");
         studio_ui::DefaultReading current;
         current.id=L"{0.0.0.00000000}.{00000000-1111-2222-3333-a44444444444}";
         current.guid="{00000000-1111-2222-3333-A44444444444}";

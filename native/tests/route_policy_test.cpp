@@ -62,5 +62,28 @@ int main(){
     b=out;b.active=false;check(!cable_compatible(in,b));
     b=out;b.id=in.id;check(!cable_compatible(in,b));
     b=out;b.mix.reset();check(!cable_compatible(in,b));
+    // A USB or Bluetooth device can report a nominal dB setting while
+    // Windows still changes the master slider. Zero and mute are absolute.
+    for(int step=0;step<=100;++step){
+        const auto v=step/100.f;
+        check(cable_gain(false,v,0.f)==v&&cable_gain(true,v,0.f)==0.f);
+        check(cable_gain(false,v,-9.f)<=v);
+    }
+    OutputRecovery recovery;
+    check(recovery.begin(0,false,false));
+    check(!recovery.begin(1199,false,false)&&recovery.begin(1200,false,false));
+    recovery.failed(L"BT",1300);
+    check(recovery.begin(1300,false,true)&&recovery.unavailable==L"BT");
+    check(recovery.begin(2500,true,true));
+    check(!recovery.begin(17000,true,true));
+    check(recovery.begin(17500,true,true)&&recovery.unavailable==L"BT");
+    recovery.changed(false);
+    check(recovery.begin(17501,true,true)&&recovery.unavailable==L"BT");
+    recovery.changed(true);
+    check(recovery.begin(17502,true,true)&&recovery.unavailable.empty());
+    recovery.failed(L"USB",18000);
+    check(recovery.begin(18001,false,false)&&recovery.unavailable==L"USB");
+    check(recovery.begin(23000,false,false)&&recovery.unavailable.empty());
+    check(!recovery.begin(23001,false,false));
     std::cout<<"OK: route validation and same-ID mix changes\n";
 }

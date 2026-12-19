@@ -69,18 +69,24 @@ existentes ni se modifican controladores automáticamente.
 
 Ruta con VB-CABLE y el motor nativo de Studio
 
-1. En Ruta de audio elige CABLE Output como entrada y tus audífonos como
-   salida. Ambos deben tener la misma frecuencia y el mismo número de canales.
-   Si necesitas un punto de partida, usa estéreo a 48 000 Hz.
-2. Desactiva «Escuchar este dispositivo» en CABLE Output. Baja el volumen
-   físico, pulsa Iniciar con cable y elige CABLE Input como salida de Windows.
+1. Deja CABLE Input como salida predeterminada de Windows y desactiva
+   «Escuchar este dispositivo» en CABLE Output. Al abrirse, Studio conecta
+   el cable automáticamente, también al iniciar sesión si está habilitado
+   «Iniciar con Windows». Elige Bluetooth, audífonos, salidas USB o parlantes
+   en ese orden. Al desconectar los audífonos podrían sonar los parlantes.
+2. La barra inferior indica el volumen de CABLE Input y el destino. Prueba
+   el silencio a volumen bajo. El volumen físico de cada salida se conserva.
+   Usa el mismo número de canales en el cable y el destino. Si difieren las
+   frecuencias, Studio solicita la conversión en modo compartido a Windows.
 3. En estéreo puedes alternar EQ enlazado, L/R y M/S en marcha. En mono
    usa el modo enlazado. Omitir EQ desactiva filtros y preamp del canal.
    La dinámica global y el limitador de muestras a −1 dBFS son independientes.
 4. «Esperando PCM» indica que aún no se ha procesado el primer bloque.
    «Actualizando» indica un cambio pendiente. «DSP nativo» confirma que
    se procesó la revisión. Comprueba la salida física a volumen bajo.
-5. Al detener la ruta, vuelve a seleccionar tus audífonos en Windows.
+5. Si detienes la ruta, elige Audio > Ruta de audio > Usar salida automática
+   para reanudarla. Para salir del modo de cable, selecciona la salida física
+   directamente en Windows.
    En la ruta directa con Equalizer APO externo no se aplica la EQ dinámica.
 
 Motor propio (laboratorio)

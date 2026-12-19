@@ -7,7 +7,7 @@ Revisión del 14 de diciembre de 2026. Las bases inspeccionadas son [Windows](ht
 | Ruta | Punto de procesamiento | Comprobación |
 | --- | --- | --- |
 | Windows automático | WASAPI loopback mide la mezcla. Studio escribe la configuración del dispositivo para Equalizer APO cuando la ruta lo permite. | Un archivo guardado acredita la escritura. La prueba temporal de −18 dB permite comprobar el efecto en la salida seleccionada. |
-| Windows con cable | CABLE Output → DSP de LJ-EQ → salida física elegida en Studio. | Verificar que la aplicación fuente envía al cable y que solo se escucha la salida procesada. |
+| Windows con cable | CABLE Output → DSP de LJ-EQ → salida física automática o manual. | Verificar que la aplicación fuente envía al cable y que solo se escucha la salida procesada. |
 | Windows con APO propio | Componente nativo y transporte de perfiles CAPX en laboratorio. | El host de prueba procesa PCM sintético. El registro, la firma, la coexistencia OEM y la reproducción física se validan por separado. |
 | macOS estéreo | Tap privado de Core Audio → DSP → protección estéreo → salida del agregado. | El modo audible requiere comprobación previa. Verificar la revisión procesada, la salida y la restauración al detener. |
 | iOS y iPadOS | Archivo local → AVAudioUnitEQ → medición → mezclador de balance → salida. | La disponibilidad de bandas depende de la pista. El audio de otras aplicaciones queda fuera de esta ruta. |
@@ -16,13 +16,15 @@ En Windows, **Banda sí** indica que el filtro está habilitado en el editor. **
 
 ## Windows con VB-CABLE
 
-Con una entrada y una salida estéreo del mismo muestreo, el [motor de reproducción](../native/include/ljeq/cable_playback.hpp) admite EQ enlazado, L/R y M/S en vivo. En mono solo admite el modo enlazado. La aplicación valida las dos curvas que se usan y los 16 espacios dinámicos antes de publicar el perfil. Si falla algún parámetro se conserva la última revisión válida. Las ediciones rápidas pueden sustituir a otras pendientes. Los cambios se preparan fuera del hilo de audio y se suavizan en el DSP.
+Con una entrada y una salida estéreo, el [motor de reproducción](../native/include/ljeq/cable_playback.hpp) admite EQ enlazado, L/R y M/S en vivo. En mono solo admite el modo enlazado. La aplicación valida las dos curvas que se usan y los 16 espacios dinámicos antes de publicar el perfil. Si falla algún parámetro se conserva la última revisión válida. Las ediciones rápidas pueden sustituir a otras pendientes. Los cambios se preparan fuera del hilo de audio y se suavizan en el DSP.
 
 El bypass omite los filtros estáticos y el preamp del canal seleccionado. La dinámica global usa un detector estéreo enlazado después de reconstruir L/R. El limitador de picos de muestra tiene techo de −1 dBFS y liberación de 100 ms. No garantiza el techo entre muestras. La gráfica estática excluye la reducción dependiente de la señal. La salida automática con Equalizer APO externo no ejecuta esta dinámica.
 
 El diagnóstico distingue la revisión solicitada de la que terminó su transición sobre PCM. El silencio de arranque mientras se llena el búfer queda fuera de los cortes. Ante una pérdida posterior se ocultan la sonoridad integrada y el rango de la sesión. El nombre del dispositivo se muestra en pantalla y se excluye del diagnóstico copiado.
 
-Antes de empezar, el puente comprueba que el motor, la entrada y la salida coincidan en número de canales y frecuencia. Un arranque lento queda sujeto a la detección de inactividad de dos segundos. Tras el primer bloque procesado, el controlador de continuidad y la pantalla usan el mismo recuento de pérdidas, con parada al superar medio segundo de cuadros ausentes acumulados.
+Con CABLE Input predeterminado, Studio vincula la captura CABLE Output del mismo adaptador y elige un destino físico activo. Prioriza Bluetooth, audífonos, USB y altavoces. Un cambio de dispositivo invalida las búsquedas pendientes. Si una salida falla, se mantiene la alternativa disponible hasta detectar una reconexión. La selección manual permanece fija. El volumen y el silencio de CABLE Input se aplican al flujo de Studio. El porcentaje mostrado corresponde al control del cable, no a una medición acústica.
+
+El puente procesa a la frecuencia del cable y requiere el mismo número de canales. Si las frecuencias difieren, solicita a WASAPI la conversión en la salida compartida. Un arranque lento queda sujeto a la detección de inactividad de dos segundos. Tras el primer bloque procesado, el controlador de continuidad y la pantalla usan el mismo recuento de pérdidas, con parada al superar medio segundo de cuadros ausentes acumulados.
 
 ## Parámetros y perfiles
 
@@ -65,7 +67,7 @@ El monitor automático revisa el dispositivo predeterminado aproximadamente cada
 
 ## Aceptación pendiente en equipos reales
 
-Con VB-CABLE, reproducir una fuente conocida a volumen bajo, desactivar «Escuchar este dispositivo» y verificar la salida elegida. Probar un recorte solo a la izquierda, una fuente mono duplicada con Mid atenuado y una banda dinámica. Comparar A/B, minimizar y restaurar. Desconectar la salida y confirmar que la ruta se detiene, sin enviar audio a otra salida. Restaurar manualmente la salida de Windows al terminar.
+Con VB-CABLE, reproducir una fuente conocida a volumen bajo, desactivar «Escuchar este dispositivo» y verificar la salida elegida. Probar un recorte solo a la izquierda, una fuente mono duplicada con Mid atenuado y una banda dinámica. Comparar A/B, minimizar y restaurar. En automático, desconectar los audífonos y comprobar el paso a los altavoces a volumen bajo. Reconectarlos, activar Bluetooth y confirmar el orden de prioridad. Probar el silencio de CABLE Input, el volumen y la reanudación minimizado. En selección manual, desconectar la salida y comprobar que la ruta se detiene. Verificar que una parada manual se respete hasta elegir «Usar salida automática» o reiniciar Studio.
 
 
 1. En Windows, con volumen bajo y reproducción compartida, comprobar la salida, el enlace y las mejoras. Iniciar el diagnóstico y cambiar de dispositivo antes de confirmar. Debe cancelarse sin aplicar atenuación a la nueva salida. Repetir sin cambiar de dispositivo y comprobar la restauración a los ocho segundos.

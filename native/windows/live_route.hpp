@@ -134,6 +134,8 @@ struct CableVolume {
     ComPtr<IAudioEndpointVolume> master;
     ComPtr<IAudioStreamVolume> stream;
     float applied=-1;
+    std::atomic<int>& displayed;
+    explicit CableVolume(std::atomic<int>& status):displayed(status){}
     UINT channels=0;
     HRESULT sync(){
         if(!master)return S_OK;
@@ -147,6 +149,10 @@ struct CableVolume {
             if(FAILED(hr))return hr;
             applied=gain;
         }
+        // Publish a percentage only after the stream accepted the gain.
+        const int level=!ok||!std::isfinite(scalar)||scalar<0||scalar>1||!std::isfinite(db)?
+            -1:muted?-2:static_cast<int>(std::lround(scalar*100.f));
+        displayed.store(level,std::memory_order_relaxed);
         return ok?S_OK:E_FAIL;
     }
     HRESULT bind(IMMDevice* cable,IAudioClient* output){
@@ -172,6 +178,7 @@ private:
     ljeq::StudioSession::Reading latest{};
     std::jthread worker;
     std::atomic<bool> volume_failed{false};
+    std::atomic<int> volume_percent{-1};
     void analyze(ljeq_engine* e,std::stop_token stop,CableVolume& volume){
         Apartment apartment;
         ULONGLONG next_volume=0;
@@ -214,7 +221,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
     if(!bridge->ready())return E_INVALIDARG;
     HRESULT hr=initialize(input);if(FAILED(hr))return hr;
     hr=initialize(output,convert?input.format.get():nullptr);if(FAILED(hr))return hr;
-    CableVolume volume;
+    CableVolume volume(volume_percent);
     hr=volume.bind(master,output.client.Get());if(FAILED(hr))return hr;
     volume_failed.store(false);
     ComPtr<IAudioCaptureClient> capture;ComPtr<IAudioRenderClient> render;
@@ -312,6 +319,8 @@ public:
     State status() const noexcept{return state.load(std::memory_order_acquire);}
     bool active() const noexcept {auto s=status();return s==State::starting||s==State::playing;}
     HRESULT last_error() const noexcept{return error.load();}
+    // -1 means unavailable, -2 means mute, 0..100 is the Windows slider.
+    int cable_level() const noexcept{return volume_percent.load(std::memory_order_relaxed);}
     unsigned fault_code() const noexcept{return fault.load();}
     uint64_t missing_frames() const noexcept{return missing.load();}
     uint64_t dropped_frames() const noexcept{return dropped.load();}
@@ -320,6 +329,7 @@ public:
         if(active()||!ljeq::cable_compatible(in,out))return false;
         stop();{std::lock_guard lock(reading_mutex);latest={};}
         if(!playback.start(in.mix->rate,in.mix->channels,profile))return false;
+        volume_percent.store(-1,std::memory_order_relaxed);
         dropped.store(0);missing.store(0);gaps.store(0);fault.store(0);error.store(S_OK);
         state.store(State::starting,std::memory_order_release);
         try{

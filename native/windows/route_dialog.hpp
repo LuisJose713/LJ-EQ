@@ -74,6 +74,12 @@ inline bool update_route_status(HWND dlg,const RouteDialog& route){
             message=L"Windows no ofrece un formato compatible en esta selección. Prueba PCM estéreo a 48 000 Hz en ambos dispositivos y actualiza la lista.";
             break;
         case ljeq::RouteError::rate_mismatch:
+            if(ljeq::cable_compatible(*input,*output)){
+                ready=true;
+                message=L"Windows adaptará la frecuencia de salida. Desactiva «Escuchar este dispositivo» en CABLE Output.";
+                break;
+            }
+            [[fallthrough]];
         case ljeq::RouteError::channel_mismatch:
             message=L"La entrada y la salida necesitan la misma frecuencia y el mismo número de canales. Prueba estéreo a 48 000 Hz en ambos y actualiza la lista.";
             break;
@@ -145,7 +151,9 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                     SendMessageW(h,CB_SETITEMHEIGHT,0,height);
                 }
                 const auto name=route->default_name.empty()?std::wstring(L"Windows está detectando la salida."):route->default_name;
-                const auto hint=route->apo_linked?L"Equalizer APO externo vinculado. Requiere mejoras activas en esta salida.":
+                const auto hint=live_detail::known_virtual(name)?
+                    L"Usar salida automática reanuda la detección de audífonos y altavoces con VB-CABLE.":
+                    route->apo_linked?L"Equalizer APO externo vinculado. Requiere mejoras activas en esta salida.":
                     L"Solo medición. Vincula Equalizer APO externo para escuchar los filtros.";
                 SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,(name+L"\r\n"+hint).c_str());
                 SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_installed?L"Configurar APO externo":L"Instalar APO externo");

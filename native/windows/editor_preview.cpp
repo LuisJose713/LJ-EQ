@@ -54,6 +54,7 @@
 #include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
 #include "tone_dialog.hpp"
+#include <ljeq/tone_session.hpp>
 #include "app_mixer.hpp"
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
@@ -1142,12 +1143,34 @@ bool edit_recorded(App& a,const ljeq_settings_v1& settings){
     if(!a.model.edit(settings))return false;
     a.history.record(before);return true;
 }
+std::filesystem::path tone_path(std::filesystem::path session){
+    session+=L".tone";
+    return session;
+}
+void restore_tone(App& a,const ljeq::AdvancedProfile& profile) noexcept {
+    try{
+        std::string data;
+        ljeq::ToneLayer layer{};
+        if(studio_ui::read_profile_bytes(tone_path(a.session_path),data)&&
+           ljeq::ToneSession::decode(data,profile,layer))a.tone=std::make_shared<const ljeq::ToneLayer>(layer);
+    }catch(...){a.tone.reset();}
+}
+void save_tone(const App& a) noexcept {
+    // A metadata failure must never prevent closing or restoring the audio.
+    try{
+        const auto path=tone_path(a.session_path);
+        if(a.tone&&!a.domain&&ljeq::same_curve(a.tone->rendered,a.model.draft()))
+            studio_ui::save_profile(path,ljeq::ToneSession::encode(*a.tone,a.live_rate));
+        else if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)
+            studio_ui::save_profile(path,"off");
+    }catch(...){}
+}
 bool save_session(App& a){
     if(!a.session_dirty)return true;
     if(a.session_path.empty())return false;
     try{
         if(!studio_ui::save_profile_protected(a.session_path,ljeq::AdvancedProfileCodec::encode(advanced(a),a.live_rate),a.live_rate,true))return false;
-        a.session_dirty=false;return true;
+        save_tone(a);a.session_dirty=false;return true;
     }catch(...){return false;}
 }
 void queue_session(HWND hwnd,App& a){
@@ -1210,7 +1233,7 @@ void keep_current_device_curve(App& a){
         a.auto_device_result=L"Current curve retained after explicit action";
     }
 }
-void submit_system_profile(App& a,bool priority=false){
+void submit_system_profile(App& a,bool priority=false,const ljeq_settings_v1* preview=nullptr){
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.native_lab){
         if(a.system_dirty&&a.native_route&&!a.native_lab_failed&&
@@ -1251,6 +1274,7 @@ void submit_system_profile(App& a,bool priority=false){
         if(!identity.empty()&&!a.auto_device_gate.resolved(identity))return;
     }
     auto output=advanced(a);
+    if(preview&&!output.domain)output.first=*preview;
     ljeq::protect_playback(output,a.live_rate);
     auto data=ljeq::safe_system_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage);
@@ -1328,6 +1352,7 @@ bool create(HWND hwnd,App& a){
                 EditSnapshot next{restored.active?restored.second:restored.first,restored.active?restored.second_selected:restored.first_selected,
                     restored.active?restored.first:restored.second,restored.active?restored.first_selected:restored.second_selected,restored.domain,restored.active,restored.dynamic};
                 if(!restore(a,next)){a.session_recovery=studio_ui::Recovery::unavailable;a.session_path.clear();}
+                else if(a.session_recovery==studio_ui::Recovery::primary)restore_tone(a,restored);
             }else if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear();
         }
     }catch(...){a.session_path.clear();}
@@ -4353,7 +4378,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id==mixer_cmd&&!lp){studio_ui::show_app_mixer(hwnd);return 0;}
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();
-            if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab){
+            if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab||a->session.running()){
                 notify_editor(hwnd,*a,L"Activa el EQ estéreo enlazado sin Solo ni pruebas para usar estos efectos",true);return 0;
             }
             const auto rate=a->live_rate;
@@ -4362,18 +4387,51 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             auto base=old?old->base:current;
             base.mode=current.mode;base.balance=current.balance;base.width=current.width;base.bypass=current.bypass;
             studio_ui::tone_dialog::State dialog{{base,current,original},rate};
-            if(!dialog.background||DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
-               hwnd,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&dialog))!=IDOK)return 0;
+            const bool cable=a->live.active();
+            const auto output_id=cable?a->live_output_id:a->output_id;
+            const auto unchanged=[&]{
+                const auto& now=a->model.draft();
+                return !a->domain&&!a->solo&&!a->audio_probe&&!a->native_lab&&!a->session.running()&&
+                    a->tone==old&&!now.bypass&&a->live_rate==rate&&ljeq::same_curve(current,now)&&
+                    current.mode==now.mode&&current.balance==now.balance&&current.width==now.width&&
+                    a->live.active()==cable&&output_id==(cable?a->live_output_id:a->output_id);
+            };
+            // The session, device profiles and undo stack only see committed
+            // edits. The dialog's timer is the sole producer of preview audio.
+            bool sent=false;
+            if(cable||(a->monitor.running()&&a->apo.linked()&&!a->output_guid.empty())){
+                dialog.preview=[&](const ljeq_settings_v1& curve){
+                    if(!IsWindow(hwnd)||!unchanged())return false;
+                    if(cable){
+                        auto output=advanced(*a);output.first=curve;
+                        a->live.update(output);
+                        if(a->live.edit_rejected())return false;
+                    }else{
+                        a->system_dirty=true;
+                        submit_system_profile(*a,false,&curve);
+                        if(a->system_dirty)return false;
+                    }
+                    sent=true;return true;
+                };
+            }
+            const auto rollback=[&]{
+                if(!sent||!IsWindow(hwnd))return;
+                // Never restore a stale snapshot over an automatic route change.
+                if(cable){
+                    if(a->live.active()&&output_id==a->live_output_id)a->live.update(advanced(*a));
+                }else if(a->monitor.running()){
+                    a->system_dirty=true;submit_system_profile(*a,true);
+                }
+            };
+            const auto outcome=dialog.background?DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
+                hwnd,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&dialog)):-1;
             const auto knobs=dialog.draft.knobs;
-            if(knobs==original)return 0;
-            // Device and session timers continue while the modal window is open.
-            const auto& now=a->model.draft();
-            if(a->domain||a->tone!=old||now.bypass||a->live_rate!=rate||!ljeq::same_curve(current,now)||
-               current.mode!=now.mode||current.balance!=now.balance||current.width!=now.width){
-                notify_editor(hwnd,*a,L"Cambió el perfil de audio. Se conservan los ajustes actuales.",true);return 0;
+            if(outcome!=IDOK||knobs==original||!IsWindow(hwnd)){rollback();return 0;}
+            if(!unchanged()){
+                rollback();notify_editor(hwnd,*a,L"Cambió el perfil de audio. Se conservan los ajustes actuales.",true);return 0;
             }
             auto layer=knobs.active()?std::make_shared<const ljeq::ToneLayer>(dialog.draft):nullptr;
-            if(!edit_recorded(*a,dialog.draft.rendered))return 0;
+            if(!edit_recorded(*a,dialog.draft.rendered)){rollback();return 0;}
             a->tone=layer;a->active_preset=0;a->saved_name.clear();
             refresh(hwnd,*a);
             wchar_t message[128]{};

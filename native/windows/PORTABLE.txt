@@ -184,3 +184,20 @@ omite para evitar silenciar la mezcla completa. Si varias sesiones de una
 aplicación tienen niveles diferentes, se indica «Varios». Mover el control
 las ajusta al mismo porcentaje. El modo exclusivo queda fuera del mezclador
 de sesiones de Windows.
+
+Escucha de graves y fidelidad
+En Audio > Bass Boost y fidelidad puedes escuchar los cambios sobre la curva
+estéreo enlazada con la ruta CABLE o con Equalizer APO conectado. El motor
+externo puede tardar en recargar su configuración. Los cambios rápidos se
+agrupan para descartar cálculos anteriores. Si la vista previa no está
+disponible, puedes guardar la edición con Aplicar.
+
+Original permite escuchar la curva anterior a ambos efectos. Pulsa Escuchar
+EQ para volver a los porcentajes elegidos. Cancelar o cerrar el cuadro
+recupera el ajuste con el que entraste. Aplicar confirma una sola edición
+que puedes deshacer. Poner a cero devuelve ambas intensidades a 0 %.
+
+Al reiniciar, Studio recupera los porcentajes desde los datos auxiliares
+.tone de la sesión si reproducen exactamente la curva guardada. Los perfiles
+exportados conservan los filtros. Si editas manualmente la curva o el
+preamplificador, esa curva pasa a ser la nueva base para proteger tus ajustes.

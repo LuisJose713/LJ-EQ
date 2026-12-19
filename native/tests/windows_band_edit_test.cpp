@@ -302,6 +302,33 @@ void check_secondary_windows(HWND owner){
     check(ljeq_defaults(&settings,sizeof(settings))==LJEQ_OK,"dialog test defaults");
     studio_ui::tone_dialog::State tone{{settings,settings,{40,60}},48000};
     check_dialog(owner,IDD_TONE,studio_ui::tone_dialog::proc,&tone);
+    {
+        unsigned sent=0;
+        ljeq_settings_v1 heard{};
+        studio_ui::tone_dialog::State live{{settings,settings,{}},48000};
+        live.preview=[&](const auto& v){++sent;heard=v;return true;};
+        const auto panel=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
+            owner,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&live));
+        check(panel&&IsWindowEnabled(GetDlgItem(panel,IDC_TONE_COMPARE)),"live comparison enabled");
+        struct Cleanup{HWND h;~Cleanup(){DestroyWindow(h);}} cleanup{panel};
+        auto slide=[&](int value){
+            const auto h=GetDlgItem(panel,IDC_TONE_BASS);
+            SendMessageW(h,TBM_SETPOS,TRUE,value);
+            SendMessageW(panel,WM_HSCROLL,TB_THUMBTRACK,reinterpret_cast<LPARAM>(h));
+        };
+        const auto tick=[&](){SendMessageW(panel,WM_TIMER,1,0);};
+        slide(60);tick();
+        check(live.pending.valid(),"first calculation queued");
+        slide(35);live.pending.wait();tick();
+        check(!sent&&live.pending.valid(),"superseded preview discarded");
+        live.pending.wait();tick();
+        check(sent==1&&!ljeq::same_curve(settings,heard),"latest preview only");
+        SendMessageW(panel,WM_COMMAND,IDC_TONE_COMPARE,0);tick();
+        check(live.pending.valid(),"compare queued");
+        live.pending.wait();tick();
+        check(sent==2&&ljeq::same_curve(settings,heard)&&live.draft.knobs.bass==35,"compare keeps intensity");
+        check(ljeq::same_curve(live.draft.rendered,settings),"preview leaves committed curve intact");
+    }
     check(tone.draft.knobs.bass==40&&tone.draft.knobs.fidelity==60,"tone sliders retain independent values");
     // All five rows visible, no access to real audio sessions in CI.
     check_dialog(owner,IDD_APP_MIXER,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
@@ -573,7 +600,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SetWindowTextW(GetDlgItem(window,105),L"1,75");
 
         const auto initial_hz=value(hz),initial_gain=value(gain);
-        const auto click=point(630,-6.5);
+        const auto click=point(target.hz,-6.5);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);
         SendMessageW(window,WM_LBUTTONUP,0,click);
         check(value(hz)==initial_hz&&value(gain)==initial_gain,"node selection never edits settings");
@@ -582,7 +609,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_LBUTTONUP,0,point(2000,-6.5));
         check(value(hz)==initial_hz&&value(gain)==initial_gain,"movement along locked axis never starts edit");
         const auto end=point(1100,5);
-        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,point(630,-6.5));
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);
         check(GetCapture()==window,"band captures mouse");
         const auto held_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         select(window,113,5); // Synthetic menu/combobox event during capture.
@@ -608,7 +635,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(std::abs(dragged_hz-1100)<40&&std::abs(dragged_gain-5)<1,"drag reaches the editor before mouse-up");
         SendMessageW(window,WM_LBUTTONUP,0,end);
         SendMessageW(window,WM_COMMAND,400,0);
-        check(value(hz)==L"630"&&value(gain)==L"-6.5","drag is one undo step");
+        check(value(hz)==initial_hz&&value(gain)==initial_gain,"drag is one undo step");
         SendMessageW(window,WM_COMMAND,401,0);
         // Modifier keys are latched for one gesture, including mouse-up
         // after the modifier is released. Each gesture remains undoable.
@@ -913,7 +940,7 @@ int main(){
         ~Cleanup(){
             DeleteFileW(file);
             DeleteFileW(studio_ui::profile_backup(file).c_str());
-            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view",L".workspace-custom"}){
+            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view",L".workspace-custom",L".tone"}){
                 auto path=std::filesystem::path(file);
                 path+=suffix;
                 DeleteFileW(path.c_str());

@@ -1,4 +1,5 @@
-#include <ljeq/tone_controls.hpp>
+#include <ljeq/tone_session.hpp>
+#include <ljeq/cable_playback.hpp>
 #include <ljeq/direct_effect.hpp>
 #include <ljeq/system_profile.hpp>
 #include <cmath>
@@ -27,7 +28,68 @@ double transfer(const AdvancedProfile& p,unsigned fs,bool side,double hz){
     }
     return 10*std::log10(output/input);
 }
+void session_roundtrip(){
+    ljeq_settings_v1 flat{};
+    check(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK);
+    for(unsigned count:{12u,31u}){
+        EditorModel m;
+        check(m.bind(48000,flat)&&m.new_flat_layout(count));
+        auto base=m.draft();
+        base.bands[4].gain_db=-2.3;
+        base.bands[5].enabled=0;
+        base.bands[5].gain_db=3.2;
+        ToneLayer layer{base,{}, {65,45}};
+        check(render_tone(base,48000,layer.knobs,layer.rendered)==ToneResult::ok);
+        AdvancedProfile session{};
+        session.first=layer.rendered;
+        const auto text=ToneSession::encode(layer,48000);
+        ToneLayer restored{};
+        check(!text.empty()&&ToneSession::decode(text,session,restored));
+        check(restored.knobs==layer.knobs&&same_curve(restored.base,base));
+        check(same_curve(restored.rendered,layer.rendered));
+        ljeq_settings_v1 next{};
+        check(render_tone(restored.base,48000,{},next)==ToneResult::ok&&same_curve(next,base));
+        auto changed=session;changed.first.bands[4].gain_db+=.1;
+        check(!ToneSession::decode(text,changed,restored));
+        changed=session;changed.domain=LJEQ_EQ_LR;
+        check(!ToneSession::decode(text,changed,restored));
+        auto corrupt=text;corrupt[corrupt.find("65")]='9';
+        check(!ToneSession::decode(corrupt,session,restored));
+        check(!ToneSession::decode(text+"x",session,restored));
+        check(!ToneSession::decode("off",session,restored));
+        check(same_curve(restored.base,base));
+        // Compare and cancel through the same latest-only cable mailbox.
+        CablePlayback cable;
+        check(cable.start(48000,2,session));
+        std::array<float,960> pcm{};
+        auto settle=[&](){
+            double power=0;
+            for(unsigned n=0;n<25;++n){
+                for(unsigned j=0;j<480;++j)
+                    pcm[2*j]=pcm[2*j+1]=float(.06*std::sin(2*std::numbers::pi*50*(n*480+j)/48000.));
+                check(ljeq_process(cable.get(),pcm.data(),480)==LJEQ_OK);
+                if(n>=21)for(float v:pcm)power+=double(v)*v;
+            }
+            check(cable.processed()==cable.requested());
+            return power;
+        };
+        const auto before=settle();
+        auto preview=session;
+        for(unsigned boost:{100u,10u,90u,55u}){
+            check(render_tone(base,48000,{boost,15},preview.first)==ToneResult::ok);
+            check(cable.update(preview));
+        }
+        check(settle()>0);
+        preview.first=base;
+        check(cable.update(preview)&&settle()>0);
+        check(cable.update(session));
+        check(std::abs(10*std::log10(settle()/before))<.001);
+        check(same_curve(session.first,layer.rendered));
+    }
+    std::cout<<"OK: session metadata, stale rejection, compare and cancel within 0.001 dB\n";
+}
 int main(){
+    session_roundtrip();
     unsigned cases=0;
     for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned count:{5u,8u,14u,15u,16u,29u,30u,31u}){
         ljeq_settings_v1 s{};

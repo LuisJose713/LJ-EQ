@@ -151,7 +151,8 @@ BEGIN
     LTEXT "Da presencia a las voces y definición a los agudos.", -1, 16, 118, 322, 12
     CONTROL "Fidelidad", IDC_TONE_DETAIL, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 16, 132, 322, 22
     LTEXT "El preamplificador se ajusta al aplicar los efectos.", IDC_TONE_STATUS, 16, 163, 322, 23
-    CONTROL "Poner a cero", IDC_TONE_RESET, "Button", BS_OWNERDRAW | WS_TABSTOP, 16, 191, 90, 22
+    CONTROL "Poner a cero", IDC_TONE_RESET, "Button", BS_OWNERDRAW | WS_TABSTOP, 16, 191, 76, 22
+    CONTROL "Original", IDC_TONE_COMPARE, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 191, 66, 22
     CONTROL "Cancelar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 172, 191, 78, 22
     CONTROL "Aplicar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 258, 191, 80, 22
 END

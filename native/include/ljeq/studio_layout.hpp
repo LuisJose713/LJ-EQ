@@ -24,6 +24,10 @@ inline std::optional<double> plotted_gain(std::span<const double> curve,double h
     return std::lerp(curve[i],curve[i+1],at-i);
 }
 struct StudioRect {int x,y,w,h;};
+struct CurveProbe {
+    double x,y,hz,db;
+    bool operator==(const CurveProbe&) const = default;
+};
 // Drawing, native child placement and pointer input use the same logical units.
 struct StudioLayout {
     int width,height;
@@ -67,6 +71,23 @@ struct StudioLayout {
         const auto g=graph();
         // Reserve 104 DIPs for abbreviated units and 6 DIPs of separation.
         return std::clamp(int(g.right-g.left)-110,0,260);
+    }
+    // Inspect the already drawn combined response. Keep the hit corridor
+    // small so travelling across empty graph space does not request frames.
+    std::optional<CurveProbe> probe(std::span<const double> curve,double x,double y)const noexcept{
+        const auto g=graph();
+        if(minimal()||!g.valid()||!std::isfinite(x)||!std::isfinite(y)||
+           x<g.left||x>g.right||y<g.top||y>g.bottom)return {};
+        const auto hz=g.hz(x);
+        const auto db=plotted_gain(curve,hz);
+        if(!db||std::abs(g.y(*db)-y)>10.)return {};
+        return CurveProbe{x,g.y(*db),hz,*db};
+    }
+    StudioRect probe_caption()const noexcept{
+        const auto g=graph();
+        if(minimal()||!g.valid())return {};
+        const int available=int(g.right-g.left)-summary_width()-6;
+        return {int(g.left),int(g.bottom)+21,std::clamp(available,0,348),21};
     }
     // Lectura temporal en coordenadas lógicas. Dejar el nodo y el cursor libres
     // también en las esquinas de la vista compacta.

@@ -614,6 +614,8 @@ struct App {
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0,hovered_band=LJEQ_MAX_BANDS;
+    std::optional<ljeq::CurveProbe> curve_probe;
+    void clear_graph_hover() noexcept{hovered_band=LJEQ_MAX_BANDS;curve_probe.reset();}
     enum class DragAxis { free, gain, frequency };
     DragAxis drag_axis=DragAxis::free;
     bool dragging=false;
@@ -1227,7 +1229,7 @@ void publish_editor_change(App& a,HWND typing){
     a.system_dirty=true;
     submit_system_profile(a);
     a.typing_group=typing;
-    a.hovered_band=LJEQ_MAX_BANDS;
+    a.clear_graph_hover();
     a.curve_valid=false;
     if(a.session.running())a.session_pending=true;
     if(a.live.active())a.live.update(advanced(a));
@@ -1448,7 +1450,7 @@ void layout(HWND hwnd,App& a){
         if(hide_master||hide_fader||std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
     }
     // The isolated response is independent of the window dimensions.
-    a.bank_width=0;a.hovered_band=LJEQ_MAX_BANDS;
+    a.bank_width=0;a.clear_graph_hover();
     // Resize is presentation-only. Move focus before hiding the active editor.
     if(compact){
         const HWND focus=GetFocus();
@@ -1505,6 +1507,7 @@ bool ensure_curve(HWND hwnd,App& a,const ljeq::StudioLayout& layout){
         a.focus_valid=ljeq::band_preview(a.model,a.selected,a.focus_curve);
     }
     const bool phase=a.show_phase&&!minimal;
+    if(resize_curve||!a.curve_valid)a.curve_probe.reset();
     if(resize_curve||!a.curve_valid||(phase&&!a.curve_has_phase)){
         a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),
             std::span(a.cached_phase).first(phase?n:0),&a.curve_cache);
@@ -1567,22 +1570,9 @@ void response_color_runs(const ljeq::GraphGeometry& g,const ljeq_settings_v1& s,
         draw(0u,samples-1,accent);
         return;
     }
-    std::array<double,LJEQ_MAX_BANDS> centres{};
-    for(unsigned i=0;i<s.count;++i)centres[i]=g.x(s.bands[i].hz);
-    const auto band_at=[&](unsigned segment){
-        const double x=g.left+(g.right-g.left)*(segment+.5)/(samples-1);
-        unsigned best=0;
-        for(unsigned i=1;i<s.count;++i)
-            if(std::abs(x-centres[i])<std::abs(x-centres[best]))best=i;
-        return best;
-    };
-    const auto color_at=[&](unsigned band){return s.bands[band].enabled?(uniform?accent:colors[band]):muted;};
-    unsigned first=0,band=band_at(0);
-    for(unsigned segment=1;segment<samples-1;++segment){
-        const unsigned next=band_at(segment);
-        if(next!=band){draw(first,segment,color_at(band));first=segment;band=next;}
-    }
-    draw(first,samples-1,color_at(band));
+    ljeq::response_band_runs(g,s,samples,[&](unsigned first,unsigned last,unsigned band){
+        draw(first,last,s.bands[band].enabled?(uniform?accent:colors[band]):muted);
+    });
 }
 // Use the same spectrum projection for Direct2D and the GDI fallback.
 // Keep peak/loudness measurements live; independently decimate only the
@@ -2001,6 +1991,37 @@ void paint_metrics(const App& a,const ljeq::StudioLayout& l,Box box,Label label)
         label(val,cell.x,cell.y+17,cell.w,24,overload?palette::overload:valid[i]?fg:muted,F::value,true);
     }
 }
+// Use the legend row for the readout so it cannot obscure a nearby node,
+// the response peak or a clipping warning. The marker is behind the handles.
+template<class Box,class Label>
+bool paint_curve_probe(const App& a,const ljeq::StudioLayout& l,Box box,Label label){
+    if(!a.curve_probe||a.dragging||a.model.draft().bypass||!a.curve_valid)return false;
+    const auto area=l.probe_caption();
+    if(area.w<100)return false;
+    const auto& probe=*a.curve_probe;
+    const auto g=l.graph();
+    const int x=int(std::lround(probe.x)),y=int(std::lround(probe.y));
+    const auto ink=palette::light;
+    box(x,int(g.top),1,int(g.bottom-g.top),tint(accent,grid,55));
+    box(x-4,y-4,9,9,palette::inset);
+    box(x-3,y-3,7,7,ink);
+    box(x-1,y-1,3,3,palette::inset);
+    const double db=std::abs(probe.db)<.05?0.:probe.db;
+    wchar_t text[96]{},hz[32]{};
+    if(area.w>=220){
+        frequency_label(hz,probe.hz);
+        const auto zone=area.w>=336?ljeq::zone_names[ljeq::frequency_zone(probe.hz)]:L"";
+        swprintf_s(text,L"%ls%ls%ls   ·   EQ + preamp  %+.1f dB",zone,*zone?L"   ·   ":L"",hz,db);
+    }else{
+        if(probe.hz>=1000.)swprintf_s(hz,L"%.1fk",probe.hz/1000.);
+        else swprintf_s(hz,L"%.0f Hz",probe.hz);
+        swprintf_s(text,area.w>=150?L"%ls  ·  EQ %+.1f dB":L"%ls  %+.1f dB",hz,db);
+    }
+    box(area.x,area.y,area.w,area.h,palette::active);
+    box(area.x,area.y,2,area.h,accent);
+    label(text,area.x+3,area.y,area.w-4,area.h,ink,studio_ui::Canvas::caption,true);
+    return true;
+}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
@@ -2018,6 +2039,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
     const auto g=l.graph();
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
+    bool probing=false;
     if(right>left&&bottom>top){
         RECT graph{left,top,right,bottom};fill_rect(dc,graph,palette::inset);
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
@@ -2094,6 +2116,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             }
             const auto& s=a.model.draft();const auto& b=s.bands[a.selected];
             if(!l.minimal())line(dc,px(b.hz),top,px(b.hz),bottom,tint(band_ink(a,a.selected),grid,46));
+            probing=paint_curve_probe(a,l,box,label);
             for(unsigned i=0;i<s.count;++i)if(i!=a.selected)node(dc,g,s.bands[i],i,false,a.uniform_bands,!a.dragging&&i==a.hovered_band);
             node(dc,g,b,a.selected,true,a.uniform_bands);
             const auto preview=a.dragging?a.selected:a.hovered_band;
@@ -2120,7 +2143,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             RECT legend{left,bottom+21,split-6,bottom+39},readout{split,bottom+21,right,bottom+39};
             SetBkMode(dc,TRANSPARENT);
             SetTextColor(dc,a.frozen_spectrum&&!a.show_phase?accent:muted);
-            DrawTextW(dc,graph_legend(a,l.short_units()),-1,&legend,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+            if(!probing)DrawTextW(dc,graph_legend(a,l.short_units()),-1,&legend,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             SetTextColor(dc,color);
             DrawTextW(dc,summary,-1,&readout,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         }
@@ -2148,6 +2171,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     if(!l.compact())paint_metrics(a,l,box,label);
     const auto g=l.graph();if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
+    bool probing=false;
     c.box(left,top,right-left,bottom-top,palette::inset);
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
@@ -2220,6 +2244,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         }
         if(!l.minimal())c.line(px(s.bands[a.selected].hz),top,px(s.bands[a.selected].hz),bottom,tint(band_ink(a,a.selected),grid,46),1.f);
         c.pop_clip();
+        probing=paint_curve_probe(a,l,box,label);
         const auto draw_node=[&](unsigned i){
             const auto& b=s.bands[i];const bool selected=i==a.selected;
             const float xx=px(b.hz),yy=py(b.gain_db),radius=selected?7.5f:5.f;const auto edge=band_ink(a,i);
@@ -2245,7 +2270,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     wchar_t summary[96]{};
     const auto color=response_summary(a,summary);
     const int summary_width=l.summary_width();
-    c.label(graph_legend(a,l.short_units()),left,bottom+23,right-left-summary_width-6,18,a.frozen_spectrum&&!a.show_phase?accent:muted,F::caption);
+    if(!probing)c.label(graph_legend(a,l.short_units()),left,bottom+23,right-left-summary_width-6,18,a.frozen_spectrum&&!a.show_phase?accent:muted,F::caption);
     c.menu_text(summary,static_cast<UINT32>(std::wcslen(summary)),right-summary_width,bottom+21,summary_width,18,color,true);
     if(a.show_phase){
         c.label(L"+180°",right+3,top-9,40,18,RGB(205,159,245),F::caption);
@@ -2332,7 +2357,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     const auto g=geometry(hwnd);if(!g.valid())return;
     const auto& s=a.model.draft();const unsigned hit=hit_band(hwnd,a,x,y);
     if(hit==s.count)return;
-    SetFocus(hwnd);a.hovered_band=LJEQ_MAX_BANDS;
+    SetFocus(hwnd);a.clear_graph_hover();
     a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
     fields(a);
     // Choose the constraint at mouse-down, so releasing a key mid-gesture
@@ -3883,7 +3908,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
         if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);return 0;
     case WM_MOVE:update_display_mode(hwnd,*a);break;
-    case WM_ENTERSIZEMOVE:a->resizing=true;break;
+    case WM_ENTERSIZEMOVE:a->resizing=true;a->clear_graph_hover();break;
     case WM_EXITSIZEMOVE:
         a->resizing=false;
         if(!IsIconic(hwnd))RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW|RDW_NOERASE);
@@ -3962,20 +3987,26 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_MOUSEMOVE:{
         const auto d=dpi(hwnd);const auto x=d.dip(GET_X_LPARAM(lp)),y=d.dip(GET_Y_LPARAM(lp));
         if(a->dragging){drag(hwnd,*a,x,y);return 0;}
-        const auto hit=hit_band(hwnd,*a,x,y);
-        const auto next=hit<a->model.draft().count?hit:LJEQ_MAX_BANDS;
-        if(a->hovered_band!=next){
-            if(next!=LJEQ_MAX_BANDS){
+        const auto l=studio(hwnd);
+        const auto& s=a->model.draft();
+        const auto hit=ljeq::nearest_band(l.graph(),s.bands,s.count,a->selected,x,y,13.);
+        const auto next=hit<s.count?hit:LJEQ_MAX_BANDS;
+        std::optional<ljeq::CurveProbe> probe;
+        if(next==LJEQ_MAX_BANDS&&a->curve_valid&&!s.bypass&&!a->resizing)
+            probe=l.probe(std::span(a->cached_curve).first(a->curve_count),x,y);
+        if(a->hovered_band!=next||a->curve_probe!=probe){
+            if(a->hovered_band==LJEQ_MAX_BANDS&&!a->curve_probe){
                 TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};
                 if(!TrackMouseEvent(&track))return 0;
             }
-            a->hovered_band=next;InvalidateRect(hwnd,nullptr,FALSE);
+            a->hovered_band=next;a->curve_probe=probe;
+            InvalidateRect(hwnd,nullptr,FALSE);
         }
         return 0;
     }
     case WM_MOUSELEAVE:
-        if(a->hovered_band!=LJEQ_MAX_BANDS){
-            a->hovered_band=LJEQ_MAX_BANDS;InvalidateRect(hwnd,nullptr,FALSE);
+        if(a->hovered_band!=LJEQ_MAX_BANDS||a->curve_probe){
+            a->clear_graph_hover();InvalidateRect(hwnd,nullptr,FALSE);
         }
         return 0;
     case WM_LBUTTONUP:

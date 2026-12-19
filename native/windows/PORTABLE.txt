@@ -123,6 +123,11 @@ respuesta a 48 kHz y guarda borradores locales sin abrir salidas físicas.
 
 Edición y actualizaciones
 
+Pasa el cursor por la línea entre dos puntos para ver la frecuencia y la
+ganancia conjunta del EQ y el preamplificador debajo de la gráfica. Esta
+lectura muestra la respuesta de los filtros. El nivel de la música aparece
+en los medidores. La vista de solo curva y puntos conserva su diseño limpio.
+
 Al arrastrar un punto verás su frecuencia y ganancia junto al cursor.
 En el gráfico, mantén Mayús al empezar para mover solo la ganancia o Ctrl
 para mover solo la frecuencia. En la vista compacta el arrastre normal es

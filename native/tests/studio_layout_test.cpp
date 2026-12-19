@@ -91,6 +91,20 @@ int main(){
     for(bool graphic:{false,true})for(bool minimal:{false,true})for(bool meters:{false,true}){
         const StudioLayout l{width,height,meters,graphic,0,minimal};
         const auto plot=l.graph();
+        const auto caption=l.probe_caption();
+        const auto probe=l.probe(response,plot.x(200),plot.y(4));
+        if(l.minimal()||!plot.valid())check(!probe&&!caption.w);
+        else{
+            check(probe&&std::abs(probe->hz-200)<1.e-8&&std::abs(probe->db-4)<1.e-8);
+            check(caption.x>=plot.left&&caption.w>=104&&caption.y>plot.bottom+20);
+            check(caption.x+caption.w+6<=plot.right-l.summary_width());
+            check(caption.y+caption.h<(l.compact()?l.height:l.console().bank().y));
+            check(l.probe(response,plot.left,plot.y(-3)).value().db==-3.);
+            check(l.probe(response,plot.right,plot.y(-8)).value().db==-8.);
+            check(!l.probe(response,plot.left-1,plot.y(-3))&&!l.probe(response,plot.right+1,plot.y(-8)));
+            check(!l.probe(response,plot.x(200),plot.y(4)+11)&&!l.probe(response,plot.x(200),plot.top-1));
+            check(!l.probe({},plot.left,plot.y(-3))&&!l.probe(response,NAN,plot.top)&&!l.probe(response,plot.left,NAN));
+        }
         if(!l.zone_ruler()){check(!l.zone_cell(0).w);continue;}
         check(!l.minimal()&&plot.valid()&&plot.bottom-plot.top>=210);
         int edge=int(plot.left);

@@ -745,6 +745,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto master_tick=SendMessageW(master,TBM_GETPOS,0,0);
         SetCapture(master);
         SetWindowPos(window,nullptr,0,0,compact_bounds.right-compact_bounds.left,compact_bounds.bottom-compact_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        std::cerr<<"[editor] compact resize complete\n";
         check(!GetMenu(window),"curve-only compact detaches menu");
         for(HWND child=GetWindow(window,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
             check(!IsWindowVisible(child),"curve-only view hides all controls");
@@ -761,6 +762,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset&&
               value(hz)==prior_hz&&value(gain)==prior_gain&&value(preamp)==prior_preamp,
               "late selection from the hidden preset cannot replace the compact EQ");
+        std::cerr<<"[editor] compact gestures\n";
         RECT compact_client{};GetClientRect(window,&compact_client);
         const ljeq::StudioLayout compact_layout{dpi.extent(compact_client.right),dpi.extent(compact_client.bottom)};
         check(compact_layout.compact()&&compact_layout.graph().top>compact_layout.graph_title().y+compact_layout.graph_title().h,"compact keys above curve");
@@ -784,6 +786,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(gain)==compact_gain,"compact redo");
         SendMessageW(GetDlgItem(window,400),BM_CLICK,0,0);
         SendMessageW(GetDlgItem(window,6471),BM_CLICK,0,0);
+        std::cerr<<"[editor] compact faders\n";
         auto compact_fader=GetDlgItem(window,6423);
         check(IsWindowVisible(compact_fader)&&IsWindowVisible(GetDlgItem(window,6503))&&
               !IsWindowVisible(GetDlgItem(window,113))&&!IsWindowVisible(GetDlgItem(window,126))&&
@@ -811,6 +814,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(IsWindowVisible(GetDlgItem(window,6420)),"start compact transition from Faders");
         check(SendMessageW(compact_fader,TBM_GETPOS,0,0)==compact_tick,"restored fader matches the original band");
         GetClientRect(window,&client);
+        std::cerr<<"[editor] height-only resize\n";
         const int short_height=normal.bottom-normal.top-client.bottom-dpi.px(1)+dpi.px(610);
         for(unsigned pass=0;pass<3;++pass){
             SetCapture(compact_fader);
@@ -829,6 +833,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(AdjustWindowRectExForDpi(&wide_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,dpi.dpi),"dimensiones de la consola");
         check(SetWindowSubclass(window,allow_console_size,1,0),"preparar consola de prueba");
         // Reverse direction without pumping queued paints, as in a border drag.
+        std::cerr<<"[editor] wide resize\n";
         SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
         SetFocus(hz);
         SendMessageW(hz,EM_SETSEL,0,1);
@@ -866,6 +871,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         auto graphic=console;graphic.graphic=true;
         check(within(6420,graphic.bank())&&within(6500,graphic.bank()),"faders view expands the bank");
         check(value(hz)==prior_hz&&value(gain)==prior_gain,"view switch preserves selection and gain");
+        std::cerr<<"[editor] fader tracking\n";
         check_fader_tracking(window,gain,hz);
         std::cerr<<"[editor] precision dial\n";
         const auto dial=GetDlgItem(window,6491);

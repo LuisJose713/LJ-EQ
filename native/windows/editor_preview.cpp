@@ -594,6 +594,11 @@ struct App {
     ljeq::CurveReadout curve_readout;
     bool vector_rendered=false,curve_valid=false,curve_has_phase=false;
     std::array<double,4096> cached_curve{},cached_phase{};
+    // App lives on the heap. Reuse one polyline per renderer for fill,
+    // response and phase instead of large arrays on nested Win32 callbacks.
+    std::array<POINT,4098> gdi_path{};
+    std::array<D2D1_POINT_2F,4098> vector_path{};
+    bool painting=false,paint_again=false;
     unsigned curve_count=601;
     bool show_phase=false;
     std::optional<ljeq::StudioSession::Reading> frozen_spectrum,spectrum_display;
@@ -2144,11 +2149,11 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         }
         if(curve_ready){
             const auto curve=std::span(a.cached_curve).first(a.curve_count);
-            std::array<POINT,4096> storage{};auto points=std::span(storage).first(curve.size());
+            auto points=std::span(a.gdi_path).first(curve.size());
             for(unsigned i=0;i<points.size();++i)points[i]={left+static_cast<LONG>((right-left)*double(i)/(points.size()-1)),py(curve[i])};
             const int clip=SaveDC(dc);
             if(clip){IntersectClipRect(dc,left,top,right+1,bottom+1);
-                std::array<POINT,4098> area_storage{};auto area=std::span(area_storage).first(points.size()+2);std::copy(points.begin(),points.end(),area.begin());
+                auto area=std::span(a.gdi_path).first(points.size()+2);
                 area[points.size()]={right,py(0)};area[points.size()+1]={left,py(0)};
                 auto shade=CreateSolidBrush(tint(a.uniform_bands?accent:muted,palette::inset,11));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
@@ -2282,7 +2287,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     }
     if(curve_ready){
         const auto curve=std::span(a.cached_curve).first(a.curve_count);
-        std::array<D2D1_POINT_2F,4098> storage{};auto points=std::span(storage).first(curve.size()+2);
+        auto points=std::span(a.vector_path).first(curve.size()+2);
         for(unsigned i=0;i<curve.size();++i)points[i]=D2D1::Point2F(left+(right-left)*i/static_cast<float>(curve.size()-1),py(curve[i]));
         points[curve.size()]=D2D1::Point2F(right,py(0));points[curve.size()+1]=D2D1::Point2F(left,py(0));
         c.push_clip(left,top,right-left,bottom-top);
@@ -2325,10 +2330,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         },a.uniform_bands);
         if(!l.minimal()&&a.show_phase){
             const auto yp=[&](double v){return top+static_cast<float>((180.-v)/360.)*(bottom-top);};
-            std::array<D2D1_POINT_2F,4096> phase_storage{};auto phase=std::span(phase_storage).first(curve.size());
+            auto phase=points.first(curve.size());
             unsigned first=0;
             for(unsigned i=0;i<phase.size();++i){
-                phase[i]=D2D1::Point2F(points[i].x,yp(a.cached_phase[i]));
+                phase[i].y=yp(a.cached_phase[i]);
                 if(i&&std::abs(a.cached_phase[i]-a.cached_phase[i-1])>180){
                     if(i-first>1)c.path(std::span<const D2D1_POINT_2F>(phase.data()+first,i-first),RGB(205,159,245),false,1.6f);
                     first=i;
@@ -2382,6 +2387,10 @@ void logical_dc(HDC dc,unsigned dpi_value){
     const int d=static_cast<int>(dpi_value?dpi_value:96);SetViewportExtEx(dc,d,d,nullptr);
 }
 void paint(HWND hwnd,App& a){
+    // A synchronous resize can request another frame before EndPaint.
+    // Finish the active canvas before touching its bitmap or geometry again.
+    if(a.painting){a.paint_again=true;ValidateRect(hwnd,nullptr);return;}
+    a.painting=true;
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);const auto l=studio(hwnd);
     if(dc&&!IsRectEmpty(&ps.rcPaint)&&l.width>0&&l.height>0){
         RECT physical{};GetClientRect(hwnd,&physical);
@@ -2417,6 +2426,8 @@ void paint(HWND hwnd,App& a){
         }
     }
     EndPaint(hwnd,&ps);
+    a.painting=false;
+    if(a.paint_again){a.paint_again=false;InvalidateRect(hwnd,nullptr,FALSE);}
 }
 void choose_listening_scene(HWND hwnd,App& a,unsigned offset){
     const auto reject=[&](const wchar_t* reason){

@@ -683,6 +683,18 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(!(overlay()&MF_CHECKED)&&value(gain)==prior_gain,"overlay switch leaves gain intact");
         SendMessageW(window,WM_COMMAND,6343,0);UpdateWindow(window);
         check((overlay()&MF_CHECKED)&&value(hz)==prior_hz,"restored overlay preserves frequency");
+        // Save a layout with both optional views off. Verify restore after a
+        // menu rebuild and confirm that neither action edits the current EQ.
+        const auto curve_only=[&](){return GetMenuState(GetSubMenu(GetMenu(window),3),6342,MF_BYCOMMAND);};
+        check(curve_only()!=UINT(-1)&&!(curve_only()&MF_CHECKED),"F11 preference survived menu rebuild");
+        SendMessageW(window,WM_COMMAND,6343,0);
+        SendMessageW(window,WM_COMMAND,6327,0); // Save workspace
+        SendMessageW(window,WM_COMMAND,6342,0);
+        SendMessageW(window,WM_COMMAND,6343,0);
+        check((curve_only()&MF_CHECKED)&&(overlay()&MF_CHECKED),"alternate view settings");
+        SendMessageW(window,WM_COMMAND,6328,0); // Restore workspace
+        check(!(curve_only()&MF_CHECKED)&&!(overlay()&MF_CHECKED),"restore both view settings");
+        check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"saved layout excludes EQ values");
         check_secondary_windows(window);
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
@@ -699,7 +711,7 @@ int main(){
         ~Cleanup(){
             DeleteFileW(file);
             DeleteFileW(studio_ui::profile_backup(file).c_str());
-            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view"}){
+            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view",L".workspace-custom"}){
                 auto path=std::filesystem::path(file);
                 path+=suffix;
                 DeleteFileW(path.c_str());
@@ -717,6 +729,11 @@ int main(){
     auto prefs=std::filesystem::path(file);prefs+=L".preferences";
     std::string saved_prefs;
     check(studio_ui::read_profile_bytes(prefs,saved_prefs)&&saved_prefs=="LJEQ-PREFS-1\n100\n0\n","analyzer and update preferences persist independently");
+    auto current=std::filesystem::path(file),custom=current;
+    current+=L".workspace-view";custom+=L".workspace-custom";
+    std::string visible,stored;
+    check(studio_ui::read_profile_bytes(current,visible)&&studio_ui::read_profile_bytes(custom,stored)&&
+          visible==stored&&visible=="LJEQ-VIEW-3\n111100\n","workspace flags persist separately from the audio profile");
     ljeq_settings_v1 result{},defaults{};
     unsigned selected=0;
     check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");

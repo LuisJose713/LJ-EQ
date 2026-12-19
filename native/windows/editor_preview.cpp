@@ -462,7 +462,9 @@ struct App {
     ljeq::DynamicBands dynamic{};
     ljeq::EditHistory<EditSnapshot> history;
     std::optional<EditSnapshot> compare_slot;
-    bool compact_curve_only=true,overlay=true,editing_a=false;
+    bool editing_a=false;
+    HWND invalid_field=nullptr;
+    const wchar_t* allowed_range=nullptr;
     unsigned reference_rate=0;
     std::array<double,1025> reference_curve{};
     bool reference_valid=false;
@@ -645,8 +647,8 @@ bool install_main_menu(HWND hwnd,App& a){
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.frequencies?MF_CHECKED:0),view_frequencies_cmd,L"Mostrar escala de frecuencias")!=FALSE;
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.gain_labels?MF_CHECKED:0),view_gain_labels_cmd,L"Mostrar escala de ganancia (dB)")!=FALSE;
         if(ok)ok=AppendMenuW(view,MF_STRING|(a.advisor_visible?MF_CHECKED:0),advisor_visibility_cmd,L"Mostrar LJ Intelligence")!=FALSE;
-        if(ok)ok=AppendMenuW(view,MF_STRING|(a.compact_curve_only?MF_CHECKED:0),curve_only_cmd,L"Solo curva al reducir\tF11")!=FALSE;
-        if(ok)ok=AppendMenuW(view,MF_STRING|(a.overlay?MF_CHECKED:0),overlay_cmd,L"Superponer referencia A/B")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.curve_only?MF_CHECKED:0),curve_only_cmd,L"Solo curva al reducir\tF11")!=FALSE;
+        if(ok)ok=AppendMenuW(view,MF_STRING|(a.workspace_view.reference_overlay?MF_CHECKED:0),overlay_cmd,L"Superponer referencia A/B")!=FALSE;
         const auto mask=ljeq::workspace_mask(a.workspace_view);
         if(ok)ok=AppendMenuW(view,MF_SEPARATOR,0,nullptr)!=FALSE;
         if(ok)ok=AppendMenuW(view,MF_STRING|(mask==ljeq::workspace_minimal?MF_CHECKED:0),view_minimal_cmd,L"Minimalista")!=FALSE;
@@ -716,7 +718,7 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
         static thread_local studio_ui::Canvas face_canvas;
         static thread_local studio_ui::BackBuffer face_buffer;
         const int pw=r.right-r.left,ph=r.bottom-r.top;
-        auto buffer=face_buffer.acquire(dc,pw,ph);
+        auto buffer=face_buffer.acquire_at_least(dc,pw,ph);
         if(buffer&&face_canvas.begin(buffer,r,d.dpi)){
             const float w=static_cast<float>(d.dip(pw)),height=static_cast<float>(d.dip(ph));
             face_canvas.clear(panel);
@@ -989,6 +991,8 @@ void sync_console_bank(App& a){
     }
 }
 void fields(App& a,HWND typing=nullptr){
+    a.invalid_field=nullptr;
+    a.allowed_range=nullptr;
     const auto& s=a.model.draft();const auto& b=s.bands[a.selected];
     // WM_SETTEXT synchronously generates EN_CHANGE. Only user edits publish settings.
     a.syncing_fields=true;
@@ -1310,7 +1314,7 @@ ljeq::StudioLayout studio(HWND hwnd){
     }
     ljeq::StudioLayout result{d.extent(r.right),d.extent(r.bottom),!app||app->workspace_view.meters,app&&app->graphic,reserve};
     if(app&&result.compact()){
-        result.curve_only=app->compact_curve_only;
+        result.curve_only=app->workspace_view.curve_only;
         result.graphic=!result.curve_only&&app->compact_graphic;
     }
     return result;
@@ -1381,7 +1385,8 @@ void layout(HWND hwnd,App& a){
         if(hide_fader)a.band_tracking=-1;
         if(hide_master||hide_fader||std::find(a.precision_dials.begin(),a.precision_dials.end(),captured)!=a.precision_dials.end())ReleaseCapture();
     }
-    a.bank_width=0;a.focus_band=LJEQ_MAX_BANDS;a.hovered_band=LJEQ_MAX_BANDS;
+    // The isolated response is independent of the window dimensions.
+    a.bank_width=0;a.hovered_band=LJEQ_MAX_BANDS;
     // Resize is presentation-only. Move focus before hiding the active editor.
     if(compact){
         const HWND focus=GetFocus();
@@ -1421,24 +1426,29 @@ void line(HDC dc,int x,int y,int x2,int y2,COLORREF c,int width=1){
 ljeq::GraphGeometry geometry(HWND hwnd){
     return studio(hwnd).graph();
 }
-bool ensure_curve(HWND hwnd,App& a){
-    const auto g=geometry(hwnd);
+bool ensure_curve(HWND hwnd,App& a,const ljeq::StudioLayout& layout){
+    const auto g=layout.graph();
     const auto n=ljeq::response_samples((g.right-g.left)*dpi(hwnd).factor());
-    if(n!=a.curve_count){a.curve_count=n;a.curve_valid=false;}
+    const bool resize_curve=n!=a.curve_count;
+    a.curve_count=n;
     // Render one filter separately in a copy. The live model and the audio
     // submission queue are never touched by this visual comparison.
-    if(!a.curve_valid||a.focus_band!=a.selected){
+    const bool minimal=layout.minimal();
+    if(minimal){
+        if(!a.curve_valid)a.focus_band=LJEQ_MAX_BANDS;
+    }else if(!a.curve_valid||a.focus_band!=a.selected){
         a.focus_band=a.selected;
         a.focus_valid=ljeq::band_preview(a.model,a.selected,a.focus_curve);
     }
-    if(!a.curve_valid||(a.show_phase&&!a.curve_has_phase)){
+    const bool phase=a.show_phase&&!minimal;
+    if(resize_curve||!a.curve_valid||(phase&&!a.curve_has_phase)){
         a.curve_valid=a.model.curve(std::span(a.cached_curve).first(n),
-            std::span(a.cached_phase).first(a.show_phase?n:0),&a.curve_cache);
-        a.curve_has_phase=a.show_phase&&a.curve_valid;
+            std::span(a.cached_phase).first(phase?n:0),&a.curve_cache);
+        a.curve_has_phase=phase&&a.curve_valid;
         const auto& s=a.model.draft();
         a.curve_readout=a.curve_valid?ljeq::curve_readout(std::span(a.cached_curve).first(n),s.preamp_db,s.bypass!=0):ljeq::CurveReadout{};
     }
-    if(a.compare_slot&&a.overlay&&a.reference_rate!=a.live_rate){
+    if(!minimal&&a.compare_slot&&a.workspace_view.reference_overlay&&a.reference_rate!=a.live_rate){
         // Compute the other static response once per comparison or rate change.
         // Never send this preview to the audio queue.
         ljeq::EditorModel reference;
@@ -1598,7 +1608,7 @@ const wchar_t* response_mode(const App& a,wchar_t (&label)[64]){
     return label;
 }
 const wchar_t* graph_legend(const App& a,bool abbreviated){
-    if(a.compare_slot&&a.overlay&&a.reference_valid)
+    if(a.compare_slot&&a.workspace_view.reference_overlay&&a.reference_valid)
         return a.editing_a?L"B · Referencia":L"A · Referencia";
     if(abbreviated){
         if(a.show_phase)return L"EQ dB / Fase °";
@@ -1727,7 +1737,9 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         label(frequency,r.x+15,r.y+34,r.w-30,34,fg,F::title,false);
     }
     const auto frame=[&](ljeq::ConsoleRect rect,HWND h){
-        box(rect.x,rect.y+rect.h,rect.w,2,GetFocus()==h?accent:palette::outline);
+        const bool focused=GetFocus()==h;
+        const auto ink=focused&&a.invalid_field==h?palette::warning:focused?accent:palette::outline;
+        box(rect.x,rect.y+rect.h,rect.w,2,ink);
     };
     const HWND editors[]={a.hz,a.gain,chosen.kind==LJEQ_BELL?a.q:a.slope};
     for(unsigned i=0;i<3;++i){
@@ -1777,8 +1789,10 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
             caption(a.editing_a?L"A  ·  En edición":L"B  ·  En edición",info.x,info.y+2,ab_width,accent);
         }
         const auto notice_ink=a.notice_warning?palette::warning:palette::light;
-        caption(a.notice[0]?a.notice:graph_source(a),info.x+ab_width,info.y+2,info.w-ab_width,
-                a.notice[0]?notice_ink:graph_source_color(a));
+        const bool correcting=a.invalid_field&&a.invalid_field==GetFocus()&&a.allowed_range;
+        const auto message=correcting?a.allowed_range:a.notice[0]?a.notice:graph_source(a);
+        const auto ink=correcting?palette::warning:a.notice[0]?notice_ink:graph_source_color(a);
+        caption(message,info.x+ab_width,info.y+2,info.w-ab_width,ink);
         box(margin.x-6,margin.y+4,1,14,grid);
         wchar_t headroom[48]{};
         const bool valid=a.curve_valid&&a.curve_readout.valid&&!s.bypass;
@@ -1838,11 +1852,11 @@ void paint_content(HWND hwnd,App& a,HDC dc){
         DrawTextW(dc,t,-1,&rect,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|(center?DT_CENTER:DT_LEFT));
         if(previous)SelectObject(dc,previous);
     };
-    const bool curve_ready=l.curve_visible()&&ensure_curve(hwnd,a);
+    const bool curve_ready=l.curve_visible()&&ensure_curve(hwnd,a,l);
     paint_console(a,l,box,label);
     if(!l.compact())paint_metrics(a,l,box,label);
     SelectObject(dc,a.caption_font?a.caption_font:GetStockObject(DEFAULT_GUI_FONT));
-    const auto g=geometry(hwnd);
+    const auto g=l.graph();
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     if(right>left&&bottom>top){
         RECT graph{left,top,right,bottom};fill_rect(dc,graph,palette::canvas);
@@ -1885,7 +1899,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
                         SelectObject(dc,previous);DeleteObject(pen);
                     }
                 }
-                if(!l.minimal()&&a.overlay&&a.compare_slot&&a.reference_valid){
+                if(!l.minimal()&&a.workspace_view.reference_overlay&&a.compare_slot&&a.reference_valid){
                     std::array<POINT,1025> ref{};
                     for(unsigned i=0;i<ref.size();++i)
                         ref[i]={left+LONG((right-left)*i/(ref.size()-1)),py(a.reference_curve[i])};
@@ -1969,10 +1983,10 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
         if(style==F::value&&center)c.instrument_number(t,x,y,w,h,ink);
         else c.label(t,x,y,w,h,ink,style,center);
     };
-    const bool curve_ready=l.curve_visible()&&ensure_curve(hwnd,a);
+    const bool curve_ready=l.curve_visible()&&ensure_curve(hwnd,a,l);
     paint_console(a,l,box,label);
     if(!l.compact())paint_metrics(a,l,box,label);
-    const auto g=geometry(hwnd);if(!g.valid())return;
+    const auto g=l.graph();if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     c.box(left,top,right-left,bottom-top,palette::inset);
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
@@ -2020,7 +2034,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
             c.path(isolated,color,true,1.f,.18f);
             c.path(std::span<const D2D1_POINT_2F>(isolated.data(),n),color,false,1.5f,.8f);
         }
-        if(!l.minimal()&&a.overlay&&a.compare_slot&&a.reference_valid){
+        if(!l.minimal()&&a.workspace_view.reference_overlay&&a.compare_slot&&a.reference_valid){
             std::array<D2D1_POINT_2F,1025> ref{};
             for(unsigned i=0;i<ref.size();++i)
                 ref[i]={left+(right-left)*i/(ref.size()-1),py(a.reference_curve[i])};
@@ -2133,12 +2147,21 @@ void edit_field(HWND hwnd,App& a,HWND field){
     else return;
     double value=0;
     if(number(field,value)){
-        if(value==*target){set_text_if_changed(a.edit_hint,edit_hint(a));return;}
+        if(value==*target){
+            if(a.invalid_field){
+                a.invalid_field=nullptr;a.allowed_range=nullptr;InvalidateRect(hwnd,nullptr,FALSE);
+            }
+            set_text_if_changed(a.edit_hint,edit_hint(a));return;
+        }
         *target=value;
         if(field!=a.preamp)band.enabled=1;
         if(commit_band_edit(hwnd,a,settings,a.typing_group!=field,field))return;
     }
     // Keep incomplete/out-of-range text editable; the DSP keeps the last valid value.
+    if(a.invalid_field!=field){
+        a.invalid_field=field;a.allowed_range=range;
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }
     set_text_if_changed(a.edit_hint,range);
 }
 unsigned hit_band(HWND hwnd,const App& a,double x,double y){
@@ -3727,8 +3750,18 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(!a->syncing_fields){a->gain_tracking=false;a->band_tracking=-1;a->dial_tracking=-1;}
         if((id==curve_only_cmd||id==overlay_cmd)&&lp==0){
-            bool& flag=id==curve_only_cmd?a->compact_curve_only:a->overlay;
+            auto& view=a->workspace_view;
+            bool& flag=id==curve_only_cmd?view.curve_only:view.reference_overlay;
             flag=!flag;
+            // Keep F11 usable even if the profile directory is read-only.
+            if(!save_workspace_view(a->session_path,view)){
+                SetWindowTextW(a->status,L"Vista temporal · No se guardaron las preferencias");
+                notify_editor(hwnd,*a,L"Vista temporal · Error de guardado",true);
+            }else if(id==curve_only_cmd&&!studio(hwnd).compact()){
+                notify_editor(hwnd,*a,flag?L"Al reducir se mostrará solo la curva":L"Al reducir se mostrarán las pestañas");
+            }else if(id==overlay_cmd){
+                notify_editor(hwnd,*a,flag?L"Referencia A/B visible al guardar A":L"Referencia A/B oculta");
+            }
             if(auto config=GetSubMenu(a->main_menu(hwnd),3))
                 CheckMenuItem(config,id,MF_BYCOMMAND|(flag?MF_CHECKED:MF_UNCHECKED));
             if(id==curve_only_cmd&&studio(hwnd).compact())layout(hwnd,*a);
@@ -3864,19 +3897,28 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(id>=view_minimal_cmd&&id<=view_restore_cmd&&lp==0){
             if(a->dragging)return 0;
             if(id==view_save_cmd){
-                SetWindowTextW(a->status,write_saved_workspace(a->session_path,a->workspace_view)?L"Mi espacio guardado":L"No se pudo guardar mi espacio");
+                const bool ok=write_saved_workspace(a->session_path,a->workspace_view);
+                const auto message=ok?L"Mi espacio guardado":L"No se pudo guardar mi espacio";
+                SetWindowTextW(a->status,message);notify_editor(hwnd,*a,message,!ok);
                 return 0;
             }
             auto candidate=a->workspace_view;
             if(id==view_restore_cmd){
-                if(!read_saved_workspace(a->session_path,candidate)){SetWindowTextW(a->status,L"No hay un espacio guardado válido");return 0;}
+                if(!read_saved_workspace(a->session_path,candidate)){
+                    SetWindowTextW(a->status,L"No hay un espacio guardado válido");
+                    notify_editor(hwnd,*a,L"No hay un espacio guardado válido",true);return 0;
+                }
             }else{
                 const auto mask=id==view_minimal_cmd?ljeq::workspace_minimal:id==view_balanced_cmd?ljeq::workspace_balanced:ljeq::workspace_professional;
-                candidate=ljeq::workspace_from_mask(mask);
+                candidate=ljeq::workspace_from_mask(mask,a->workspace_view);
             }
-            if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            if(!save_workspace_view(a->session_path,candidate)){
+                SetWindowTextW(a->status,L"No se pudo guardar la apariencia");
+                notify_editor(hwnd,*a,L"No se pudo guardar la apariencia",true);return 0;
+            }
             if(a->workspace_view.spectrum!=candidate.spectrum)clear_spectrum_hold(hwnd,*a);
             a->workspace_view=candidate;
+            if(id==view_restore_cmd)notify_editor(hwnd,*a,L"Mi espacio restaurado");
             layout(hwnd,*a);
             install_main_menu(hwnd,*a);
             InvalidateRect(hwnd,nullptr,FALSE);
@@ -3889,7 +3931,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else if(id==view_meters_cmd)candidate.meters=!candidate.meters;
             else if(id==view_frequencies_cmd)candidate.frequencies=!candidate.frequencies;
             else candidate.gain_labels=!candidate.gain_labels;
-            if(!save_workspace_view(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudo guardar la apariencia");return 0;}
+            if(!save_workspace_view(a->session_path,candidate)){
+                SetWindowTextW(a->status,L"No se pudo guardar la apariencia");
+                notify_editor(hwnd,*a,L"No se pudo guardar la apariencia",true);return 0;
+            }
             if(a->workspace_view.spectrum!=candidate.spectrum)clear_spectrum_hold(hwnd,*a);
             a->workspace_view=candidate;
             layout(hwnd,*a);

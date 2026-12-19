@@ -10,6 +10,22 @@ int main(){
         check(workspace_mask(v)==mask);
         WorkspaceVisibility restored{};check(decode_saved_workspace(v.encode(),restored));
         check(workspace_mask(restored)==mask);check(restored.show_meter(true));
+        check(v.encode().starts_with("LJEQ-VIEW-2\n"));
+        for(bool minimal:{false,true})for(bool overlay:{false,true}){
+            v.curve_only=minimal;v.reference_overlay=overlay;
+            const auto saved=v.encode();
+            check(decode_saved_workspace(saved,restored));
+            check(workspace_mask(restored)==mask&&restored.curve_only==minimal&&restored.reference_overlay==overlay);
+            for(auto preset:{workspace_minimal,workspace_balanced,workspace_professional}){
+                auto next=workspace_from_mask(preset,restored);
+                check(workspace_mask(next)==preset&&next.curve_only==minimal&&next.reference_overlay==overlay);
+            }
+        }
+    }
+    for(auto bad:{"LJEQ-VIEW-3\n0000\n","LJEQ-VIEW-3\n1111x0\n","LJEQ-VIEW-3\n000000\nextra"}){
+        WorkspaceVisibility keep{true,false,true,false,false,true};
+        const auto before=keep.encode();
+        check(!decode_saved_workspace(bad,keep)&&keep.encode()==before);
     }
     for(int bad:{-1,16,100})check(!valid_workspace_mask(bad));
     for(auto raw:{"", "LJEQ-VIEW-1\n00\n", "LJEQ-VIEW-2\n0000\nextra", "LJEQ-VIEW-2\nxx00\n"}){

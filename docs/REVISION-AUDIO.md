@@ -75,3 +75,11 @@ Con VB-CABLE, reproducir una fuente conocida a volumen bajo, desactivar «Escuch
 3. Revisar los cinco menús con ratón y teclado en Full HD, QHD y UHD al 100 %, 125 %, 150 % y 200 %. Comprobar los iconos, el foco, los atajos y el cambio de monitor. Los ensayos geométricos no sustituyen esta revisión.
 4. En Mac, comprobar el aviso de limitación, detener la ruta, desconectar y reconectar el dispositivo y verificar que vuelve la salida original. En iOS, alternar archivos de 22.050 y 48.000 Hz con la banda de 16 kHz realzada, comprobar el volumen y probar interrupciones.
 5. Antes de distribuir, medir latencia, consumo y continuidad durante una sesión prolongada, verificar instalación limpia y recuperación de perfiles, y comprobar firmas y reversión. Esta revisión mantiene el canal de descarga actual.
+
+### Margen de reproducción con realces intensos
+
+En la ruta CABLE y al exportar el perfil activo hacia Equalizer APO, Studio calcula la respuesta conjunta de los filtros activos al iniciar y al enviar cada edición. Usa la frecuencia de muestreo de la ruta, los centros de banda, los extremos y 321 puntos logarítmicos. El cálculo se ejecuta fuera del hilo de audio. Las bandas neutras se omiten en el procesamiento de muestras.
+
+Si el pico estimado supera 0 dB con el preamplificador elegido, se aplica a la copia de reproducción una atenuación adicional con hasta 1 dB de margen. Los canales enlazados comparten el ajuste. En L/R y M/S se mantiene una reducción común limitada por el mínimo de −24 dB de preamp y se respeta el bypass. La curva guardada, el volumen de Windows y los recortes sin realce se conservan. Los realces grandes pueden reducir el nivel global. El indicador Margen de CABLE informa de la atenuación adicional.
+
+La estimación estática no garantiza ausencia de saturación. El limitador de CABLE sigue protegiendo los transitorios. La prueba native_cable_playback combina 50 Hz y 1 kHz, cambia un estante de graves de +18 dB a −18 dB y alterna realces y recortes cada 10 ms. Verifica continuidad de PCM, picos y recuperación del limitador a 44,1, 48, 96 y 192 kHz. No mide el dispositivo físico, su controlador ni el tiempo de recarga de Equalizer APO.

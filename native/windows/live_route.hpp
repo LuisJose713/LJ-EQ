@@ -342,6 +342,7 @@ public:
     }
     void update(const ljeq::AdvancedProfile& profile){playback.update(profile);}
     bool supports_split() const noexcept{return playback.supports_split();}
+    double attenuation_db() const noexcept{return playback.attenuation_db();}
     bool edit_rejected() const noexcept{return playback.edit_rejected();}
     uint64_t requested() const noexcept{return playback.requested();}
     uint64_t processed() const noexcept{return playback.processed();}

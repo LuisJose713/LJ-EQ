@@ -86,11 +86,26 @@ class Engine {
     };
     struct Bank : FilterState {
         Prepared p{};
+        // Keep the original slot indices for checkpoint and prefix replay.
+        // Compile each sparse cascade only once, outside the sample loop.
+        struct Stages {
+            std::array<unsigned,max_bands> index{};
+            unsigned size=0;
+            void bind(const std::array<Coeff,max_bands>& filters,std::size_t count) noexcept {
+                size=0;
+                for(unsigned i=0;i<count;++i)if(filters[i]!=Coeff{})index[size++]=i;
+            }
+        } primary,secondary_stages;
+        void bind(const Prepared& value) noexcept {
+            p=value;
+            primary.bind(p.stages,p.count);
+            if(p.domain!=EqDomain::linked)secondary_stages.bind(p.second,p.second_count);
+        }
         double filter(double x,std::size_t ch) noexcept {
             const bool secondary=ch==1&&p.domain!=EqDomain::linked;
             const auto& stages=secondary?p.second:p.stages;
-            const auto count=secondary?p.second_count:p.count;
-            for(std::size_t i=0;i<count;++i){const auto& c=stages[i];double y=c.b0*x+z1[ch][i];z1[ch][i]=c.b1*x-c.a1*y+z2[ch][i];z2[ch][i]=c.b2*x-c.a2*y;x=y;}
+            const auto& active=secondary?secondary_stages:primary;
+            for(unsigned j=0;j<active.size;++j){const auto i=active.index[j];const auto& c=stages[i];double y=c.b0*x+z1[ch][i];z1[ch][i]=c.b1*x-c.a1*y+z2[ch][i];z2[ch][i]=c.b2*x-c.a2*y;x=y;}
             return x;
         }
         void filter_pair(double l,double r,std::size_t channels,double& first,double& second) noexcept {
@@ -191,7 +206,7 @@ class Engine {
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
         if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
-        dynamic.reset();limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.p=p;next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;
+        dynamic.reset();limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.bind(p);next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;
         history_frames=static_cast<std::size_t>(p.rate/25);
         history_size=((history_frames+stride-1)/stride+1)*stride;
         return true;
@@ -245,7 +260,7 @@ public:
             }
             next.p=p;replay_pending=0;
         }else {
-            next={};next.p=p;
+            next={};next.bind(p);
             replay_limit=adaptive_replay?adaptive_replay_limit(p,channels):replay_per_frame;
             replay_channel=max_channels;
             if(first_same!=second_same){

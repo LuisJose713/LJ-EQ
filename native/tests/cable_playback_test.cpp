@@ -81,6 +81,60 @@ void verify_bridge(unsigned rate){
     REQUIRE(bridge->stats().missing_frames==block+bridge->playback_stats().missing_frames);
     std::cout<<rate<<" Hz: linked, L/R, M/S, bypass, 16 dynamic slots and removal within 0.05 dB\n";
 }
+// Simultaneous bass and vocal tone. A limiter pinned by the boost used
+// to keep attenuating the entire mix well after the cut was committed.
+void verify_extreme_edits(unsigned rate){
+    auto p=flat();
+    EditorModel model;
+    REQUIRE(model.bind(rate,p.first)&&model.new_flat_layout(31));
+    p.first=model.draft();
+    auto& bass=p.first.bands[0];
+    bass={100.,0,1.,.85,LJEQ_LOW,1};
+    CablePlayback player;
+    REQUIRE(player.start(rate,2,p));
+    const unsigned block=rate/100;
+    const WaveFormat format{SampleType::ieee_float,rate,2,32,32,8};
+    auto bridge=std::make_unique<StreamBridge<2,true>>(player.get(),format,format,2*block);
+    std::vector<float> pcm(2*block);
+    std::vector<uint8_t> bytes(8*block);
+    REQUIRE(bridge->push({},2*block,true));
+    for(unsigned n=0;n<160;++n){
+        if(n==20||n==75||n==105||n>=120){
+            bass.gain_db=n==20?18.:n==75?-18.:n==105?0.:(n%2?16.:-16.);
+            REQUIRE(player.update(p)&&p.first.preamp_db==0);
+            if(n==20)REQUIRE(std::abs(player.attenuation_db()-19)<.01);
+            if(n==75||n==105)REQUIRE(player.attenuation_db()==0);
+        }
+        for(unsigned i=0;i<block;++i){
+            const double w=2*std::numbers::pi*(n*block+i)/rate;
+            pcm[2*i]=pcm[2*i+1]=float(.55*std::sin(50*w)+.16*std::sin(1000*w));
+        }
+        REQUIRE(encode_wave_pcm(format,pcm,bytes,block)&&bridge->push(bytes,block));
+        REQUIRE(bridge->pull(bytes,block)==LJEQ_OK&&decode_wave_pcm(format,bytes,pcm,block));
+        double power=0;
+        for(float x:pcm){REQUIRE(std::isfinite(x)&&std::abs(x)<.892);power+=x*x;}
+        if(n>3)REQUIRE(power/pcm.size()>.0001);
+        ljeq_meter_v2 meter{};
+        REQUIRE(ljeq_meter_read_v2(player.get(),&meter,sizeof(meter))==LJEQ_OK);
+        REQUIRE(!meter.audio.clip_blocks);
+        if(n==74||n==79||n==115)REQUIRE(meter.limiter_min_gain>.9999);
+    }
+    REQUIRE(!bridge->playback_stats().missing_frames&&!bridge->stats().dropped_frames);
+    p.first.bands[0].gain_db=0;
+    for(unsigned i:{5u,17u,30u}){
+        auto copy=p;
+        copy.first.bands[i].gain_db=12;
+        REQUIRE(protect_playback(copy,rate)>12.9);
+        REQUIRE(protect_playback(copy,rate)==0);
+        copy.first.bypass=1;
+        REQUIRE(protect_playback(copy,rate)==0);
+    }
+    p.domain=LJEQ_EQ_MS;p.second=p.first;
+    p.first.bands[17].gain_db=10;p.second.preamp_db=-4;
+    REQUIRE(protect_playback(p,rate)>10.9);
+    REQUIRE(std::abs(p.first.preamp_db-p.second.preamp_db-4)<1.e-8);
+    std::cout<<rate<<" Hz: 31 bands, alternating bass edits, no missing or dropped frames, no limiter tail\n";
+}
 void verify_startup(){
     constexpr unsigned block=480,rate=48000;
     const WaveFormat format{SampleType::ieee_float,rate,1,32,32,4};
@@ -229,7 +283,7 @@ int main(int argc,char** argv){
         REQUIRE(argc==1);
         verify_startup();
         verify_control();
-        for(unsigned rate:{44100,48000,96000,192000})verify_bridge(rate);
+        for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);}
         stress();
     }catch(const std::exception& ex){std::cerr<<ex.what()<<'\n';return 1;}
 }

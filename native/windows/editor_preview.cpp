@@ -1249,8 +1249,10 @@ void submit_system_profile(App& a,bool priority=false){
         // The existing publisher still handles every normal edit after lookup.
         if(!identity.empty()&&!a.auto_device_gate.resolved(identity))return;
     }
-    auto data=ljeq::safe_system_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
-    if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage);
+    auto output=advanced(a);
+    ljeq::protect_playback(output,a.live_rate);
+    auto data=ljeq::safe_system_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage);
+    if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     // A temporary audition can also become invalid during a device change.
     // Never retain a previous temporary profile when the new one is rejected.
@@ -3537,6 +3539,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
             report+=L"\r\nDevice notifications: ";
             report+=a.output_watcher&&a.output_watcher->watching()?L"active":L"unavailable";
             report+=L"\r\nDSP requested / processed: "+std::to_wstring(a.live.requested())+L" / "+std::to_wstring(a.live.processed());
+            report+=L"\r\nAutomatic headroom (dB): "+std::to_wstring(a.live.attenuation_db());
             report+=L"\r\nDSP edit rejected: ";report+=a.live.edit_rejected()?L"yes":L"no";
             report+=L"\r\nMissing / dropped / discontinuities: "+std::to_wstring(a.live.missing_frames())+L" / "+std::to_wstring(a.live.dropped_frames())+L" / "+std::to_wstring(a.live.discontinuities());
         }else{
@@ -3906,6 +3909,11 @@ void signal_tick(HWND hwnd,App& a){
                 if(profile.first.bypass)text+=!a.domain?L" · EQ omitido":a.domain==LJEQ_EQ_LR?L" · L omitido":L" · Mid omitido";
                 if(a.domain&&profile.second.bypass)text+=a.domain==LJEQ_EQ_LR?L" · R omitido":L" · Side omitido";
                 if(profile.dynamic_enabled())text+=L" · Dinámica";
+                if(a.live.attenuation_db()>.05){
+                    wchar_t margin[48]{};
+                    swprintf_s(margin,L" · Margen −%.1f dB",a.live.attenuation_db());
+                    text+=margin;
+                }
             }
             if(measured)text+=signal?L" · Señal":L" · Silencio";
             const float gain=a.reading.meter.audio.limiter_min_gain;

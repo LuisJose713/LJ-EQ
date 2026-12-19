@@ -26,9 +26,12 @@ ventana desde el icono junto al reloj o el acceso directo. Si Windows
 no puede mostrar el icono, Studio permanece en la barra de tareas.
 
 Para cerrar el proceso usa Archivo > Salir de LJ-EQ o el menú del icono.
-Salir detiene la ruta de VB-CABLE. Para escuchar sin Studio, pausa la
-música y selecciona una salida física en Windows. Comprueba el volumen
-de esa salida antes de reanudar la reproducción.
+Si Windows usa CABLE Input, Studio intenta transferir el audio a la salida
+física antes de salir. Puede bajar su volumen y conserva el silencio.
+Si Windows rechaza el cambio durante la reproducción, Studio sigue activo.
+Al abrirlo de nuevo intenta retomar CABLE Input cuando la ruta esté lista,
+si Windows sigue usando la misma salida. Puede haber una pausa breve.
+Las aplicaciones fijadas a CABLE Input podrían no seguir el cambio.
 
 Escuchar por la salida predeterminada de Windows
 

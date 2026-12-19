@@ -4,6 +4,26 @@
 using namespace ljeq;
 void check(bool x){if(!x)throw std::runtime_error("route policy regression");}
 int main(){
+    std::wstring media=L"cable",console=L"cable",target=L"speakers";
+    int writes=0;
+    auto read=[&](bool secondary){return secondary?console:media;};
+    auto set=[&](bool secondary){++writes;(secondary?console:media)=target;return true;};
+    check(move_playback(L"cable",target,true,false,read,set)&&writes==2&&media==target&&console==target);
+    check(!move_playback(L"cable",target,true,false,read,set)&&writes==2);
+    media=L"cable";console=L"user choice";
+    check(move_playback(L"cable",target,true,false,read,set)&&writes==3&&console==L"user choice");
+    media=console=L"cable";
+    check(!move_playback(L"cable",target,true,false,read,[](bool){return false;}));
+    auto partial=[&](bool secondary){if(secondary)return false;media=target;return true;};
+    check(!move_playback(L"cable",target,true,false,read,partial));
+    console=media;target=L"cable";
+    check(move_playback(L"speakers",target,true,true,read,partial)&&media==target);
+    check(handoff_level(false,1.f,.7f)==.7f);
+    check(handoff_level(false,.2f,.7f)==.2f);
+    check(handoff_level(false,.2f,.2f)==.2f);
+    check(handoff_level(true,1.f,1.f)==0.f);
+    check(handoff_level(false,0.f,1.f)==0.f);
+    check(!handoff_level(false,1.1f,.5f)&&!handoff_level(false,.5f,-1.f));
     const WaveFormat f{SampleType::ieee_float,48000,2,32,32,8};
     Endpoint in{L"capture-id",L"Cable",Flow::capture,f,true},out{L"render-id",L"Speakers",Flow::render,f,true};
     check(validate_route(in,out,true,true)==RouteError::ok);

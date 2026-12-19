@@ -27,9 +27,9 @@ Reinicia Windows después de instalar el controlador. Con **CABLE Input** como s
 
 **Cerrar la ventana y seguir escuchando.** En uso normal, la **X** y **Alt+F4** dejan Studio en segundo plano. Para abrirlo otra vez, pulsa el icono junto al reloj o ejecuta el acceso directo. Si la bandeja no está disponible, la ventana queda minimizada en la barra de tareas.
 
-**Salir por completo.** Usa **Archivo → Salir de LJ-EQ** o el menú del icono. Salir detiene el envío de audio de VB-CABLE a los parlantes. Si vas a escuchar sin Studio, pausa la música, elige la salida física en Windows y comprueba su volumen antes de reanudar.
+**Salir por completo.** Usa **Archivo → Salir de LJ-EQ** o el menú del icono. Si Windows usa CABLE Input, Studio intenta pasar la reproducción predeterminada a la salida física antes de detener el motor. Conserva el silencio y puede bajar el volumen físico al nivel de CABLE Input. Si Windows rechaza el cambio durante la reproducción, Studio sigue activo y avisa. Al abrirlo otra vez, si sigue seleccionada esa salida, intenta retomar CABLE Input después de arrancar el motor. El cambio usa una interfaz de Windows no documentada y puede causar una pausa breve. Los reproductores fijados a un dispositivo concreto podrían seguir en CABLE Input.
 
-Para reanudar después de detener la ruta, elige **Audio → Ruta de audio → Usar salida automática**. Si eliges una salida física directamente en Windows, Studio sigue esa salida. La selección automática del destino de VB-CABLE no cambia el dispositivo predeterminado de Windows.
+Para reanudar después de detener la ruta, elige **Audio → Ruta de audio → Usar salida automática**. Si eliges una salida física directamente en Windows, Studio sigue esa salida. Los cambios automáticos entre audífonos y parlantes durante la reproducción mantienen CABLE Input como predeterminado.
 
 Equalizer APO sigue disponible como respaldo opcional. Si falta, Setup ofrece su instalador oficial con verificación SHA-256. Una instalación silenciosa de Studio no inicia instaladores de terceros. No se fuerza un reinicio ni se registra el APO experimental. Si falla una descarga, vuelve a ejecutar Setup para reintentar. Desinstalar Studio no elimina los controladores compartidos.
 

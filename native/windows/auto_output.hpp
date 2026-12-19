@@ -84,12 +84,18 @@ inline std::wstring property(IPropertyStore* store,const PROPERTYKEY& key){
 // Only pair a VB-CABLE render and capture from the very same audio adapter.
 // Do not initialize capture clients on microphones or unrelated devices.
 inline Route discover(const std::wstring& current,const std::wstring& cooling_down,
-                      const std::wstring& previous_master,const std::wstring& previous_input){
+                      const std::wstring& previous_master,const std::wstring& previous_input,
+                      const std::wstring& resume_cable={},const std::wstring& resume_from={},bool prefer_current=false){
     Apartment apartment;
     ComPtr<IMMDeviceEnumerator> en;
     Route r;
-    if(FAILED(apartment.hr)||FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,
+    if((FAILED(apartment.hr)&&apartment.hr!=RPC_E_CHANGED_MODE)||FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,
          IID_PPV_ARGS(en.GetAddressOf())))||default_render_id(en.Get(),r.master)!=S_OK)return {};
+    const auto original=r.master;
+    if(!resume_cable.empty()){
+        if(original!=resume_from||original==resume_cable)return {};
+        r.master=resume_cable;
+    }
     ComPtr<IMMDevice> device;
     ComPtr<IPropertyStore> props;
     if(FAILED(en->GetDevice(r.master.c_str(),device.GetAddressOf()))||
@@ -134,6 +140,7 @@ inline Route discover(const std::wstring& current,const std::wstring& cooling_do
     }
     if(capture.empty())return {};
     std::sort(options.begin(),options.end(),[&](const Candidate& a,const Candidate& b){
+        if(prefer_current&&(a.id==current)!=(b.id==current))return a.id==current;
         if(a.rank!=b.rank)return a.rank>b.rank;
         if((a.id==current)!=(b.id==current))return a.id==current;
         return a.id<b.id;
@@ -148,7 +155,7 @@ inline Route discover(const std::wstring& current,const std::wstring& cooling_do
         if(FAILED(inspect(en.Get(),option.id.c_str(),eRender,output))||
            !ljeq::cable_compatible(input.info,output.info))continue;
         std::wstring latest;
-        if(default_render_id(en.Get(),latest)!=S_OK||latest!=r.master)return {};
+        if(default_render_id(en.Get(),latest)!=S_OK||latest!=original)return {};
         r.input=input.info;r.output=output.info;return r;
     }
     return {};

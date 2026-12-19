@@ -16,7 +16,7 @@
 #include "child_layout.hpp"
 #include "system_usage.hpp"
 #include "default_output.hpp"
-#include "auto_output.hpp"
+#include "output_handoff.hpp"
 #include "apo_link.hpp"
 #include "dependency_install.hpp"
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
@@ -495,7 +495,9 @@ struct App {
     studio_ui::StudioTray tray;
     studio_ui::DefaultOutput monitor;
     std::future<studio_ui::auto_output::Route> output_scan;
-    std::wstring auto_output_id,auto_master_id,auto_capture_id;
+    studio_ui::handoff::ReturnPath return_path;
+    bool return_checked=false,return_starting=false;
+    std::wstring live_output_id,auto_output_id,auto_master_id,auto_capture_id;
     bool auto_paused=false;
     std::unique_ptr<studio_ui::auto_output::Watcher> output_watcher;
     ljeq::OutputRecovery output_recovery;
@@ -3168,6 +3170,7 @@ void toggle_signal(HWND hwnd,App& a){
     SetWindowTextW(a.status,L"Prueba interna | Sin reproducción ni captura");
 }
 void finish_route(HWND hwnd,App& a,const wchar_t* message){
+    a.return_starting=false;a.return_path={};a.live_output_id.clear();
     a.auto_output_id.clear();a.auto_master_id.clear();a.auto_capture_id.clear();
     a.output_recovery.next=0;a.stale_output_scan=true;
     clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
@@ -3392,6 +3395,7 @@ void open_cable(HWND hwnd,App& a,const studio_ui::auto_output::Route& route,bool
         a.auto_output_id=route.output.id;a.auto_master_id=route.master;a.auto_capture_id=route.input.id;
     }else a.auto_paused=true;
     const auto& fmt=*route.output.mix;
+    a.live_output_id=route.output.id;
     a.live_device=route.output.name;
     a.live_format=std::to_wstring(fmt.rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
     if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
@@ -3401,7 +3405,19 @@ void automatic_output_tick(HWND hwnd,App& a){
     if(!a.background_services||a.native_lab||a.auto_paused||a.session.running()||
        a.dependency_prompt||a.dependency.running()||!IsWindowEnabled(hwnd))return;
     const bool following=!a.auto_output_id.empty();
-    if(!following&&(a.live.active()||!a.monitor.cable_default()))return;
+    if(a.return_starting)return;
+    if(!a.return_checked&&!following&&!a.live.active()){
+        const auto id=a.monitor.read().id;
+        if(id.empty())return;
+        a.return_checked=true;
+        try{
+            auto saved=studio_ui::handoff::previous(a.session_path);
+            if(!saved.cable.empty()&&saved.physical==id&&saved.cable!=id)a.return_path=std::move(saved);
+            else if(!saved.cable.empty())studio_ui::handoff::forget(a.session_path);
+        }catch(...){}
+    }
+    const bool returning=!a.return_path.cable.empty();
+    if(!following&&(a.live.active()||(!returning&&!a.monitor.cable_default())))return;
     if(following&&!a.live.active())return; // signal_tick owns worker failure cleanup
     const auto now=GetTickCount64();
     try{
@@ -3415,12 +3431,21 @@ void automatic_output_tick(HWND hwnd,App& a){
             if(!recovery.begin(now,following,a.output_watcher->watching()))return;
             a.stale_output_scan=false;
             a.output_scan=std::async(std::launch::async,studio_ui::auto_output::discover,
-                                     a.auto_output_id,recovery.unavailable,a.auto_master_id,a.auto_capture_id);
+                                     a.auto_output_id,recovery.unavailable,a.auto_master_id,a.auto_capture_id,
+                                     a.return_path.cable,a.return_path.physical,false);
             return;
         }
         if(a.output_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
         const auto route=a.output_scan.get();
         if(a.stale_output_scan){recovery.next=0;return;}
+        if(returning){
+            const auto saved=a.return_path;
+            a.return_path={};
+            if(route.master!=saved.cable||route.output.id.empty()||a.monitor.read().id!=saved.physical)return;
+            open_cable(hwnd,a,route,true);
+            if(a.live.active()){a.return_path=saved;a.return_starting=true;}
+            return;
+        }
         if(route.unchanged){
             if(!route.blocked_present)recovery.unavailable.clear();
             return;
@@ -3516,6 +3541,17 @@ void signal_tick(HWND hwnd,App& a){
         finish_route(hwnd,a,text);return;
     }
     if(a.live.active()){
+        if(a.return_starting&&a.live.status()==LR::State::playing){
+            bool switched=false;
+            try{
+                studio_ui::handoff::Defaults system;
+                const auto& saved=a.return_path;
+                switched=system.connect()&&system.move(saved.physical,saved.cable,saved.console,true);
+                if(switched)studio_ui::handoff::forget(a.session_path);
+            }catch(...){}
+            a.return_starting=false;a.return_path={};
+            if(!switched){finish_route(hwnd,a,L"Salida directa de Windows");return;}
+        }
         // The live worker owns playback and continuity supervision. Keep the
         // timer and failure handling, but skip hidden-window meter snapshots,
         // status formatting and repaint requests. Restore resumes on the next tick.
@@ -3598,15 +3634,20 @@ void quit_editor(HWND hwnd,App& a){
         notify_editor(hwnd,a,L"No se pudieron guardar los perfiles Hi-Fi",true);
         return;
     }
-    if(!a.native_lab&&(a.live.active()||a.monitor.cable_default()||!a.auto_output_id.empty())){
-        if(studio_ui::message(hwnd,L"Salir de LJ-EQ",
-            L"Al salir se detendrá la ruta de audio. Si Windows usa CABLE Input, la música seguirá avanzando en silencio. "
-            L"Para seguir escuchando, usa la X y deja el ecualizador en segundo plano.",
-            L"Salir de LJ-EQ",L"Cancelar",true)!=IDYES)return;
-    }
     if(!save_session(a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",
         L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",
         L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return;
+    if(a.background_services&&!a.native_lab){
+        bool ready=false;
+        try{
+            ready=studio_ui::handoff::leave(a.session_path,a.live_output_id,
+                a.live.active()||a.monitor.cable_default()||!a.auto_output_id.empty());
+        }catch(...){}
+        if(!ready){
+            notify_editor(hwnd,a,L"Windows no confirmó el cambio de salida. LJ-EQ sigue activo para conservar el audio.",true);
+            return;
+        }
+    }
     DestroyWindow(hwnd);
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){

@@ -54,6 +54,21 @@ inline float cable_gain(bool muted,float scalar,float decibels) noexcept {
     // A driver may report a fixed 0 dB even as its scalar changes.
     return std::min(scalar,std::pow(10.f,std::min(0.f,decibels)/20.f));
 }
+// The console may track multimedia automatically. Only move it explicitly
+// while it is still on the original endpoint. On resume, never stop a
+// working bridge just because the secondary role stayed on speakers.
+template<class Read,class Set>
+bool move_playback(const std::wstring& from,const std::wstring& to,bool console,bool resuming,Read read,Set set){
+    if(from.empty()||to.empty()||from==to||read(false)!=from)return false;
+    if(!set(false))return false;
+    if(console&&read(true)==from)set(true);
+    return read(false)==to&&(resuming||!console||read(true)!=from);
+}
+// Absolute ceiling on exit. Repeated transfers must never ratchet levels down.
+inline std::optional<float> handoff_level(bool muted,float source,float target) noexcept {
+    if(!std::isfinite(source)||!std::isfinite(target)||source<0||source>1||target<0||target>1)return {};
+    return muted?0.f:std::min(source,target);
+}
 // Do not interrupt a working fallback to retry the same unavailable output.
 // If there is no working stream, allow a bounded periodic retry instead.
 struct OutputRecovery {

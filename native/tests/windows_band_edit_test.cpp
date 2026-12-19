@@ -491,6 +491,24 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(!(peaks()&MF_CHECKED),"remove peak trace");
         SendMessageW(window,WM_MEASUREITEM,0,reinterpret_cast<LPARAM>(&foreign_measure));
         SendMessageW(window,WM_DRAWITEM,0,reinterpret_cast<LPARAM>(&foreign_draw));
+        {
+            auto presets=GetDlgItem(window,113),mode=GetDlgItem(window,122);
+            const auto count=SendMessageW(presets,CB_GETCOUNT,0,0);
+            const auto saved=value(GetDlgItem(window,108));
+            SendMessageW(window,WM_COMMAND,6352,0);
+            check(value(mode)==L"EQ M/S"&&SendMessageW(presets,CB_GETCURSEL,0,0)==count-10,
+                  "deep hip-hop scene from the Audio menu");
+            check(value(GetDlgItem(window,103))==L"85"&&value(GetDlgItem(window,104))==L"4",
+                  "hip-hop focuses the editable bass shelf");
+            select(window,113,int(count-1));
+            check(value(GetDlgItem(window,123))==L"Side"&&value(GetDlgItem(window,103))==L"8800",
+                  "wide scene from the profile picker");
+            SendMessageW(window,WM_COMMAND,400,0);
+            check(value(GetDlgItem(window,103))==L"85","undo scene selection");
+            SendMessageW(window,WM_COMMAND,400,0);
+            check(value(mode)==L"EQ estéreo"&&value(GetDlgItem(window,108))==saved,
+                  "scene undo restores linked stereo and preamp");
+        }
         select(window,113,2); // Rock
         for(unsigned i=0;i<16;++i)check(!GetDlgItem(window,200+i),"no duplicate band cards");
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103);

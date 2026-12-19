@@ -121,6 +121,21 @@ Selecciona Master o el altavoz para editar su curva. Cambiar entre perfiles
 de Hi-Fi conserva la ecualización estéreo de Windows. La vista calcula la
 respuesta a 48 kHz y guarda borradores locales sin abrir salidas físicas.
 
+Escenas de escucha
+
+En Audio > Escenas de escucha elige Hip-hop profundo, Cine y diálogos,
+Voz cercana o Escena amplia y una intensidad (Suave, Media o Intensa).
+También están al final del selector de perfiles. Cada escena sustituye la
+curva estática y permite editar el centro (Mid) y los laterales (Side).
+Escena amplia concentra la ampliación en medios y agudos. Usa una señal
+estéreo. Una grabación mono no adquiere canales adicionales.
+
+Se calcula un preamp común para los dos canales con 1 dB de margen
+estimado y se conserva una atenuación previa mayor. Cambiar de intensidad
+reconstruye los filtros. Puedes guardar el resultado como perfil o deshacer
+cada cambio desde Herramientas. Para aplicarlo, usa EQ enlazado o M/S,
+balance centrado, amplitud al 100 %, sin bypass ni dinámica activa.
+
 Edición y actualizaciones
 
 Pasa el cursor por la línea entre dos puntos para ver la frecuencia y la

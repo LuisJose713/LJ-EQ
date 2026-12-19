@@ -50,6 +50,7 @@
 #include <ljeq/equipment_presets.hpp>
 #include <ljeq/vocal_presets.hpp>
 #include <ljeq/crossfeed_profile.hpp>
+#include <ljeq/listening_scene.hpp>
 #include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
 #include "dynamic_dialog.hpp"
@@ -81,6 +82,9 @@ namespace palette=studio_ui::palette;
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,gain_slider_id=126;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43,notice_timer=44;
 constexpr UINT curve_only_cmd=6342,overlay_cmd=6343;
+constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
+constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
+static_assert(scene_base+scene_count<=6400);
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 // Shortcuts are application-local, never global OS hooks.
 struct ShortcutAction {UINT command;const wchar_t* name;char initial;};
@@ -662,6 +666,13 @@ bool install_main_menu(HWND hwnd,App& a){
         (!a.advisor_visible||(separate(tools)&&item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok)ok=AppendMenuW(file,MF_SEPARATOR,0,nullptr)&&item(file,studio_ui::exit_studio,L"Salir de LJ-EQ");
+    if(ok){
+        auto scenes=group(audio,L"Escenas de escucha");ok=scenes!=nullptr;
+        for(unsigned i=0;ok&&i<ljeq::listening_scenes.size();++i){
+            auto scene=group(scenes,ljeq::listening_scenes[i].name);ok=scene!=nullptr;
+            for(unsigned k=0;ok&&k<scene_steps;++k)ok=item(scene,scene_base+i*scene_steps+k,ljeq::scene_levels[k]);
+        }
+    }
     if(ok)ok=separate(audio)&&AppendMenuW(audio,MF_STRING|(a.auto_device_profiles?MF_CHECKED:0)|
         (a.background_services&&!a.native_lab?0:MF_GRAYED),auto_device_profile_cmd,L"Cargar perfil por dispositivo automáticamente")!=FALSE;
     if(ok){
@@ -960,6 +971,7 @@ bool number(HWND h,double& value){
 constexpr unsigned music_count=static_cast<unsigned>(ljeq::music_presets.size());
 constexpr unsigned normal_presets=music_count+static_cast<unsigned>(ljeq::equipment_presets.size());
 constexpr unsigned total_presets=normal_presets+10;
+constexpr unsigned first_scene=total_presets+1;
 bool apply_named_preset(ljeq::EditorModel& m,unsigned index){
     if(index==0||index>normal_presets)return false;
     return index<=music_count?ljeq::apply_music_preset(m,index-1):ljeq::apply_equipment_preset(m,index-1-music_count);
@@ -1312,6 +1324,10 @@ bool create(HWND hwnd,App& a){
     for(unsigned i=1;i<=total_presets;++i){
         const auto name=(i<=music_count||i>normal_presets?std::wstring{}:std::wstring(L"Equipo: "))+preset_name(i);
         SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
+    }
+    for(const auto& scene:ljeq::listening_scenes)for(const auto* level:ljeq::scene_levels){
+        const auto name=std::wstring(scene.name)+L" · "+level;
+        if(SendMessageW(a.preset,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()))<0)return false;
     }
     a.kind=control(hwnd,L"COMBOBOX",L"",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_TABSTOP,kind_id);
     auto edit=[&](UINT id){return control(hwnd,L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,id);};
@@ -2352,6 +2368,39 @@ void paint(HWND hwnd,App& a){
         }
     }
     EndPaint(hwnd,&ps);
+}
+void choose_listening_scene(HWND hwnd,App& a,unsigned offset){
+    const auto reject=[&](const wchar_t* reason){
+        set_combo_if_changed(a.preset,a.active_preset);
+        notify_editor(hwnd,a,reason,true);
+    };
+    if(offset>=scene_count)return;
+    if(a.native_lab||a.session.running()||a.solo||a.audio_probe||
+       (a.live.active()?!a.live.supports_split():a.monitor.running()&&a.output_channels!=2)){
+        reject(L"Las escenas requieren una salida estéreo sin pruebas activas");return;
+    }
+    const auto scene=offset/scene_steps,level=offset%scene_steps;
+    const auto source=advanced(a);
+    if(source.first.bypass||(source.domain&&source.second.bypass)){
+        reject(L"Activa el EQ antes de aplicar una escena");return;
+    }
+    if(source.dynamic_enabled()){
+        reject(L"Desactiva la EQ dinámica para usar escenas");return;
+    }
+    ljeq::AdvancedProfile next{};
+    if(!ljeq::listening_scene(source,a.live_rate,scene,level,next)){
+        reject(L"Usa EQ enlazado o M/S con balance centrado y amplitud al 100 %");return;
+    }
+    const auto before=snapshot(a);
+    const EditSnapshot target{next.active?next.second:next.first,next.active?next.second_selected:next.first_selected,
+        next.active?next.first:next.second,next.active?next.first_selected:next.second_selected,next.domain,next.active,next.dynamic};
+    if(!restore(a,target)){reject(L"Escena incompatible con el formato actual");return;}
+    a.history.record(before);a.active_preset=first_scene+offset;a.saved_name.clear();
+    refresh(hwnd,a);
+    wchar_t message[128]{};
+    swprintf_s(message,L"%ls · %ls · M/S · Preamp %+.1f dB",ljeq::listening_scenes[scene].name,
+               ljeq::scene_levels[level],next.first.preamp_db);
+    SetWindowTextW(a.status,message);notify_editor(hwnd,a,message);
 }
 bool commit_band_edit(HWND hwnd,App& a,const ljeq_settings_v1& settings,bool record,HWND typing=nullptr){
     const auto before=snapshot(a);
@@ -3998,6 +4047,14 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 CheckMenuItem(menu,command,MF_BYCOMMAND|(on?MF_CHECKED:MF_UNCHECKED));
             };
             mark(phase_id,a->show_phase);mark(bypass_id,a->model.draft().bypass!=0);
+        }else if(!HIWORD(lp)&&menu){
+            const auto first=GetMenuItemID(menu,0);
+            if(first>=scene_base&&first<scene_base+scene_count){
+                for(unsigned i=0;i<scene_steps;++i){
+                    const bool selected=a->active_preset==first_scene+(first-scene_base)+i;
+                    CheckMenuItem(menu,first+i,MF_BYCOMMAND|(selected?MF_CHECKED:MF_UNCHECKED));
+                }
+            }
         }
         break;
     }
@@ -4260,6 +4317,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(!save_shortcuts(a->session_path,candidate)){SetWindowTextW(a->status,L"No se pudieron guardar los atajos");return 0;}
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
+        }
+        if(id>=scene_base&&id<scene_base+scene_count&&!lp){
+            choose_listening_scene(hwnd,*a,id-scene_base);return 0;
         }
         if(id>=crossfeed_base&&id<crossfeed_base+3&&lp==0){
             // Never interrupt tests, auditions or the running native lab.
@@ -4585,6 +4645,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 set_combo_if_changed(a->preset,a->active_preset);return 0;
             }
             const auto index=SendMessageW(a->preset,CB_GETCURSEL,0,0);
+            if(index>=first_scene&&index<first_scene+scene_count){
+                choose_listening_scene(hwnd,*a,static_cast<unsigned>(index)-first_scene);return 0;
+            }
             if(index>=normal_presets+3&&index<=total_presets){
                 // Never switch a running native laboratory or unsupported live route.
                 ljeq::AdvancedProfile p{};

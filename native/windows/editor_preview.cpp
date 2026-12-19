@@ -220,7 +220,28 @@ COLORREF tint(COLORREF c,COLORREF base,int percent){
 }
 // Keep native menu interaction, but render the application palette ourselves.
 // Original strings remain in the menu for accessibility and inspection.
-struct MenuPaintItem {std::wstring label;bool bar=false,submenu=false;int glyph=-1;mutable UINT measured_width=0;};
+struct MenuLabel {std::wstring text,shortcut;UINT32 mnemonic=UINT32(-1);};
+MenuLabel menu_label(const std::wstring& raw){
+    MenuLabel result;
+    for(size_t i=0;i<raw.size();++i){
+        if(raw[i]==L'\t'){result.shortcut=raw.substr(i+1);break;}
+        if(raw[i]==L'&'&&i+1<raw.size()){
+            if(raw[i+1]==L'&'){result.text+=L'&';++i;continue;}
+            if(result.mnemonic==UINT32(-1))result.mnemonic=static_cast<UINT32>(result.text.size());
+            continue;
+        }
+        result.text+=raw[i];
+    }
+    return result;
+}
+struct MenuPaintItem {
+    std::wstring label;
+    MenuLabel parts;
+    bool bar=false,submenu=false;
+    int glyph=-1;
+    mutable UINT measured_width=0;
+    mutable float key_width=-1;
+};
 using MenuPaintItems=std::vector<std::unique_ptr<MenuPaintItem>>;
 const MenuPaintItem* owned_menu_item(ULONG_PTR data,const MenuPaintItems& owned,const MenuPaintItems* pending=nullptr){
     if(!data)return nullptr;
@@ -239,7 +260,7 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
         MENUITEMINFOW mi{};mi.cbSize=sizeof(mi);mi.fMask=MIIM_FTYPE|MIIM_SUBMENU|MIIM_STRING;mi.dwTypeData=label;mi.cch=255;
         if(!GetMenuItemInfoW(menu,i,TRUE,&mi))return false;
         if(mi.fType&MFT_SEPARATOR)continue;
-        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;data->glyph=bar?i:-1;
+        auto data=std::make_unique<MenuPaintItem>();data->label=label;data->parts=menu_label(data->label);data->bar=bar;data->submenu=mi.hSubMenu!=nullptr;data->glyph=bar?i:-1;
         auto* ptr=data.get();items.push_back(std::move(data));
         MENUITEMINFOW style{};style.cbSize=sizeof(style);style.fMask=MIIM_FTYPE|MIIM_DATA;
         style.fType=mi.fType|MFT_OWNERDRAW;style.dwItemData=reinterpret_cast<ULONG_PTR>(ptr);
@@ -250,20 +271,6 @@ bool theme_menu(HMENU menu,HBRUSH bar_background,HBRUSH popup_background,MenuPai
 }
 int menu_px(HWND hwnd,int n){return MulDiv(n,GetDpiForWindow(hwnd)?GetDpiForWindow(hwnd):96,96);}
 using ljeq::MenuStyle;
-struct MenuLabel {std::wstring text,shortcut;UINT32 mnemonic=UINT32(-1);};
-MenuLabel menu_label(const std::wstring& raw){
-    MenuLabel result;
-    for(size_t i=0;i<raw.size();++i){
-        if(raw[i]==L'\t'){result.shortcut=raw.substr(i+1);break;}
-        if(raw[i]==L'&'&&i+1<raw.size()){
-            if(raw[i+1]==L'&'){result.text+=L'&';++i;continue;}
-            if(result.mnemonic==UINT32(-1))result.mnemonic=static_cast<UINT32>(result.text.size());
-            continue;
-        }
-        result.text+=raw[i];
-    }
-    return result;
-}
 studio_ui::Canvas& menu_canvas(){static thread_local studio_ui::Canvas canvas;return canvas;}
 // A single regular-weight type scale for the menu and its drop-downs.
 HFONT menu_font(HWND hwnd,bool){
@@ -273,11 +280,12 @@ bool measure_menu(HWND hwnd,MEASUREITEMSTRUCT& m,const MenuPaintItems& owned,con
     if(m.CtlType!=ODT_MENU)return false;
     const auto* data=owned_menu_item(m.itemData,owned,pending);if(!data)return false;
     const auto& item=*data;
-    const auto label_text=menu_label(item.label);
+    const auto& label_text=item.parts;
     float label_width=0,shortcut_width=0;
     auto& canvas=menu_canvas();
     if(canvas.menu_measure(label_text.text.c_str(),static_cast<UINT32>(label_text.text.size()),label_width)&&
        (label_text.shortcut.empty()||canvas.menu_measure(label_text.shortcut.c_str(),static_cast<UINT32>(label_text.shortcut.size()),shortcut_width))){
+        item.key_width=shortcut_width;
         m.itemWidth=static_cast<UINT>(menu_px(hwnd,MenuStyle::width(item.bar,label_width,shortcut_width)));
         item.measured_width=m.itemWidth;
         m.itemHeight=static_cast<UINT>(menu_px(hwnd,MenuStyle::height(item.bar)));return true;
@@ -345,7 +353,7 @@ bool paint_menu_d2d(HWND hwnd,const DRAWITEMSTRUCT& d,const MenuPaintItem& item)
     const COLORREF text_color=disabled?palette::disabled:highlighted?palette::light:palette::silver;
     canvas.clear(background);
     if(highlighted){const float inset=item.bar?2.f:4.f;canvas.menu_fill(inset,1.5f,width-2.f*inset,height-3.f,highlight,4.f);}
-    const auto label=menu_label(item.label);
+    const auto& label=item.parts;
     BOOL always_cues=FALSE;
     if(item.bar)SystemParametersInfoW(SPI_GETKEYBOARDCUES,0,&always_cues,0);
     const bool hide_cues=ljeq::hide_mnemonics(item.bar,always_cues!=FALSE,(GetKeyState(VK_MENU)&0x8000)!=0,(d.itemState&ODS_NOACCEL)!=0);
@@ -356,15 +364,27 @@ bool paint_menu_d2d(HWND hwnd,const DRAWITEMSTRUCT& d,const MenuPaintItem& item)
         paint_menu_vector(canvas,shift+MenuStyle::inset+(MenuStyle::icon_size-size)*.5f,(height-size)*.5f,size,item.glyph,
             disabled?palette::disabled:highlighted?text_color:palette::muted,highlighted?highlight:background);
     }
-    float shortcut_width=0;
-    bool ok=label.shortcut.empty()||canvas.menu_measure(label.shortcut.c_str(),static_cast<UINT32>(label.shortcut.size()),shortcut_width);
+    // Cache the shortcut width in DIPs. Rebuilding the menu for a new
+    // binding or monitor also rebuilds the parsed strings and measurements.
+    bool ok=true;
+    if(!label.shortcut.empty()&&item.key_width<0)
+        ok=canvas.menu_measure(label.shortcut.c_str(),static_cast<UINT32>(label.shortcut.size()),item.key_width);
+    const float shortcut_width=std::max(0.f,item.key_width);
     const float label_width=width-left-right-(label.shortcut.empty()?0.f:shortcut_width+static_cast<float>(MenuStyle::shortcut_gap));
     ok=canvas.menu_text(label.text.c_str(),static_cast<UINT32>(label.text.size()),left,0,label_width,height,text_color,false,hide_cues?UINT32(-1):label.mnemonic)&&ok;
-    if(!label.shortcut.empty())ok=canvas.menu_text(label.shortcut.c_str(),static_cast<UINT32>(label.shortcut.size()),width-right-shortcut_width-1.f,0,shortcut_width+1.f,height,disabled?palette::disabled:muted,true)&&ok;
+    if(!label.shortcut.empty()&&ok){
+        const float key_x=width-right-shortcut_width;
+        const float key_h=std::min(float(MenuStyle::key_height),height-4.f);
+        canvas.menu_fill(key_x-MenuStyle::key_padding,(height-key_h)*.5f,
+            shortcut_width+2.f*MenuStyle::key_padding,key_h,highlighted?palette::inset:palette::raised,4.f);
+        ok=canvas.menu_text(label.shortcut.c_str(),static_cast<UINT32>(label.shortcut.size()),
+            key_x-1.f,0,shortcut_width+1.f,height,disabled?palette::disabled:highlighted?palette::light:muted,true);
+    }
     if(!item.bar&&(d.itemState&ODS_CHECKED)){
         const float mid=height*.5f;
         const std::array<D2D1_POINT_2F,3> check{{{9.f,mid},{12.f,mid+3.f},{18.f,mid-3.f}}};
-        canvas.menu_path(check,accent,1.4f);
+        canvas.menu_fill(5.f,mid-8.f,17.f,16.f,disabled?palette::raised:palette::active,4.f);
+        canvas.menu_path(check,disabled?palette::disabled:accent,1.6f);
     }
     // USER32 owns the submenu arrow and menu window boundary. Keep native
     // input, focus and accessibility; fall back to GDI if the D2D target fails.
@@ -426,9 +446,20 @@ bool draw_menu(HWND hwnd,const DRAWITEMSTRUCT& d,HBRUSH bar_background,HBRUSH po
     const UINT flags=DT_SINGLELINE|DT_VCENTER|(hide_cues?DT_HIDEPREFIX:0);
     if(tab==std::wstring::npos)DrawTextW(dc,item.label.c_str(),-1,&r,flags|DT_LEFT);
     else{
-        DrawTextW(dc,item.label.c_str(),static_cast<int>(tab),&r,flags|DT_LEFT);
-        SetTextColor(dc,disabled?palette::disabled:muted);
-        DrawTextW(dc,item.label.c_str()+tab+1,-1,&r,flags|DT_RIGHT);
+        RECT key=r;
+        DrawTextW(dc,item.label.c_str()+tab+1,-1,&key,DT_SINGLELINE|DT_CALCRECT|DT_NOPREFIX);
+        const int key_width=key.right-key.left;
+        key=r;key.left=key.right-key_width;
+        RECT face=key;
+        InflateRect(&face,menu_px(hwnd,MenuStyle::key_padding),0);
+        const int mid=(key.top+key.bottom)/2;
+        const auto half=std::min(menu_px(hwnd,MenuStyle::key_height/2),std::max(1,int(key.bottom-key.top)/2-2));
+        face.top=mid-half;face.bottom=mid+half;
+        studio_ui::chrome::fill(dc,face,highlighted?palette::inset:palette::raised);
+        r.right=key.left-menu_px(hwnd,MenuStyle::shortcut_gap);
+        DrawTextW(dc,item.label.c_str(),static_cast<int>(tab),&r,flags|DT_LEFT|DT_END_ELLIPSIS);
+        SetTextColor(dc,disabled?palette::disabled:highlighted?palette::light:muted);
+        DrawTextW(dc,item.label.c_str()+tab+1,-1,&key,DT_SINGLELINE|DT_VCENTER|DT_RIGHT|DT_NOPREFIX);
     }
     if(!item.bar&&(d.itemState&ODS_CHECKED)){
         RECT mark=d.rcItem;mark.right=mark.left+menu_px(hwnd,MenuStyle::popup_left);
@@ -614,20 +645,22 @@ bool install_main_menu(HWND hwnd,App& a){
         }
         return AppendMenuW(parent,MF_STRING,command,label.c_str())!=FALSE;
     };
+    const auto separate=[](HMENU parent){return AppendMenuW(parent,MF_SEPARATOR,0,nullptr)!=FALSE;};
     HMENU file=group(root,L"&Archivo"),audio=group(root,L"A&udio"),tools=group(root,L"&Herramientas"),
           config=group(root,L"&Configuración"),help=group(root,L"A&yuda");
     bool ok=file&&audio&&tools&&config&&help;
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
-        item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
-        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
+        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&
+        separate(audio)&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
-        item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
+        separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
-        (!a.advisor_visible||(item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
+        (!a.advisor_visible||(separate(tools)&&item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok)ok=AppendMenuW(file,MF_SEPARATOR,0,nullptr)&&item(file,studio_ui::exit_studio,L"Salir de LJ-EQ");
-    if(ok)ok=AppendMenuW(audio,MF_STRING|(a.auto_device_profiles?MF_CHECKED:0)|
+    if(ok)ok=separate(audio)&&AppendMenuW(audio,MF_STRING|(a.auto_device_profiles?MF_CHECKED:0)|
         (a.background_services&&!a.native_lab?0:MF_GRAYED),auto_device_profile_cmd,L"Cargar perfil por dispositivo automáticamente")!=FALSE;
     if(ok){
         auto crossfeed=group(audio,L"Crossfeed · Audífonos");ok=crossfeed!=nullptr;
@@ -646,6 +679,9 @@ bool install_main_menu(HWND hwnd,App& a){
             spectrum_peak_cmd,L"Retener picos del espectro · 1,5 s")!=FALSE;
         if(ok)ok=AppendMenuW(config,MF_STRING|(a.preferences.auto_updates?MF_CHECKED:0),auto_updates_cmd,L"Buscar actualizaciones automáticamente")!=FALSE;
         if(ok&&a.background_services&&!a.native_lab)ok=AppendMenuW(config,MF_STRING|(studio_ui::startup::enabled()?MF_CHECKED:0),startup_cmd,L"Iniciar con Windows · minimizado")!=FALSE;
+    }
+    if(ok){
+        ok=separate(config);
     }
     if(ok){
         auto appearance=group(config,L"Color de las bandas");ok=appearance!=nullptr;
@@ -934,6 +970,15 @@ const wchar_t* precision_name(unsigned i,const ljeq_band_v1& b) noexcept {
     return i==0?L"Frecuencia":i==1?L"Ganancia":b.kind==LJEQ_BELL?L"Q":L"Pendiente";
 }
 ljeq::StudioLayout studio(HWND hwnd);
+void sync_frequency_label(App& a,unsigned i,const ljeq::ConsoleLayout& c){
+    const auto& s=a.model.draft();
+    const auto& b=s.bands[i];
+    wchar_t value[32]{};
+    if(!a.workspace_view.frequencies)swprintf_s(value,L"%02u",i+1);
+    else if(b.hz>=1000.)swprintf_s(value,c.lane(i,s.count).w<50?L"%.2gk":L"%.3gk",b.hz/1000.);
+    else swprintf_s(value,L"%.0f",b.hz);
+    if(a.band_values[i])set_text_if_changed(a.band_values[i],value);
+}
 void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     if(!a.status)return;
     const auto c=studio(GetParent(a.status)).console();
@@ -963,11 +1008,7 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
         const bool changed=(IsWindowEnabled(h)!=FALSE)!=enabled;
         if(changed)EnableWindow(h,enabled);
         if((IsWindowEnabled(label)!=FALSE)!=(!a.solo&&!a.audio_probe))EnableWindow(label,!a.solo&&!a.audio_probe);
-        wchar_t value[32]{};
-        if(!a.workspace_view.frequencies)swprintf_s(value,L"%02u",i+1);
-        else if(b.hz>=1000.)swprintf_s(value,c.lane(i,s.count).w<50?L"%.2gk":L"%.3gk",b.hz/1000.);
-        else swprintf_s(value,L"%.0f",b.hz);
-        set_text_if_changed(label,value);
+        sync_frequency_label(a,i,c);
         if(reflow||changed||palette_changed||((i==a.selected)!=(i==a.bank_selection))){
             InvalidateRect(h,nullptr,FALSE);InvalidateRect(label,nullptr,FALSE);
         }
@@ -2305,7 +2346,7 @@ void finish_graph_drag(HWND hwnd,App& a){
     if(!a.dragging)return;
     a.dragging=false;
     if(GetCapture()==hwnd)ReleaseCapture();
-    // The final pointer position already went through refresh. Promote the
+    // The final pointer position is already in the model. Promote the
     // external write or retry a pending native edit without duplicating CAPX.
     if(a.drag_recorded)submit_system_profile(a,true);
     InvalidateRect(hwnd,nullptr,FALSE);
@@ -2363,24 +2404,43 @@ void drag_visual_tick(HWND hwnd,App& a){
     InvalidateRect(hwnd,nullptr,FALSE);
     UpdateWindow(hwnd);
 }
-// The first tick selected the band, updated history and synced the bank.
-// While that same thumb is moving, only its gain can change. Publish every
-// value immediately, even between display frames. Let Windows coalesce
-// the curve repaint, and never drive the captured thumb from the model.
-bool continue_band_gain(HWND hwnd,App& a,const ljeq_settings_v1& settings){
+// The first accepted edit already recorded undo, selected the custom
+// preset and refreshed the controls. Subsequent samples publish immediately.
+// Only mirror the fields that changed, never write back to the captured thumb.
+enum class MovingControl { node, dial, fader, preamp };
+bool continue_gesture(HWND hwnd,App& a,const ljeq_settings_v1& settings,MovingControl source){
+    const auto index=a.selected;
+    const auto before=a.model.draft().bands[index];
     if(!a.model.edit(settings))return false;
     publish_editor_change(a,nullptr);
-    const double gain=settings.bands[a.selected].gain_db;
+    const auto& b=settings.bands[index];
     a.syncing_fields=true;
-    set_number(a.gain,gain);
-    if(const auto dial=a.precision_dials[1]){
-        const int tick=ljeq::dial_ticks-ljeq::dial_position(ljeq::DialKind::gain,gain);
-        SendMessageW(dial,TBM_SETPOS,FALSE,tick);
-        InvalidateRect(dial,nullptr,FALSE);
+    const auto mirror_dial=[&](unsigned i,double value){
+        const auto h=a.precision_dials[i];
+        if(!h||source==MovingControl::dial)return;
+        const auto tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),value);
+        SendMessageW(h,TBM_SETPOS,FALSE,tick);InvalidateRect(h,nullptr,FALSE);
+    };
+    if(source==MovingControl::preamp)set_number(a.preamp,settings.preamp_db);
+    if(before.hz!=b.hz){
+        set_number(a.hz,b.hz);mirror_dial(0,b.hz);
+        sync_frequency_label(a,index,studio(hwnd).console());
     }
+    if(before.gain_db!=b.gain_db){
+        set_number(a.gain,b.gain_db);mirror_dial(1,b.gain_db);
+        if(const auto slider=a.band_faders[index];slider&&source!=MovingControl::fader){
+            const auto tick=static_cast<int>(std::lround((24.-b.gain_db)*10.));
+            SendMessageW(slider,TBM_SETPOS,FALSE,tick);
+            if(IsWindowVisible(slider))InvalidateRect(slider,nullptr,FALSE);
+        }
+    }
+    if(before.q!=b.q)set_number(a.q,b.q);
+    if(before.slope!=b.slope)set_number(a.slope,b.slope);
     a.syncing_fields=false;
     queue_session(hwnd,a);
-    if(drag_frame_due(a))InvalidateRect(hwnd,nullptr,FALSE);
+    // Invalidate even the last sample before a stationary pointer. USER32
+    // coalesces paints. drag_visual_tick also handles a saturated input queue.
+    if(source!=MovingControl::fader||drag_frame_due(a))InvalidateRect(hwnd,nullptr,FALSE);
     return true;
 }
 void drag(HWND hwnd,App& a,double x,double y){
@@ -2400,7 +2460,8 @@ void drag(HWND hwnd,App& a,double x,double y){
     const double gain=a.drag_axis==App::DragAxis::frequency?b.gain_db:g.gain(y-a.offset_y);
     if(std::abs(hz-b.hz)>=1e-8||std::abs(gain-b.gain_db)>=1e-8){
         b.hz=hz;b.gain_db=gain;b.enabled=1;
-        if(commit_band_edit(hwnd,a,s,!a.drag_recorded))a.drag_recorded=true;
+        if(a.drag_recorded)continue_gesture(hwnd,a,s,MovingControl::node);
+        else a.drag_recorded=commit_band_edit(hwnd,a,s,true);
     }
     drag_visual_tick(hwnd,a);
 }
@@ -3860,6 +3921,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,fg);SetBkColor(dc,panel);return reinterpret_cast<LRESULT>(a->field_background);}
     case WM_MEASUREITEM:{auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(m&&measure_menu(hwnd,*m,a->menu_paint_items,a->pending_menu_paint_items))return TRUE;if(m&&m->CtlType==ODT_COMBOBOX&&(m->CtlID==count_id||m->CtlID==kind_id||m->CtlID==preset_id)){m->itemHeight=dpi(hwnd).px(32);return TRUE;}break;}
+    case WM_INITMENUPOPUP:{
+        const auto menu=reinterpret_cast<HMENU>(wp),root=a->main_menu(hwnd);
+        if(!HIWORD(lp)&&menu&&root&&menu==GetSubMenu(root,2)){
+            const auto mark=[&](UINT command,bool on){
+                CheckMenuItem(menu,command,MF_BYCOMMAND|(on?MF_CHECKED:MF_UNCHECKED));
+            };
+            mark(phase_id,a->show_phase);mark(bypass_id,a->model.draft().bypass!=0);
+        }
+        break;
+    }
     case WM_ENTERMENULOOP:a->menu_loop_active=true;break;
     case WM_EXITMENULOOP:
         a->menu_loop_active=false;
@@ -3975,7 +4046,10 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(tick!=ljeq::dial_position(kind,*value)){
                 *value=ljeq::dial_value(kind,tick);
                 const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
-                if(commit_band_edit(hwnd,*a,settings,!grouped||a->dial_tracking!=int(i)))a->dial_tracking=grouped?int(i):-1;
+                const bool continuing=grouped&&a->dial_tracking==int(i);
+                const bool accepted=continuing?continue_gesture(hwnd,*a,settings,MovingControl::dial):
+                    commit_band_edit(hwnd,*a,settings,true);
+                if(accepted)a->dial_tracking=grouped?int(i):-1;
                 else fields(*a);
             }
             if(code!=TB_THUMBTRACK)a->dial_tracking=-1;
@@ -4005,7 +4079,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
             const bool continuing=grouped&&a->band_tracking==int(i)&&a->selected==i;
             a->selected=i;settings.bands[i].gain_db=db;
-            const bool accepted=continuing?continue_band_gain(hwnd,*a,settings):commit_band_edit(hwnd,*a,settings,true);
+            const bool accepted=continuing?continue_gesture(hwnd,*a,settings,MovingControl::fader):commit_band_edit(hwnd,*a,settings,true);
             if(accepted){
                 a->band_tracking=grouped?int(i):-1;
                 if(!continuing)a->next_drag_visual={};
@@ -4034,7 +4108,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto next=ljeq::gain_slider_db(static_cast<int>(SendMessageW(a->gain_slider,TBM_GETPOS,0,0)));
         if(next!=settings.preamp_db){
             settings.preamp_db=next;
-            if(commit_band_edit(hwnd,*a,settings,!grouped||!a->gain_tracking))a->gain_tracking=grouped;
+            const bool accepted=grouped&&a->gain_tracking?continue_gesture(hwnd,*a,settings,MovingControl::preamp):
+                commit_band_edit(hwnd,*a,settings,true);
+            if(accepted)a->gain_tracking=grouped;
             else fields(*a);
         }
         if(code==TB_THUMBPOSITION||!grouped)a->gain_tracking=false;

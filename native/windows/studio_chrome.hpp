@@ -286,13 +286,18 @@ struct HoverState {
     ULONGLONG began=0;
 };
 inline constexpr UINT_PTR hover_timer=0x4c4a;
-inline constexpr unsigned hover_duration=120;
+inline constexpr unsigned hover_duration=112;
 inline unsigned hover_amount(const HoverState& s,ULONGLONG now) noexcept {
     const unsigned target=s.hot?100u:0u;
     if(!s.animating)return target;
     const auto elapsed=now-s.began;
     if(elapsed>=hover_duration)return target;
-    return static_cast<unsigned>((s.from*(hover_duration-elapsed)+target*elapsed+hover_duration/2)/hover_duration);
+    // Ease out from the current colour. A reversal starts at exactly the
+    // previous blend and never delays hit testing or input delivery.
+    const auto remaining=hover_duration-elapsed;
+    constexpr unsigned area=hover_duration*hover_duration;
+    const auto weight=remaining*remaining;
+    return static_cast<unsigned>((s.from*weight+target*(area-weight)+area/2)/area);
 }
 inline void hover_transition(HWND h,HoverState& s,bool hot) noexcept {
     if(s.hot==hot)return;

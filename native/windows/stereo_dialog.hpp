@@ -80,6 +80,13 @@ inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d,const State&){
     RECT active{std::max(x1,std::min(neutral,point)),cy-half,std::min(x2,std::max(neutral,point)),cy+half};
     if(active.right>active.left)rounded(dc,active,accent,accent,2*half);
     const int mark=std::max(1,px(h,1));
+    // One graduation per 25 percentage points, with a longer neutral marker.
+    const int steps=id==IDC_BALANCE?8:6;
+    for(int i=0;i<=steps;++i){
+        if(i==4)continue;
+        const int x=x1+MulDiv(x2-x1,i,steps);
+        fill(dc,{x,cy+half+mark,x+mark,cy+half+px(h,i%2?3:5)},i%2?edge:muted);
+    }
     RECT reference{neutral-mark,cy-px(h,7),neutral+mark,cy+px(h,7)};fill(dc,reference,muted);
     const int radius=std::max(4,px(h,6));
     RECT knob{point-radius,cy-radius,point+radius+1,cy+radius+1};

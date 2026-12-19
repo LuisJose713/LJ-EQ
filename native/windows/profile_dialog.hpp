@@ -140,11 +140,27 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(d.itemID==UINT(-1)||d.itemData>=s->entries.size())return TRUE;
             const auto& entry=s->entries[d.itemData];
             if(selected)chrome::fill(d.hDC,{r.left,r.top,r.left+chrome::px(dlg,3),r.bottom},palette::aqua);
-            RECT type=r;type.left+=chrome::px(dlg,12);type.right=type.left+chrome::px(dlg,72);
-            SetBkMode(d.hDC,TRANSPARENT);SetTextColor(d.hDC,selected?palette::light:chrome::muted);
-            const auto flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS|DT_LEFT;
-            DrawTextW(d.hDC,entry.folder?L"Carpeta":L"Perfil",-1,&type,flags);
-            r.left=type.right+chrome::px(dlg,8);r.right-=chrome::px(dlg,8);
+            const auto px=[&](int n){return chrome::px(dlg,n);};
+            const int x=r.left+px(12),cy=(r.top+r.bottom)/2;
+            const auto ink=selected?palette::light:palette::aqua;
+            if(entry.folder){
+                chrome::fill(d.hDC,{x,cy-px(6),x+px(6),cy-px(3)},ink);
+                chrome::fill(d.hDC,{x,cy-px(4),x+px(14),cy+px(5)},ink);
+            }else{
+                for(int i=0;i<3;++i){
+                    const int left=x+px(i*5),half=px(i==1?7:i==0?4:3);
+                    chrome::fill(d.hDC,{left,cy-half,left+px(3),cy+half},ink);
+                }
+            }
+            r.left=x+px(24);r.right-=px(12);
+            SetBkMode(d.hDC,TRANSPARENT);
+            const auto flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS;
+            if(r.right-r.left>=px(210)){
+                RECT type=r;type.left=type.right-px(72);
+                SetTextColor(d.hDC,selected?palette::light:chrome::muted);
+                DrawTextW(d.hDC,entry.folder?L"Carpeta":L"Perfil",-1,&type,flags|DT_RIGHT);
+                r.right=type.left-px(8);
+            }
             SetTextColor(d.hDC,chrome::ink);
             DrawTextW(d.hDC,entry.path.filename().c_str(),-1,&r,flags);
             if(d.itemState&ODS_FOCUS)DrawFocusRect(d.hDC,&r);

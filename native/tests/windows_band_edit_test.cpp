@@ -364,6 +364,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         AdjustWindowRectExForDpi(&full_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,initial_dpi);
         SetWindowPos(window,nullptr,0,0,full_bounds.right-full_bounds.left,full_bounds.bottom-full_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         check_child_layout(window);
+        {
+            studio_ui::HoverState motion{true,true,0,1000};
+            check(studio_ui::hover_amount(motion,1000)==0&&studio_ui::hover_amount(motion,1112)==100,"bounded hover animation");
+            const auto midway=studio_ui::hover_amount(motion,1056);
+            motion={false,true,midway,1056};
+            check(midway==75&&studio_ui::hover_amount(motion,1056)==midway&&studio_ui::hover_amount(motion,1168)==0,
+                  "changing hover direction keeps the current colour");
+        }
         auto menu=GetMenu(window);
         check(menu&&GetMenuItemCount(menu)==5,"five top-level menus");
         HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
@@ -513,7 +521,16 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         // drag update must render the invalidated parent without waiting for
         // WM_TIMER or mouse-up, even when normal queue dispatch is starved.
         check(!GetUpdateRect(window,&pending,FALSE),"graph repaints during captured drag");
+        // The model and selected controls follow every sample. A captured
+        // graph gesture must not walk the entire fader bank between frames.
+        unsigned other_reads=0;
+        const auto other_fader=GetDlgItem(window,6420);
+        check(SetWindowSubclass(other_fader,count_position_reads,71,reinterpret_cast<DWORD_PTR>(&other_reads))!=FALSE,
+              "observe unrelated fader during graph drag");
+        for(int n=0;n<12;++n)SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(940+9*n,2+n*.2));
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,end);
+        RemoveWindowSubclass(other_fader,count_position_reads,71);
+        check(!other_reads,"graph drag leaves unrelated faders alone");
         dragged_hz=std::stod(value(hz));dragged_gain=std::stod(value(gain));
         check(std::abs(dragged_hz-1100)<40&&std::abs(dragged_gain-5)<1,"drag reaches the editor before mouse-up");
         SendMessageW(window,WM_LBUTTONUP,0,end);
@@ -540,8 +557,17 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         for(bool wide:{false,true})for(unsigned i=0;i<8;++i)check_rail(window,i,i==0,wide);
         SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
         check_rail(window,3,true);
+        const auto phase_checked=[&](){
+            auto popup=GetSubMenu(GetMenu(window),2);
+            SendMessageW(window,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(popup),MAKELPARAM(2,0));
+            const auto state=GetMenuState(popup,121,MF_BYCOMMAND);
+            check(state!=UINT(-1),"phase menu entry available");
+            return (state&MF_CHECKED)!=0;
+        };
+        check(phase_checked(),"menu reflects active phase overlay");
         UpdateWindow(window);SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button)==L"Fase","phase view disabled");
         check_rail(window,3,false);
+        check(!phase_checked(),"menu clears inactive phase overlay");
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
         select(window,100,11); // 16 bands, no modal
         select(window,100,7); // 12 bands, no modal

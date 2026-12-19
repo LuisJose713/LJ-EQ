@@ -100,6 +100,20 @@ void check_child_layout(HWND parent){
     check(studio_ui::place_child_pixels(child,12,18,70,22)&&moves==before,"same geometry avoids redundant move");
     check(studio_ui::place_child_pixels(child,12,18,83,22)&&moves>before,"real resize still moves child");
     check(GetWindowRect(child,&r)!=FALSE&&r.right-r.left==83,"resized geometry");
+    const auto sibling=CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,parent,nullptr,GetModuleHandleW(nullptr),nullptr);
+    check(sibling!=nullptr,"second layout fixture");
+    Cleanup sibling_cleanup{sibling};
+    const auto initial=moves;
+    studio_ui::ChildLayoutBatch batch;
+    batch.add(child,33,12,88,24);
+    batch.add(sibling,9,16,18,20);
+    check(moves==initial&&studio_ui::child_at_pixels(child,12,18,83,22,false),"no intermediate child move");
+    batch.apply();
+    check(moves>initial&&studio_ui::child_at_pixels(child,33,12,88,24,false)&&
+          studio_ui::child_at_pixels(sibling,9,16,18,20,false),"both siblings land together");
+    const auto after=moves;
+    batch.add(child,33,12,88,24);batch.apply();
+    check(moves==after,"batch skips unchanged geometry");
     RemoveWindowSubclass(child,count_child_moves,1);
 }
 LRESULT CALLBACK count_child_shows(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
@@ -129,8 +143,23 @@ void check_resize_background(HWND window,std::initializer_list<int> ids={6440,64
         PatBlt(dc,0,0,r.right,r.bottom,BLACKNESS);
         const auto handled=SendMessageW(h,WM_ERASEBKGND,reinterpret_cast<WPARAM>(dc),0);
         const auto pixel=GetPixel(dc,r.right/2,r.bottom/2);
+        // Exercise the actual Studio prepaint handler on a white bitmap. The
+        // three dial surfaces and preamp must all cover their full rectangle.
+        bool covered=true;
+        if(GetDlgItem(window,6440)){
+            PatBlt(dc,0,0,r.right,r.bottom,WHITENESS);
+            NMCUSTOMDRAW draw{};
+            draw.hdr={h,static_cast<UINT_PTR>(id),NM_CUSTOMDRAW};
+            draw.dwDrawStage=CDDS_PREPAINT;draw.hdc=dc;draw.rc=r;
+            covered=SendMessageW(window,WM_NOTIFY,id,reinterpret_cast<LPARAM>(&draw))==CDRF_SKIPDEFAULT;
+            for(LONG y:{0L,r.bottom/2,r.bottom-1})for(LONG x:{0L,r.right/2,r.right-1}){
+                const auto color=GetPixel(dc,x,y);
+                covered=covered&&color!=CLR_INVALID&&color!=RGB(255,255,255);
+            }
+        }
         SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(h,screen);
         check(handled&&pixel==RGB(0,0,0),"resize preserves the existing trackbar frame");
+        check(covered,"trackbar repaints the white surface during live resize");
     }
 }
 void check_panel_bounds(HWND panel){
@@ -612,7 +641,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         // Reverse direction without pumping queued paints, as in a border drag.
         SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
         bool resized=true;
-        for(int offset:{0,72,18,64,0}){
+        for(int offset:{0,72,-230,18,-318,64,0}){
             resized=resized&&SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left+dpi.px(offset),
                 wide_bounds.bottom-wide_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check_resize_background(window);

@@ -697,9 +697,11 @@ HWND control(HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,UIN
     return h;
 }
 ljeq::DpiGeometry dpi(HWND hwnd){return {GetDpiForWindow(hwnd)};}
-void place(HWND h,int x,int y,int w,int height,bool dropdown=false){
+void place(studio_ui::ChildLayoutBatch* moves,HWND h,int x,int y,int w,int height,bool dropdown=false){
     const auto d=dpi(GetParent(h));
-    studio_ui::place_child_pixels(h,d.px(x),d.px(y),d.px(x+w)-d.px(x),d.px(y+height)-d.px(y),dropdown);
+    const int left=d.px(x),top=d.px(y),width=d.px(x+w)-left,rows=d.px(y+height)-top;
+    if(moves)moves->add(h,left,top,width,rows,dropdown);
+    else studio_ui::place_child_pixels(h,left,top,width,rows,dropdown);
 }
 // Keep native ComboBox keyboard/accessibility and popup behavior; paint the
 // closed face ourselves so Windows cannot show a white themed arrow.
@@ -914,7 +916,7 @@ const wchar_t* precision_name(unsigned i,const ljeq_band_v1& b) noexcept {
     return i==0?L"Frecuencia":i==1?L"Ganancia":b.kind==LJEQ_BELL?L"Q":L"Pendiente";
 }
 ljeq::StudioLayout studio(HWND hwnd);
-void sync_console_bank(App& a){
+void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     if(!a.status)return;
     const auto c=studio(GetParent(a.status)).console();
     const auto& s=a.model.draft();
@@ -930,8 +932,8 @@ void sync_console_bank(App& a){
         if(reflow){
             if(show){
                 const auto r=c.fader(i,s.count),v=c.frequency(i,s.count);
-                if(c.graphic)place(h,r.x,r.y,r.w,r.h);
-                place(label,v.x,v.y,v.w,v.h);
+                if(c.graphic)place(moves,h,r.x,r.y,r.w,r.h);
+                place(moves,label,v.x,v.y,v.w,v.h);
             }
             studio_ui::show_child_if_changed(h,show&&c.graphic);studio_ui::show_child_if_changed(label,show);
         }
@@ -968,7 +970,7 @@ void sync_console_bank(App& a){
         for(unsigned i=0;i<a.precision_dials.size();++i){
             const auto h=a.precision_dials[i];
             if(reflow){
-                if(c.enabled()){const auto p=c.dial(i);place(h,p.x,p.y,p.w,p.h);}
+                if(c.enabled()){const auto p=c.dial(i);place(moves,h,p.x,p.y,p.w,p.h);}
                 studio_ui::show_child_if_changed(h,c.enabled());
             }
             const int tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),values[i]);
@@ -987,7 +989,7 @@ void sync_console_bank(App& a){
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
         studio_ui::show_child_if_changed(a.console_nav[i],show);
-        if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(a.console_nav[i],n.x,n.y,n.w,n.h);}
+        if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(moves,a.console_nav[i],n.x,n.y,n.w,n.h);}
     }
 }
 void fields(App& a,HWND typing=nullptr){
@@ -1319,13 +1321,13 @@ ljeq::StudioLayout studio(HWND hwnd){
     }
     return result;
 }
-void place_console(App& a,const ljeq::ConsoleLayout& c,bool minimal){
+void place_console(App& a,const ljeq::ConsoleLayout& c,bool minimal,studio_ui::ChildLayoutBatch& moves){
     for(auto h:a.view_buttons)studio_ui::show_child_if_changed(h,!minimal);
     if(minimal){
         for(auto h:a.history_buttons)studio_ui::show_child_if_changed(h,false);
         return;
     }
-    const auto put=[](HWND h,ljeq::ConsoleRect r){if(h)place(h,r.x,r.y,r.w,r.h);};
+    const auto put=[&moves](HWND h,ljeq::ConsoleRect r){if(h)place(&moves,h,r.x,r.y,r.w,r.h);};
     for(unsigned i=0;i<2;++i){put(a.view_buttons[i],c.view(i));InvalidateRect(a.view_buttons[i],nullptr,FALSE);}
     for(unsigned i=0;i<a.history_buttons.size();++i){
         const auto r=c.history(i);
@@ -1335,15 +1337,15 @@ void place_console(App& a,const ljeq::ConsoleLayout& c,bool minimal){
     if(!c.enabled())return;
     const auto filter=c.filter(),preamp=c.preamp();
     const auto profile=c.profile(),count=c.count();
-    place(a.preset,profile.x,profile.y,profile.w,440,true);
-    place(a.count,count.x,count.y,count.w,440,true);
+    place(&moves,a.preset,profile.x,profile.y,profile.w,440,true);
+    place(&moves,a.count,count.x,count.y,count.w,440,true);
     put(a.save,c.save());put(a.stereo,c.stereo());
     put(a.route,c.route());put(a.test,c.test());
-    place(a.kind,filter.x,filter.y,filter.w,160,true);
+    place(&moves,a.kind,filter.x,filter.y,filter.w,160,true);
     HWND fields[]={a.hz,a.gain,a.q,a.slope};
     for(unsigned i=0;i<4;++i){
         const auto r=c.field(std::min(i,2u));
-        put(fields[i],r);place(a.labels[i+1],r.x,r.y-23,r.w,18);
+        put(fields[i],r);place(&moves,a.labels[i+1],r.x,r.y-23,r.w,18);
     }
     HWND commands[]={a.enabled,a.solo_button,a.domain_button,a.channel_button,a.headroom,a.flat};
     for(unsigned i=0;i<std::size(commands);++i)put(commands[i],c.command(i));
@@ -1406,8 +1408,10 @@ void layout(HWND hwnd,App& a){
     // Both sizes use the same native tabs and history commands. Enter the
     // compact panel on Curva and restore the full console's own tab on exit.
     if(!compact)a.compact_graphic=false;
-    sync_console_bank(a);
-    place_console(a,s.console(),s.minimal());
+    studio_ui::ChildLayoutBatch moves;
+    sync_console_bank(a,&moves);
+    place_console(a,s.console(),s.minimal(),moves);
+    moves.apply();
 }
 // A bounded one-shot message leaves diagnostics and device state untouched.
 void notify_editor(HWND hwnd,App& a,const wchar_t* message,bool warning){

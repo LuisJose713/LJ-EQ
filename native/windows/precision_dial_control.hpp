@@ -67,7 +67,9 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     if(radius<6.f)return false;
     static thread_local Canvas canvas;
     static thread_local BackBuffer buffer;
-    auto dc=buffer.acquire(d.hdc,pw,ph);
+    // This surface is shared by the three small dials. At fractional DPI
+    // neighbouring rectangles can round to different physical dimensions.
+    auto dc=buffer.acquire_at_least(d.hdc,pw,ph);
     if(!dc||!canvas.begin(dc,r,dpi))return false;
     const bool enabled=IsWindowEnabled(h)!=FALSE;
     const COLORREF accent=enabled?ink:palette::disabled;

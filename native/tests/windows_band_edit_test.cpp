@@ -158,6 +158,21 @@ void check_child_layout(HWND parent){
     const auto after=moves;
     batch.add(child,33,12,88,24);batch.apply();
     check(moves==after,"batch skips unchanged geometry");
+    // Reveal and placement arrive as one change, regardless of call order.
+    batch.visible(child,true);batch.add(child,40,20,72,23);
+    batch.add(sibling,16,12,20,15);batch.visible(sibling,true);
+    check(!IsWindowVisible(child)&&!IsWindowVisible(sibling)&&moves==after,
+          "no old rectangle appears before the frame is ready");
+    batch.apply();
+    check(IsWindowVisible(child)&&IsWindowVisible(sibling)&&
+          studio_ui::child_at_pixels(child,40,20,72,23,false)&&
+          studio_ui::child_at_pixels(sibling,16,12,20,15,false),"show at final geometry");
+    const auto shown=moves;
+    batch.visible(child,false);batch.visible(child,true);batch.apply();
+    check(moves==shown&&IsWindowVisible(child),"cancelled visibility transition does not flash");
+    batch.visible(child,false);batch.visible(sibling,false);batch.apply();
+    check(!IsWindowVisible(child)&&!IsWindowVisible(sibling)&&
+          studio_ui::child_at_pixels(child,40,20,72,23,false),"hiding preserves geometry");
     RemoveWindowSubclass(child,count_child_moves,1);
 }
 LRESULT CALLBACK count_child_shows(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
@@ -204,6 +219,40 @@ void check_resize_background(HWND window,std::initializer_list<int> ids={6440,64
         SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(h,screen);
         check(handled&&pixel==RGB(0,0,0),"resize preserves the existing trackbar frame");
         check(covered,"trackbar repaints the white surface during live resize");
+    }
+}
+// Start with a white off-screen target, including the last physical row
+// and column. Reuse the same painting path that draws the inspector on screen.
+void check_resize_fields(HWND window){
+    for(int id:{100,102,113,103,104,105,106,108}){
+        auto h=GetDlgItem(window,id);
+        check(h!=nullptr,"resize field exists");
+        if((id==105||id==106)&&!IsWindowVisible(h))continue;
+        if(GetFocus()==h&&id!=100&&id!=102&&id!=113)continue;
+        RECT r{};
+        check(IsWindowVisible(h)&&GetClientRect(h,&r)&&r.right>2&&r.bottom>2,"resize field bounds");
+        const auto before=value(h);
+        auto screen=GetDC(h);
+        auto dc=CreateCompatibleDC(screen);
+        auto bitmap=CreateCompatibleBitmap(screen,r.right,r.bottom);
+        check(screen&&dc&&bitmap,"field paint surface");
+        auto old=SelectObject(dc,bitmap);
+        PatBlt(dc,0,0,r.right,r.bottom,BLACKNESS);
+        const auto handled=SendMessageW(h,WM_ERASEBKGND,reinterpret_cast<WPARAM>(dc),0);
+        const auto retained=GetPixel(dc,1,1)==RGB(0,0,0);
+        PatBlt(dc,0,0,r.right,r.bottom,WHITENESS);
+        SetTextColor(dc,RGB(1,2,3));SetBkColor(dc,RGB(4,5,6));
+        InvalidateRect(h,nullptr,FALSE);
+        SendMessageW(h,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+        const bool preserved=GetTextColor(dc)==RGB(1,2,3)&&GetBkColor(dc)==RGB(4,5,6)&&GetUpdateRect(h,nullptr,FALSE);
+        bool covered=true;
+        for(LONG y:{0L,r.bottom/2,r.bottom-1})for(LONG x:{0L,r.right/2,r.right-1}){
+            const auto pixel=GetPixel(dc,x,y);
+            if(pixel==CLR_INVALID||pixel==RGB(255,255,255))covered=false;
+        }
+        SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(h,screen);
+        check(handled&&retained&&covered,"inspector field keeps the old frame and fully paints the next one");
+        check(preserved&&before==value(h),"printing preserves DC, update region and editable text");
     }
 }
 void check_panel_bounds(HWND panel){
@@ -717,13 +766,22 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(SetWindowSubclass(window,allow_console_size,1,0),"preparar consola de prueba");
         // Reverse direction without pumping queued paints, as in a border drag.
         SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
+        SetFocus(hz);
+        SendMessageW(hz,EM_SETSEL,0,1);
+        const auto selection=SendMessageW(hz,EM_GETSEL,0,0);
+        check(GetFocus()==hz&&LOWORD(selection)==0&&HIWORD(selection)==1,"select a digit before resizing");
         bool resized=true;
         for(int offset:{0,72,-230,18,-318,64,101,320,99,100,0}){
             resized=resized&&SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left+dpi.px(offset),
                 wide_bounds.bottom-wide_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check_resize_background(window);
+            if(!high_contrast)check_resize_fields(window);
         }
         SendMessageW(window,WM_EXITSIZEMOVE,0,0);
+        check(GetFocus()==hz&&SendMessageW(hz,EM_GETSEL,0,0)==selection&&value(hz)==prior_hz,
+              "wide resize preserves native selection and field text");
+        SetFocus(window);
+        if(!high_contrast)check_resize_fields(window);
         RemoveWindowSubclass(window,allow_console_size,1);
         RECT wide_client{};
         check(resized&&GetClientRect(window,&wide_client),"redimensionar consola");

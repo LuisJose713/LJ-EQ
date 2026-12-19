@@ -753,13 +753,36 @@ void place(studio_ui::ChildLayoutBatch* moves,HWND h,int x,int y,int w,int heigh
     if(moves)moves->add(h,left,top,width,rows,dropdown);
     else studio_ui::place_child_pixels(h,left,top,width,rows,dropdown);
 }
+// Share the exact face between normal painting and WM_PRINTCLIENT. The
+// latter borrows a caller's DC and must never validate a pending WM_PAINT.
+struct ControlPaint {
+    HWND window;
+    PAINTSTRUCT ps{};
+    HDC dc=nullptr;
+    int saved=0;
+    ControlPaint(HWND h,UINT message,WPARAM wp,LPARAM lp):window(message==WM_PAINT?h:nullptr){
+        if(window)dc=BeginPaint(h,&ps);
+        else if(wp&&(!(lp&PRF_CHECKVISIBLE)||IsWindowVisible(h))){
+            dc=reinterpret_cast<HDC>(wp);
+            saved=SaveDC(dc);
+            if(!saved)dc=nullptr;
+        }
+    }
+    ControlPaint(const ControlPaint&)=delete;
+    ControlPaint& operator=(const ControlPaint&)=delete;
+    ~ControlPaint(){
+        if(window)EndPaint(window,&ps);
+        else if(saved)RestoreDC(dc,saved);
+    }
+};
 // Keep native ComboBox keyboard/accessibility and popup behavior; paint the
 // closed face ourselves so Windows cannot show a white themed arrow.
 LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(h,combo_face,id);return DefSubclassProc(h,msg,wp,lp);}
     if(msg==WM_ERASEBKGND)return 1;
-    if(msg==WM_PAINT){
-        PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
+    if(msg==WM_PAINT||msg==WM_PRINTCLIENT){
+        ControlPaint paint(h,msg,wp,lp);auto dc=paint.dc;
+        RECT r{};if(!dc||!GetClientRect(h,&r))return 0;
         const auto d=dpi(h);const bool opened=SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
         const bool enabled=IsWindowEnabled(h)!=FALSE;
         const bool focused=enabled&&(GetFocus()==h||opened);
@@ -780,7 +803,7 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
             const float direction=opened?-1.f:1.f;
             const std::array<D2D1_POINT_2F,3> arrow{{{x-4.f,y-2.f*direction},{x,y+2.f*direction},{x+4.f,y-2.f*direction}}};
             face_canvas.menu_path(arrow,focused?accent:muted,1.4f);
-            if(face_canvas.end()&&BitBlt(dc,0,0,pw,ph,buffer,0,0,SRCCOPY)){EndPaint(h,&ps);return 0;}
+            if(face_canvas.end()&&BitBlt(dc,0,0,pw,ph,buffer,0,0,SRCCOPY))return 0;
         }
         HBRUSH b=CreateSolidBrush(opened&&enabled?palette::active:panel);if(b){FillRect(dc,&r,b);DeleteObject(b);}
         HBRUSH edge=CreateSolidBrush(focused?accent:grid);if(edge){FrameRect(dc,&r,edge);DeleteObject(edge);}
@@ -788,13 +811,11 @@ LRESULT CALLBACK combo_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWOR
         HPEN pen=CreatePen(PS_SOLID,std::max(1,d.px(2)),focused?accent:muted);
         const int direction=opened?-1:1;
         if(pen){auto old=SelectObject(dc,pen);MoveToEx(dc,cx-d.px(4),cy-direction*d.px(2),nullptr);LineTo(dc,cx,cy+direction*d.px(2));LineTo(dc,cx+d.px(4),cy-direction*d.px(2));SelectObject(dc,old);DeleteObject(pen);}
-        wchar_t label[256]{};const auto i=SendMessageW(h,CB_GETCURSEL,0,0);
-        if(i>=0){const auto n=SendMessageW(h,CB_GETLBTEXTLEN,i,0);if(n>=0&&n<256)SendMessageW(h,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(label));}
         auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));auto oldfont=font?SelectObject(dc,font):nullptr;
         SetBkMode(dc,TRANSPARENT);SetTextColor(dc,IsWindowEnabled(h)?fg:muted);
         RECT textrect{r.left+d.px(10),r.top,r.right-arrow,r.bottom};
-        DrawTextW(dc,label,-1,&textrect,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-        if(oldfont)SelectObject(dc,oldfont);EndPaint(h,&ps);return 0;
+        DrawTextW(dc,vector_label,-1,&textrect,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        if(oldfont)SelectObject(dc,oldfont);return 0;
     }
     const auto result=DefSubclassProc(h,msg,wp,lp);
     if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_ENABLE||msg==CB_SETCURSEL||msg==CB_SHOWDROPDOWN||msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP)
@@ -896,7 +917,10 @@ void set_combo_if_changed(HWND h,WPARAM index){
 // the model, native caret, selection, clipboard and undo history intact.
 LRESULT CALLBACK numeric_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,numeric_face,id);
-    if(msg==WM_PAINT&&GetFocus()!=h&&GetUpdateRect(h,nullptr,FALSE)){
+    // ETO_OPAQUE replaces the whole field in one pass. Preserve normal
+    // native painting while typing, including caret, selection and IME.
+    if(msg==WM_ERASEBKGND&&GetFocus()!=h)return 1;
+    if((msg==WM_PRINTCLIENT||(msg==WM_PAINT&&GetUpdateRect(h,nullptr,FALSE)))&&GetFocus()!=h){
         const auto& a=*reinterpret_cast<const App*>(data);
         const auto& s=a.model.draft();
         if(a.selected<s.count){
@@ -904,17 +928,18 @@ LRESULT CALLBACK numeric_face(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DW
             const double value=h==a.hz?b.hz:h==a.gain?b.gain_db:h==a.q?b.q:h==a.slope?b.slope:s.preamp_db;
             wchar_t text[64]{};
             swprintf_s(text,h==a.gain&&value>=.005?L"%+.2f":L"%.2f",std::abs(value)<.005?0.:value);
-            PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);
-            RECT r{};GetClientRect(h,&r);
+            ControlPaint paint(h,msg,wp,lp);auto dc=paint.dc;
+            RECT r{};if(!dc||!GetClientRect(h,&r))return 0;
             auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));
             auto old=font?SelectObject(dc,font):nullptr;
-            SetBkColor(dc,panel);SetTextColor(dc,IsWindowEnabled(h)?fg:palette::disabled);
+            const bool enabled=IsWindowEnabled(h)!=FALSE;
+            SetBkColor(dc,enabled?palette::inset:panel);SetTextColor(dc,enabled?fg:palette::disabled);
             SIZE size{};const auto count=static_cast<int>(std::wcslen(text));
             GetTextExtentPoint32W(dc,text,count,&size);
             ExtTextOutW(dc,std::max<LONG>(0,r.right-dpi(h).px(7)-size.cx),(r.bottom-size.cy)/2,
                         ETO_OPAQUE|ETO_CLIPPED,&r,text,count,nullptr);
             if(old)SelectObject(dc,old);
-            EndPaint(h,&ps);return 0;
+            return 0;
         }
     }
     const auto result=DefSubclassProc(h,msg,wp,lp);
@@ -984,6 +1009,10 @@ void sync_frequency_label(App& a,unsigned i,const ljeq::ConsoleLayout& c){
 void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     if(!a.status)return;
     const auto c=studio(GetParent(a.status)).console();
+    const auto visible=[&](HWND h,bool show){
+        if(moves)moves->visible(h,show);
+        else studio_ui::show_child_if_changed(h,show);
+    };
     const auto& s=a.model.draft();
     const bool reflow=c.width!=a.bank_width||c.height!=a.bank_height||s.count!=a.bank_count||
         a.bank_meters!=c.show_meters||a.bank_frequencies!=a.workspace_view.frequencies;
@@ -1000,7 +1029,7 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
                 if(c.graphic)place(moves,h,r.x,r.y,r.w,r.h);
                 place(moves,label,v.x,v.y,v.w,v.h);
             }
-            studio_ui::show_child_if_changed(h,show&&c.graphic);studio_ui::show_child_if_changed(label,show);
+            visible(h,show&&c.graphic);visible(label,show);
         }
         if(!show)continue;
         const auto& b=s.bands[i];
@@ -1017,13 +1046,13 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     }
     const bool selection_changed=a.bank_selection!=a.selected;
     a.bank_selection=a.selected;
-    if(c.enabled()&&a.selected<s.count){
+    if(!moves&&c.enabled()&&a.selected<s.count){
         // The third dial and its edit always expose the same parameter.
         const bool bell=s.bands[a.selected].kind==LJEQ_BELL;
         for(unsigned i:{3u,4u}){
             const bool show=(i==3)==bell;
             for(HWND field:{a.labels[i],i==3?a.q:a.slope})
-                studio_ui::show_child_if_changed(field,show);
+                visible(field,show);
         }
     }
     if(has_precision_dials(a)&&a.selected<s.count){
@@ -1033,7 +1062,7 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
             const auto h=a.precision_dials[i];
             if(reflow){
                 if(c.enabled()){const auto p=c.dial(i);place(moves,h,p.x,p.y,p.w,p.h);}
-                studio_ui::show_child_if_changed(h,c.enabled());
+                visible(h,c.enabled());
             }
             const int tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),values[i]);
             const bool position_changed=SendMessageW(h,TBM_GETPOS,0,0)!=tick;
@@ -1050,7 +1079,7 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     }
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
-        studio_ui::show_child_if_changed(a.console_nav[i],show);
+        visible(a.console_nav[i],show);
         if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(moves,a.console_nav[i],n.x,n.y,n.w,n.h);}
     }
 }
@@ -1384,9 +1413,9 @@ ljeq::StudioLayout studio(HWND hwnd){
     return result;
 }
 void place_console(App& a,const ljeq::ConsoleLayout& c,bool minimal,studio_ui::ChildLayoutBatch& moves){
-    for(auto h:a.view_buttons)studio_ui::show_child_if_changed(h,!minimal);
+    for(auto h:a.view_buttons)moves.visible(h,!minimal);
     if(minimal){
-        for(auto h:a.history_buttons)studio_ui::show_child_if_changed(h,false);
+        for(auto h:a.history_buttons)moves.visible(h,false);
         return;
     }
     const auto put=[&moves](HWND h,ljeq::ConsoleRect r){if(h)place(&moves,h,r.x,r.y,r.w,r.h);};
@@ -1394,7 +1423,7 @@ void place_console(App& a,const ljeq::ConsoleLayout& c,bool minimal,studio_ui::C
     for(unsigned i=0;i<a.history_buttons.size();++i){
         const auto r=c.history(i);
         if(r.w)put(a.history_buttons[i],r);
-        studio_ui::show_child_if_changed(a.history_buttons[i],r.w!=0);
+        moves.visible(a.history_buttons[i],r.w!=0);
     }
     if(!c.enabled())return;
     const auto filter=c.filter(),preamp=c.preamp();
@@ -1458,19 +1487,19 @@ void layout(HWND hwnd,App& a){
            focus!=a.history_buttons[0]&&focus!=a.history_buttons[1])))SetFocus(hwnd);
     }
     if(compact&&a.tooltips)SendMessageW(a.tooltips,TTM_POP,0,0);
+    studio_ui::ChildLayoutBatch moves;
     // Set the final visibility directly. Do not expose menu-only controls
     // or the unused overlapping Q/slope editor even for a single resize.
     const bool bell=a.model.draft().bands[a.selected].kind==LJEQ_BELL;
     for(auto h:{a.phase,a.dynamic_button,a.load,a.update,a.labels[0],a.labels[5],a.status,a.edit_hint})
-        studio_ui::show_child_if_changed(h,false);
-    for(auto h:{a.q,a.labels[3]})studio_ui::show_child_if_changed(h,!compact&&bell);
-    for(auto h:{a.slope,a.labels[4]})studio_ui::show_child_if_changed(h,!compact&&!bell);
+        moves.visible(h,false);
+    for(auto h:{a.q,a.labels[3]})moves.visible(h,!compact&&bell);
+    for(auto h:{a.slope,a.labels[4]})moves.visible(h,!compact&&!bell);
     for(auto h:{a.count,a.kind,a.hz,a.gain,a.preamp,a.enabled,a.bypass,a.headroom,a.domain_button,a.channel_button,a.solo_button,a.flat,a.preset,a.gain_slider,a.save,a.test,a.route,a.stereo,a.labels[1],a.labels[2]})
-        studio_ui::show_child_if_changed(h,!compact);
+        moves.visible(h,!compact);
     // Both sizes use the same native tabs and history commands. Enter the
     // compact panel on Curva and restore the full console's own tab on exit.
     if(!compact)a.compact_graphic=false;
-    studio_ui::ChildLayoutBatch moves;
     sync_console_bank(a,&moves);
     place_console(a,s.console(),s.minimal(),moves);
     moves.apply();
@@ -2289,24 +2318,38 @@ void logical_dc(HDC dc,unsigned dpi_value){
 }
 void paint(HWND hwnd,App& a){
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);const auto l=studio(hwnd);
-    if(l.width>0&&l.height>0){
+    if(dc&&!IsRectEmpty(&ps.rcPaint)&&l.width>0&&l.height>0){
         RECT physical{};GetClientRect(hwnd,&physical);
         // Render into an unclipped offscreen surface; only the final GDI copy
         // reaches the parent paint DC, respecting WS_CLIPCHILDREN and update region.
         a.vector_rendered=false;
         auto mem=a.main_buffer.acquire_window(dc,physical.right,physical.bottom,a.resizing);
+        const auto scale=dpi(hwnd).dpi;
+        const auto fallback=[&](HDC target){
+            // Fill physical bounds first, including any fractional-DPI strip
+            // outside the rounded logical client size.
+            FillRect(target,&physical,a.background);
+            const int saved=SaveDC(target);
+            if(!saved)return false;
+            logical_dc(target,scale);paint_content(hwnd,a,target);RestoreDC(target,saved);
+            return true;
+        };
+        bool presented=false;
         if(mem){
-            FillRect(mem,&physical,a.background);
-            if(a.main_canvas.begin(mem,physical,dpi(hwnd).dpi)){
+            // paint_vector clears the entire target. Avoid a redundant full
+            // bitmap fill on every animation, meter tick and border movement.
+            if(a.main_canvas.begin(mem,physical,scale)){
                 paint_vector(hwnd,a,a.main_canvas);a.vector_rendered=a.main_canvas.end();
             }
-            if(!a.vector_rendered){
-                const int saved=SaveDC(mem);
-                if(saved){logical_dc(mem,dpi(hwnd).dpi);paint_content(hwnd,a,mem);RestoreDC(mem,saved);}
+            if(a.vector_rendered||fallback(mem)){
+                const auto& r=ps.rcPaint;
+                presented=BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,mem,r.left,r.top,SRCCOPY)!=FALSE;
             }
-
-            BitBlt(dc,ps.rcPaint.left,ps.rcPaint.top,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,mem,ps.rcPaint.left,ps.rcPaint.top,SRCCOPY);
-        }else {const int saved=SaveDC(dc);if(saved){logical_dc(dc,dpi(hwnd).dpi);paint_content(hwnd,a,dc);RestoreDC(dc,saved);}}
+        }
+        if(!presented){
+            a.vector_rendered=false;
+            fallback(dc);
+        }
     }
     EndPaint(hwnd,&ps);
 }
@@ -3901,7 +3944,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else a->menu_dpi_dirty=!install_main_menu(hwnd,*a);
         }
         update_display_mode(hwnd,*a,true);
-        if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,TRUE);return 0;
+        if(a->status)layout(hwnd,*a);
+        RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+        return 0;
     }
     case WM_DISPLAYCHANGE:
         update_display_mode(hwnd,*a,true);a->curve_valid=false;

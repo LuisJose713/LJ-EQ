@@ -33,35 +33,63 @@ inline bool place_child_pixels(HWND h,int left,int top,int width,int height,bool
     return SetWindowPos(h,nullptr,left,top,width,height,move_child_flags)!=FALSE;
 }
 
-// One frame of sibling moves. Keep the requested rectangles until Windows
-// commits the batch: a failed DeferWindowPos invalidates the entire HDWP.
+// Position and reveal each sibling in the same operation. Showing a control
+// before its placement can briefly paint its old rectangle after compact mode.
 class ChildLayoutBatch {
-    struct Move { HWND h; int x,y,w,height; };
+    struct Move { HWND h; int x,y,w,height; UINT flags; };
     std::array<Move,96> moves;
     unsigned count=0;
-public:
-    void add(HWND h,int x,int y,int w,int height,bool dropdown=false) noexcept {
-        if(!h||child_at_pixels(h,x,y,w,height,dropdown))return;
+    Move* find(HWND h) noexcept {
+        for(unsigned i=0;i<count;++i)if(moves[i].h==h)return &moves[i];
+        return nullptr;
+    }
+    Move& insert(HWND h) noexcept {
         if(count==moves.size())apply();
-        moves[count++]={h,x,y,w,height};
+        auto& m=moves[count++];
+        m={h,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE};
+        return m;
+    }
+public:
+    void visible(HWND h,bool show) noexcept {
+        if(!h)return;
+        auto* pending=find(h);
+        const bool current=(GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)!=0;
+        if(current==show&&!pending)return;
+        auto& m=pending?*pending:insert(h);
+        m.flags&=~(SWP_SHOWWINDOW|SWP_HIDEWINDOW);
+        if(current!=show)m.flags|=show?SWP_SHOWWINDOW:SWP_HIDEWINDOW;
+    }
+    void add(HWND h,int x,int y,int w,int height,bool dropdown=false) noexcept {
+        if(!h)return;
+        auto* pending=find(h);
+        if(child_at_pixels(h,x,y,w,height,dropdown)){
+            if(pending)pending->flags|=SWP_NOMOVE|SWP_NOSIZE;
+            return;
+        }
+        auto& m=pending?*pending:insert(h);
+        m.x=x;m.y=y;m.w=w;m.height=height;
+        m.flags&=~(SWP_NOMOVE|SWP_NOSIZE);
     }
     void apply() noexcept {
-        if(!count)return;
-        const auto n=count;
+        unsigned n=0;
+        for(unsigned i=0;i<count;++i)
+            if(moves[i].flags!=(SWP_NOMOVE|SWP_NOSIZE))moves[n++]=moves[i];
         count=0;
+        if(!n)return;
         auto batch=BeginDeferWindowPos(static_cast<int>(n));
         for(unsigned i=0;batch&&i<n;++i){
             const auto& m=moves[i];
-            batch=DeferWindowPos(batch,m.h,nullptr,m.x,m.y,m.w,m.height,move_child_flags|SWP_NOREDRAW);
+            batch=DeferWindowPos(batch,m.h,nullptr,m.x,m.y,m.w,m.height,
+                                 move_child_flags|SWP_NOREDRAW|m.flags);
         }
         const bool placed=batch&&EndDeferWindowPos(batch);
+        // If even one DeferWindowPos fails its whole handle is invalid.
+        // Replay every final request, including visibility, in that case.
         for(unsigned i=0;i<n;++i){
             const auto& m=moves[i];
-            if(!placed)SetWindowPos(m.h,nullptr,m.x,m.y,m.w,m.height,move_child_flags);
-            // Do not erase the last good frame between the move and WM_PAINT.
-            InvalidateRect(m.h,nullptr,FALSE);
+            if(!placed)SetWindowPos(m.h,nullptr,m.x,m.y,m.w,m.height,move_child_flags|m.flags);
+            if(!(m.flags&SWP_HIDEWINDOW))InvalidateRect(m.h,nullptr,FALSE);
         }
-        // SWP_NOREDRAW also suppresses damage to the exposed parent surface.
         if(auto parent=GetParent(moves[0].h))InvalidateRect(parent,nullptr,FALSE);
     }
 };

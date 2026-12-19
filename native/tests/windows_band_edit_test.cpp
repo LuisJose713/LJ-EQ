@@ -1,4 +1,5 @@
 #include "../windows/editor_window.hpp"
+#include "../windows/studio_tray.hpp"
 #include "../windows/child_layout.hpp"
 #include "../windows/studio_theme.hpp"
 #include "../windows/profile_dialog.hpp"
@@ -85,6 +86,49 @@ void select(HWND hwnd,int id,int index){
 LRESULT CALLBACK count_child_moves(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
     if(msg==WM_WINDOWPOSCHANGING)++*reinterpret_cast<unsigned*>(data);
     return DefSubclassProc(h,msg,wp,lp);
+}
+// CI desktops may have no Explorer. Exercise both Shell outcomes against
+// a real window, including Explorer recreation and keyboard activation.
+struct IconCalls {
+    UINT adds=0,versions=0,deletes=0,callback=0,id=0;
+    bool available=true,modern=true;
+} icons;
+BOOL WINAPI fake_notify(DWORD op,PNOTIFYICONDATAW d){
+    if(op==NIM_ADD){
+        ++icons.adds;icons.callback=d->uCallbackMessage;icons.id=d->uID;
+        return icons.available&&d->hIcon&&d->szTip[0]&&d->hWnd;
+    }
+    if(op==NIM_SETVERSION){
+        ++icons.versions;return icons.modern&&d->uVersion==NOTIFYICON_VERSION_4;
+    }
+    if(op==NIM_DELETE)++icons.deletes;
+    return TRUE;
+}
+void check_tray(){
+    const auto host=CreateWindowExW(0,L"STATIC",L"Studio tray test",WS_OVERLAPPEDWINDOW,
+        0,0,400,260,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    check(host!=nullptr,"tray host");
+    struct Cleanup { HWND h;~Cleanup(){DestroyWindow(h);} } cleanup{host};
+    ShowWindow(host,SW_SHOWNA);
+    studio_ui::StudioTray tray(fake_notify);
+    tray.minimize(host);tray.minimize(host);
+    check(IsWindow(host)&&!IsWindowVisible(host)&&icons.adds==1&&icons.versions==1,"one notification icon");
+    const auto restart=RegisterWindowMessageW(L"TaskbarCreated");
+    check(tray.handle(host,restart,0,0)&&icons.adds==2&&icons.versions==2,"recreate icon after Explorer restart");
+    tray.handle(host,icons.callback,0,MAKELPARAM(NIN_KEYSELECT,icons.id+1));
+    check(!IsWindowVisible(host),"unrelated notification ignored");
+    tray.handle(host,icons.callback,0,MAKELPARAM(NIN_KEYSELECT,icons.id));
+    check(IsWindowVisible(host)&&!IsIconic(host)&&icons.deletes==1,"keyboard restores editor");
+    icons.modern=false;tray.minimize(host);
+    tray.handle(host,icons.callback,icons.id,WM_LBUTTONUP);
+    check(IsWindowVisible(host)&&!IsIconic(host)&&icons.deletes==2,"legacy click restores editor");
+    tray.minimize(host);icons.available=false;
+    tray.handle(host,restart,0,0);
+    check(IsWindowVisible(host)&&IsIconic(host),"shell restart fallback keeps taskbar access");
+    tray.restore(host);tray.minimize(host);
+    check(IsWindowVisible(host)&&IsIconic(host),"missing shell never strands a hidden window");
+    tray.remove(host);
+    check(icons.deletes==2,"no stale icon after shell failure");
 }
 void check_child_layout(HWND parent){
     const auto child=CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,parent,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -725,9 +769,21 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(!(curve_only()&MF_CHECKED)&&!(overlay()&MF_CHECKED),"restore both view settings");
         check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"saved layout excludes EQ values");
         check_secondary_windows(window);
+        check_tray();
+        check(GetMenuState(GetSubMenu(GetMenu(window),0),studio_ui::exit_studio,MF_BYCOMMAND)!=UINT(-1),
+              "explicit exit remains accessible");
+        const auto saved_gain=value(gain),saved_hz=value(hz);
+        for(int attempt=0;attempt<2;++attempt){
+            if(attempt==0)SendMessageW(window,WM_SYSCOMMAND,SC_CLOSE,0);
+            else SendMessageW(window,WM_CLOSE,0,0);
+            check(IsWindow(window)&&(!IsWindowVisible(window)||IsIconic(window)),"close keeps editor alive");
+            SendMessageW(window,studio_ui::show_studio,0,0);
+            check(IsWindowVisible(window)&&!IsIconic(window),"launching again restores the same editor");
+            check(value(gain)==saved_gain&&value(hz)==saved_hz,"close and restore preserve EQ");
+        }
         exercised=true;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';}
-    PostMessageW(window,WM_CLOSE,0,0);
+    if(IsWindow(window))PostMessageW(window,WM_COMMAND,studio_ui::exit_studio,0);
 }
 }
 

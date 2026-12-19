@@ -5,7 +5,7 @@ Instalación permanente (Windows x64)
 Desde el repositorio, ejecuta Crear-native-installer.cmd con Visual Studio,
 CMake y SDK de Windows. Si falta NSIS, el script lo instala con WinGet y
 localiza makensis sin reabrir la consola. Puede requerir Internet y UAC.
-NSIS no es necesario para ejecutar Studio. Cierra Studio antes de ejecutar el Setup generado
+NSIS no es necesario para ejecutar Studio. Usa Archivo > Salir de LJ-EQ antes de ejecutar el Setup generado
 en native-packages. Acepta UAC y conserva la ruta predeterminada:
 C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
 Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
@@ -17,6 +17,18 @@ Studio no registra su APO propio ni reemplaza motores existentes automáticament
 Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja
 ljeq_native.dll en la misma carpeta. Los perfiles de ambos modos están
 en %LOCALAPPDATA%\LJ-EQ\Profiles y no se borran al desinstalar Studio.
+
+Cerrar la ventana sin detener el audio
+
+En uso normal, la X y Alt+F4 dejan Studio en segundo plano. El audio,
+los cambios de salida y el control de volumen siguen activos. Abre la
+ventana desde el icono junto al reloj o el acceso directo. Si Windows
+no puede mostrar el icono, Studio permanece en la barra de tareas.
+
+Para cerrar el proceso usa Archivo > Salir de LJ-EQ o el menú del icono.
+Salir detiene la ruta de VB-CABLE. Para escuchar sin Studio, pausa la
+música y selecciona una salida física en Windows. Comprueba el volumen
+de esa salida antes de reanudar la reproducción.
 
 Escuchar por la salida predeterminada de Windows
 
@@ -118,7 +130,7 @@ Prueba señal genera una señal interna para los medidores.
 
 Con la opción automática activa, Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
 un ZIP disponible. Pulsa Nueva versión para leer los cambios y descargarla.
-Cierra Studio y extrae la nueva versión completa antes de abrirla. Para
+Usa Archivo > Salir de LJ-EQ y extrae la nueva versión antes de abrirla. Para
 comprobarlo en cualquier momento, usa el botón inferior o el menú del título.
 
 Equalizer APO: https://sourceforge.net/projects/equalizerapo/

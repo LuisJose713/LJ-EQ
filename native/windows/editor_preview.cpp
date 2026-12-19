@@ -1,5 +1,6 @@
 // Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
 #include "studio_chrome.hpp"
+#include "studio_tray.hpp"
 #include "gain_fader_paint.hpp"
 #include "precision_dial_control.hpp"
 #include "startup_preferences.hpp"
@@ -491,6 +492,7 @@ struct App {
     HMENU main_menu(HWND hwnd)const noexcept{return detached_menu?detached_menu:GetMenu(hwnd);}
     ljeq::StudioSession session;
     studio_ui::live_detail::LiveRoute live;
+    studio_ui::StudioTray tray;
     studio_ui::DefaultOutput monitor;
     std::future<studio_ui::auto_output::Route> output_scan;
     std::wstring auto_output_id,auto_master_id,auto_capture_id;
@@ -622,6 +624,7 @@ bool install_main_menu(HWND hwnd,App& a){
         AppendMenuW(config,MF_STRING|(frozen?MF_CHECKED:0)|(a.workspace_view.spectrum?0:MF_GRAYED),spectrum_hold_cmd,L"Congelar espectro")&&
         (!a.advisor_visible||(item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
+    if(ok)ok=AppendMenuW(file,MF_SEPARATOR,0,nullptr)&&item(file,studio_ui::exit_studio,L"Salir de LJ-EQ");
     if(ok)ok=AppendMenuW(audio,MF_STRING|(a.auto_device_profiles?MF_CHECKED:0)|
         (a.background_services&&!a.native_lab?0:MF_GRAYED),auto_device_profile_cmd,L"Cargar perfil por dispositivo automáticamente")!=FALSE;
     if(ok){
@@ -3584,10 +3587,33 @@ void system_usage_tick(HWND hwnd,App& a){
     RECT dirty{d.px(r.x-2),d.px(r.y),d.px(r.x+r.w),d.px(r.y+r.h)};
     InvalidateRect(hwnd,&dirty,FALSE);
 }
+void quit_editor(HWND hwnd,App& a){
+    // A failed save or a cancelled exit must always leave an accessible UI.
+    if(!IsWindowVisible(hwnd)||IsIconic(hwnd))a.tray.restore(hwnd);
+    if(a.dependency.running()||a.dependency_prompt){
+        notify_editor(hwnd,a,L"Espera a que termine la instalación",true);
+        return;
+    }
+    if(!a.hifi_workspace.flush()){
+        notify_editor(hwnd,a,L"No se pudieron guardar los perfiles Hi-Fi",true);
+        return;
+    }
+    if(!a.native_lab&&(a.live.active()||a.monitor.cable_default()||!a.auto_output_id.empty())){
+        if(studio_ui::message(hwnd,L"Salir de LJ-EQ",
+            L"Al salir se detendrá la ruta de audio. Si Windows usa CABLE Input, la música seguirá avanzando en silencio. "
+            L"Para seguir escuchando, usa la X y deja el ecualizador en segundo plano.",
+            L"Salir de LJ-EQ",L"Cancelar",true)!=IDYES)return;
+    }
+    if(!save_session(a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",
+        L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",
+        L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return;
+    DestroyWindow(hwnd);
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
     auto* a=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(!a)return DefWindowProcW(hwnd,msg,wp,lp);
+    if(a->tray.handle(hwnd,msg,wp,lp))return 0;
     switch(msg){
     case WM_CREATE:
         if(!create(hwnd,*a))return -1;
@@ -3626,6 +3652,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const bool minimized=wp==SIZE_MINIMIZED;
             if(a->minimized!=minimized){
                 a->minimized=minimized;
+                if(!minimized)a->tray.remove(hwnd);
                 a->system_usage_sampler.reset();a->system_usage={};a->next_system_usage=0;
                 a->monitor.set_analysis_enabled(!minimized);
                 if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
@@ -3836,6 +3863,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_COMMAND:{
         const auto captured=GetCapture();
         const auto id=LOWORD(wp),event=HIWORD(wp);
+        if(id==studio_ui::exit_studio&&!lp){quit_editor(hwnd,*a);return 0;}
         // Mantener el perfil y el canal durante todo el gesto, incluso antes
         // del primer movimiento de una perilla o del control de ganancia.
         const bool control_capture=captured&&(captured==a->gain_slider||
@@ -4355,11 +4383,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         save_session(*a);a->hifi_workspace.flush();return TRUE;
     case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();if(!a->native_lab)a->apo.neutral();}return 0;
     case WM_CLOSE:
-        if(!a->hifi_workspace.flush()){SetWindowTextW(a->status,L"No se pudo guardar Hi-Fi · abre sus perfiles para conservar los cambios");return 0;}
-        if(a->dependency.running()||a->dependency_prompt){SetWindowTextW(a->status,L"Finaliza el asistente de instalación antes de cerrar Studio");return 0;}
-        if(!save_session(*a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return 0;
-        DestroyWindow(hwnd);return 0;
-    case WM_DESTROY:KillTimer(hwnd,notice_timer);if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
+        if(a->native_lab){quit_editor(hwnd,*a);return 0;}
+        // Closing the editor leaves the VB-CABLE bridge and device watcher
+        // alive, including while the first automatic route is being resolved.
+        if(a->dependency.running()||a->dependency_prompt)return 0;
+        if(!a->hifi_workspace.flush()||!save_session(*a)){
+            notify_editor(hwnd,*a,L"No se pudieron guardar los cambios",true);
+            return 0;
+        }
+        a->tray.minimize(hwnd);
+        return 0;
+    case WM_DESTROY:a->tray.remove(hwnd);KillTimer(hwnd,notice_timer);if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -4431,7 +4465,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
     if(!instance_guard.value||instance_error==ERROR_ALREADY_EXISTS){
         if(instance_error==ERROR_ALREADY_EXISTS){
             if(login_start)return 0;
-            if(auto existing=FindWindowW(L"LJEQEditorPreview",nullptr)){ShowWindowAsync(existing,SW_RESTORE);SetForegroundWindow(existing);return 0;}
+            if(auto existing=FindWindowW(L"LJEQEditorPreview",nullptr)){
+                DWORD process=0;GetWindowThreadProcessId(existing,&process);
+                if(process)AllowSetForegroundWindow(process);
+                if(!PostMessageW(existing,studio_ui::show_studio,0,0))ShowWindowAsync(existing,SW_RESTORE);
+                return 0;
+            }
         }
         studio_ui::message(nullptr,L"LJ-EQ Studio",L"No se pudo abrir la instancia de Studio.",L"Entendido");return 5;
     }

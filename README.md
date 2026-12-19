@@ -19,11 +19,15 @@ Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script
 .\Crear-native-installer.cmd
 ```
 
-El script compila Studio, ejecuta las pruebas, genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages` y lo abre automáticamente con UAC solo si todas las etapas terminan correctamente. Cierra Studio antes de actualizar. Para generar el instalador sin abrirlo, usa `.\Crear-native-installer.cmd --build-only`. La instalación predeterminada usa `C:\Program Files\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
+El script compila Studio, ejecuta las pruebas, genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages` y lo abre automáticamente con UAC solo si todas las etapas terminan correctamente. Antes de actualizar, usa **Archivo → Salir de LJ-EQ** para cerrar el proceso. Para generar el instalador sin abrirlo, usa `.\Crear-native-installer.cmd --build-only`. La instalación predeterminada usa `C:\Program Files\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
 
 El instalador personal detecta las dependencias de audio. Si falta **VB-CABLE estándar**, ofrece descargar el paquete original de [VB-Audio](https://www.vb-cable.com/) para usar el DSP de LJ-EQ. VB-CABLE es donationware y las contribuciones son bienvenidas. Consulta las [condiciones del proveedor](https://vb-audio.com/Services/licensing.htm). Con tu aceptación, Setup verifica el SHA-256 del ZIP y del ejecutable x64, comprueba Authenticode, ejecuta el instalador oficial y comprueba el registro del servicio. No incluye los cables A+B ni C+D.
 
 Reinicia Windows después de instalar el controlador. Con **CABLE Input** como salida predeterminada de Windows, Studio detecta **CABLE Output** del mismo adaptador e inicia la reproducción al abrirse, incluso minimizado. Mantén desactivado **Escuchar este dispositivo** en CABLE Output para evitar una segunda ruta. Studio prioriza Bluetooth, audífonos, otras salidas USB y altavoces compatibles. Al desconectar un dispositivo, la música puede pasar a los parlantes. El nombre de la salida y el volumen de CABLE Input aparecen en la barra inferior.
+
+**Cerrar la ventana y seguir escuchando.** En uso normal, la **X** y **Alt+F4** dejan Studio en segundo plano. Para abrirlo otra vez, pulsa el icono junto al reloj o ejecuta el acceso directo. Si la bandeja no está disponible, la ventana queda minimizada en la barra de tareas.
+
+**Salir por completo.** Usa **Archivo → Salir de LJ-EQ** o el menú del icono. Salir detiene el envío de audio de VB-CABLE a los parlantes. Si vas a escuchar sin Studio, pausa la música, elige la salida física en Windows y comprueba su volumen antes de reanudar.
 
 Para reanudar después de detener la ruta, elige **Audio → Ruta de audio → Usar salida automática**. Si eliges una salida física directamente en Windows, Studio sigue esa salida. La selección automática del destino de VB-CABLE no cambia el dispositivo predeterminado de Windows.
 

@@ -1,4 +1,5 @@
 #include "../windows/route_dialog.hpp"
+#include <string_view>
 #include "../windows/auto_output.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -44,6 +45,17 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
         check(SendMessageW(input,CB_GETCOUNT,0,0)==1&&!IsWindowEnabled(start),"unsupported device should stay visible");
 
+        auto surround=cable;
+        surround.mix=ljeq::WaveFormat{ljeq::SampleType::ieee_float,48000,6,32,32,24,0x60f};
+        studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,EndpointList{{surround}});
+        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_INPUT,CBN_SELCHANGE),0);
+        check(IsWindowEnabled(start),"5.1 capture to matching stereo output");
+        wchar_t status[256]{};
+        GetDlgItemTextW(dlg,IDC_ROUTE_STATUS,status,256);
+        check(std::wstring_view(status).find(L"5.1")!=std::wstring_view::npos,"5.1 fold is visible");
+        SendMessageW(output,CB_SETCURSEL,1,0);
+        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
+        check(!IsWindowEnabled(start),"5.1 requires matching sample rate");
         studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,EndpointList{{cable}});
         SendMessageW(output,CB_SETCURSEL,1,0);
         SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);

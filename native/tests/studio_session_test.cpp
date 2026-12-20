@@ -3,6 +3,7 @@
 #include <numbers>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <source_location>
 using namespace ljeq;

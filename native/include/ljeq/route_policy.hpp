@@ -29,6 +29,9 @@ inline RouteError validate_route(const Endpoint& in,const Endpoint& out,bool vir
     if(!virtual_source_confirmed||!physical_output_confirmed)return RouteError::unconfirmed;
     if(!in.mix||!out.mix)return RouteError::unsupported_format;
     if(in.mix->rate!=out.mix->rate)return RouteError::rate_mismatch;
+    if(surround51(*in.mix)&&out.mix->channels==2)
+        return decode_wave_pcm(*in.mix,{}, {},0,true)&&decode_wave_pcm(*out.mix,{}, {},0)?
+            RouteError::ok:RouteError::unsupported_format;
     if(in.mix->channels!=out.mix->channels)return RouteError::channel_mismatch;
     // Reuse the converter validation with zero frames; no buffers are accessed.
     if(!decode_wave_pcm(*in.mix,{}, {},0)||!decode_wave_pcm(*out.mix,{}, {},0))return RouteError::unsupported_format;
@@ -89,11 +92,11 @@ struct OutputRecovery {
     }
 };
 // A shared-mode renderer can convert sample rates. The DSP and bridge
-// still run at the source rate and channel count, with no channel remapping.
+// run at source rate. Discrete 5.1 currently requires a matching stereo clock.
 inline bool cable_compatible(const Endpoint& input,const Endpoint& output){
     const auto error=validate_route(input,output,true,true);
     if(error!=RouteError::rate_mismatch)return error==RouteError::ok;
-    if(!decode_wave_pcm(*output.mix,{}, {},0))return false;
+    if(surround51(*input.mix)||!decode_wave_pcm(*output.mix,{}, {},0))return false;
     auto adjusted=output;
     adjusted.mix->rate=input.mix->rate;
     return validate_route(input,adjusted,true,true)==RouteError::ok;

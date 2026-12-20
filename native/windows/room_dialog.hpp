@@ -31,7 +31,17 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             SendDlgItemMessageW(dlg,id,TBM_SETRANGE,TRUE,MAKELONG(0,100));
             SendDlgItemMessageW(dlg,id,TBM_SETPAGESIZE,0,10);
         }
-        display(dlg,*reinterpret_cast<State*>(lp),true);return TRUE;
+        auto& state=*reinterpret_cast<State*>(lp);
+        if(state.live.discrete()){
+            SetDlgItemTextW(dlg,IDC_ROOM_SOURCE,L"Entrada 5.1    /    Salida estéreo    /    Vista previa en vivo");
+            if(state.live.side_pair()){
+                SetDlgItemTextW(dlg,IDC_ROOM_PAIR,L"Laterales");
+                SetDlgItemTextW(dlg,IDC_ROOM_REAR,L"Laterales");
+            }
+            SetDlgItemTextW(dlg,IDC_ROOM_DESCRIPTION,
+                L"Frente y envolventes usan canales independientes. Sin efecto conserva la mezcla estéreo con el diálogo y los graves en el centro.");
+        }
+        display(dlg,state,true);return TRUE;
     }
     auto* s=reinterpret_cast<State*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(!s)return FALSE;

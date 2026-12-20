@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/api.h>
 #include <ljeq/spatial_room.hpp>
+#include <ljeq/surround_capture.hpp>
 #include <ljeq/audio_fifo.hpp>
 #include <ljeq/wave_format.hpp>
 #include <limits>
@@ -28,7 +29,8 @@ inline bool encode_wave_pcm(const WaveFormat& f,std::span<const float> input,std
 }
 // Fixed-clock mode: one capture producer and one render consumer.
 // Adaptive mode: one worker owns both push and pull; do not call concurrently.
-// Engine must outlive this bridge. Both formats use the same nominal rate and channels.
+// Engine and any capture adapter must outlive the bridge. Both formats use
+// the same nominal rate. Only the capture adapter can change channel count.
 // All storage is reserved at construction; call with bounded packet lengths.
 template<std::size_t Channels, bool Adaptive=false>
 class StreamBridge {
@@ -38,6 +40,8 @@ class StreamBridge {
     ljeq_engine* engine;
     WaveFormat in,out;
     bool valid;
+    // Optional capture-side adapter, owned by the worker for the stream lifetime.
+    SurroundCapture* surround=nullptr;
     bool started=false;
     std::uint64_t startup_silence=0;
     static bool compatible(ljeq_engine* e,const WaveFormat& in,const WaveFormat& out) noexcept {
@@ -50,11 +54,21 @@ class StreamBridge {
 public:
     StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output) noexcept requires (!Adaptive):engine(e),in(input),out(output),valid(compatible(e,in,out)){}
     StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output,std::size_t target) requires Adaptive:fifo(target),engine(e),in(input),out(output),valid(compatible(e,in,out)){}
+    StreamBridge(ljeq_engine* e,WaveFormat input,WaveFormat output,std::size_t target,SurroundCapture* adapter)
+        requires Adaptive:StreamBridge(e,input,output,target){
+        if(adapter){
+            valid=Channels==2&&adapter->accepts(input)&&input.rate==output.rate&&
+                compatible(e,output,output);
+            if(valid)surround=adapter;
+        }
+    }
     bool ready() const noexcept {return valid;}
     // Silent WASAPI packets may have a null data pointer; do not read it.
-    bool push(std::span<const std::uint8_t> bytes,std::size_t frames,bool silent=false) noexcept {
+    bool push(std::span<const std::uint8_t> bytes,std::size_t frames,bool silent=false,RoomMix mix={}) noexcept {
         if(!valid||frames>LJEQ_MAX_BLOCK_FRAMES)return false;
-        if(silent)std::fill_n(capture.data(),frames*Channels,0.f);
+        if(surround){
+            if(!surround->render(bytes,capture,frames,silent,mix))return false;
+        }else if(silent)std::fill_n(capture.data(),frames*Channels,0.f);
         else if(!decode_wave_pcm(in,bytes,capture,frames))return false;
         if constexpr(Adaptive)return fifo.push(capture,frames)==frames;
         else return fifo.push(capture.data(),frames)==frames;
@@ -74,6 +88,8 @@ public:
         else received=fifo.render(render.data(),frames);
         if constexpr(Channels==2){
             if(spatial){
+                // The discrete adapter has already applied both ear delays.
+                if(surround)mix.front=mix.rear=0;
                 spatial->process(render.data(),received,mix);
                 if(received<frames)spatial->reset();
             }

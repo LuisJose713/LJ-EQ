@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include <cwchar>
 #include <filesystem>
+#include <string>
 
 namespace studio_ui {
 struct RouteDialog {
@@ -39,7 +40,7 @@ inline void set_endpoints(HWND dlg,int control,live_detail::EndpointList& list,l
         auto label=device.name;
         if(device.mix){
             label+=L" | "+std::to_wstring(device.mix->rate)+L" Hz";
-            label+=device.mix->channels==2?L" | Estéreo":L" | Mono";
+            label+=ljeq::surround51(*device.mix)?L" | 5.1":device.mix->channels==2?L" | Estéreo":L" | Mono";
         }else label+=L" | Formato no disponible";
         const auto row=SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
         if(row<0)continue;
@@ -68,12 +69,20 @@ inline bool update_route_status(HWND dlg,const RouteDialog& route){
         switch(ljeq::validate_route(*input,*output,true,true)){
         case ljeq::RouteError::ok:
             ready=true;
+            if(ljeq::surround51(*input->mix)){
+                message=L"5.1 a estéreo. Baja el volumen y desactiva «Escuchar este dispositivo». Ajusta los canales en Audio > Espacio para audífonos.";
+                break;
+            }
             message=L"Baja el volumen de tus audífonos y desactiva «Escuchar este dispositivo» en CABLE Output antes de iniciar.";
             break;
         case ljeq::RouteError::unsupported_format:
             message=L"Windows no ofrece un formato compatible en esta selección. Prueba PCM estéreo a 48 000 Hz en ambos dispositivos y actualiza la lista.";
             break;
         case ljeq::RouteError::rate_mismatch:
+            if(ljeq::surround51(*input->mix)){
+                message=L"Para 5.1 elige una salida estéreo con la misma frecuencia que CABLE Output.";
+                break;
+            }
             if(ljeq::cable_compatible(*input,*output)){
                 ready=true;
                 message=L"Windows adaptará la frecuencia de salida. Desactiva «Escuchar este dispositivo» en CABLE Output.";
@@ -81,6 +90,10 @@ inline bool update_route_status(HWND dlg,const RouteDialog& route){
             }
             [[fallthrough]];
         case ljeq::RouteError::channel_mismatch:
+            if(ljeq::surround51(*input->mix)){
+                message=L"Para la entrada 5.1 selecciona una salida estéreo.";
+                break;
+            }
             message=L"La entrada y la salida necesitan la misma frecuencia y el mismo número de canales. Prueba estéreo a 48 000 Hz en ambos y actualiza la lista.";
             break;
         default:
@@ -108,6 +121,7 @@ inline bool draw_route_control(const DRAWITEMSTRUCT& d,const RouteDialog& route)
             const auto& device=list.devices[idx];
             auto value=device.name;
             if(device.mix)value+=L" | "+std::to_wstring(device.mix->rate)+L" Hz";
+            if(device.mix&&ljeq::surround51(*device.mix))value+=L" | 5.1";
             lstrcpynW(label,value.c_str(),512);
         }
     }

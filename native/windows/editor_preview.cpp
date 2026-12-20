@@ -3871,7 +3871,7 @@ void audio_diagnostic(HWND hwnd,App& a){
 }
 void open_cable(HWND hwnd,App& a,const studio_ui::auto_output::Route& route,bool automatic){
     if(!route.input.mix||!route.output.mix)return;
-    if(a.domain&&route.input.mix->channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
+    if(a.domain&&route.output.mix->channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
     if(a.live.active()){
         a.live.stop();a.reading={};clear_spectrum_hold(hwnd,a);
     }else if(!pause_default(hwnd,a))return;
@@ -3886,6 +3886,7 @@ void open_cable(HWND hwnd,App& a,const studio_ui::auto_output::Route& route,bool
     a.live_output_id=route.output.id;
     a.live_device=route.output.name;
     a.live_format=std::to_wstring(fmt.rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
+    if(a.live.discrete())a.live_format=L"5.1 → Estéreo · "+a.live_format;
     if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
     SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.domain_button,a.live.supports_split());EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
 }

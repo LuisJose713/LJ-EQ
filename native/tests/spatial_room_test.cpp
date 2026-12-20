@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include <source_location>
 #include <ljeq/stream_bridge.hpp>
 #include <memory>
@@ -16,7 +18,7 @@ int main(){
         std::vector<float> block(n*2);
         for(auto mix:{RoomMix{100,0,0},RoomMix{0,100,0},RoomMix{0,0,100}}){
             room->reset();
-            std::fill(block.begin(),block.end(),0);
+            std::fill(block.begin(),block.end(),0.f);
             room->process(block.data(),n,mix);
             block[0]=1;
             room->process(block.data(),n,mix);

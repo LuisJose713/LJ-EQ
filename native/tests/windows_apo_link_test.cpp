@@ -1,6 +1,7 @@
 #include "../windows/apo_link.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 namespace {
 using Path=std::filesystem::path;

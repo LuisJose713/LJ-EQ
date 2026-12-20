@@ -1,6 +1,7 @@
 #include <ljeq/calibration_import.hpp>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 using namespace ljeq;
 int main(){
     unsigned checks=0;

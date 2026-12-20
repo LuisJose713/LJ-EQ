@@ -8,6 +8,7 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <iostream>
 using namespace ljeq::hifi;
 void check(bool b){if(!b)throw std::runtime_error("Hi-Fi regression");}

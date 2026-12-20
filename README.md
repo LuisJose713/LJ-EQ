@@ -178,11 +178,13 @@ Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP
 
 ### Espacio para audífonos en Windows
 
-Con la ruta estéreo de VB-CABLE activa, abre **Audio → Espacio para audífonos**. Usa **Música** como punto de partida para voces y **Cine** para una escena más amplia. Los tres controles admiten ajustes independientes durante la escucha.
+Con la ruta de VB-CABLE activa y una salida estéreo, abre **Audio → Espacio para audífonos**. Usa **Música** como punto de partida para voces y **Cine** para una escena más amplia. Los tres controles admiten ajustes independientes durante la escucha.
 
 - **Frente** mezcla una señal filtrada y ligeramente retrasada del canal opuesto para suavizar la separación entre ambos oídos.
-- **Traseros** usa la diferencia entre los canales para crear una sensación de distancia. Las señales idénticas en ambos canales no generan contenido trasero.
-- **Ambiente** añade tres reflexiones tempranas. La salida sigue siendo estéreo. La entrada de seis canales discretos 5.1 queda pendiente.
+- **Traseros** usa la diferencia entre izquierda y derecha cuando la fuente es estéreo. Con una entrada 5.1, emplea directamente el par trasero o lateral y muestra el nombre correspondiente.
+- **Ambiente** añade tres reflexiones tempranas. La salida sigue siendo estéreo.
+
+Para usar **5.1 → estéreo**, Windows debe ofrecer en CABLE Output seis canales PCM con la distribución trasera o lateral declarada. La salida física debe tener dos canales a la misma frecuencia. Comprueba la indicación 5.1 en **Audio → Ruta de audio**. El formato indica la capacidad de la entrada, no garantiza que la aplicación envíe sonido por los seis canales. Studio mezcla el centro y el canal de bajas frecuencias en ambos oídos. Los retardos y filtros de oído opuesto se ajustan con Frente y Traseros o Laterales. La mezcla a dos canales se conserva incluso al desactivar los efectos. El programa no cambia el formato de los dispositivos.
 
 **Sin efecto** lleva los tres controles a cero. **Cancelar** recupera la mezcla anterior. **Aplicar** conserva el ajuste hasta detener la ruta. El bypass del perfil suspende el procesamiento espacial. La mezcla reserva margen para los retardos, de modo que el nivel puede bajar al subir la intensidad. Los cambios se suavizan en un máximo de 20 ms antes de la EQ y del limitador.
 

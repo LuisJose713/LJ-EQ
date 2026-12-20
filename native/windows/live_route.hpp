@@ -84,7 +84,7 @@ inline HRESULT inspect(IMMDeviceEnumerator* en,const wchar_t* id,EDataFlow reque
     hr=s.device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(s.client.GetAddressOf()));if(FAILED(hr))return hr;
     WAVEFORMATEX* raw=nullptr;hr=s.client->GetMixFormat(&raw);if(FAILED(hr)||!raw)return E_FAIL;s.format.reset(raw);
     ljeq::WaveFormat f{};
-    if(raw->cbSize>4096||!ljeq::parse_wave_format(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(raw),18u+raw->cbSize),f))return E_INVALIDARG;
+    if(raw->cbSize>4096||!ljeq::parse_wave_format(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(raw),18u+raw->cbSize),f,flow==eCapture))return E_INVALIDARG;
     s.info.mix=f;return S_OK;
 }
 inline HRESULT initialize(Stream& s,WAVEFORMATEX* convert_from=nullptr){
@@ -179,6 +179,7 @@ private:
     ljeq::RoomMix requested_room{};
     bool bypass_room=false;
     unsigned route_number=0;
+    std::uint32_t input_mask=0;
     void sync_room(const ljeq::AdvancedProfile& profile) noexcept {
         bypass_room=profile.first.bypass||(profile.domain&&profile.second.bypass);
         spatial.publish(bypass_room?ljeq::RoomMix{}:requested_room);
@@ -225,7 +226,12 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
     const auto target=std::clamp<std::size_t>(input.info.mix->rate/50,128,4096);
     const bool convert=input.info.mix->rate!=output.info.mix->rate;
     if(convert)output.info.mix=input.info.mix;
-    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target);
+    std::unique_ptr<ljeq::SurroundCapture> surround;
+    if(ljeq::surround51(*input.info.mix)){
+        if(convert||Channels!=2)return AUDCLNT_E_UNSUPPORTED_FORMAT;
+        surround=std::make_unique<ljeq::SurroundCapture>(*input.info.mix);
+    }
+    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target,surround.get());
     if(!bridge->ready())return E_INVALIDARG;
     std::unique_ptr<ljeq::SpatialRoom> room;
     if constexpr(Channels==2)room=std::make_unique<ljeq::SpatialRoom>(input.info.mix->rate);
@@ -279,12 +285,16 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
                 hr=capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr);if(FAILED(hr))return hr;
                 if(hr==AUDCLNT_S_BUFFER_EMPTY)break;
                 const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
-                if(!first_packet&&(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)){++discontinuities;gaps.store(discontinuities,std::memory_order_relaxed);}
+                if(!first_packet&&(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)){
+                    ++discontinuities;gaps.store(discontinuities,std::memory_order_relaxed);
+                    if(surround)surround->reset();
+                    if(room)room->reset();
+                }
                 first_packet=false;
                 bool accepted=false;
                 if(frames<=LJEQ_MAX_BLOCK_FRAMES&&(silent||data)){
                     const auto bytes=silent?std::span<const std::uint8_t>{}:std::span<const std::uint8_t>(data,static_cast<std::size_t>(frames)*input.info.mix->frame_bytes);
-                    accepted=bridge->push(bytes,frames,silent);
+                    accepted=bridge->push(bytes,frames,silent,spatial.read());
                 }
                 hr=capture->ReleaseBuffer(frames);if(FAILED(hr))return hr;
                 if(!accepted){watchdog.fail(bridge->stats().dropped_frames?ljeq::StreamFault::overflow:ljeq::StreamFault::device_lost);break;}
@@ -321,7 +331,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
         if(!master_id.empty()){
             hr=en->GetDevice(master_id.c_str(),master.GetAddressOf());if(FAILED(hr))return hr;
         }
-        return a.info.mix->channels==2?stream<2>(a,b,stop,master.Get()):stream<1>(a,b,stop,master.Get());
+        return b.info.mix->channels==2?stream<2>(a,b,stop,master.Get()):stream<1>(a,b,stop,master.Get());
     }
 public:
     LiveRoute()=default;LiveRoute(const LiveRoute&)=delete;LiveRoute& operator=(const LiveRoute&)=delete;
@@ -338,7 +348,8 @@ public:
     bool start(const ljeq::Endpoint& in,const ljeq::Endpoint& out,const ljeq::AdvancedProfile& profile,const std::wstring& master_id={}){
         if(active()||!ljeq::cable_compatible(in,out))return false;
         stop();{std::lock_guard lock(reading_mutex);latest={};}
-        if(!playback.start(in.mix->rate,in.mix->channels,profile))return false;
+        if(!playback.start(in.mix->rate,out.mix->channels,profile))return false;
+        input_mask=in.mix->surround_mask;
         ++route_number;requested_room={};sync_room(profile);
         volume_percent.store(-1,std::memory_order_relaxed);
         dropped.store(0);missing.store(0);gaps.store(0);fault.store(0);error.store(S_OK);
@@ -352,6 +363,8 @@ public:
         return true;
     }
     void update(const ljeq::AdvancedProfile& profile){if(playback.update(profile))sync_room(profile);}
+    bool discrete()const noexcept{return input_mask!=0;}
+    bool side_pair()const noexcept{return input_mask==0x60f;}
     unsigned room_route()const noexcept{return route_number;}
     ljeq::RoomMix room_mix()const noexcept{return requested_room;}
     bool set_room(unsigned route,ljeq::RoomMix mix) noexcept {

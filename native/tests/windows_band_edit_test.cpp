@@ -17,6 +17,7 @@
 #include <ljeq/precision_dial.hpp>
 #include <commctrl.h>
 #include <ljeq/studio_layout.hpp>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -735,9 +736,41 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         std::cerr<<"[editor] 31-band layout\n";
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCOUNT,0,0)==20,"12 to 31 bands");
-        select(window,100,19); // 31 bands, no modal
-        check(IsWindowVisible(GetDlgItem(window,6530)),"last frequency button");
         const auto band_combo=GetDlgItem(window,100);
+        const auto apply_pending_count=[&](){
+            MSG change{};
+            constexpr auto msg=studio_ui::apply_band_count;
+            check(PeekMessageW(&change,window,msg,msg,PM_REMOVE)!=FALSE,"count change queued");
+            DispatchMessageW(&change);
+            check(!PeekMessageW(&change,window,msg,msg,PM_NOREMOVE),"one count message per selection");
+        };
+        // Use the actual popup list. Calling CB_SETCURSEL alone skips capture,
+        // owner draw, and the platform's ordering of selection and close events.
+        SetFocus(band_combo);
+        SendMessageW(band_combo,CB_SHOWDROPDOWN,TRUE,0);
+        COMBOBOXINFO info{};info.cbSize=sizeof(info);
+        check(GetComboBoxInfo(band_combo,&info)&&IsWindowVisible(info.hwndList),"open native band list");
+        SendMessageW(info.hwndList,LB_SETTOPINDEX,19,0);
+        RECT row{},list_bounds{};
+        check(SendMessageW(info.hwndList,LB_GETITEMRECT,19,reinterpret_cast<LPARAM>(&row))!=LB_ERR&&
+              GetClientRect(info.hwndList,&list_bounds)&&IntersectRect(&row,&list_bounds,&row),"31-band row visible");
+        const LPARAM list_click=MAKELPARAM((row.left+row.right)/2,(row.top+row.bottom)/2);
+        using Clock=std::chrono::steady_clock;
+        const auto start_choice=Clock::now();
+        SendMessageW(info.hwndList,WM_LBUTTONDOWN,MK_LBUTTON,list_click);
+        SendMessageW(info.hwndList,WM_LBUTTONUP,0,list_click);
+        const auto closed=Clock::now();
+        check(!SendMessageW(band_combo,CB_GETDROPPEDSTATE,0,0)&&SendMessageW(band_combo,CB_GETCURSEL,0,0)==19,
+              "click selects 31 and releases dropdown");
+        check(original_count==19||!IsWindowVisible(GetDlgItem(window,6530)),"popup closes before bank moves");
+        apply_pending_count();
+        const auto applied=Clock::now();
+        RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+        const auto painted=Clock::now();
+        const auto micros=[](auto elapsed){return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();};
+        std::cerr<<"[editor] band selection us: click="<<micros(closed-start_choice)
+                 <<" apply="<<micros(applied-closed)<<" paint="<<micros(painted-applied)<<"\n";
+        check(IsWindowVisible(GetDlgItem(window,6530)),"last frequency button");
         const auto notify_count=[&](WORD event){
             SendMessageW(window,WM_COMMAND,MAKEWPARAM(100,event),reinterpret_cast<LPARAM>(band_combo));
         };
@@ -757,11 +790,19 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         notify_count(CBN_SELENDOK);
         notify_count(CBN_CLOSEUP);
         notify_count(CBN_SELCHANGE); // Windows can deliver the last notification after close.
+        check(!bank_reads&&IsWindowVisible(GetDlgItem(window,6530)),"no inline rebuild on dropdown close");
+        apply_pending_count();
         RemoveWindowSubclass(first_fader,count_position_reads,72);
         check(bank_reads==1&&!IsWindowVisible(GetDlgItem(window,6530)),"one bank refresh for the final count");
         check(std::abs(std::stod(value(gain))-dragged_gain)<.0001,"resize preserves existing band");
         SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==19,"undo resize");
+        for(int index=18;index>=0;--index)select(window,100,index);
+        check(IsWindowVisible(GetDlgItem(window,6530)),"closed combo coalesces rapid notifications");
+        apply_pending_count();
+        check(!IsWindowVisible(GetDlgItem(window,6530)),"last queued count wins");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(IsWindowVisible(GetDlgItem(window,6530)),"undo coalesced selection in one step");
         if(original_count!=19)SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==original_count,"restore original layout");
         std::cerr<<"[editor] split channels\n";

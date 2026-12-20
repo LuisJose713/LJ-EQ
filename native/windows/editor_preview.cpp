@@ -634,7 +634,7 @@ struct App {
     std::array<double,321> focus_curve{};
     bool focus_valid=false;
     bool edit_enabled=true,edit_bypass=false,syncing_fields=false;
-    bool band_menu_open=false,band_menu_cancelled=false;
+    bool band_menu_open=false,band_menu_cancelled=false,band_change_queued=false;
     HWND typing_group=nullptr;
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
@@ -4440,7 +4440,40 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(code==TB_THUMBPOSITION||!grouped)a->gain_tracking=false;
         return 0;
     }
-    case WM_COMMAND:return editor_command(hwnd,a,wp,lp);
+    case studio_ui::apply_band_count:
+        if(!a->band_change_queued)return 0;
+        a->band_change_queued=false;
+        if(a->band_menu_open||!a->count)return 0;
+        // Read the final selection only after USER32 released the popup.
+        // A later preset or undo also updates the combo, superseding the old choice.
+        return editor_command(hwnd,a,MAKEWPARAM(count_id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(a->count));
+    case WM_COMMAND:
+        if(LOWORD(wp)==count_id&&a->count&&lp==reinterpret_cast<LPARAM>(a->count)){
+            switch(HIWORD(wp)){
+            case CBN_DROPDOWN:
+                a->band_menu_open=true;a->band_menu_cancelled=false;return 0;
+            case CBN_SELENDCANCEL:
+                if(a->band_menu_open)a->band_menu_cancelled=true;
+                return 0;
+            case CBN_CLOSEUP:
+                if(!a->band_menu_open)return 0;
+                a->band_menu_open=false;
+                if(a->band_menu_cancelled){
+                    sync_band_count(a->count,a->model.draft().count);
+                    return 0;
+                }
+                [[fallthrough]];
+            case CBN_SELCHANGE:
+                // CLOSEUP and SELCHANGE can arrive in either order. Never
+                // publish audio or reposition children on the combo's stack.
+                if(a->band_menu_open||a->band_change_queued)return 0;
+                a->band_change_queued=PostMessageW(hwnd,studio_ui::apply_band_count,0,0)!=FALSE;
+                if(!a->band_change_queued)sync_band_count(a->count,a->model.draft().count);
+                return 0;
+            default:return 0;
+            }
+        }
+        return editor_command(hwnd,a,wp,lp);
     case WM_QUERYENDSESSION:
         // Persist accepted edits before Windows terminates the process.
         save_session(*a);a->hifi_workspace.flush();return TRUE;
@@ -4465,28 +4498,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
     {
         const auto captured=GetCapture();
         const auto id=LOWORD(wp);
-        auto event=HIWORD(wp);
-        if(id==count_id&&lp==reinterpret_cast<LPARAM>(a->count)){
-            // Arrow navigation inside a dropdown is provisional. Resizing on
-            // each highlight can discard filters even when Escape is pressed.
-            if(event==CBN_DROPDOWN){
-                a->band_menu_open=true;a->band_menu_cancelled=false;return 0;
-            }
-            if(event==CBN_SELENDCANCEL&&a->band_menu_open){
-                a->band_menu_cancelled=true;return 0;
-            }
-            if(event==CBN_SELCHANGE&&a->band_menu_open)return 0;
-            if(event==CBN_CLOSEUP&&a->band_menu_open){
-                a->band_menu_open=false;
-                if(a->band_menu_cancelled){
-                    sync_band_count(a->count,a->model.draft().count);
-                    return 0;
-                }
-                // CBN_SELCHANGE may arrive before or after CBN_CLOSEUP.
-                // The unchanged-count guard below handles the latter case.
-                event=CBN_SELCHANGE;
-            }
-        }
+        const auto event=HIWORD(wp);
         if(id==studio_ui::exit_studio&&!lp){quit_editor(hwnd,*a);return 0;}
         // Mantener el perfil y el canal durante todo el gesto, incluso antes
         // del primer movimiento de una perilla o del control de ganancia.

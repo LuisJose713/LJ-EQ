@@ -68,15 +68,28 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
             // Preserve native thumb position and hit testing. A vector cap and
             // fine center mark communicate the actual gain at every DPI.
             static thread_local Canvas canvas;
-            static thread_local BackBuffer buffer;
+            // A new bank often contains 30 identical neutral faders. Adjacent
+            // lanes can differ by one pixel, so keep both widths available.
+            struct Face {
+                int width,height,position;
+                UINT resolution;
+                COLORREF base,ink;
+                bool enabled,selected,highlight;
+                bool operator==(const Face&)const noexcept=default;
+            };
+            struct Tile { BackBuffer buffer; Face face{}; bool valid=false; };
+            static thread_local Tile tiles[2];
             const int w=client.right-client.left,hh=client.bottom-client.top;
-            auto mem=buffer.acquire_at_least(d.hdc,w,hh);
-            bool painted=false;
-            if(mem&&canvas.begin(mem,client,dpi?dpi:96)){
+            const Face face_key{w,hh,y,dpi,background,accent,enabled,selected,GetFocus()==h||hot};
+            auto& tile=tiles[w&1];
+            if(tile.face!=face_key)tile.valid=false;
+            auto mem=tile.buffer.acquire_at_least(d.hdc,w,hh);
+            bool painted=mem&&tile.valid&&BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY);
+            if(!painted&&mem&&canvas.begin(mem,client,dpi?dpi:96)){
+                tile.valid=false;
                 const float q=96.f/static_cast<float>(dpi?dpi:96);
                 const float xx=x*q,yy=y*q,zz=zero*q,t=top*q,b=bottom*q;
                 canvas.clear(background);
-                const bool focus=GetFocus()==h;
                 for(int i=0;i<=16;++i){
                     const float yy0=t+(b-t)*i/16.f;
                     const float outer=std::min(xx-1.f,i==8?20.f:i%4==0?15.f:10.f);
@@ -87,11 +100,15 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                 canvas.menu_fill(xx-3,t-1,6,b-t+2,track,3);
                 canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.5f);
                 const auto face=!enabled?palette::rule:selected?accent:palette::silver;
-                const auto rim=!enabled?palette::outline:focus||hot?accent:selected?palette::selection:palette::muted;
+                const auto rim=!enabled?palette::outline:face_key.highlight?accent:selected?palette::selection:palette::muted;
                 canvas.menu_fill(xx-13,yy-3,26,13,palette::inset,4);
                 canvas.surface(xx-13,yy-6,26,12,face,rim,4);
                 canvas.line(xx-8,yy,xx+8,yy,palette::inset,1.4f);
-                painted=canvas.end()&&BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY);
+                tile.valid=canvas.end();
+                if(tile.valid){
+                    tile.face=face_key;
+                    painted=BitBlt(d.hdc,0,0,w,hh,mem,0,0,SRCCOPY)!=FALSE;
+                }
             }
             if(!painted){
                 fill(client,background);

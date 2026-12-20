@@ -72,14 +72,28 @@ inline void draw(HWND h,const State& state) noexcept {
     HDC dc=GetWindowDC(h);if(!dc)return;
     const int saved=SaveDC(dc);
     if(!saved){ReleaseDC(h,dc);return;}
-    // Cover only non-client edge strips, never the menu or content area.
+    // Cover only the non-client edges, leaving native menu items untouched.
     fill(dc,RECT{0,0,g.outer.right,g.caption.top},canvas);
     fill(dc,RECT{0,g.caption.top,g.client.left,g.outer.bottom},canvas);
     fill(dc,RECT{g.client.right,g.caption.top,g.outer.right,g.outer.bottom},canvas);
     fill(dc,RECT{g.client.left,g.client.bottom,g.client.right,g.outer.bottom},canvas);
     // Replace USER32's bright bottom hairline with Studio's dark rule.
     // The last physical row belongs to the non-client region, never content.
-    if(GetMenu(h)&&g.client.top>g.caption.bottom){
+    if(const auto menu=GetMenu(h);menu&&g.client.top>g.caption.bottom){
+        // Some themes ignore MIM_BACKGROUND after the last owner-drawn item.
+        // Use USER32's actual item bounds, including wrapped and DPI-scaled bars.
+        MENUINFO info{};info.cbSize=sizeof(info);info.fMask=MIM_BACKGROUND;
+        const int count=GetMenuItemCount(menu);
+        RECT last{},window{};
+        if(count>0&&GetMenuInfo(menu,&info)&&info.hbrBack&&GetWindowRect(h,&window)&&
+           GetMenuItemRect(h,menu,count-1,&last)){
+            OffsetRect(&last,-window.left,-window.top);
+            if(last.right>g.client.left&&last.right<g.client.right&&
+               last.top>=g.caption.bottom&&last.bottom<=g.client.top&&last.bottom>last.top){
+                const RECT tail{last.right,last.top,g.client.right,last.bottom};
+                FillRect(dc,&tail,info.hbrBack);
+            }
+        }
         fill(dc,RECT{g.client.left,g.client.top-1,g.client.right,g.client.top},palette::rule);
     }
     IntersectClipRect(dc,g.caption.left,g.caption.top,g.caption.right,g.caption.bottom);

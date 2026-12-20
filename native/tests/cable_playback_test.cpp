@@ -48,6 +48,33 @@ void verify_narrow_overlap(unsigned rate){
     REQUIRE(std::abs(db+1.)<.002);
     std::cout<<rate<<" Hz: measured inter-band response "<<db<<" dB\n";
 }
+void verify_hidden_analysis(){
+    REQUIRE(ljeq_spectrum_discard_pending(nullptr)==LJEQ_INVALID);
+    CablePlayback player;
+    auto profile=flat();
+    REQUIRE(player.start(48000,2,profile));
+    auto* e=player.get();
+    ljeq_spectrum_v1 fft{};
+    ljeq_loudness_v1 loud{};
+    std::array<float,960> block{};
+    block.fill(.25f);
+    REQUIRE(ljeq_process(e,block.data(),480)==LJEQ_OK&&ljeq_spectrum_poll(e,&fft,sizeof(fft))==LJEQ_BUSY);
+    for(unsigned i=0;i<100;++i){
+        if(i==20){profile.first.preamp_db=-6;REQUIRE(player.update(profile));}
+        block.fill(.25f);
+        REQUIRE(ljeq_process(e,block.data(),480)==LJEQ_OK);
+        if(i>25)REQUIRE(std::abs(block.back()-.25*std::pow(10.,-.3))<1e-6);
+        REQUIRE(ljeq_spectrum_discard_pending(e)==LJEQ_OK);
+        REQUIRE(ljeq_loudness_poll(e,&loud,sizeof(loud))==LJEQ_OK);
+    }
+    REQUIRE(player.processed()==player.requested()&&loud.end_frame==48480);
+    REQUIRE(!loud.gaps&&!loud.dropped_frames&&(loud.flags&LJEQ_LOUD_M_READY));
+    REQUIRE(ljeq_spectrum_poll(e,&fft,sizeof(fft))==LJEQ_BUSY);
+    std::array<float,4096> silence{};
+    REQUIRE(ljeq_process(e,silence.data(),2047)==LJEQ_OK&&ljeq_spectrum_poll(e,&fft,sizeof(fft))==LJEQ_BUSY);
+    REQUIRE(ljeq_process(e,silence.data(),1)==LJEQ_OK&&ljeq_spectrum_poll(e,&fft,sizeof(fft))==LJEQ_OK);
+    REQUIRE(fft.end_frame==48480+2048&&!fft.dropped_frames&&!fft.gaps&&fft.left[0]==0&&fft.right[0]==0);
+}
 void verify_bridge(unsigned rate){
     CablePlayback player;
     auto p=flat();
@@ -369,6 +396,7 @@ int main(int argc,char** argv){
         if(argc==2&&std::string_view(argv[1])=="--soak"){soak();return 0;}
         REQUIRE(argc==1);
         verify_startup();
+        verify_hidden_analysis();
         verify_control();
         for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})verify_narrow_overlap(rate);
         for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);verify_edit_time(rate,12);verify_edit_time(rate,31);}

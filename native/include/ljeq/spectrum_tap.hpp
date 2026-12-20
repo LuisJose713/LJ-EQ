@@ -33,6 +33,21 @@ public:
         source+=frames;dropped.fetch_add(frames-count,std::memory_order_relaxed);
         write.store(w+count,std::memory_order_release);return true;
     }
+    // Same single consumer as poll(). Release one queue snapshot without
+    // evaluating an FFT. Never splice a partial window across a hidden view.
+    // Count actual producer overruns separately from intentionally skipped PCM.
+    bool discard_pending() noexcept {
+        if(!channels)return false;
+        const auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
+        if(r!=w){
+            const auto end=ring[(w-1)&(capacity-1)].sequence+1;
+            if(end-expected!=w-r)++gaps;
+            expected=end;
+            read.store(w,std::memory_order_release);
+        }
+        filled=0;
+        return true;
+    }
     // Worker only. At most capacity frames scanned and one FFT per call.
     // Discard partial windows at a discontinuity. BUSY leaves output intact.
     bool poll(Result& out) noexcept {

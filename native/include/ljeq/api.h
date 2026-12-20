@@ -175,6 +175,9 @@ LJEQ_API int32_t ljeq_meter_read_v3(ljeq_engine* engine, ljeq_meter_v3* out, uin
 LJEQ_API int32_t ljeq_configure_spectrum(ljeq_engine* engine, uint32_t fft_size);
 /* Single analysis worker, never the audio callback. BUSY leaves output unchanged. */
 LJEQ_API int32_t ljeq_spectrum_poll(ljeq_engine* engine, ljeq_spectrum_v1* out, uint32_t bytes);
+/* Same single consumer as spectrum_poll. Skip queued and partial FFT windows
+   while hidden. Audio, sample clock, loss counters and loudness continue. */
+LJEQ_API int32_t ljeq_spectrum_discard_pending(ljeq_engine* engine);
 /* 0 disables, 1 starts a fresh session. Quiesce audio/control/analysis. */
 LJEQ_API int32_t ljeq_configure_loudness(ljeq_engine* engine, uint32_t enabled);
 /* Single worker only. BUSY leaves output unchanged. Any loss invalidates I/LRA

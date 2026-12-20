@@ -4306,6 +4306,7 @@ __declspec(noinline) LRESULT editor_size(HWND hwnd,App* a,WPARAM wp){
             if(!minimized)a->tray.remove(hwnd);
             a->system_usage_sampler.reset();a->system_usage={};a->next_system_usage=0;
             a->monitor.set_analysis_enabled(!minimized);
+            a->live.set_visuals_enabled(!minimized);
             if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
             if(minimized){
                 static const ljeq::StudioSession::Reading empty{};
@@ -5311,6 +5312,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.minimized=login_start;
     app.startup_deadline=0;
     app.monitor.set_analysis_enabled(!login_start);
+    app.live.set_visuals_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     app.auto_device_profiles=background_services&&!app.native_lab&&studio_ui::automatic_device_preference(session_path);
     app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);

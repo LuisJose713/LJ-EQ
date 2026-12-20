@@ -8,7 +8,7 @@ using namespace ljeq;
 void check(bool ok){if(!ok)throw std::runtime_error("spectrum tap regression");}
 int main(){
     auto t=std::make_unique<SpectrumTap>();auto out=std::make_unique<SpectrumTap::Result>();
-    check(!t->push({},0)&&!t->poll(*out));check(t->configure(48000,1024,2));
+    check(!t->push({},0)&&!t->poll(*out)&&!t->discard_pending());check(t->configure(48000,1024,2));
     std::vector<float> pcm(8192*2,.25f);for(unsigned i=0;i<8192;++i)pcm[i*2+1]=-.5f;
     check(t->push(pcm,17)&&!t->poll(*out));check(t->push(std::span(pcm).subspan(34),1007)&&t->poll(*out));
     check(out->end_frame==1024&&out->dropped==0&&out->gaps==0&&std::abs(out->spectrum.left[0]-.25)<1e-7&&std::abs(out->spectrum.right[0]-.5)<1e-7);
@@ -19,6 +19,12 @@ int main(){
     for(unsigned i=1;i<=32;++i){check(t->poll(*out)&&out->end_frame==i*1024&&out->dropped==111);}
     check(!t->poll(*out));std::fill(pcm.begin(),pcm.end(),.75f);
     check(t->push(pcm,1024)&&t->poll(*out));check(out->end_frame==17+32768+111+1024&&out->gaps==1&&std::abs(out->spectrum.left[0]-.75)<1e-7);
+    // Hiding is intentional. It must not erase prior losses, nor count as
+    // another one. Discard even if only an incomplete window remains.
+    check(t->push(pcm,512)&&!t->poll(*out)&&t->discard_pending());
+    for(unsigned i=0;i<8;++i)check(t->push(pcm,8192)&&t->discard_pending());
+    check(t->push(pcm,512)&&!t->poll(*out)&&t->push(pcm,512)&&t->poll(*out));
+    check(out->end_frame==17+32768+111+1024+512+65536+1024&&out->dropped==111&&out->gaps==1);
     check(t->configure(96000,1024,1));
     constexpr unsigned blocks=1000;std::atomic<bool> done{false},valid{true};
     std::thread producer([&]{std::array<float,1024> x{};x.fill(.125f);for(unsigned i=0;i<blocks;++i){if(!t->push(x,1024))valid=false;if(i%7==0)std::this_thread::yield();}done.store(true);});

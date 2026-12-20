@@ -174,6 +174,7 @@ private:
     std::atomic<unsigned> fault{0};
     std::atomic<uint64_t> dropped{0},missing{0},gaps{0};
     std::mutex reading_mutex;
+    std::atomic<bool> visuals_enabled{true};
     ljeq::CablePlayback playback;
     ljeq::RoomControl spatial;
     ljeq::RoomMix requested_room{};
@@ -192,12 +193,20 @@ private:
         Apartment apartment;
         ULONGLONG next_volume=0;
         ljeq::StudioSession::Reading r{};r.running=true;
+        bool hidden=false;
         while(!stop.stop_requested()){
             if(volume.master&&GetTickCount64()>=next_volume){
                 next_volume=GetTickCount64()+40;
                 if(FAILED(apartment.hr)||FAILED(volume.sync())){volume_failed.store(true);return;}
             }
-            for(unsigned i=0;i<8&&!stop.stop_requested();++i){
+            const bool visible=visuals_enabled.load(std::memory_order_acquire);
+            // Volume sync and the continuous loudness history must keep
+            // running. On restore, start a fresh FFT after the last hidden PCM.
+            if(!visible||hidden){
+                const auto skipped=ljeq_spectrum_discard_pending(e);
+                r.analysis.spectrum_status=skipped==LJEQ_OK?LJEQ_BUSY:skipped;
+                if(!hidden)r.analysis.spectrum={};
+            }else for(unsigned i=0;i<8&&!stop.stop_requested();++i){
                 ljeq_spectrum_v1 fft{};const auto rc=ljeq_spectrum_poll(e,&fft,sizeof(fft));
                 if(rc==LJEQ_BUSY)break;
                 r.analysis.spectrum_status=rc;
@@ -206,13 +215,19 @@ private:
             }
             ljeq_loudness_v1 loud{};auto rc=ljeq_loudness_poll(e,&loud,sizeof(loud));
             if(rc!=LJEQ_BUSY){r.analysis.loudness_status=rc;if(rc==LJEQ_OK){r.analysis.loudness=loud;++r.analysis.loudness_updates;}}
+            if(!visible){
+                hidden=true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            hidden=false;
             ljeq_meter_v3 m{};rc=ljeq_meter_read_v3(e,&m,sizeof(m));
             if(rc==LJEQ_OK){r.meter_status=rc;r.meter=m;}
             // Discontinuities/underruns mean this is not a contiguous full-output loudness measurement.
             // Show local readings only after a route fault; never invent integrated values.
             if(gaps.load(std::memory_order_relaxed)||dropped.load(std::memory_order_relaxed)||missing.load(std::memory_order_relaxed))
                 r.analysis.loudness.flags&=~(LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY|LJEQ_LOUD_R_60S);
-            {std::lock_guard lock(reading_mutex);latest=r;}
+            {std::lock_guard lock(reading_mutex);if(visuals_enabled.load(std::memory_order_relaxed))latest=r;}
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
@@ -338,6 +353,11 @@ public:
     ~LiveRoute(){stop();}
     State status() const noexcept{return state.load(std::memory_order_acquire);}
     bool active() const noexcept {auto s=status();return s==State::starting||s==State::playing;}
+    void set_visuals_enabled(bool enabled){
+        std::lock_guard lock(reading_mutex);
+        visuals_enabled.store(enabled,std::memory_order_release);
+        if(!enabled)latest={};
+    }
     HRESULT last_error() const noexcept{return error.load();}
     // -1 means unavailable, -2 means mute, 0..100 is the Windows slider.
     int cable_level() const noexcept{return volume_percent.load(std::memory_order_relaxed);}

@@ -307,6 +307,9 @@ int32_t ljeq_spectrum_poll(ljeq_engine* e,ljeq_spectrum_v1* out,uint32_t bytes){
     out->end_frame=s.end_frame;out->dropped_frames=s.dropped;out->gaps=s.gaps;
     std::copy(s.spectrum.left.begin(),s.spectrum.left.end(),out->left);std::copy(s.spectrum.right.begin(),s.spectrum.right.end(),out->right);return LJEQ_OK;
 }
+int32_t ljeq_spectrum_discard_pending(ljeq_engine* e){
+    return e&&e->spectrum&&e->spectrum->discard_pending()?LJEQ_OK:LJEQ_INVALID;
+}
 int32_t ljeq_configure_loudness(ljeq_engine* e,uint32_t enabled){
     if(!e||enabled>1)return LJEQ_INVALID;
     if(!enabled){e->loudness.reset();return LJEQ_OK;}

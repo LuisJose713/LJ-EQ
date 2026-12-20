@@ -1829,15 +1829,32 @@ void paint_eq_panel(const App& a,const ljeq::StudioLayout& layout,Box box,Label 
                 label(ljeq::zone_names[i],cell.x,cell.y,cell.w,cell.h-2,ink,F::caption,true);
             }
         }
+        // Read the active filter without moving the eye away from the plot.
         const auto title=layout.graph_title();
-        const bool third=title.w>=322&&(a.show_phase||a.workspace_view.spectrum);
-        const int mid=title.x+(title.w-(third?300:194))/2;
-        box(mid,title.y+14,19,2,accent);caption(L"EQ + preamp",mid+25,title.y+6,90,fg);
-        box(mid+115,title.y+14,17,2,selected);wchar_t band[24]{};swprintf_s(band,L"Banda %02u",a.selected+1);
-        caption(band,mid+138,title.y+6,64,selected);
-        if(third){
-            box(mid+210,title.y+14,17,2,a.show_phase?RGB(205,159,245):palette::spectrum);
-            caption(a.show_phase?L"Fase":L"Espectro",mid+234,title.y+6,72,fg);
+        const auto& b=s.bands[a.selected];
+        const bool layers=title.w>=440;
+        const int width=layers?434:std::min(title.w,260);
+        const int left=title.x+(title.w-width)/2;
+        const int x=left+(layers?104:0);
+        const int span=layers?224:width;
+        wchar_t band[16]{},hz[32]{},gain[24]{};
+        swprintf_s(band,L"%02u",a.selected+1);
+        frequency_label(hz,b.hz);
+        if(!b.enabled)wcscpy_s(gain,L"Inactiva");
+        else swprintf_s(gain,L"%+.1f dB",std::abs(b.gain_db)<.05?0.:b.gain_db);
+        box(x,title.y+1,span,28,tint(selected,bg,8));
+        box(x,title.y+1,30,28,tint(selected,bg,20));
+        label(band,x,title.y+1,30,28,selected,F::body,true);
+        label(hz,x+32,title.y+1,span-112,28,fg,F::body,true);
+        box(x+span-79,title.y+8,1,14,tint(selected,grid,28));
+        label(gain,x+span-78,title.y+1,78,28,selected,F::body,true);
+        if(layers){
+            box(left,title.y+14,14,2,accent);
+            caption(L"EQ + preamp",left+20,title.y+6,82,fg);
+            const bool overlay=a.show_phase||a.workspace_view.spectrum;
+            const auto ink=a.show_phase?RGB(205,159,245):overlay?palette::spectrum:selected;
+            box(x+span+15,title.y+14,14,2,ink);
+            caption(a.show_phase?L"Fase":overlay?L"Espectro":L"Banda",x+span+35,title.y+6,70,ink);
         }
     }
     if(!c.bank_visible())return;
@@ -1859,7 +1876,7 @@ void paint_eq_panel(const App& a,const ljeq::StudioLayout& layout,Box box,Label 
     for(unsigned i=0;i<s.count;++i){
         const auto lane=c.lane(i,s.count),v=c.value(i,s.count);
         const auto& band=s.bands[i];const auto ink=band_ink(a,i);
-        if(i&&c.graphic)box(lane.x-1,lane.y+6,1,lane.h-12,grid);
+        if(lane.x>c.lane(0,s.count).x)box(lane.x-1,lane.y+6,1,lane.h-12,grid);
         if(i==a.selected){
             box(lane.x,lane.y,lane.w-1,lane.h,tint(ink,panel,11));
             box(lane.x,lane.y,lane.w-1,2,ink);
@@ -1872,7 +1889,7 @@ void paint_eq_panel(const App& a,const ljeq::StudioLayout& layout,Box box,Label 
             const int x=lane.x+lane.w/2;const int d=int((lane.w-10)*band.gain_db/48.);
             box(lane.x+5,lane.y+lane.h-6,lane.w-10,2,palette::outline);
             box(x-1,lane.y+lane.h-7,2,4,muted);
-            if(d)box(x+std::min(d,0),lane.y+lane.h-6,std::abs(d),2,ink);
+            if(d&&band.enabled)box(x+std::min(d,0),lane.y+lane.h-7,std::abs(d),4,ink);
         }
     }
     if(c.meters())box(p.x,b.y+b.h,p.w,c.metric_height(),palette::rail);
@@ -1894,11 +1911,13 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     box(r.x,r.y,r.w,r.h,panel);box(f.x,f.y,f.w,f.h,panel);
     box(c.rail(),0,1,c.height,grid);box(r.x-1,r.y,1,r.h,grid);
     box(c.rail(),p.y-1,f.w,1,grid);box(f.x,f.y,f.w,1,grid);
-    // Studio mark. All elements are logical pixels on both backends.
-    constexpr int bars[]={10,24,36,18,28,12};
-    for(int i=0;i<6;++i)box((c.expanded_nav()?17:c.rail()/2-17)+6*i,34-bars[i]/2,4,bars[i],i==4?palette::selection:accent);
+    // The same stepped mark fits both sidebar widths.
+    constexpr int bars[]={10,21,31,15,24,11};
+    const int mark=c.expanded_nav()?19:c.rail()/2-17;
+    for(int i=0;i<6;++i)box(mark+6*i,34-bars[i]/2,4,bars[i],i==3?palette::selection:accent);
     if(c.expanded_nav()){
-        label(L"LJ-EQ",61,14,c.rail()-70,39,fg,F::value,false);
+        label(L"LJ-EQ",64,10,c.rail()-68,28,fg,F::value,false);
+        caption(L"S T U D I O",65,37,c.rail()-69,accent);
         constexpr const wchar_t* sections[]={L"EDICIÓN",L"SESIÓN",L"SISTEMA"};
         for(unsigned i=0;i<3;++i){
             const auto heading=c.navigation_heading(i);
@@ -1908,35 +1927,40 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     }else for(unsigned index:{4u,6u}){
         box(17,c.navigation_item(index).y-10,c.rail()-34,1,grid);
     }
-    label(layout.graphic?L"EQ gráfico":L"EQ paramétrico",c.rail()+18,5,178,34,fg,F::value,false);
+    label(layout.graphic?L"EQ gráfico":L"EQ paramétrico",c.rail()+18,7,178,30,fg,F::value,false);
     wchar_t mode[64]{};
-    caption(response_mode(a,mode),c.rail()+19,38,178,a.model.draft().bypass?palette::warning:muted);
+    box(c.rail()+20,44,6,6,s.bypass?palette::warning:accent);
+    caption(response_mode(a,mode),c.rail()+33,38,162,s.bypass?palette::warning:muted);
     if(c.profile().x>c.rail()+274)caption(L"Perfil",c.profile().x-43,25,40,muted);
     paint_eq_panel(a,layout,box,label);
     const auto filter=c.filter();
     wchar_t name[64]{};
     swprintf_s(name,L"%02u",a.selected+1);
-    const auto selection_fill=tint(selected,panel,14);
+    const auto head=c.band_heading();
+    const bool tall=head.h>=70;
     const auto state_ink=s.bypass||!chosen.enabled?muted:a.solo?palette::warning:selected;
     const wchar_t* state=s.bypass?L"Bypass":!chosen.enabled?L"Inactiva":a.solo?L"Solo":L"Activa";
-    box(r.x+16,r.y+11,31,25,selection_fill);
-    label(name,r.x+16,r.y+11,31,25,selected,F::body,true);
-    label(ljeq::zone_names[zone],r.x+56,r.y+11,r.w-137,25,selected,F::body,false);
-    box(r.x+r.w-76,r.y+14,60,20,tint(state_ink,panel,10));
-    label(state,r.x+r.w-76,r.y+14,60,20,state_ink,F::caption,true);
-    if(r.h>=530){
-        wchar_t frequency[32]{};frequency_label(frequency,chosen.hz);
-        const bool paired=r.w>=250;
-        label(frequency,r.x+15,r.y+34,r.w-(paired?111:30),34,fg,paired?F::value:F::title,false);
-        if(paired){
-            wchar_t gain[32]{};
-            swprintf_s(gain,L"%+.1f dB",std::abs(chosen.gain_db)<.05?0.:chosen.gain_db);
-            label(gain,r.x+r.w-94,r.y+36,78,32,selected,F::body,true);
-        }
-    }
+    const int band_size=tall?44:32;
+    const int y=head.y+(head.h-band_size)/2;
+    box(head.x,head.y,head.w,head.h-4,tint(selected,panel,5));
+    box(head.x,head.y,3,head.h-4,selected);
+    box(head.x+13,y-2,band_size,band_size,tint(selected,panel,16));
+    label(name,head.x+13,y-2,band_size,band_size,selected,tall?F::value:F::body,true);
+    const int x=head.x+band_size+23;
+    const int right=head.x+head.w-11;
+    wchar_t frequency[32]{},gain[32]{};
+    frequency_label(frequency,chosen.hz);
+    swprintf_s(gain,L"%+.1f dB",std::abs(chosen.gain_db)<.05?0.:chosen.gain_db);
+    const int top=head.y+(tall?10:2);
+    caption(ljeq::zone_names[zone],x,top,right-x-62,selected);
+    label(state,right-61,top,61,18,state_ink,F::caption,true);
+    const int h=tall?32:22;
+    const auto size=tall&&head.w>=260?F::value:F::body;
+    label(frequency,x,top+18,right-x-60,h,fg,size,false);
+    label(gain,right-61,top+18,61,h,selected,F::caption,true);
     const auto frame=[&](ljeq::ConsoleRect rect,HWND h){
         const bool focused=GetFocus()==h;
-        const auto ink=focused&&a.invalid_field==h?palette::warning:focused?accent:grid;
+        const auto ink=focused&&a.invalid_field==h?palette::warning:focused?accent:palette::outline;
         // Keep native edits in place and outside the decorative edges.
         box(rect.x-1,rect.y-1,rect.w+2,1,ink);
         box(rect.x-1,rect.y,1,rect.h,ink);
@@ -1945,6 +1969,8 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
     };
     const HWND editors[]={a.hz,a.gain,chosen.kind==LJEQ_BELL?a.q:a.slope};
     for(unsigned i=0;i<3;++i){
+        const auto row=c.parameter(i);
+        if(i)box(row.x+4,row.y,row.w-8,1,grid);
         const auto scale=c.parameter_range(i);
         if(scale.w){
             const wchar_t* bounds=i==0?L"20 Hz – 20 kHz":i==1?L"−24 a +24 dB":
@@ -2085,9 +2111,15 @@ void paint_metrics(const App& a,const ljeq::StudioLayout& l,Box box,Label label)
             box(cell.x+12,cell.y+cell.h-3,cell.w-24,2,grid);
             if(width)box(cell.x+12,cell.y+cell.h-3,width,2,overload?palette::overload:i?palette::spectrum:accent);
         }
-        label(names[i],cell.x,cell.y+1,cell.w,17,muted,F::caption,true);
         wchar_t val[32]{};metric_value(val,valid[i],values[i]);
-        label(val,cell.x,cell.y+17,cell.w,24,overload?palette::overload:valid[i]?fg:muted,F::value,true);
+        const auto ink=overload?palette::overload:valid[i]?fg:muted;
+        if(l.graph_panel().w>=6*166){
+            label(names[i],cell.x+6,cell.y,75,cell.h,muted,F::caption,true);
+            label(val,cell.x+81,cell.y,cell.w-87,cell.h,ink,F::value,true);
+        }else{
+            label(names[i],cell.x,cell.y+1,cell.w,17,muted,F::caption,true);
+            label(val,cell.x,cell.y+17,cell.w,24,ink,F::value,true);
+        }
     }
 }
 // Use the legend row for the readout so it cannot obscure a nearby node,
@@ -2121,6 +2153,21 @@ bool paint_curve_probe(const App& a,const ljeq::StudioLayout& l,Box box,Label la
     label(text,area.x+3,area.y,area.w-4,area.h,ink,studio_ui::Canvas::caption,true);
     return true;
 }
+// The background follows the same logarithmic edges as the region ruler.
+// Paint before the traces so the selection never hides a curve or handle.
+template<class Box>
+void paint_frequency_focus(const App& a,const ljeq::StudioLayout& l,Box box){
+    if(!l.zone_ruler()||!a.workspace_view.frequencies||a.model.draft().bypass)return;
+    const auto& b=a.model.draft().bands[a.selected];
+    const auto g=l.graph();
+    const auto cell=l.zone_cell(ljeq::frequency_zone(b.hz));
+    const auto ink=band_ink(a,a.selected);
+    box(cell.x,int(g.top),cell.w,int(g.bottom-g.top),tint(ink,palette::inset,5));
+    const auto x=std::clamp(int(std::lround(g.x(b.hz))),int(g.left)+4,int(g.right)-4);
+    box(x-4,int(g.top),8,2,ink);
+    box(x-2,int(g.top)+2,4,2,ink);
+    box(x-4,int(g.bottom)-2,8,2,ink);
+}
 void paint_content(HWND hwnd,App& a,HDC dc){
     const auto l=studio(hwnd);RECT r{0,0,l.width,l.height};FillRect(dc,&r,a.background);
     auto oldfont=SelectObject(dc,a.title?a.title:GetStockObject(DEFAULT_GUI_FONT));
@@ -2140,7 +2187,8 @@ void paint_content(HWND hwnd,App& a,HDC dc){
     const int left=static_cast<int>(g.left),right=static_cast<int>(g.right),top=static_cast<int>(g.top),bottom=static_cast<int>(g.bottom);
     bool probing=false;
     if(right>left&&bottom>top){
-        RECT graph{left,top,right,bottom};fill_rect(dc,graph,palette::inset);
+        RECT graph{left,top,right,bottom};fill_rect(dc,graph,l.minimal()?bg:palette::inset);
+        paint_frequency_focus(a,l,box);
         const auto px=[&](double hz){return static_cast<int>(std::lround(g.x(hz)));};
         const auto py=[&](double db){return static_cast<int>(std::lround(g.y(db)));};
         if(!l.minimal())for(int db=-36;db<=36;db+=6){const int y=py(db);line(dc,left,y,right,y,db?grid:muted);if(a.workspace_view.gain_labels&&(!l.sparse_graph_labels()||db%12==0)){wchar_t label[24]{};swprintf_s(label,db?L"%+d":L"%d",db);text(dc,left-37,y-7,label,muted);}}
@@ -2155,7 +2203,7 @@ void paint_content(HWND hwnd,App& a,HDC dc){
             if(clip){IntersectClipRect(dc,left,top,right+1,bottom+1);
                 auto area=std::span(a.gdi_path).first(points.size()+2);
                 area[points.size()]={right,py(0)};area[points.size()+1]={left,py(0)};
-                auto shade=CreateSolidBrush(tint(a.uniform_bands?accent:muted,palette::inset,11));
+                auto shade=l.minimal()?nullptr:CreateSolidBrush(tint(a.uniform_bands?accent:muted,palette::inset,18));
                 if(shade){auto ob=SelectObject(dc,shade),op=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,area.data(),static_cast<int>(area.size()));SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(shade);}
                 std::array<POINT,spectrum_points> spectrum{};
                 if(!l.minimal()&&spectrum_projection(a,[&](unsigned k,double hz,double level){
@@ -2271,7 +2319,8 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
     const auto g=l.graph();if(!g.valid())return;
     const float left=static_cast<float>(g.left),right=static_cast<float>(g.right),top=static_cast<float>(g.top),bottom=static_cast<float>(g.bottom);
     bool probing=false;
-    c.box(left,top,right-left,bottom-top,palette::inset);
+    if(!l.minimal())c.box(left,top,right-left,bottom-top,palette::inset);
+    paint_frequency_focus(a,l,box);
     const auto px=[&](double hz){return static_cast<float>(g.x(hz));};
     const auto py=[&](double db){return static_cast<float>(g.y(db));};
     if(!l.minimal())for(int db=-36;db<=36;db+=6){
@@ -2323,7 +2372,7 @@ void paint_vector(HWND hwnd,App& a,studio_ui::Canvas& c){
                 ref[i]={left+(right-left)*i/(ref.size()-1),py(a.reference_curve[i])};
             c.path(ref,palette::reference,false,1.6f,.92f);
         }
-        c.path(points,a.uniform_bands?accent:muted,true,1.f,.11f);
+        if(!l.minimal())c.path(points,a.uniform_bands?accent:muted,true,1.f,.18f);
         const auto& s=a.model.draft();
         response_color_runs(g,s,static_cast<unsigned>(curve.size()),[&](unsigned first,unsigned last,COLORREF color){
             c.menu_path(std::span<const D2D1_POINT_2F>(points.data()+first,last-first+1),color,2.5f);
@@ -2750,7 +2799,8 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
         (d.CtlID==view_graphic)==studio(GetParent(d.hwndItem)).graphic;
     const bool history=d.CtlID==undo_cmd||d.CtlID==redo_cmd;
     const auto normal=history?bg:d.CtlID==bypass_id&&on?palette::selected:current||(toggle&&on)?palette::active:panel;
-    const auto c=disabled?panel:down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
+    const bool power=d.CtlID==bypass_id&&!on&&!disabled;
+    const auto c=disabled?panel:power?(down?palette::pressed:highlighted?palette::light:accent):down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
     auto brush=CreateSolidBrush(c);if(brush){FillRect(dc,&r,brush);DeleteObject(brush);}else FillRect(dc,&r,a.field_background);
     if(button&&(!history||highlighted)){
         auto border=CreateSolidBrush(highlighted?palette::steel:grid);if(border){FrameRect(dc,&r,border);DeleteObject(border);}
@@ -2759,7 +2809,7 @@ bool draw_control_logical(const DRAWITEMSTRUCT& d,App& a){
     if(toggle)wcscpy_s(label,d.CtlID==enable_id?(on?L"Activa":L"Inactiva"):(on?L"EQ omitido":L"EQ activo"));
     else if(button)GetWindowTextW(d.hwndItem,label,128);
     else if(d.itemID!=static_cast<UINT>(-1)&&SendMessageW(d.hwndItem,CB_GETLBTEXTLEN,d.itemID,0)<128)SendMessageW(d.hwndItem,CB_GETLBTEXT,d.itemID,reinterpret_cast<LPARAM>(label));
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,(d.itemState&ODS_DISABLED)?muted:fg);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,(d.itemState&ODS_DISABLED)?muted:power?bg:fg);
     if(!button){r.left+=10;if(highlighted){RECT bar=d.rcItem;bar.right=bar.left+3;fill_rect(dc,bar,accent);}}
     DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|(button?DT_CENTER:DT_LEFT)|DT_END_ELLIPSIS);
     if(d.itemState&ODS_FOCUS){RECT focus=d.rcItem;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
@@ -2830,8 +2880,9 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             else paint_menu_vector(c,8,y-8,16,route?2:1,disabled?ink:accent,face);
             c.label(label,25,down?1.f:0.f,w-30,height,ink,w<142?F::caption:F::body,true);
         }else if(button&&d.CtlID==bypass_id){
-            const auto ink=disabled?palette::disabled:on?palette::warning:accent;
-            const auto face=disabled?panel:down?palette::pressed_surface:studio_ui::hover_color(d.hwndItem,on?palette::selected:palette::active,palette::hover);
+            const auto ink=disabled?palette::disabled:on?palette::warning:bg;
+            const auto face=disabled?panel:on?studio_ui::hover_color(d.hwndItem,palette::selected,palette::hover):
+                down?palette::pressed:studio_ui::hover_color(d.hwndItem,accent,palette::light);
             c.surface(0,0,w,height,face,highlighted?ink:face,5);
             const float y=height*.5f;
             c.circle(17,y,6.5f,face,ink,1.6f);
@@ -2839,15 +2890,15 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             c.line(17,y-8,17,y-.5f,ink,1.8f);
             c.label(label,28,down?1.f:0.f,w-33,height,ink,F::body,true);
         }else{
-            const bool primary=button&&d.CtlID==save_id&&!(d.itemState&ODS_DISABLED);
+            const bool save=button&&d.CtlID==save_id;
             const bool active=(toggle&&on)||(d.CtlID==solo_id&&a.solo);
             const auto normal=active?palette::active:palette::raised;
-            const auto fill=disabled?panel:primary?(down?palette::pressed:studio_ui::hover_color(d.hwndItem,accent,palette::light)):down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
+            const auto fill=disabled?panel:down?palette::pressed_surface:button?studio_ui::hover_color(d.hwndItem,normal,palette::hover):highlighted?palette::hover:normal;
             if(button){
-                c.surface(0,0,w,height,fill,disabled?palette::rule:primary?accent:active||highlighted?palette::pressed:fill,5);
+                c.surface(0,0,w,height,fill,disabled?palette::rule:active||highlighted?palette::pressed:save?palette::steel:fill,5);
             }
             else {c.box(0,0,w,height,fill);if(highlighted)c.box(0,2,3,height-4,accent);c.line(9,height-.5f,w-8,height-.5f,grid,.7f);}
-            c.label(label,button?3.f:8.f,down?1.f:0.f,w-(button?6.f:10.f),height,(d.itemState&ODS_DISABLED)?palette::disabled:primary?bg:active?palette::light:fg,w<99?F::caption:F::body,button);
+            c.label(label,button?3.f:8.f,down?1.f:0.f,w-(button?6.f:10.f),height,(d.itemState&ODS_DISABLED)?palette::disabled:save||active?palette::light:fg,w<99?F::caption:F::body,button);
         }
     }
     if(!c.end())return false;

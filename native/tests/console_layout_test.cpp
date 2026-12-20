@@ -25,7 +25,7 @@ void verify(ConsoleLayout c){
     check(c.enabled()==(c.width>=900&&c.height>=610));
     if(!c.enabled()){
         const auto p=c.panel();
-        check(!c.system_usage().w);
+        check(!c.system_usage().w&&!c.band_heading().w);
         check(p.x==0&&p.y==0&&p.w==c.width&&p.h==c.height);
         std::vector<ConsoleRect> controls{c.view(0),c.view(1),c.history(0),c.history(1)};
         if(!c.graphic){group(p,controls);check(!c.lane(0,16).w);return;}
@@ -69,9 +69,16 @@ void verify(ConsoleLayout c){
     std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass()};
     if(c.history(3).w)head.push_back(c.history(3));
     group(c.header(),head);check(c.profile().w>=155);
+    check(c.profile().x+c.profile().w<c.save().x);
+    check(c.save().x+c.save().w<c.count().x&&c.count().x+c.count().w<c.stereo().x);
+    if(const auto copy=c.history(3);copy.w)
+        check(c.save().x+c.save().w<copy.x&&copy.x+copy.w<c.count().x);
+    const auto heading=c.band_heading();
+    check(heading.h>=48&&heading.y+heading.h==c.filter().y);
+    check(heading.x==i.x&&heading.w==i.w);
     group(p,{c.view(0),c.view(1),c.history(0),c.history(1),b});
     check(!c.navigation_item(8).w&&!c.view(2).w&&!c.history(2).w);
-    std::vector<ConsoleRect> controls{c.filter()};
+    std::vector<ConsoleRect> controls{heading,c.filter()};
     for(unsigned k=0;k<3;++k){
         const auto r=c.field(k),d=c.dial(k);
         check(contains(c.parameter(k),r)&&contains(c.parameter(k),d)&&r.w>=96&&d.w>=62);
@@ -134,6 +141,8 @@ int main(){
         check(c.expanded_nav()==(c.navigation_item(0).w>=ConsoleLayout::horizontal_nav_width));
         check(c.navigation_item(0).w>=66&&c.gain().w>=130&&c.meter().w>=240);
         check(c.feedback().w>=290);
+        if(w>=1200)check(c.expanded_nav());
+        check(c.panel().w>=600&&c.profile().w>=155);
     }
     check(system_cpu_percent({0,0,0},{50,80,20})==50);
     check(system_cpu_percent({0,0,0},{100,100,0})==0);

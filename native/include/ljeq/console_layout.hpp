@@ -15,7 +15,7 @@ struct ConsoleLayout {
     constexpr bool enabled()const noexcept{return width>=min_width&&height-hidden_menu_height>=min_height;}
     constexpr bool bank_visible()const noexcept{return enabled()||graphic;}
     // Widen gradually so the response graph never jumps across the pointer.
-    constexpr int rail()const noexcept{return std::clamp(78+(width-1050)/5,78,158);}
+    constexpr int rail()const noexcept{return std::clamp(78+(width-1020)*2/5,78,158);}
     static constexpr int horizontal_nav_width=132;
     constexpr bool expanded_nav()const noexcept{return enabled()&&rail()-12>=horizontal_nav_width;}
     constexpr int navigation_pitch()const noexcept{
@@ -47,14 +47,15 @@ struct ConsoleLayout {
     constexpr ConsoleRect footer()const noexcept{return {rail(),height-studio_footer_height,width-rail(),studio_footer_height};}
     constexpr ConsoleRect bypass()const noexcept{return {width-138,17,120,34};}
     constexpr ConsoleRect stereo()const noexcept{return {width-230,17,84,34};}
-    constexpr ConsoleRect save()const noexcept{return {width-(width<992?318:418),17,80,34};}
-    constexpr ConsoleRect count()const noexcept{return {save().x-124,17,114,34};}
+    // Keep profile actions together, then the band count and stereo controls.
+    constexpr ConsoleRect count()const noexcept{return {stereo().x-124,17,114,34};}
+    constexpr ConsoleRect save()const noexcept{return {count().x-(width<992?88:188),17,80,34};}
     constexpr ConsoleRect profile()const noexcept{
-        const int x=std::max(rail()+197,count().x-330);
-        return {x,17,count().x-10-x,34};
+        const int x=std::max(rail()+197,save().x-330);
+        return {x,17,save().x-10-x,34};
     }
     constexpr ConsoleRect history(unsigned i)const noexcept{
-        if(i==3&&enabled()&&width>=992)return {width-330,17,92,34};
+        if(i==3&&enabled()&&width>=992)return {save().x+88,17,92,34};
         if(i>1)return {};
         const auto p=panel();
         return {p.x+p.w-179+int(i)*84,p.y+12,80,30};
@@ -111,8 +112,12 @@ struct ConsoleLayout {
         if(r.w&&graphic&&r.h<140)return {r.x+1,r.y+r.h-18,r.w-2,18};
         return r.w?ConsoleRect{r.x+1,r.y+r.h-(graphic?24:31),r.w-2,22}:ConsoleRect{};
     }
+    constexpr ConsoleRect band_heading()const noexcept{
+        const auto r=inspector();
+        return enabled()?ConsoleRect{r.x,r.y,r.w,r.h>=530?74:48}:ConsoleRect{};
+    }
     constexpr ConsoleRect filter()const noexcept{
-        const auto r=inspector();return {r.x+16,r.y+(r.h>=530?74:48),r.w-32,32};
+        const auto r=band_heading();return {r.x+16,r.y+r.h,r.w-32,32};
     }
     // Retain the existing minimum spacing on short panels. Keep the
     // action block near its dials as the available height increases.

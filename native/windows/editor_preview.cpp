@@ -60,6 +60,7 @@
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
 #include "route_dialog.hpp"
+#include "room_dialog.hpp"
 #include <numbers>
 #include <ljeq/headroom.hpp>
 #include <ljeq/curve_readout.hpp>
@@ -90,8 +91,9 @@ constexpr UINT mixer_cmd=6345,tone_cmd=6346;
 static_assert(studio_ui::exit_studio!=tone_cmd&&studio_ui::exit_studio!=mixer_cmd&&tone_cmd!=mixer_cmd);
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
-constexpr UINT night_base=6396;
-static_assert(scene_base+scene_count<=night_base && night_base+ljeq::night_names.size()<=6400);
+constexpr UINT room_cmd=6395,night_base=6396;
+static_assert(room_cmd!=studio_ui::exit_studio);
+static_assert(scene_base+scene_count<=room_cmd && night_base+ljeq::night_names.size()<=6400);
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 // Shortcuts are application-local, never global OS hooks.
 struct ShortcutAction {UINT command;const wchar_t* name;char initial;};
@@ -677,7 +679,7 @@ bool install_main_menu(HWND hwnd,App& a){
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&
-        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,room_cmd,L"Espacio para audífonos…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -4228,6 +4230,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             };
             mark(phase_id,a->show_phase);mark(bypass_id,a->model.draft().bypass!=0);
         }else if(!HIWORD(lp)&&menu&&root&&menu==GetSubMenu(root,1)){
+            CheckMenuItem(menu,room_cmd,MF_BYCOMMAND|(a->live.active()&&a->live.room_mix()!=ljeq::RoomMix{}?MF_CHECKED:MF_UNCHECKED));
             CheckMenuItem(menu,tone_cmd,MF_BYCOMMAND|(a->tone?MF_CHECKED:MF_UNCHECKED));
         }else if(!HIWORD(lp)&&menu){
             const auto first=GetMenuItemID(menu,0);
@@ -4574,6 +4577,15 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             if(level)message+=a->live.active()?L" · Enviado al DSP":a->native_lab?
                 L" · Perfil nativo sin verificación audible":L" · Solo perfil. Equalizer APO externo no aplica dinámica";
             SetWindowTextW(a->status,message.c_str());notify_editor(hwnd,*a,message.c_str());return 0;
+        }
+        if(id==room_cmd&&!lp){
+            if(!a->live.active()||!a->live.supports_split()){
+                notify_editor(hwnd,*a,L"Activa la ruta estéreo de CABLE en Audio > Ruta de audio",true);return 0;
+            }
+            if(a->dragging||a->solo||a->audio_probe||a->model.draft().bypass||(a->domain&&a->other.bypass)){
+                notify_editor(hwnd,*a,L"Activa el EQ y termina Solo o la prueba para ajustar el espacio",true);return 0;
+            }
+            studio_ui::room_dialog::edit(hwnd,a->live);return 0;
         }
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();

@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/api.h>
+#include <ljeq/spatial_room.hpp>
 #include <ljeq/audio_fifo.hpp>
 #include <ljeq/wave_format.hpp>
 #include <limits>
@@ -59,7 +60,8 @@ public:
         else return fifo.push(capture.data(),frames)==frames;
     }
     // A shortage leaves the missing output frames exactly zero, not filter history.
-    int32_t pull(std::span<std::uint8_t> bytes,std::size_t frames) noexcept {
+    int32_t pull(std::span<std::uint8_t> bytes,std::size_t frames,
+                 SpatialRoom* spatial=nullptr,RoomMix mix={}) noexcept {
         if(!valid||frames>LJEQ_MAX_BLOCK_FRAMES||frames>bytes.size()/out.frame_bytes)return LJEQ_INVALID;
         std::size_t received;
         if constexpr(Adaptive){
@@ -70,6 +72,12 @@ public:
             if(!started)startup_silence+=frames;
         }
         else received=fifo.render(render.data(),frames);
+        if constexpr(Channels==2){
+            if(spatial){
+                spatial->process(render.data(),received,mix);
+                if(received<frames)spatial->reset();
+            }
+        }
         const auto status=received?ljeq_process(engine,render.data(),static_cast<uint32_t>(received)):LJEQ_OK;
         if(status<0){std::fill_n(render.data(),frames*Channels,0.f);}
         if(!encode_wave_pcm(out,render,bytes,frames))return LJEQ_INVALID;

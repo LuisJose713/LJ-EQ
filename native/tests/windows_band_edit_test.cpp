@@ -317,12 +317,16 @@ void CALLBACK inspect_effects(HWND owner,UINT,UINT_PTR timer,DWORD){
 }
 void check_audio_commands(HWND owner){
     const auto audio=GetSubMenu(GetMenu(owner),1);
-    UINT effects=0;
+    UINT effects=0,space=0;
     for(int i=0;i<GetMenuItemCount(audio);++i){
         wchar_t text[128]{};
         GetMenuStringW(audio,i,text,128,MF_BYPOSITION);
+        if(std::wstring_view(text).starts_with(L"Espacio para"))space=GetMenuItemID(audio,i);
         if(std::wstring_view(text).starts_with(L"Bass Boost"))effects=GetMenuItemID(audio,i);
     }
+    check(space&&space!=UINT(-1)&&space!=effects&&space!=studio_ui::exit_studio,"separate room menu command");
+    SendMessageW(owner,WM_COMMAND,space,0);
+    check(IsWindow(owner)&&IsWindowEnabled(owner),"room without active cable preserves editor");
     check(effects&&effects!=UINT(-1)&&effects!=studio_ui::exit_studio,"effects cannot exit Studio");
     for(bool sidebar:{false,true}){
         effect_opened=false;
@@ -385,6 +389,7 @@ void check_secondary_windows(HWND owner){
     check(tone.draft.knobs.bass==40&&tone.draft.knobs.fidelity==60,"tone sliders retain independent values");
     std::cerr<<"[editor] mixer and secondary dialogs\n";
     // All five rows visible, no access to real audio sessions in CI.
+    check_dialog(owner,IDD_ROOM,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
     check_dialog(owner,IDD_APP_MIXER,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
     studio_ui::stereo_detail::State stereo(settings);
     check_dialog(owner,IDD_STEREO,studio_ui::stereo_detail::proc,&stereo);

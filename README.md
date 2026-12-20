@@ -175,3 +175,15 @@ La opción se inicia desactivada en cada sesión. **Congelar espectro** detiene 
 - Dynamic EQ y protección avanzada no deben confundirse con efectos activos en la ruta externa.
 
 Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.
+
+### Espacio para audífonos en Windows
+
+Con la ruta estéreo de VB-CABLE activa, abre **Audio → Espacio para audífonos**. Usa **Música** como punto de partida para voces y **Cine** para una escena más amplia. Los tres controles admiten ajustes independientes durante la escucha.
+
+- **Frente** mezcla una señal filtrada y ligeramente retrasada del canal opuesto para suavizar la separación entre ambos oídos.
+- **Traseros** usa la diferencia entre los canales para crear una sensación de distancia. Las señales idénticas en ambos canales no generan contenido trasero.
+- **Ambiente** añade tres reflexiones tempranas. La salida sigue siendo estéreo. La entrada de seis canales discretos 5.1 queda pendiente.
+
+**Sin efecto** lleva los tres controles a cero. **Cancelar** recupera la mezcla anterior. **Aplicar** conserva el ajuste hasta detener la ruta. El bypass del perfil suspende el procesamiento espacial. La mezcla reserva margen para los retardos, de modo que el nivel puede bajar al subir la intensidad. Los cambios se suavizan en un máximo de 20 ms antes de la EQ y del limitador.
+
+En **Audio → Modo nocturno** puedes atenuar las bandas fuertes con tres intensidades. El ajuste usa las bandas dinámicas 13 a 16 y se conserva con el perfil. Si alguna está personalizada, se respeta y se bloquea el ajuste automático. La ruta externa de Equalizer APO no ejecuta estos dos efectos.

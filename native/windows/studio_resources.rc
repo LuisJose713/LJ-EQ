@@ -206,3 +206,27 @@ BEGIN
     CONTROL "Siguiente", IDC_MIX_NEXT, "Button", BS_OWNERDRAW | WS_TABSTOP, 146, 259, 68, 22
     CONTROL "Cerrar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 374, 259, 76, 22
 END
+
+IDD_ROOM DIALOGEX 0, 0, 410, 257
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN
+CAPTION "LJ-EQ Studio · Espacio"
+FONT 9, "Segoe UI", 400, 0, 1
+BEGIN
+    LTEXT "Espacio para audífonos", IDC_STUDIO_HEADING, 0, 0, 410, 33
+    LTEXT "Estéreo virtual    /    Vista previa en vivo    /    Solo para esta ruta", -1, 16, 40, 378, 12
+    LTEXT "Frente", -1, 16, 64, 74, 13
+    CONTROL "Frente", IDC_ROOM_FRONT, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 94, 59, 250, 22
+    RTEXT "", IDC_ROOM_VALUE, 348, 64, 46, 12
+    LTEXT "Traseros", -1, 16, 96, 74, 13
+    CONTROL "Traseros", IDC_ROOM_REAR, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 94, 91, 250, 22
+    RTEXT "", IDC_ROOM_VALUE+1, 348, 96, 46, 12
+    LTEXT "Ambiente", -1, 16, 128, 74, 13
+    CONTROL "Ambiente", IDC_ROOM_WALLS, "msctls_trackbar32", TBS_NOTICKS | WS_TABSTOP, 94, 123, 250, 22
+    RTEXT "", IDC_ROOM_VALUE+2, 348, 128, 46, 12
+    CONTROL "Música", IDC_ROOM_MUSIC, "Button", BS_OWNERDRAW | WS_TABSTOP, 16, 154, 119, 22
+    CONTROL "Cine", IDC_ROOM_FILM, "Button", BS_OWNERDRAW | WS_TABSTOP, 145, 154, 119, 22
+    CONTROL "Sin efecto", IDC_ROOM_DRY, "Button", BS_OWNERDRAW | WS_TABSTOP, 274, 154, 120, 22
+    LTEXT "Los traseros se calculan a partir de la señal estéreo. Al detener la ruta se restablece el sonido original.", -1, 16, 185, 378, 27
+    CONTROL "Cancelar", IDCANCEL, "Button", BS_OWNERDRAW | WS_TABSTOP, 210, 220, 86, 22
+    CONTROL "Aplicar", IDOK, "Button", BS_OWNERDRAW | WS_TABSTOP, 305, 220, 89, 22
+END

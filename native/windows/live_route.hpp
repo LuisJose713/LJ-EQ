@@ -175,6 +175,14 @@ private:
     std::atomic<uint64_t> dropped{0},missing{0},gaps{0};
     std::mutex reading_mutex;
     ljeq::CablePlayback playback;
+    ljeq::RoomControl spatial;
+    ljeq::RoomMix requested_room{};
+    bool bypass_room=false;
+    unsigned route_number=0;
+    void sync_room(const ljeq::AdvancedProfile& profile) noexcept {
+        bypass_room=profile.first.bypass||(profile.domain&&profile.second.bypass);
+        spatial.publish(bypass_room?ljeq::RoomMix{}:requested_room);
+    }
     ljeq::StudioSession::Reading latest{};
     std::jthread worker;
     std::atomic<bool> volume_failed{false};
@@ -219,6 +227,8 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
     if(convert)output.info.mix=input.info.mix;
     auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target);
     if(!bridge->ready())return E_INVALIDARG;
+    std::unique_ptr<ljeq::SpatialRoom> room;
+    if constexpr(Channels==2)room=std::make_unique<ljeq::SpatialRoom>(input.info.mix->rate);
     HRESULT hr=initialize(input);if(FAILED(hr))return hr;
     hr=initialize(output,convert?input.format.get():nullptr);if(FAILED(hr))return hr;
     CableVolume volume(volume_percent);
@@ -284,7 +294,7 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
             UINT32 padding=0;hr=output.client->GetCurrentPadding(&padding);if(FAILED(hr))return hr;
             if(padding>output.capacity)return E_FAIL;const UINT32 n=output.capacity-padding;if(!n)continue;
             BYTE* data=nullptr;hr=render->GetBuffer(n,&data);if(FAILED(hr))return hr;
-            const auto status=data?bridge->pull(std::span<std::uint8_t>(data,static_cast<std::size_t>(n)*output.info.mix->frame_bytes),n):LJEQ_INVALID;
+            const auto status=data?bridge->pull(std::span<std::uint8_t>(data,static_cast<std::size_t>(n)*output.info.mix->frame_bytes),n,room.get(),spatial.read()):LJEQ_INVALID;
             hr=render->ReleaseBuffer(n,status<0?AUDCLNT_BUFFERFLAGS_SILENT:0);if(FAILED(hr))return hr;
             if(status<0)return E_FAIL;
             watchdog.rendered(GetTickCount64(),n);
@@ -329,6 +339,7 @@ public:
         if(active()||!ljeq::cable_compatible(in,out))return false;
         stop();{std::lock_guard lock(reading_mutex);latest={};}
         if(!playback.start(in.mix->rate,in.mix->channels,profile))return false;
+        ++route_number;requested_room={};sync_room(profile);
         volume_percent.store(-1,std::memory_order_relaxed);
         dropped.store(0);missing.store(0);gaps.store(0);fault.store(0);error.store(S_OK);
         state.store(State::starting,std::memory_order_release);
@@ -340,7 +351,14 @@ public:
         }catch(...){playback.stop();state.store(State::failed);error.store(E_OUTOFMEMORY);return false;}
         return true;
     }
-    void update(const ljeq::AdvancedProfile& profile){playback.update(profile);}
+    void update(const ljeq::AdvancedProfile& profile){if(playback.update(profile))sync_room(profile);}
+    unsigned room_route()const noexcept{return route_number;}
+    ljeq::RoomMix room_mix()const noexcept{return requested_room;}
+    bool set_room(unsigned route,ljeq::RoomMix mix) noexcept {
+        if(route!=route_number||!active()||!supports_split()||!mix.valid())return false;
+        requested_room=mix;
+        return spatial.publish(bypass_room?ljeq::RoomMix{}:mix);
+    }
     bool supports_split() const noexcept{return playback.supports_split();}
     double attenuation_db() const noexcept{return playback.attenuation_db();}
     bool edit_rejected() const noexcept{return playback.edit_rejected();}

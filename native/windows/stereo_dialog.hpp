@@ -65,7 +65,7 @@ inline bool draw_button(const DRAWITEMSTRUCT& d,const State& s){
 inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d){
     const HWND h=d.hdr.hwndFrom;
     const auto id=GetDlgCtrlID(h);
-    const bool tone=id==IDC_TONE_BASS||id==IDC_TONE_DETAIL||
+    const bool tone=(id>=IDC_ROOM_FRONT&&id<=IDC_ROOM_WALLS)||id==IDC_TONE_BASS||id==IDC_TONE_DETAIL||
         (id>=IDC_MIX_VOLUME&&id<IDC_MIX_VOLUME+MIX_ROWS);
     if((!tone&&id!=IDC_BALANCE&&id!=IDC_WIDTH)||d.dwDrawStage!=CDDS_PREPAINT)return false;
     RECT all{},track{},thumb{};GetClientRect(h,&all);

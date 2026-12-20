@@ -1198,7 +1198,7 @@ bool save_session(App& a){
     if(!a.session_dirty)return true;
     if(a.session_path.empty())return false;
     try{
-        if(!studio_ui::save_profile_protected(a.session_path,ljeq::AdvancedProfileCodec::encode(advanced(a),a.live_rate),a.live_rate,true))return false;
+        if(!studio_ui::save_profile_protected(a.session_path,ljeq::AdvancedProfileCodec::encode_for_storage(advanced(a),a.live_rate),a.live_rate,true))return false;
         save_tone(a);a.session_dirty=false;return true;
     }catch(...){return false;}
 }
@@ -3159,7 +3159,7 @@ void profile_file(HWND hwnd,App& a,bool save){
         const auto path=studio_ui::choose_profile(hwnd,save);if(path.empty())return;
         bool recovered=false;
         if(save){
-            const auto raw=ljeq::AdvancedProfileCodec::encode(advanced(a),a.live_rate);
+            const auto raw=ljeq::AdvancedProfileCodec::encode_for_storage(advanced(a),a.live_rate);
             if(!studio_ui::save_profile_protected(path,raw,a.live_rate)){SetWindowTextW(a.status,L"No se pudo guardar el perfil");notify_editor(hwnd,a,L"No se pudo guardar el perfil",true);return;}
         }else{
             ljeq::AdvancedProfile p{};
@@ -3211,7 +3211,7 @@ void device_profile_command(HWND hwnd,App& a,bool save){
                 (L"¿Reemplazar el perfil guardado de "+m.name+L"? Se conservará una copia de seguridad.").c_str(),
                 L"Guardar",L"Cancelar",true)!=IDYES)return;
             if(!unchanged()){SetWindowTextW(a.status,L"Cambió la salida; guardado cancelado");return;}
-            const auto raw=ljeq::AdvancedProfileCodec::encode(advanced(a),m.rate);
+            const auto raw=ljeq::AdvancedProfileCodec::encode_for_storage(advanced(a),m.rate);
             SetWindowTextW(a.status,studio_ui::save_profile_protected(path,raw,m.rate,true)?
                 L"Perfil de esta salida guardado":L"No se pudo guardar el perfil de esta salida");
             return;

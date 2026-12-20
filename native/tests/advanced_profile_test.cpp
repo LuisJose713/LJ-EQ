@@ -34,6 +34,26 @@ int main(){
         const auto legacy=ProfileCodec::encode(p.first,p.first_selected,48000);
         AdvancedProfile decoded{};check(AdvancedProfileCodec::decode(legacy,48000,decoded)&&decoded.domain==0);
         check(AdvancedProfileCodec::encode(decoded,48000)==legacy);
+        // A v4 record with a whole row missing can still be syntactically
+        // valid. Select the first band so the cursor cannot mask that error.
+        p.first_selected=0;
+        const auto saved=AdvancedProfileCodec::encode_for_storage(p,48000);
+        check(saved.starts_with("4,0,false,CUSTOM_CRC_")&&AdvancedProfileCodec::decode(saved,48000,decoded));
+        check(AdvancedProfileCodec::encode_for_storage(decoded,48000)==saved);
+        if(count>5){
+            const auto shorter=saved.substr(0,saved.rfind(';'));
+            check(!AdvancedProfileCodec::decode(shorter,48000,decoded));
+            check(decoded.first.count==count&&decoded.first_selected==0);
+        }
+        auto changed=saved;
+        changed[2]='1';
+        check(!AdvancedProfileCodec::decode(changed,48000,decoded));
+        changed=saved;
+        changed[changed.find("-24")+2]='3';
+        check(!AdvancedProfileCodec::decode(changed,48000,decoded));
+        check(AdvancedProfileCodec::encode_for_storage(decoded,48000)==saved);
+        p.active=1;
+        check(AdvancedProfileCodec::encode_for_storage(p,48000).empty());
     }
     // Restored document initializes both domains immediately, no transient linked mode.
     AdvancedProfile p{};p.domain=LJEQ_EQ_MS;p.first=p.second=flat;p.first.preamp_db=-6;p.second.preamp_db=-12;

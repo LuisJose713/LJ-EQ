@@ -13,6 +13,21 @@ int main(){
     ljeq_settings_v1 a{},b{},out{};unsigned selected=0;
     check(ljeq_defaults(&a,sizeof(a))==LJEQ_OK);b=a;b.bands[3].gain_db=24;
     const auto first=ljeq::ProfileCodec::encode(a,0,48000),second=ljeq::ProfileCodec::encode(b,3,48000);
+    {
+        const auto local=dir/L"checked.ljeq";
+        ljeq::AdvancedProfile profile{};profile.first=b;profile.first.count=31;
+        profile.first.bands[30].gain_db=-9;
+        const auto saved=ljeq::AdvancedProfileCodec::encode_for_storage(profile,48000);
+        check(!saved.empty()&&save_profile_protected(local,first,48000)&&save_profile_protected(local,saved,48000));
+        check(recover_profile(local,48000,out,selected)==Recovery::primary&&out.count==31&&out.bands[30].gain_db==-9);
+        const auto truncated=saved.substr(0,saved.rfind(';'));
+        check(save_profile(local,truncated));
+        check(recover_profile(local,48000,out,selected)==Recovery::backup&&out.count==a.count);
+        check(save_profile_protected(local,saved,48000));
+        std::string retained;
+        check(read_profile_bytes(profile_backup(local),retained)&&retained==first);
+        check(read_profile_bytes(dir/L"checked.ljeq.damaged-recovery",retained)&&retained==truncated);
+    }
     check(recover_profile(path,48000,out,selected)==Recovery::missing);
     check(save_profile_protected(path,first,48000));
     check(save_profile_protected(path,second,48000));

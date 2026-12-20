@@ -74,6 +74,12 @@ struct AdvancedProfileCodec {
         body+=fields.str();body+='|';body+=std::to_string(checksum(body));
         return body.size()<=max_bytes?body:std::string{};
     }
+    // Split and dynamic documents already carry a checksum of the whole file.
+    // Keep ordinary interchange encoding and existing backup bytes unchanged.
+    static std::string encode_for_storage(const AdvancedProfile& p,unsigned rate){
+        if(p.domain||p.has_dynamic())return encode(p,rate);
+        return p.active?std::string{}:ProfileCodec::encode(p.first,p.first_selected,rate,true);
+    }
     static bool decode(std::string_view raw,unsigned rate,AdvancedProfile& out){
         if(raw.empty()||raw.size()>max_bytes)return false;
         if(!raw.starts_with("LJEQ-DYNAMIC/"))return decode_static(raw,rate,out);

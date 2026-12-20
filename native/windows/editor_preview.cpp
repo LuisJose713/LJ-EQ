@@ -630,6 +630,7 @@ struct App {
     std::array<double,321> focus_curve{};
     bool focus_valid=false;
     bool edit_enabled=true,edit_bypass=false,syncing_fields=false;
+    bool band_menu_open=false,band_menu_cancelled=false;
     HWND typing_group=nullptr;
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
@@ -1039,13 +1040,17 @@ void sync_frequency_label(App& a,unsigned i,const ljeq::ConsoleLayout& c){
 void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     if(!a.status)return;
     const auto c=studio(GetParent(a.status)).console();
-    const auto visible=[&](HWND h,bool show){
-        if(moves)moves->visible(h,show);
-        else studio_ui::show_child_if_changed(h,show);
-    };
     const auto& s=a.model.draft();
     const bool reflow=c.width!=a.bank_width||c.height!=a.bank_height||s.count!=a.bank_count||
         a.bank_meters!=c.show_meters||a.bank_frequencies!=a.workspace_view.frequencies;
+    // Count changes outside layout() also move up to 62 sibling windows.
+    // Apply position and visibility together before allowing any repaint.
+    studio_ui::ChildLayoutBatch local;
+    auto* batch=moves?moves:(reflow?&local:nullptr);
+    const auto visible=[&](HWND h,bool show){
+        if(batch)batch->visible(h,show);
+        else studio_ui::show_child_if_changed(h,show);
+    };
     const bool palette_changed=a.bank_uniform!=a.uniform_bands;
     a.bank_uniform=a.uniform_bands;a.bank_meters=c.show_meters;a.bank_frequencies=a.workspace_view.frequencies;
     a.bank_width=c.width;a.bank_height=c.height;a.bank_count=s.count;
@@ -1056,15 +1061,15 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
         if(reflow){
             if(show){
                 const auto r=c.fader(i,s.count),v=c.frequency(i,s.count);
-                if(c.graphic)place(moves,h,r.x,r.y,r.w,r.h);
-                place(moves,label,v.x,v.y,v.w,v.h);
+                if(c.graphic)place(batch,h,r.x,r.y,r.w,r.h);
+                place(batch,label,v.x,v.y,v.w,v.h);
             }
             visible(h,show&&c.graphic);visible(label,show);
         }
         if(!show)continue;
         const auto& b=s.bands[i];
         const auto pos=static_cast<int>(std::lround((24.-b.gain_db)*10.));
-        if(SendMessageW(h,TBM_GETPOS,0,0)!=pos)SendMessageW(h,TBM_SETPOS,TRUE,pos);
+        if(SendMessageW(h,TBM_GETPOS,0,0)!=pos)SendMessageW(h,TBM_SETPOS,!reflow,pos);
         const bool enabled=b.enabled&&!s.bypass&&!a.solo&&!a.audio_probe;
         const bool changed=(IsWindowEnabled(h)!=FALSE)!=enabled;
         if(changed)EnableWindow(h,enabled);
@@ -1091,12 +1096,12 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
         for(unsigned i=0;i<a.precision_dials.size();++i){
             const auto h=a.precision_dials[i];
             if(reflow){
-                if(c.enabled()){const auto p=c.dial(i);place(moves,h,p.x,p.y,p.w,p.h);}
+                if(c.enabled()){const auto p=c.dial(i);place(batch,h,p.x,p.y,p.w,p.h);}
                 visible(h,c.enabled());
             }
             const int tick=ljeq::dial_ticks-ljeq::dial_position(precision_kind(i,b),values[i]);
             const bool position_changed=SendMessageW(h,TBM_GETPOS,0,0)!=tick;
-            if(position_changed)SendMessageW(h,TBM_SETPOS,TRUE,tick);
+            if(position_changed)SendMessageW(h,TBM_SETPOS,!reflow,tick);
             const auto* name=precision_name(i,b);
             wchar_t previous[64]{};GetWindowTextW(h,previous,64);
             const bool name_changed=std::wcscmp(previous,name)!=0;
@@ -1110,8 +1115,9 @@ void sync_console_bank(App& a,studio_ui::ChildLayoutBatch* moves=nullptr){
     for(unsigned i=0;i<a.console_nav.size();++i)if(a.console_nav[i]){
         const bool show=c.enabled()&&(i!=7||a.advisor_visible);
         visible(a.console_nav[i],show);
-        if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(moves,a.console_nav[i],n.x,n.y,n.w,n.h);}
+        if(c.enabled()&&reflow){const auto n=c.navigation_item(i);place(batch,a.console_nav[i],n.x,n.y,n.w,n.h);}
     }
+    if(batch==&local)local.apply();
 }
 void fields(App& a,HWND typing=nullptr){
     a.invalid_field=nullptr;
@@ -1338,7 +1344,7 @@ void refresh(HWND hwnd,App& a,HWND typing=nullptr){
     set_text_if_changed(a.channel_button,a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):L"Enlazados");
     EnableWindow(a.channel_button,a.domain!=0);EnableWindow(a.stereo,a.domain==0);EnableWindow(a.domain_button,!a.live.active()||a.live.supports_split());
     const auto& s=a.model.draft();a.selected=std::min(a.selected,s.count-1);
-    sync_band_count(a.count,s.count);
+    if(!a.band_menu_open)sync_band_count(a.count,s.count);
     const std::wstring label=a.saved_name.empty()?L"Personalizado":a.saved_name.substr(0,48);
     if(label!=a.custom_label){
         SendMessageW(a.preset,CB_DELETESTRING,0,0);
@@ -2921,6 +2927,35 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
     return true;
 }
 bool draw_control(const DRAWITEMSTRUCT& physical,App& a){
+    // The list sends a synchronous WM_DRAWITEM for every exposed row.
+    // Draw text directly to its clipped DC, without a D2D flush per row.
+    if(physical.CtlType==ODT_COMBOBOX&&physical.CtlID==count_id&&
+       !(physical.itemState&ODS_COMBOBOXEDIT)){
+        auto dc=physical.hDC;
+        const int saved=SaveDC(dc);
+        if(saved){
+            auto r=physical.rcItem;
+            const auto scale=dpi(physical.hwndItem);
+            const bool selected=(physical.itemState&ODS_SELECTED)!=0;
+            fill_rect(dc,r,selected?palette::hover:panel);
+            if(selected){auto bar=r;bar.right=bar.left+scale.px(3);fill_rect(dc,bar,accent);}
+            if(a.native_body)SelectObject(dc,a.native_body);
+            SetBkMode(dc,TRANSPARENT);
+            SetTextColor(dc,(physical.itemState&ODS_DISABLED)?muted:fg);
+            wchar_t label[32]{};
+            const auto n=SendMessageW(physical.hwndItem,CB_GETLBTEXTLEN,physical.itemID,0);
+            if(n>0&&n<32){
+                SendMessageW(physical.hwndItem,CB_GETLBTEXT,physical.itemID,reinterpret_cast<LPARAM>(label));
+                r.left+=scale.px(10);
+                DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
+            }
+            if(physical.itemState&ODS_FOCUS){
+                auto focus=physical.rcItem;InflateRect(&focus,-scale.px(3),-scale.px(3));DrawFocusRect(dc,&focus);
+            }
+            RestoreDC(dc,saved);
+            return true;
+        }
+    }
     if(physical.CtlType==ODT_BUTTON&&physical.CtlID>=console_select_base&&physical.CtlID<console_select_base+LJEQ_MAX_BANDS){
         const auto index=physical.CtlID-console_select_base;
         if(index>=a.model.draft().count)return true;
@@ -4413,7 +4448,29 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp){
     {
         const auto captured=GetCapture();
-        const auto id=LOWORD(wp),event=HIWORD(wp);
+        const auto id=LOWORD(wp);
+        auto event=HIWORD(wp);
+        if(id==count_id&&lp==reinterpret_cast<LPARAM>(a->count)){
+            // Arrow navigation inside a dropdown is provisional. Resizing on
+            // each highlight can discard filters even when Escape is pressed.
+            if(event==CBN_DROPDOWN){
+                a->band_menu_open=true;a->band_menu_cancelled=false;return 0;
+            }
+            if(event==CBN_SELENDCANCEL&&a->band_menu_open){
+                a->band_menu_cancelled=true;return 0;
+            }
+            if(event==CBN_SELCHANGE&&a->band_menu_open)return 0;
+            if(event==CBN_CLOSEUP&&a->band_menu_open){
+                a->band_menu_open=false;
+                if(a->band_menu_cancelled){
+                    sync_band_count(a->count,a->model.draft().count);
+                    return 0;
+                }
+                // CBN_SELCHANGE may arrive before or after CBN_CLOSEUP.
+                // The unchanged-count guard below handles the latter case.
+                event=CBN_SELCHANGE;
+            }
+        }
         if(id==studio_ui::exit_studio&&!lp){quit_editor(hwnd,*a);return 0;}
         // Mantener el perfil y el canal durante todo el gesto, incluso antes
         // del primer movimiento de una perilla o del control de ganancia.

@@ -732,7 +732,28 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(SendMessageW(GetDlgItem(window,100),CB_GETCOUNT,0,0)==20,"12 to 31 bands");
         select(window,100,19); // 31 bands, no modal
         check(IsWindowVisible(GetDlgItem(window,6530)),"last frequency button");
-        select(window,100,0); // 12 bands, no modal
+        const auto band_combo=GetDlgItem(window,100);
+        const auto notify_count=[&](WORD event){
+            SendMessageW(window,WM_COMMAND,MAKEWPARAM(100,event),reinterpret_cast<LPARAM>(band_combo));
+        };
+        unsigned bank_reads=0;
+        const auto first_fader=GetDlgItem(window,6420);
+        check(SetWindowSubclass(first_fader,count_position_reads,72,reinterpret_cast<DWORD_PTR>(&bank_reads))!=FALSE,
+              "observe count selection work");
+        notify_count(CBN_DROPDOWN);
+        for(int n=18;n>=0;--n)select(window,100,n);
+        notify_count(CBN_SELENDCANCEL);
+        notify_count(CBN_CLOSEUP);
+        check(!bank_reads&&SendMessageW(band_combo,CB_GETCURSEL,0,0)==19&&IsWindowVisible(GetDlgItem(window,6530)),
+              "cancel browsing all counts without changing the bank");
+        notify_count(CBN_DROPDOWN);
+        for(int n=18;n>=0;--n)select(window,100,n);
+        check(!bank_reads&&IsWindowVisible(GetDlgItem(window,6530)),"highlights do not resize the bank");
+        notify_count(CBN_SELENDOK);
+        notify_count(CBN_CLOSEUP);
+        notify_count(CBN_SELCHANGE); // Windows can deliver the last notification after close.
+        RemoveWindowSubclass(first_fader,count_position_reads,72);
+        check(bank_reads==1&&!IsWindowVisible(GetDlgItem(window,6530)),"one bank refresh for the final count");
         check(std::abs(std::stod(value(gain))-dragged_gain)<.0001,"resize preserves existing band");
         SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==19,"undo resize");

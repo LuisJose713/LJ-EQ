@@ -33,6 +33,38 @@ inline bool valid(const ljeq_spectrum_v1& f) noexcept {
 }
 inline double magnitude(float x) noexcept {return std::isfinite(x)&&x>0?x:0.;}
 
+// Analyze once when the user freezes the graph. The centre of an FFT bin
+// is a measurement at this resolution, not an estimate of a song's pitch.
+struct FrozenPeak {
+    double hz=0,db=0;
+    unsigned nearest(const ljeq_settings_v1& s)const noexcept{
+        if(!(hz>=20&&hz<=20000)||s.count>LJEQ_MAX_BANDS)return LJEQ_MAX_BANDS;
+        unsigned best=LJEQ_MAX_BANDS;
+        double ratio=INFINITY;
+        for(unsigned i=0;i<s.count;++i){
+            const auto f=s.bands[i].hz;
+            if(!s.bands[i].enabled||!(f>=20&&f<=20000))continue;
+            const auto distance=f>hz?f/hz:hz/f;
+            if(distance<ratio){best=i;ratio=distance;}
+        }
+        return best;
+    }
+};
+inline FrozenPeak frozen_peak(const ljeq_spectrum_v1& f)noexcept{
+    if(!valid(f)||f.gaps||f.dropped_frames)return {};
+    const double step=double(f.rate)/f.fft_size;
+    double maximum=0;
+    unsigned bin=0;
+    for(unsigned i=unsigned(std::ceil(20./step));i<f.bins&&i*step<=20000.;++i){
+        const double l=f.left[i],r=f.right[i];
+        if(!std::isfinite(l)||!std::isfinite(r)||l<0||r<0)return {};
+        const auto value=std::max(l,r);
+        if(value>maximum){maximum=value;bin=i;}
+    }
+    if(maximum<=.0001)return {};
+    return {bin*step,20.*std::log10(maximum)};
+}
+
 inline double plot_frequency(double pos) noexcept {
     return 20.*std::exp(std::log(1000.)*std::clamp(pos,0.,1.));
 }

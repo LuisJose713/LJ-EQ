@@ -164,7 +164,9 @@ no demuestra PETrust y no autoriza la instalación.
 
 Con el espectro visible y la vista de fase desactivada, abre **Configuración → Retener picos del espectro · 1,5 s**. La línea ámbar conserva el máximo de cada frecuencia mostrada durante 1,5 segundos de audio y luego desciende a 12 dB por segundo. La línea azul sigue la señal en vivo. Los máximos se calculan sobre los cuadros mostrados, por lo que un transitorio entre dos cuadros puede pasar inadvertido.
 
-La opción se inicia desactivada en cada sesión. **Congelar espectro** detiene las dos líneas. Al reanudar o cambiar de salida se empieza una medición nueva. Estos controles solo afectan al gráfico.
+En la ventana completa, elige **Configuración → Congelar espectro**. Si hay señal suficiente y la captura está completa, el indicador FFT bajo la gráfica muestra la frecuencia del máximo entre 20 Hz y 20 kHz y su nivel en dBFS. Haz clic en **→ Banda** para seleccionar el filtro activo más cercano en la escala logarítmica. La selección conserva la ganancia y la frecuencia. La precisión depende de la resolución de la FFT. Un pico forma parte de la música y por sí solo no indica que haya que corregirlo.
+
+La opción de retener picos se inicia desactivada en cada sesión. **Congelar espectro** detiene las dos líneas. Al reanudar o cambiar de salida se empieza una medición nueva. Estos controles solo afectan al gráfico.
 
 ## Audio y límites
 

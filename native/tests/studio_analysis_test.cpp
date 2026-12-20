@@ -35,9 +35,28 @@ int main(){
     check(usable_loudness(loud)==local,"dropped audio invalidates history");
 
     ljeq_spectrum_v1 f{};
-    check(!valid(f),"empty FFT");
+    check(!valid(f)&&!frozen_peak(f).hz,"empty FFT");
+    ljeq_settings_v1 bands{};
+    bands.count=3;
+    bands.bands[0].enabled=bands.bands[1].enabled=1;
+    bands.bands[0].hz=500;bands.bands[1].hz=1750;bands.bands[2].hz=1000;
+    check(FrozenPeak{1000,-6}.nearest(bands)==1,"log distance and disabled filter");
+    check(FrozenPeak{1000,-6}.nearest({})==LJEQ_MAX_BANDS,"no eligible band");
+    bands.bands[1].hz=2000;
+    check(FrozenPeak{1000,-6}.nearest(bands)==0,"stable ties");
+    bands.count=LJEQ_MAX_BANDS+1;
+    check(FrozenPeak{1000,-6}.nearest(bands)==LJEQ_MAX_BANDS,"invalid band count");
     for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned n:{1024u,2048u,4096u,8192u}){
         f.rate=rate;f.fft_size=n;f.bins=n/2+1;f.end_frame=n;
+        check(!frozen_peak(f).hz,"silence has no peak");
+        const unsigned k=unsigned(std::round(1000.*n/rate));
+        f.left[0]=1;f.right[n/2]=1;f.left[k]=.25f;f.right[k]=.5f;
+        const auto peak=frozen_peak(f);
+        check(peak.hz==double(k)*rate/n&&std::abs(peak.db+6.0206)<.001,"stronger channel, ignore DC and Nyquist");
+        f.gaps=1;check(!frozen_peak(f).hz,"reject gaps");f.gaps=0;
+        f.dropped_frames=1;check(!frozen_peak(f).hz,"reject losses");f.dropped_frames=0;
+        f.left[k]=NAN;check(!frozen_peak(f).hz,"invalid channel");
+        f.left[k]=f.right[k]=f.left[0]=f.right[n/2]=0;
         unsigned count=0;
         double last=0;
         project(f,301,[&](unsigned k,double hz,double mag){

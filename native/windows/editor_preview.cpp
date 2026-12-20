@@ -639,6 +639,7 @@ struct App {
     HBRUSH background=CreateSolidBrush(bg);
     HBRUSH field_background=CreateSolidBrush(panel);
     unsigned selected=0,hovered_band=LJEQ_MAX_BANDS;
+    ljeq::analysis::FrozenPeak frozen_peak{};
     std::optional<ljeq::CurveProbe> curve_probe;
     void clear_graph_hover() noexcept{hovered_band=LJEQ_MAX_BANDS;curve_probe.reset();}
     enum class DragAxis { free, gain, frequency };
@@ -1732,7 +1733,7 @@ void clear_spectrum_hold(HWND hwnd,App& a){
     a.peaks.clear();
     a.spectrum_display.reset();a.next_spectrum_sample=0;
     if(!a.frozen_spectrum)return;
-    a.frozen_spectrum.reset();
+    a.frozen_spectrum.reset();a.frozen_peak={};
     if(auto config=GetSubMenu(a.main_menu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_UNCHECKED);
     InvalidateRect(hwnd,nullptr,FALSE);
 }
@@ -2188,12 +2189,44 @@ void paint_metrics(const App& a,const ljeq::StudioLayout& l,Box box,Label label)
         }
     }
 }
+// Only the explicit readout is clickable. The FFT never intercepts a
+// drag on an EQ node, even if the two happen to overlap.
+unsigned frozen_band(const App& a,const ljeq::StudioLayout& l){
+    if(!a.frozen_spectrum||a.show_phase||!a.workspace_view.spectrum||a.dragging||
+       a.solo||a.audio_probe||a.model.draft().bypass||l.compact()||l.probe_caption().w<232)
+        return LJEQ_MAX_BANDS;
+    return a.frozen_peak.nearest(a.model.draft());
+}
+unsigned frozen_band_at(HWND hwnd,const App& a,double x,double y){
+    if(!a.frozen_spectrum)return LJEQ_MAX_BANDS;
+    const auto l=studio(hwnd);
+    const auto r=l.probe_caption();
+    if(x<r.x||x>=r.x+r.w||y<r.y||y>=r.y+r.h)return LJEQ_MAX_BANDS;
+    return frozen_band(a,l);
+}
 // Use the legend row for the readout so it cannot obscure a nearby node,
 // the response peak or a clipping warning. The marker is behind the handles.
 template<class Box,class Label>
 bool paint_curve_probe(const App& a,const ljeq::StudioLayout& l,Box box,Label label){
-    if(!a.curve_probe||a.dragging||a.model.draft().bypass||!a.curve_valid)return false;
+    if(a.dragging||a.model.draft().bypass||!a.curve_valid)return false;
     const auto area=l.probe_caption();
+    if(!a.curve_probe){
+        const unsigned band=frozen_band(a,l);
+        if(band>=LJEQ_MAX_BANDS)return false;
+        const auto g=l.graph();
+        const int x=int(std::lround(g.x(a.frozen_peak.hz)));
+        const int y=int(std::lround(g.top-(g.bottom-g.top)*std::clamp(a.frozen_peak.db,-100.,0.)/100.));
+        const auto ink=palette::spectrum;
+        box(x,int(g.top),1,int(g.bottom-g.top),tint(ink,grid,58));
+        box(x-3,y-3,7,7,ink);
+        box(x-1,y-1,3,3,palette::inset);
+        wchar_t value[96]{};
+        swprintf_s(value,L"FFT  %.0f Hz   %.1f dBFS    →   Banda %02u",a.frozen_peak.hz,a.frozen_peak.db,band+1);
+        box(area.x,area.y,area.w,area.h,tint(ink,panel,12));
+        box(area.x,area.y,2,area.h,ink);
+        label(value,area.x+3,area.y,area.w-4,area.h,fg,studio_ui::Canvas::caption,true);
+        return true;
+    }
     if(area.w<100)return false;
     const auto& probe=*a.curve_probe;
     const auto g=l.graph();
@@ -4319,7 +4352,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(LOWORD(lp)==HTCLIENT&&reinterpret_cast<HWND>(wp)==hwnd){
             POINT pt{};if(GetCursorPos(&pt)&&ScreenToClient(hwnd,&pt)){
                 const auto d=dpi(hwnd);
-                if(studio(hwnd).console().band_at(d.dip(pt.x),d.dip(pt.y),a->model.draft().count)<a->model.draft().count){
+                if(frozen_band_at(hwnd,*a,d.dip(pt.x),d.dip(pt.y))<LJEQ_MAX_BANDS||
+                   studio(hwnd).console().band_at(d.dip(pt.x),d.dip(pt.y),a->model.draft().count)<a->model.draft().count){
                     SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
                 }
                 if(a->dragging||hit_band(hwnd,*a,d.dip(pt.x),d.dip(pt.y))<a->model.draft().count){SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));return TRUE;}
@@ -4329,6 +4363,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_LBUTTONDOWN:{
         const auto x=dpi(hwnd).dip(GET_X_LPARAM(lp)),y=dpi(hwnd).dip(GET_Y_LPARAM(lp));
         const auto count=a->model.draft().count;
+        const auto peak=frozen_band_at(hwnd,*a,x,y);
+        if(peak<count){SendMessageW(hwnd,WM_COMMAND,console_select_base+peak,0);return 0;}
         const auto index=studio(hwnd).console().band_at(x,y,count);
         if(index<count){SendMessageW(hwnd,WM_COMMAND,console_select_base+index,0);return 0;}
         begin_drag(hwnd,*a,x,y,wp);return 0;
@@ -4909,6 +4945,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                     SetWindowTextW(a->status,L"No hay espectro disponible; reproduce audio y desactiva la vista de fase");return 0;
                 }
                 a->frozen_spectrum=*a->spectrum_display;
+                a->frozen_peak=ljeq::analysis::frozen_peak(a->frozen_spectrum->analysis.spectrum);
                 if(auto config=GetSubMenu(a->main_menu(hwnd),3))CheckMenuItem(config,spectrum_hold_cmd,MF_BYCOMMAND|MF_CHECKED);
                 InvalidateRect(hwnd,nullptr,FALSE);
             }

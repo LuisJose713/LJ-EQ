@@ -3,6 +3,7 @@
 #include <ljeq/session_mixer.hpp>
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
+#include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <propsys.h>
 #include <wrl/client.h>
@@ -31,6 +32,10 @@ struct Binding {
     Session data;
     ComPtr<IAudioSessionControl2> control;
     ComPtr<ISimpleAudioVolume> volume;
+    std::size_t row=0;
+#if defined(_MSC_VER) || defined(__IAudioMeterInformation_INTERFACE_DEFINED__)
+    ComPtr<IAudioMeterInformation> meter;
+#endif
 };
 using Bindings=std::vector<Binding>;
 std::wstring output_name(IMMDevice* device){
@@ -100,6 +105,11 @@ bool collect(IMMDevice* device,Bindings& out){
            FAILED(b.control->GetSessionInstanceIdentifier(&instance.value))||!instance.value||!read_level(b))continue;
         b.data.device=id.value;b.data.output=name;b.data.instance=instance.value;
         identify(b.data,b.control.Get(),pid);
+#if defined(_MSC_VER) || defined(__IAudioMeterInformation_INTERFACE_DEFINED__)
+        // Metering is optional. Never drop a usable volume control if the
+        // session or the build SDK does not expose IAudioMeterInformation.
+        base.As(&b.meter);
+#endif
         out.push_back(std::move(b));
     }
     return true;
@@ -119,7 +129,11 @@ bool scan(Bindings& out){
     return ok;
 }
 struct Change { Row row;bool mute;int value; };
-struct Snapshot { std::vector<Row> rows;bool partial=false,failed=false; };
+struct Snapshot {
+    std::vector<Row> rows;
+    bool partial=false,failed=false;
+    unsigned revision=0;
+};
 // A single modeless mixer per editor thread. The window owns the session
 // worker, so closing it releases all Core Audio references.
 thread_local HWND mixer_window=nullptr;
@@ -130,7 +144,10 @@ struct Mixer {
     std::vector<Change> pending;
     Snapshot latest,visible;
     bool ready=false,closing=false;
-    unsigned page=0;
+    unsigned page=0,peak_revision=0;
+    std::vector<int> peaks;
+    std::array<int,MIX_ROWS> displayed{};
+    bool suspended=false;
     std::jthread worker;
     ~Mixer(){
         {std::lock_guard guard(lock);closing=true;}
@@ -153,13 +170,18 @@ struct Mixer {
         Apartment apartment;
         Bindings bindings;
         bool partial=false;
-        auto next=std::chrono::steady_clock::now();
+        using Clock=std::chrono::steady_clock;
+        auto next=Clock::now(),sample=next;
+        std::vector<int> levels;
+        unsigned revision=0;
         for(;;){
             std::vector<Change> edits;
             {
                 std::unique_lock guard(lock);
-                signal.wait_until(guard,next,[&]{return closing||!pending.empty();});
+                if(suspended)signal.wait(guard,[&]{return closing||!pending.empty()||!suspended;});
+                else signal.wait_until(guard,std::min(next,sample),[&]{return closing||!pending.empty()||suspended;});
                 if(closing&&pending.empty())return;
+                if(suspended&&pending.empty())continue;
                 edits.swap(pending);
             }
             bool failed=false;
@@ -172,19 +194,39 @@ struct Mixer {
                 }
                 if(applied!=c.row.instances.size())failed=true;
             }
-            if(std::chrono::steady_clock::now()>=next){
+            const bool rescan=Clock::now()>=next;
+            if(rescan){
                 Bindings found;
                 partial=FAILED(apartment.result)||!scan(found);
                 bindings.swap(found);
-                next=std::chrono::steady_clock::now()+1500ms;
+                next=Clock::now()+1500ms;
             }
-            std::vector<Session> sessions;
-            for(auto& b:bindings)if(active(b.control.Get())&&read_level(b))sessions.push_back(b.data);
-            Snapshot result{group(sessions),partial,failed};
-            std::lock_guard guard(lock);
-            if(pending.empty()){
-                latest=std::move(result);
-                ready=true;
+            if(rescan||!edits.empty()){
+                std::vector<Session> sessions;
+                for(auto& b:bindings)if(active(b.control.Get())&&read_level(b))sessions.push_back(b.data);
+                Snapshot result{group(sessions),partial,failed,++revision};
+                for(auto& b:bindings)b.row=meter_row(result.rows,b.data);
+                levels.assign(result.rows.size(),-1);
+                std::lock_guard guard(lock);
+                if(pending.empty()){latest=std::move(result);ready=true;}
+                sample=Clock::now();
+            }
+            // Sample existing bindings, without re-enumerating Windows devices,
+            // copying names, or rebuilding the session groups on each frame.
+            if(Clock::now()>=sample){
+                std::fill(levels.begin(),levels.end(),-1);
+                bool metered=false;
+#if defined(_MSC_VER) || defined(__IAudioMeterInformation_INTERFACE_DEFINED__)
+                for(auto& b:bindings)if(b.meter&&b.row<levels.size()){
+                    metered=true;
+                    float peak=0;
+                    if(SUCCEEDED(b.meter->GetPeakValue(&peak)))
+                        levels[b.row]=merge_peak(levels[b.row],peak);
+                }
+#endif
+                sample=metered?Clock::now()+80ms:next;
+                std::lock_guard guard(lock);
+                peaks=levels;peak_revision=revision;
             }
         }
     }
@@ -201,13 +243,15 @@ void display(HWND dlg,Mixer& s){
     label(dlg,IDC_MIX_INFO,s.visible.failed?L"Una sesión cambió. Comprueba su nivel antes de volver a ajustarla.":
           s.visible.partial?L"Alguna salida no respondió. Se muestran las sesiones disponibles.":
           rows.empty()?L"Reproduce audio en una aplicación para que aparezca aquí.":
-          std::to_wstring(rows.size())+L" activas  ·  Volumen por aplicación y dispositivo");
+          std::to_wstring(rows.size())+L" en uso   ·   Volumen por salida y pico de señal por aplicación");
     label(dlg,IDC_MIX_PAGE,std::to_wstring(s.page+1)+L" / "+std::to_wstring(pages));
     EnableWindow(GetDlgItem(dlg,IDC_MIX_PREV),s.page>0);
     EnableWindow(GetDlgItem(dlg,IDC_MIX_NEXT),s.page+1<pages);
     for(int i=0;i<MIX_ROWS;++i){
         const auto index=s.page*MIX_ROWS+i;
         const bool show=index<rows.size();
+        s.displayed[i]=-1;
+        InvalidateRect(GetDlgItem(dlg,IDC_MIX_METER+i),nullptr,FALSE);
         if(show){
             const auto& r=rows[index];
             label(dlg,IDC_MIX_NAME+i,r.name);
@@ -218,7 +262,7 @@ void display(HWND dlg,Mixer& s){
             if(SendDlgItemMessageW(dlg,IDC_MIX_VOLUME+i,TBM_GETPOS,0,0)!=r.percent)
                 SendDlgItemMessageW(dlg,IDC_MIX_VOLUME+i,TBM_SETPOS,TRUE,r.percent);
         }
-        for(int id:{IDC_MIX_NAME,IDC_MIX_DEVICE,IDC_MIX_VOLUME,IDC_MIX_PERCENT,IDC_MIX_MUTE}){
+        for(int id:{IDC_MIX_NAME,IDC_MIX_DEVICE,IDC_MIX_VOLUME,IDC_MIX_PERCENT,IDC_MIX_MUTE,IDC_MIX_METER}){
             const auto h=GetDlgItem(dlg,id+i);
             if(((GetWindowLongPtrW(h,GWL_STYLE)&WS_VISIBLE)!=0)!=show)ShowWindow(h,show?SW_SHOWNA:SW_HIDE);
         }
@@ -242,7 +286,7 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         display(dlg,s);
         if(!lp)return TRUE; // Offline editor tests never access system sessions.
         label(dlg,IDC_MIX_INFO,L"Buscando sesiones de audio…");
-        if(!SetTimer(dlg,1,100,nullptr)){DestroyWindow(dlg);return TRUE;}
+        if(!SetTimer(dlg,1,80,nullptr)){DestroyWindow(dlg);return TRUE;}
         try{
             s.worker=std::jthread([&s]{
                 try{s.run();}catch(...){
@@ -255,15 +299,39 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     auto* s=reinterpret_cast<Mixer*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if(!s)return FALSE;
     switch(msg){
+    case WM_SHOWWINDOW:{
+        {std::lock_guard guard(s->lock);s->suspended=!wp;}
+        s->signal.notify_one();
+        break;
+    }
     case WM_TIMER:{
-        // Never reassign a row during a gesture, even if another app starts.
-        if(wp!=1||GetCapture())break;
+        if(wp!=1||!IsWindowVisible(dlg))break;
+        const bool captured=GetCapture()!=nullptr;
+        bool changed=false;
+        std::array<int,MIX_ROWS> levels;
+        levels.fill(-1);
         {
             std::lock_guard guard(s->lock);
-            if(!s->ready)return TRUE;
-            s->visible=std::move(s->latest);s->ready=false;
+            if(s->ready&&!captured){
+                s->visible=std::move(s->latest);s->ready=false;changed=true;
+                if(s->page*MIX_ROWS>=s->visible.rows.size())
+                    s->page=s->visible.rows.empty()?0:unsigned((s->visible.rows.size()-1)/MIX_ROWS);
+            }
+            // An incoming session can move all the rows. Do not draw a new
+            // application's signal beside a slider currently being dragged.
+            if(s->peak_revision==s->visible.revision){
+                for(unsigned i=0;i<MIX_ROWS;++i){
+                    const auto index=s->page*MIX_ROWS+i;
+                    if(index<s->peaks.size())levels[i]=s->peaks[index];
+                }
+            }
         }
-        display(dlg,*s);return TRUE;
+        if(changed)display(dlg,*s);
+        for(unsigned i=0;i<MIX_ROWS;++i)if(levels[i]!=s->displayed[i]){
+            s->displayed[i]=levels[i];
+            InvalidateRect(GetDlgItem(dlg,IDC_MIX_METER+i),nullptr,FALSE);
+        }
+        return TRUE;
     }
     case WM_HSCROLL:{
         if(!lp)break;
@@ -302,6 +370,30 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         stereo_detail::draw_slider(dlg,*reinterpret_cast<NMCUSTOMDRAW*>(lp)))return TRUE;break;
     case WM_DRAWITEM:if(lp){
         const auto id=static_cast<int>(wp);
+        if(id>=IDC_MIX_METER&&id<IDC_MIX_METER+MIX_ROWS){
+            const auto& d=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+            const int lit=s->displayed[id-IDC_MIX_METER];
+            const RECT r=d.rcItem;
+            const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+            const auto previous=SetDCBrushColor(d.hDC,palette::canvas);
+            FillRect(d.hDC,&r,brush);
+            const auto width=r.right-r.left;
+            if(lit<0){
+                // A single dash denotes an unavailable reading. Silence has
+                // the full, unlit segmented scale instead.
+                const LONG x=r.left+width/2,y=(r.top+r.bottom)/2;
+                const RECT dash{x-width/20,y,x+width/20,y+1};
+                SetDCBrushColor(d.hDC,palette::muted);
+                FillRect(d.hDC,&dash,brush);
+            }else for(int k=0;k<40;++k){
+                const RECT segment{r.left+width*k/40,r.top+1,r.left+width*(k+1)/40-1,r.bottom-1};
+                const auto color=k>=38?palette::overload:k>=34?palette::warning:palette::level;
+                SetDCBrushColor(d.hDC,k<lit?color:palette::rule);
+                FillRect(d.hDC,&segment,brush);
+            }
+            SetDCBrushColor(d.hDC,previous);
+            return TRUE;
+        }
         bool chosen=false;
         if(id>=IDC_MIX_MUTE&&id<IDC_MIX_MUTE+MIX_ROWS){
             const auto index=s->page*MIX_ROWS+(id-IDC_MIX_MUTE);

@@ -357,6 +357,8 @@ void check_secondary_windows(HWND owner){
         const auto panel=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
             owner,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&live));
         check(panel&&IsWindowEnabled(GetDlgItem(panel,IDC_TONE_COMPARE)),"live comparison enabled");
+        check(GetDlgItem(panel,IDC_TONE_PLOT)&&live.have_reference&&live.have_edit&&live.reference==live.edited,
+              "plot starts with the committed curve");
         struct Cleanup{HWND h;~Cleanup(){DestroyWindow(h);}} cleanup{panel};
         auto slide=[&](int value){
             const auto h=GetDlgItem(panel,IDC_TONE_BASS);
@@ -370,10 +372,14 @@ void check_secondary_windows(HWND owner){
         check(!sent&&live.pending.valid(),"superseded preview discarded");
         live.pending.wait();tick();
         check(sent==1&&!ljeq::same_curve(settings,heard),"latest preview only");
+        studio_ui::tone_dialog::Trace expected{};
+        check(studio_ui::tone_dialog::trace(heard,48000,expected)&&live.edited==expected&&live.reference!=live.edited,
+              "effects plot tracks the last accepted preview including preamp");
         SendMessageW(panel,WM_COMMAND,IDC_TONE_COMPARE,0);tick();
         check(live.pending.valid(),"compare queued");
         live.pending.wait();tick();
         check(sent==2&&ljeq::same_curve(settings,heard)&&live.draft.knobs.bass==35,"compare keeps intensity");
+        check(live.reference==live.edited,"original comparison restores the plotted response");
         check(ljeq::same_curve(live.draft.rendered,settings),"preview leaves committed curve intact");
     }
     check(tone.draft.knobs.bass==40&&tone.draft.knobs.fidelity==60,"tone sliders retain independent values");

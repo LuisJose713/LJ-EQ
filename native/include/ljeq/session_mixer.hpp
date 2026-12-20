@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <ljeq/console_meter.hpp>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,16 @@ struct Row {
             std::find(instances.begin(),instances.end(),s.instance)!=instances.end();
     }
 };
+// A browser can have several simultaneous sessions. Show the largest
+// measured peak on this endpoint only. An unavailable meter is not silence.
+inline int merge_peak(int previous,float sample) noexcept {
+    if(!std::isfinite(sample)||sample<0.f||sample>1.f)return previous;
+    return std::max(previous,int(console_meter_linear(sample,true).lit));
+}
+inline std::size_t meter_row(const std::vector<Row>& rows,const Session& session){
+    const auto match=std::find_if(rows.begin(),rows.end(),[&](const Row& r){return r.contains(session);});
+    return static_cast<std::size_t>(match-rows.begin());
+}
 inline std::vector<Row> group(const std::vector<Session>& sessions){
     std::vector<Row> rows;
     for(const auto& s:sessions){

@@ -18,6 +18,12 @@ int main(){
     require(rows[2].contains(d)&&rows[2].instances.size()==1);
     auto replacement=a;replacement.instance=L"new";
     require(!rows[0].contains(replacement));
+    require(meter_row(rows,a)==0&&meter_row(rows,b)==0&&meter_row(rows,c)==1);
+    require(meter_row(rows,replacement)==rows.size());
+    require(merge_peak(-1,0.f)==0&&merge_peak(-1,1.f)==40);
+    require(merge_peak(-1,NAN)==-1&&merge_peak(-1,-.5f)==-1&&merge_peak(-1,1.5f)==-1);
+    const int peak=merge_peak(-1,.5f);
+    require(peak==36&&merge_peak(peak,.01f)==peak&&merge_peak(peak,NAN)==peak);
     require(group({}).empty());
     std::vector<Session> many;
     for(int i=0;i<42;++i){

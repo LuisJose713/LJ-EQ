@@ -570,7 +570,12 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         GetMenuStringW(GetSubMenu(GetMenu(window),2),401,shortcut_label,128,MF_BYCOMMAND);
         check(std::wstring_view(shortcut_label).find(L"Ctrl+Y")!=std::wstring_view::npos,"duplicate shortcut rejected");
         // User preferences are separate from shortcuts and EQ state.
+        const auto updates=[&](){return GetMenuState(GetSubMenu(GetMenu(window),3),6313,MF_BYCOMMAND);};
+        check(updates()!=UINT(-1)&&!(updates()&MF_CHECKED),"a new session starts with manual updates");
+        SendMessageW(window,WM_COMMAND,6313,0);
+        check(updates()!=UINT(-1)&&(updates()&MF_CHECKED),"explicitly enable automatic checks");
         SendMessageW(window,WM_COMMAND,6311,0); // 10 FPS display
+        check(updates()!=UINT(-1)&&(updates()&MF_CHECKED),"spectrum speed preserves update preference");
         SendMessageW(window,WM_COMMAND,6313,0); // automatic update checks off
         auto config=GetSubMenu(GetMenu(window),3);
         check((GetMenuState(config,6313,MF_BYCOMMAND)&MF_CHECKED)==0,"automatic updates can be disabled");

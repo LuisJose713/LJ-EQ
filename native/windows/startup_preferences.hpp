@@ -47,13 +47,4 @@ inline bool set_enabled(bool on)noexcept{
         return mark_configured();
     }catch(...){return false;}
 }
-// Enable once on the first normal launch; never keep rewriting a user's
-// later decision or Windows Startup Apps approval settings.
-inline void initialize()noexcept{
-    DWORD flag=0,bytes=sizeof(flag);
-    const auto status=RegGetValueW(HKEY_CURRENT_USER,prefs_key,configured,RRF_RT_REG_DWORD,nullptr,&flag,&bytes);
-    if(status==ERROR_SUCCESS)return;
-    if(status!=ERROR_FILE_NOT_FOUND&&status!=ERROR_PATH_NOT_FOUND)return;
-    if(enabled())mark_configured();else set_enabled(true);
-}
 }

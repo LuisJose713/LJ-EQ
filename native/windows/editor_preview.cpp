@@ -137,7 +137,8 @@ bool save_shortcuts(const std::filesystem::path& session,const Shortcuts& keys){
         return !path.empty()&&valid_shortcuts(keys)&&studio_ui::save_profile(path,std::string("LJEQ-KEYS-1\n")+std::string(keys.begin(),keys.end()));
     }catch(...){return false;}
 }
-struct Preferences {unsigned spectrum_ms=50;bool auto_updates=true;};
+// Missing or unreadable preferences must not opt a new PC into network access.
+struct Preferences {unsigned spectrum_ms=50;bool auto_updates=false;};
 std::filesystem::path preferences_path(std::filesystem::path session){
     if(!session.empty())session+=L".preferences";
     return session;
@@ -3769,7 +3770,11 @@ void update_clicked(HWND hwnd,App& a){
     if(const auto* release=a.updates.available()){
         const auto url=studio_ui::download_url(*release);
         const bool installer=release->package==ljeq::WindowsPackage::signed_installer;
-        const auto message=L"LJ-EQ Studio "+studio_ui::utf8_text(release->version)+L"\r\n\r\n"+studio_ui::utf8_text(release->notes)+(installer?L"\r\n\r\nDescarga el instalador y verifica su firma digital antes de ejecutarlo. SHA-256 publicado:\r\n"+studio_ui::utf8_text(release->sha256):std::wstring(L"\r\n\r\n¿Descargar el ZIP portátil para Windows?"));
+        const auto message=L"Instalada: " LJEQ_VERSION_W L"    Disponible: "+studio_ui::utf8_text(release->version)+
+            L"\r\n\r\n"+studio_ui::utf8_text(release->notes)+
+            (installer?L"\r\n\r\nAntes de instalar, comprueba la firma y contrasta el SHA-256 con una fuente de confianza. "
+                       L"El canal indica\r\n"+studio_ui::utf8_text(release->sha256):
+                       std::wstring(L"\r\n\r\nEl canal antiguo no incluye un hash del ZIP. Verifica el archivo por separado antes de usarlo."));
         if(studio_ui::message(hwnd,L"Actualización disponible",message.c_str(),L"Abrir descarga",L"Más tarde")!=IDYES)return;
         // Persist the user's real profile before handing off to a new version.
         // Never save temporary audition/probe settings or stop the current audio.
@@ -5397,6 +5402,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
         return 6;
 #endif
     }
-    if(!login_start&&!native_lab)studio_ui::startup::initialize();
+    // Only the explicit Settings command may change the Windows Run value.
     return studio_ui::run_editor(instance,show,session_path,true,native_lab,login_start);
 }

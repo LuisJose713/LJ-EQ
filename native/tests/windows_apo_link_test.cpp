@@ -56,13 +56,15 @@ int main() try {
     studio_ui::ApoLink link(config.path);
     link.discover();check(!link.linked()&&read(root)==original,"discovery only reads");
     check(link.prepare_native_handoff()&&!link.linked()&&read(root)==original&&!std::filesystem::exists(profile),"handoff never creates an external link");
-    check(link.connect_existing(),"automatic link to existing installation");
+    check(link.connect_existing(),"explicit link to existing installation");
     check(link.write_access(true)==ERROR_SUCCESS&&link.write_access(false)==ERROR_SUCCESS,"read-only access check");
     const auto hooked=read(root);
     check(hooked.starts_with(original)&&hooked.ends_with("Include: LJ-EQ-Studio.txt\r\n"),"preserve pre-existing settings");
-    check(link.connect_existing()&&read(root)==hooked&&link.supports_pre_mix(),"idempotent automatic connection with both stages");
+    check(link.connect_existing()&&read(root)==hooked&&link.supports_pre_mix(),"idempotent connection with both stages");
     const std::string old=original+"\r\n# LJ-EQ Studio output\r\nDevice: all\r\nStage: post-mix\r\nInclude: LJ-EQ-Studio.txt\r\n";
-    write(root,old);check(link.connect_existing()&&link.supports_pre_mix(),"migrate legacy post-mix-only hook");
+    write(root,old);
+    check(link.discover()&&link.linked()&&link.needs_pre_mix_upgrade()&&read(root)==old,"discovery preserves legacy hook");
+    check(link.connect_existing()&&link.supports_pre_mix()&&!link.needs_pre_mix_upgrade(),"migrate legacy post-mix-only hook");
     const auto migrated=read(root);check(migrated.starts_with(old)&&migrated.find("Stage: pre-mix\r\nInclude: LJ-EQ-Studio.txt")!=migrated.npos,"preserve old root and append pre-mix once");
     check(link.connect_existing()&&read(root)==migrated,"migration is idempotent");
     write(root,hooked);link.discover();
@@ -144,7 +146,8 @@ int main() try {
     check(after_verify.last_rewrite_ms==before_verify.last_rewrite_ms&&after_verify.max_rewrite_ms==before_verify.max_rewrite_ms,
           "unchanged verification does not mask actual publication timing");
     write(root,original);
-    link.discover();check(!link.linked(),"detect removed configuration include");
+    for(int i=0;i<3;++i)
+        check(link.discover()&&!link.linked()&&read(root)==original,"respect a removed include across repeated scans");
     check(link.connect_existing()&&read(root)==hooked,"restore removed hook once");
     write(profile,header+"# external edit");
     link.publish(header);

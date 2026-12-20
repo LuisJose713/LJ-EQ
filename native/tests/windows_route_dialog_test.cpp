@@ -24,6 +24,14 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         wchar_t label[64]{};
         check(GetDlgItemTextW(dlg,IDC_SYSTEM_DIAG,label,64)>0&&
               std::wstring_view(label)==L"Diagn\u00f3stico","UTF-8 dialog resource");
+        check(GetDlgItemTextW(dlg,IDC_SYSTEM_LINK,label,64)>0,"external engine action");
+        if(route.apo_installed){
+            const auto text=route.apo_upgrade?L"Actualizar v\u00ednculo":L"Vincular APO externo";
+            check(std::wstring_view(label)==text,"explicit link or migration label");
+            SendMessageW(dlg,WM_COMMAND,IDC_SYSTEM_LINK,0);
+            return TRUE;
+        }
+        check(std::wstring_view(label)==L"Instalar APO externo","no external engine installed");
         const ljeq::WaveFormat stereo{ljeq::SampleType::ieee_float,48000,2,32,32,8};
         const ljeq::Endpoint cable{L"capture",L"CABLE Output",ljeq::Flow::capture,stereo,true};
         const ljeq::Endpoint phones{L"phones",L"Audífonos",ljeq::Flow::render,stereo,true};
@@ -147,5 +155,11 @@ int main(){
     studio_ui::RouteDialog route;
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),nullptr,test_proc,reinterpret_cast<LPARAM>(&route));
     if(result!=IDOK||route.input.id!=L"capture"||route.output.id!=L"phones")return 1;
+    for(bool legacy:{false,true}){
+        studio_ui::RouteDialog link;
+        link.apo_installed=true;link.apo_linked=link.apo_upgrade=legacy;
+        const auto action=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),nullptr,test_proc,reinterpret_cast<LPARAM>(&link));
+        if(action!=IDC_SYSTEM_LINK)return 1;
+    }
     std::cout<<"OK: native device dialog, empty list, format mismatch, refresh and explicit selection\n";
 }

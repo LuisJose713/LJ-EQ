@@ -241,6 +241,7 @@ public:
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     const std::filesystem::path& config_path()const noexcept{return directory;}
     bool linked()const noexcept{return linked_;}
+    bool needs_pre_mix_upgrade()const noexcept{return linked_&&legacy_hook_&&!pre_hook_;}
     bool supports_pre_mix()const noexcept{return linked_&&pre_hook_;}
     bool factory_defaults()const noexcept{return factory_defaults_;}
     // Explicit consent only: removing stock attenuation can increase volume.
@@ -332,8 +333,14 @@ public:
         if(ok){std::lock_guard lock(mutex);published.clear();}
         return ok;
     }
-    // Automatic mode: use an already installed engine and preserve existing configuration.
-    bool connect_existing(){discover();if(linked_&&(!legacy_hook_||pre_hook_))return true;if(installed()){connect();discover();}return linked_;}
+    // Only after consent in the audio route dialog. Discovery never repairs
+    // a hook removed by the user or upgrades a legacy configuration.
+    bool connect_existing(){
+        if(!discover())return false;
+        if(linked_&&!needs_pre_mix_upgrade())return true;
+        if(installed()){connect();discover();}
+        return linked_&&!needs_pre_mix_upgrade();
+    }
     void publish(std::string data,bool priority=false){
         if(!linked_||data.empty())return;
         enqueue(std::move(data),priority);

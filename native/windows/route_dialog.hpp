@@ -13,7 +13,7 @@ struct RouteDialog {
     live_detail::EndpointList inputs, outputs;
     ljeq::Endpoint input, output;
     std::wstring default_name,apo_selector;
-    bool apo_installed=false,apo_linked=false;
+    bool apo_installed=false,apo_linked=false,apo_upgrade=false;
     HBRUSH background=CreateSolidBrush(palette::canvas);
     HBRUSH field=CreateSolidBrush(palette::panel);
     ~RouteDialog(){if(background)DeleteObject(background);if(field)DeleteObject(field);}
@@ -170,7 +170,8 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                     route->apo_linked?L"Equalizer APO externo vinculado. Requiere mejoras activas en esta salida.":
                     L"Solo medición. Vincula Equalizer APO externo para escuchar los filtros.";
                 SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,(name+L"\r\n"+hint).c_str());
-                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,route->apo_installed?L"Configurar APO externo":L"Instalar APO externo");
+                SetDlgItemTextW(dlg,IDC_SYSTEM_LINK,!route->apo_installed?L"Instalar APO externo":
+                    !route->apo_linked?L"Vincular APO externo":route->apo_upgrade?L"Actualizar vínculo":L"Configurar APO externo");
             }
             set_endpoints(dlg,IDC_ROUTE_INPUT,route->inputs,live_detail::endpoints(eCapture));
             set_endpoints(dlg,IDC_ROUTE_OUTPUT,route->outputs,live_detail::endpoints(eRender));
@@ -192,7 +193,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         case IDC_NATIVE_STATUS:EndDialog(dlg,IDC_NATIVE_STATUS);return TRUE;
 #endif
         case IDC_SYSTEM_LINK:{
-            if(!route->apo_installed){EndDialog(dlg,IDC_SYSTEM_LINK);return TRUE;}
+            if(!route->apo_installed||!route->apo_linked||route->apo_upgrade){EndDialog(dlg,IDC_SYSTEM_LINK);return TRUE;}
             if(route->apo_installed&&!route->apo_selector.empty()){
                 const auto work=std::filesystem::path(route->apo_selector).parent_path();
                 if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",route->apo_selector.c_str(),nullptr,work.c_str(),SW_SHOWNORMAL))>32){
@@ -202,7 +203,7 @@ inline INT_PTR CALLBACK route_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             }
             const auto url=route->apo_installed?L"https://sourceforge.net/p/equalizerapo/wiki/Documentation/":L"https://sourceforge.net/projects/equalizerapo/";
             ShellExecuteW(dlg,L"open",url,nullptr,nullptr,SW_SHOWNORMAL);
-            SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selecciona tu salida en Equalizer APO y activa las mejoras de audio. LJ-EQ intenta vincular el motor automáticamente.");
+            SetDlgItemTextW(dlg,IDC_SYSTEM_STATUS,L"Selecciona tu salida en Equalizer APO y activa las mejoras de audio de Windows.");
             return TRUE;
         }
         case IDC_ROUTE_SETTINGS:

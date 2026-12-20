@@ -3500,9 +3500,8 @@ void monitor_tick(HWND hwnd,App& a){
         a.next_apo_discovery=now+5000;
         // Re-read the root configuration even when previously linked.
         const bool linked=a.apo.linked();
-        if(ljeq::deployment::allow_external_profile(a.output_native)){
-            if(a.apo.connect_existing()&&!linked){a.system_dirty=true;a.next_profile_retry=0;}
-        }else a.apo.discover();
+        a.apo.discover();
+        if(!linked&&a.apo.linked())a.next_profile_retry=0;
         // Also recover a previously published profile after external changes.
         if(a.apo.linked())a.system_dirty=true;
     }
@@ -3710,7 +3709,7 @@ void monitor_tick(HWND hwnd,App& a){
     else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
     else if(m.cable)status+=a.auto_paused?L" · Audio en pausa. Elige Usar salida automática para reanudar":L" · Buscando salida física para VB-CABLE";
     else if(a.dependency.running())status+=L" · Instalando motor de respaldo";
-    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Motor de respaldo no vinculado (revisa permisos en Audio)":L" · Solo medición · Motor de respaldo no instalado (Audio)";
+    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Audio > Ruta de audio > Vincular APO externo":L" · Solo medición · Motor de respaldo no instalado (Audio)";
     else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
     else if(!format_known)status+=L" · EQ suspendido · Se requiere formato mono o estéreo de 44,1 a 192 kHz";
     else if(a.domain&&channels!=2)status+=L" · EQ avanzado suspendido · Se requiere estéreo";
@@ -3999,7 +3998,7 @@ void audio_diagnostic(HWND hwnd,App& a){
     if(!ljeq::deployment::allow_external_profile(m.native)){
         SetWindowTextW(a.status,L"No se autoriza una prueba del APO externo mientras el APO propio esté presente o sin clasificar.");return;
     }
-    a.apo.connect_existing();
+    a.apo.discover();
     using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
     const wchar_t* effect=m.effect==E::post_mix?L"Post-mix registrado":m.effect==E::pre_mix?L"Pre-mix registrado":m.effect==E::disabled?L"Mejoras desactivadas":m.effect==E::absent?L"No registrado":L"No determinado";
     const auto state=a.apo.state();
@@ -4133,6 +4132,7 @@ void toggle_route(HWND hwnd,App& a){
         studio_ui::RouteDialog route;
         route.default_name=a.monitor.read().name;
         a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();route.apo_selector=a.apo.selector_path().wstring();
+        route.apo_upgrade=a.apo.needs_pre_mix_upgrade();
         const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
         if(result==IDC_SYSTEM_DIAG){audio_diagnostic(hwnd,a);return;}
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -4153,9 +4153,24 @@ void toggle_route(HWND hwnd,App& a){
             }
             a.profile_recovery.reset();a.profile_retry_outstanding=false;
             if(!a.apo.installed()){offer_dependency(hwnd,a);return;}
-            if(!a.apo.linked()&&a.apo.installed()&&!a.apo.connect_existing()){
-                studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
-                return;
+            if(result==IDC_SYSTEM_LINK){
+                const auto before=a.monitor.read();
+                if(studio_ui::message(hwnd,L"Vincular Equalizer APO",
+                    L"Studio añadirá una referencia a LJ-EQ-Studio.txt en el archivo compartido config.txt de Equalizer APO. "
+                    L"Esto permite aplicar tus filtros en las salidas configuradas. Baja el volumen antes de continuar.",
+                    L"Vincular",L"Cancelar",true)!=IDYES)return;
+                const auto current=a.monitor.read();
+                if(!current.endpoint_ready||current.cable||current.id.empty()||current.id!=before.id||
+                   current.guid.empty()||current.guid!=before.guid||
+                   !ljeq::deployment::allow_external_profile(current.native)||
+                   !ljeq::deployment::allow_external_profile(studio_ui::native_presence(current.guid))){
+                    studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo confirmar la salida física y sus efectos. Revisa la ruta antes de vincular.");
+                    return;
+                }
+                if(!a.apo.connect_existing()){
+                    studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
+                    return;
+                }
             }
 #ifdef LJEQ_AUTO_DEVICE_ENROLL
             if(result==IDC_SYSTEM_USE)a.auto_enroll.retry(a.monitor.read().guid);
@@ -4483,7 +4498,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows y TIDAL",L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular Equalizer APO» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Con CABLE Input como salida de Windows, Studio inicia la ruta automáticamente y sigue su volumen. Prioridad de salida: Bluetooth, audífonos y altavoces. Desactiva Escuchar este dispositivo en CABLE Output para evitar duplicados.",L"Entendido");return 0;
+        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows y TIDAL",L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular APO externo» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Con CABLE Input como salida de Windows, Studio inicia la ruta automáticamente y sigue su volumen. Prioridad de salida: Bluetooth, audífonos y altavoces. Desactiva Escuchar este dispositivo en CABLE Output para evitar duplicados.",L"Entendido");return 0;
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;

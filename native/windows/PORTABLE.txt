@@ -53,13 +53,16 @@ Escuchar por la salida predeterminada de Windows
    abre Audio y configura el motor externo Equalizer APO. En el Selector de dispositivos de Equalizer APO
    selecciona la salida física que utilizas y sigue las indicaciones de
    reinicio. En Windows, activa las mejoras de audio para esa salida.
-3. Studio intenta vincular el motor automáticamente. Agrega una
-   referencia a LJ-EQ-Studio.txt en la configuración existente. Si aparece
+3. En Audio > Ruta de audio, pulsa Vincular APO externo. Al confirmar,
+   Studio agrega una referencia a LJ-EQ-Studio.txt en la configuración
+   compartida de Equalizer APO. Con un vínculo antiguo, Actualizar vínculo
+   habilita el soporte de premezcla. Si retiras la referencia, Studio
+   respeta tu decisión al detectar salidas y abrir Diagnóstico. Si aparece
    un error de escritura, revisa el permiso para modificar la carpeta config
    de Equalizer APO. Habilita también en el Selector cualquier otra salida
    a la que quieras cambiar mientras escuchas.
    Si el estado indica APO no registrado, solo pre-mix o mejoras desactivadas,
-   pulsa Configurar motor para abrir directamente el Selector de dispositivos.
+   pulsa Configurar APO externo para abrir el Selector de dispositivos.
    El medidor puede no estar disponible en algunos formatos; esto no impide
    por sí solo que Equalizer APO procese las bandas.
 4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.

@@ -249,6 +249,44 @@ void verify_edit_time(unsigned rate,unsigned count){
     REQUIRE(player.processed()==2);
     std::cout<<count<<" bands at "<<rate<<" Hz: "<<1000.*expected/rate<<" ms DSP transition\n";
 }
+void verify_capture_reserve(unsigned rate,unsigned packets){
+    using Bridge=StreamBridge<2,true>;
+    const unsigned block=rate/100;
+    const auto target=Bridge::live_target(rate,packets*block,packets*block);
+    REQUIRE(target<=8192);
+    if(packets==1)REQUIRE(target==Bridge::live_target(rate,block/2,block/2));
+    if(packets==3)REQUIRE(target==Bridge::live_target(rate,8192,8192));
+    const WaveFormat format{SampleType::ieee_float,rate,2,32,32,8};
+    CablePlayback player;
+    REQUIRE(player.start(rate,2,flat()));
+    auto bridge=std::make_unique<Bridge>(player.get(),format,format,target);
+    REQUIRE(bridge->ready());
+    // Start exactly at the threshold. Render consecutive 10 ms periods
+    // without more input, including the two 30 ms endpoints in the trace.
+    std::vector<float> pcm(2*target,.125f);
+    std::vector<uint8_t> input(target*8),output(block*8);
+    REQUIRE(encode_wave_pcm(format,pcm,input,target));
+    REQUIRE(bridge->push(input,target)&&bridge->push(input,block));
+    const auto reserve=std::min<unsigned>(2*packets,8192/block);
+    for(unsigned i=0;i<=reserve;++i){
+        REQUIRE(bridge->pull(output,block)==LJEQ_OK);
+        REQUIRE(!bridge->playback_stats().missing_frames);
+        REQUIRE(decode_wave_pcm(format,output,pcm,block));
+        REQUIRE(std::abs(pcm[2*block-1]-.125f)<.0001f);
+    }
+    // A longer stall must still be visible to the UI and watchdog.
+    REQUIRE(bridge->pull(output,block)==LJEQ_OK);
+    REQUIRE(bridge->playback_stats().missing_frames>0);
+    REQUIRE(!bridge->playback_stats().dropped_frames);
+    // The reserve does not consume the capacity for late render service.
+    // A real overflow still counts every excess frame.
+    bridge=std::make_unique<Bridge>(player.get(),format,format,target);
+    REQUIRE(bridge->push({},target,true));
+    REQUIRE(bridge->push({},8192,true)&&bridge->push({},8192,true));
+    REQUIRE(bridge->stats().queued_frames==target+16384);
+    REQUIRE(!bridge->push({},17,true)&&bridge->stats().dropped_frames==17);
+    std::cout<<rate<<" Hz: "<<target<<" queued frames protect "<<reserve<<" x 10 ms render periods\n";
+}
 void verify_startup(){
     constexpr unsigned block=480,rate=48000;
     const WaveFormat format{SampleType::ieee_float,rate,1,32,32,4};
@@ -398,7 +436,10 @@ int main(int argc,char** argv){
         verify_startup();
         verify_hidden_analysis();
         verify_control();
-        for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})verify_narrow_overlap(rate);
+        for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
+            for(unsigned packets:{1u,2u,3u})verify_capture_reserve(rate,packets);
+            verify_narrow_overlap(rate);
+        }
         for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);verify_edit_time(rate,12);verify_edit_time(rate,31);}
         for(unsigned rate:{44100u,48000u,96000u,192000u}){
             verify_bass_continuity(rate,10.,10.);

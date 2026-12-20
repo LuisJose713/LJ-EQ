@@ -238,7 +238,6 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
     if(stop.stop_requested())return S_OK;
     auto* engine=playback.get();
     // Single event worker owns both capture and render; use adaptive mode only for this two-endpoint route.
-    const auto target=std::clamp<std::size_t>(input.info.mix->rate/50,128,4096);
     const bool convert=input.info.mix->rate!=output.info.mix->rate;
     if(convert)output.info.mix=input.info.mix;
     std::unique_ptr<ljeq::SurroundCapture> surround;
@@ -246,12 +245,14 @@ HRESULT stream(Stream& input,Stream& output,std::stop_token stop,IMMDevice* mast
         if(convert||Channels!=2)return AUDCLNT_E_UNSUPPORTED_FORMAT;
         surround=std::make_unique<ljeq::SurroundCapture>(*input.info.mix);
     }
-    auto bridge=std::make_unique<ljeq::StreamBridge<Channels,true>>(engine,*input.info.mix,*output.info.mix,target,surround.get());
+    HRESULT hr=initialize(input);if(FAILED(hr))return hr;
+    hr=initialize(output,convert?input.format.get():nullptr);if(FAILED(hr))return hr;
+    using Bridge=ljeq::StreamBridge<Channels,true>;
+    const auto target=Bridge::live_target(input.info.mix->rate,input.capacity,output.capacity);
+    auto bridge=std::make_unique<Bridge>(engine,*input.info.mix,*output.info.mix,target,surround.get());
     if(!bridge->ready())return E_INVALIDARG;
     std::unique_ptr<ljeq::SpatialRoom> room;
     if constexpr(Channels==2)room=std::make_unique<ljeq::SpatialRoom>(input.info.mix->rate);
-    HRESULT hr=initialize(input);if(FAILED(hr))return hr;
-    hr=initialize(output,convert?input.format.get():nullptr);if(FAILED(hr))return hr;
     CableVolume volume(volume_percent);
     hr=volume.bind(master,output.client.Get());if(FAILED(hr))return hr;
     volume_failed.store(false);

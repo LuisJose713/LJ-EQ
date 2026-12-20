@@ -35,7 +35,8 @@ inline bool encode_wave_pcm(const WaveFormat& f,std::span<const float> input,std
 template<std::size_t Channels, bool Adaptive=false>
 class StreamBridge {
     static_assert(Channels==1||Channels==2);
-    std::conditional_t<Adaptive,DriftResampler<Channels>,AudioFifo<16384,Channels>> fifo;
+    using AdaptiveFifo=DriftResampler<Channels,16384,true>;
+    std::conditional_t<Adaptive,AdaptiveFifo,AudioFifo<16384,Channels>> fifo;
     std::array<float,LJEQ_MAX_BLOCK_FRAMES*Channels> capture{},render{};
     ljeq_engine* engine;
     WaveFormat in,out;
@@ -61,6 +62,14 @@ public:
                 compatible(e,output,output);
             if(valid)surround=adapter;
         }
+    }
+    // The capture packet can be late while render drains its own buffer.
+    // Bound the reserve to 20..60 ms plus FIR history, and never exceed
+    // half the ring. Capacities are in stream frames, after WASAPI setup.
+    static constexpr std::size_t live_target(unsigned rate,unsigned input_frames,unsigned output_frames) noexcept requires Adaptive {
+        const auto buffered=std::size_t(input_frames)+output_frames;
+        const auto usable=std::clamp<std::size_t>(buffered,rate/50,rate*3/50);
+        return std::min(AdaptiveFifo::max_target,AdaptiveFifo::required_input(usable));
     }
     bool ready() const noexcept {return valid;}
     // Silent WASAPI packets may have a null data pointer; do not read it.

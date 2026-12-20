@@ -1,6 +1,11 @@
 LJ-EQ Studio para Windows x64
 La versión exacta aparece en Studio y en el nombre del paquete.
 
+Uso personal en todos tus PC propios, sin cuentas, activación ni caducidad.
+Consulta USO-PERSONAL.md. Cada PC conserva su configuración local.
+Al probar un preset nuevo, baja primero el volumen de escucha. El preamp
+se calcula con la curva combinada y algunos presets pueden sonar más fuertes.
+
 Instalación permanente (Windows x64)
 Desde el repositorio, ejecuta Crear-native-installer.cmd con Visual Studio,
 CMake y SDK de Windows. Si falta NSIS, el script lo instala con WinGet y
@@ -10,13 +15,16 @@ en native-packages. Acepta UAC y conserva la ruta predeterminada:
 C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
 Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
 El acceso directo al escritorio es opcional. El Setup local no está firmado.
-El Setup ofrece instalar Equalizer APO si falta, solo con confirmación explícita.
+Algunos paquetes ofrecen instalar Equalizer APO si falta, con confirmación.
 El instalador oficial permite elegir la salida física y solicitar reinicio.
 Studio no registra su APO propio ni reemplaza motores existentes automáticamente.
 
 Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja
 ljeq_native.dll en la misma carpeta. Los perfiles de ambos modos están
 en %LOCALAPPDATA%\LJ-EQ\Profiles y no se borran al desinstalar Studio.
+Para abrir Studio al iniciar sesión, activa Configuración > Iniciar con
+Windows · minimizado. Si usas CABLE como salida predeterminada, Studio debe
+estar activo para enviar el audio a tus audífonos o altavoces.
 
 Cerrar la ventana sin detener el audio
 
@@ -154,10 +162,14 @@ los valores mientras suena el audio. Cada arrastre se deshace en un paso
 desde Herramientas. Studio guarda la última curva para la próxima sesión.
 Prueba señal genera una señal interna para los medidores.
 
-Con la opción automática activa, Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
-un ZIP disponible. Pulsa Nueva versión para leer los cambios y descargarla.
-Usa Archivo > Salir de LJ-EQ y extrae la nueva versión antes de abrirla. Para
-comprobarlo en cualquier momento, usa el botón inferior o el menú del título.
+En equipos nuevos la búsqueda de versiones es manual. Puedes iniciarla con
+el botón inferior o desde el menú. Si activas las consultas automáticas en
+Configuración, se hacen al abrir Studio y cada seis horas. Se respeta la
+preferencia guardada. La descarga se abre en el navegador con tu aprobación.
+Comprueba el SHA-256 con una fuente de confianza y la firma si corresponde.
+Si no puedes verificar el paquete, conserva la versión anterior. Antes de
+cambiar de versión, guarda una copia de tus perfiles y del paquete anterior,
+usa Archivo > Salir de LJ-EQ y extrae cada ZIP en una carpeta nueva.
 
 Equalizer APO: https://sourceforge.net/projects/equalizerapo/
 VB-CABLE: https://vb-audio.com/Cable/

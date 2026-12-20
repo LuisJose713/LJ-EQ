@@ -51,6 +51,7 @@
 #include <ljeq/vocal_presets.hpp>
 #include <ljeq/crossfeed_profile.hpp>
 #include <ljeq/listening_scene.hpp>
+#include <ljeq/night_mode.hpp>
 #include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
 #include "tone_dialog.hpp"
@@ -89,7 +90,8 @@ constexpr UINT mixer_cmd=6345,tone_cmd=6346;
 static_assert(studio_ui::exit_studio!=tone_cmd&&studio_ui::exit_studio!=mixer_cmd&&tone_cmd!=mixer_cmd);
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
-static_assert(scene_base+scene_count<=6400);
+constexpr UINT night_base=6396;
+static_assert(scene_base+scene_count<=night_base && night_base+ljeq::night_names.size()<=6400);
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 // Shortcuts are application-local, never global OS hooks.
 struct ShortcutAction {UINT command;const wchar_t* name;char initial;};
@@ -683,6 +685,11 @@ bool install_main_menu(HWND hwnd,App& a){
         (!a.advisor_visible||(separate(tools)&&item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok)ok=AppendMenuW(file,MF_SEPARATOR,0,nullptr)&&item(file,studio_ui::exit_studio,L"Salir de LJ-EQ");
+    if(ok){
+        auto night=group(audio,L"Modo nocturno");ok=night!=nullptr;
+        for(unsigned i=0;ok&&i<ljeq::night_names.size();++i)
+            ok=item(night,night_base+i,ljeq::night_names[i]);
+    }
     if(ok){
         auto scenes=group(audio,L"Escenas de escucha");ok=scenes!=nullptr;
         for(unsigned i=0;ok&&i<ljeq::listening_scenes.size();++i){
@@ -4224,6 +4231,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             CheckMenuItem(menu,tone_cmd,MF_BYCOMMAND|(a->tone?MF_CHECKED:MF_UNCHECKED));
         }else if(!HIWORD(lp)&&menu){
             const auto first=GetMenuItemID(menu,0);
+            if(first==night_base){
+                const auto level=ljeq::night_level(a->dynamic);
+                for(unsigned i=0;i<ljeq::night_names.size();++i)
+                    CheckMenuItem(menu,night_base+i,MF_BYCOMMAND|(level==i?MF_CHECKED:MF_UNCHECKED));
+            }
             if(first>=scene_base&&first<scene_base+scene_count){
                 for(unsigned i=0;i<scene_steps;++i){
                     const bool selected=a->active_preset==first_scene+(first-scene_base)+i;
@@ -4538,6 +4550,31 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
         if(id==mixer_cmd&&!lp){studio_ui::show_app_mixer(hwnd,a->background_services);return 0;}
+        if(id>=night_base&&id<night_base+ljeq::night_names.size()&&!lp){
+            const unsigned level=id-night_base;
+            if(a->dragging||a->solo||a->audio_probe||a->session.running()){
+                notify_editor(hwnd,*a,L"Termina la edición, Solo o la prueba de audio antes de cambiar el modo nocturno",true);return 0;
+            }
+            if(level&&(a->model.draft().bypass||(a->domain&&a->other.bypass))){
+                notify_editor(hwnd,*a,L"Activa el EQ para usar el modo nocturno",true);return 0;
+            }
+            auto candidate=a->dynamic;
+            if(!ljeq::set_night(candidate,a->live_rate,level)){
+                notify_editor(hwnd,*a,L"Comprueba el formato y las bandas dinámicas 13 a 16. Se conservaron tus ajustes.",true);return 0;
+            }
+            if(level!=ljeq::night_level(a->dynamic)){
+                a->history.record(snapshot(*a));a->dynamic=candidate;
+                a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
+            }
+            if(a->live.active()&&a->live.edit_rejected()){
+                notify_editor(hwnd,*a,L"El DSP rechazó el cambio de modo nocturno",true);return 0;
+            }
+            std::wstring message=L"Modo nocturno · ";
+            message+=ljeq::night_names[level];
+            if(level)message+=a->live.active()?L" · Enviado al DSP":a->native_lab?
+                L" · Perfil nativo sin verificación audible":L" · Solo perfil. Equalizer APO externo no aplica dinámica";
+            SetWindowTextW(a->status,message.c_str());notify_editor(hwnd,*a,message.c_str());return 0;
+        }
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();
             if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab||a->session.running()){

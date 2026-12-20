@@ -90,6 +90,7 @@
 #define IDC_MIX_PREV 702
 #define IDC_MIX_NEXT 703
 #define IDC_MIX_PAGE 704
+#define IDC_MIX_ROUTE 705
 #define MIX_ROWS 5
 #define IDC_MIX_NAME 710
 #define IDC_MIX_DEVICE 720

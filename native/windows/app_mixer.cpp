@@ -2,6 +2,7 @@
 #include "stereo_dialog.hpp"
 #include <ljeq/session_mixer.hpp>
 #include <mmdeviceapi.h>
+#include <shellapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
@@ -351,6 +352,11 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     case WM_COMMAND:{
         const auto id=LOWORD(wp);
         if(id==IDCANCEL){DestroyWindow(dlg);return TRUE;}
+        if(id==IDC_MIX_ROUTE){
+            if(reinterpret_cast<INT_PTR>(ShellExecuteW(dlg,L"open",L"ms-settings:apps-volume",nullptr,nullptr,SW_SHOWNORMAL))<=32)
+                MessageBoxW(dlg,L"Abre Configuración > Sistema > Sonido > Mezclador de volumen para elegir la salida de cada aplicación.",L"Salidas de Windows",MB_OK|MB_ICONINFORMATION);
+            return TRUE;
+        }
         if(id==IDC_MIX_PREV||id==IDC_MIX_NEXT){
             if(id==IDC_MIX_PREV){if(s->page)--s->page;}else ++s->page;
             display(dlg,*s);return TRUE;

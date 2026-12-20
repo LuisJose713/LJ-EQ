@@ -4,6 +4,7 @@
 #include <vector>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 using namespace ljeq;
 void check(bool ok,std::source_location where=std::source_location::current()){if(!ok)throw std::runtime_error("room regression at "+std::to_string(where.line()));}
 int main(){

@@ -1,5 +1,22 @@
 # LJ-EQ Studio · Auditoría de Windows x64
 
+## Revisión del 20 de diciembre de 2026
+
+Base [f098209](https://github.com/LuisJose713/LJ-EQ/commit/f0982092ce866381390452602595c25b9bfbbdf235c699e7ac3596ae9e63458f), versión 0.6.5. **Baja el volumen antes de probar los presets nuevos.** En Rock de 31 bandas a 48 kHz, el preamp pasó de −24 a −4,4 dB para un pico combinado de +3,32 dB. Los perfiles guardados conservan sus valores.
+
+| Comprobación | Evidencia y alcance |
+|---|---|
+| Curva y audio | Con 252 tonos el error máximo frente a la curva calculada fue 0,000075 dB. Con dos realces próximos a 20 kHz medimos −1,00004 dB a 48 kHz. El margen estático tiene un límite de −24 dB de preamp y no garantiza ausencia de picos en cualquier señal. |
+| Captura y reproducción | Al reproducir diez secuencias de bloques a 48 kHz, la reserva de 960 cuadros dio 1.103 cuadros ausentes. Con 2.930 no hubo ausencias ni descartes. Una secuencia incluye una ráfaga reconstruida. El primer bloque procesado se retrasó entre 27 y 60 ms. La prueba de regresión cubre seis frecuencias, tres tamaños de búfer, falta de datos y desbordamiento. |
+| Ruta virtual | Tres pruebas de la ruta WASAPI con Wine y dispositivos virtuales midieron el cambio solicitado de −6 dB con menos de 0,002 dB de diferencia. Hubo intervalos silenciosos en la salida virtual, también al probar el generador directo. Queda medir continuidad, latencia y canales en hardware Windows. |
+| Analizador | Mediana de cinco series de 500 bloques de 10 ms a 48 kHz. Al ocultar el espectro, el análisis pasó de 38,02 a 8,19 µs de CPU por bloque. La sonoridad y el procesamiento siguieron activos. Hubo plazos incumplidos con bloques pequeños en el host de prueba. |
+| Editor y datos | Se comprobó la edición Win32 y se revisaron 16 vistas al 100 y al 150 % en Wine. Los perfiles enlazados incluyen una comprobación de integridad compatible con el formato v4. El primer vínculo con Equalizer APO y su migración requieren confirmación. |
+| Distribución | En dos instalaciones aisladas de Wine se comprobaron ajustes independientes, rechazo de reemplazo silencioso y conservación de datos al desinstalar. El paquete local carece de firma. No se validaron una actualización firmada ni su reversión. |
+
+El núcleo pasó 96 pruebas en Release y las cuatro pruebas de la ruta con ASan y UBSan. Se ejecutaron 12 pruebas x64 en Wine. Para repetir las de audio, usar los objetivos de [CMake](../native/CMakeLists.txt) y las instrucciones de [revisión de audio](REVISION-AUDIO.md). Las decisiones sobre respuesta y colas se contrastaron con el [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) y [GetBufferSize](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getbuffersize). El [loopback de Windows](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) mide la mezcla compartida. Para comprobar el efecto hay que medir la salida procesada.
+
+## Auditoría anterior
+
 15 de diciembre de 2026 · Código 0.6.5 · Base [9f02d9d3](https://github.com/LuisJose713/LJ-EQ/commit/9f02d9d3b7981256d69e33ff2f844b43a81d2a7c79a5314a11c43fecb73935dc)
 
 **La primera prioridad es verificar qué efecto procesa la salida de Windows y comprobar que se aplica una sola vez.** El motor propio ya existe. La distribución Hi-Fi también existe en el DSP y en el editor de perfiles. Para escucharla en altavoces físicos falta que Windows conecte el motor a una salida compatible y se confirme el mapa de canales.

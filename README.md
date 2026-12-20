@@ -4,6 +4,10 @@
 
 Ecualizador paramétrico nativo C++20 para Windows x64. De 12 a 31 bandas en el editor principal, DSP de doble precisión y perfiles locales.
 
+**Antes de escuchar**, baja el volumen. Los presets nuevos calculan el preamplificador con la respuesta conjunta de los filtros. Algunas curvas de 31 bandas pueden sonar bastante más fuertes. Abrir un perfil guardado conserva sus valores.
+
+Puedes usar el mismo paquete en tus PC propios, sin activación. Cada equipo guarda sus ajustes en `%LOCALAPPDATA%\LJ-EQ`. En instalaciones nuevas, las consultas de actualización son manuales. Si quieres que Studio se abra al iniciar sesión, activa **Configuración → Iniciar con Windows · minimizado**. Con CABLE como salida predeterminada, Studio debe permanecer activo para oír la música.
+
 Los botones de las esquinas superiores permiten ocultar y recuperar la barra izquierda (**F9**) y el panel de banda derecho (**F8**) por separado. La curva y los faders aprovechan el espacio libre. También puedes elegir los paneles en **Configuración → Personalizar espacio de trabajo**. LJ-EQ recuerda ambas elecciones al reiniciar y al guardar tu espacio. **F11** controla por separado la vista de solo curva al reducir la ventana.
 
 El selector ofrece **12, 16, 18, 24, 28 y 31 bandas**. Las sesiones nuevas empiezan con 12. Si abres un perfil con otra cantidad, el editor conserva sus filtros y muestra ese valor mientras siga en uso. Al ampliar una curva con ajustes de ganancia, los filtros añadidos empiezan a 0 dB. Al reducirla se retiran los últimos filtros y puedes recuperar la curva anterior con Deshacer. Con la curva plana, 31 bandas distribuyen los controles de 20 Hz a 20 kHz en tercios de octava. La vista de faders usa dos filas cuando hace falta.
@@ -18,6 +22,8 @@ La [definición de uso personal](docs/PERSONAL-USE.md) fija las prioridades y lo
 - **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). Se conserva como archivo histórico; no representa una promesa de soporte ni un canal de publicación activa.
 
 ## Construir en Windows
+
+Antes de reinstalar, guarda una copia de `%LOCALAPPDATA%\LJ-EQ` y del paquete anterior. Usa **Archivo → Salir de LJ-EQ**. Cerrar la ventana puede dejar el proceso en la bandeja. El instalador exige una carpeta vacía para la primera instalación y confirmación para reemplazar los archivos de una instalación registrada. Las instalaciones silenciosas de reemplazo se rechazan.
 
 Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script detecta NSIS y lo reutiliza; si falta, instala el paquete `NSIS.NSIS` mediante WinGet (Microsoft App Installer) y localiza `makensis.exe` sin reiniciar la consola. La primera instalación puede necesitar Internet y autorización UAC. NSIS solo se usa para construir el Setup, no para ejecutar Studio:
 

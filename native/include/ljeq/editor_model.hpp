@@ -28,6 +28,7 @@ public:
         Prepared p{};if(!coefficients(initial,fs,p))return false;
         rate=fs;desired=accepted=initial;pending=false;return true;
     }
+    unsigned sample_rate() const noexcept {return rate;}
     const ljeq_settings_v1& draft() const noexcept {return desired;}
     const ljeq_settings_v1& queued() const noexcept {return accepted;}
     bool dirty() const noexcept {return pending;}

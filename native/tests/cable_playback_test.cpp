@@ -20,6 +20,34 @@ AdvancedProfile flat(){
 ljeq_dynamic_band_v1 cut(double db){
     return {sizeof(ljeq_dynamic_band_v1),1,1000,4,-60,db,2,50};
 }
+// Both resonances fit in one interval of the 320-step log sweep. Measure
+// a sine near the combined maximum through the actual playback engine.
+void verify_narrow_overlap(unsigned rate){
+    auto p=flat();
+    p.first.bands[0]={19800.,10.,10.,1.,LJEQ_BELL,1};
+    p.first.bands[1]={19950.,10.,10.,1.,LJEQ_BELL,1};
+    CablePlayback player;
+    REQUIRE(player.start(rate,2,p));
+    const double hz=rate==44100?19817.:19875.;
+    double in=0,out=0;
+    std::array<float,512> pcm{};
+    for(unsigned start=0;start<rate;start+=256){
+        const unsigned frames=std::min(256u,rate-start);
+        for(unsigned i=0;i<frames;++i){
+            const auto pos=start+i;
+            pcm[2*i]=static_cast<float>(.25*std::sin(2*std::numbers::pi*hz*pos/rate));
+            if(pos>=rate/2)in+=double(pcm[2*i])*pcm[2*i];
+        }
+        REQUIRE(ljeq_process(player.get(),pcm.data(),frames)==LJEQ_OK);
+        for(unsigned i=0;i<frames;++i){
+            REQUIRE(pcm[2*i+1]==0);
+            if(start+i>=rate/2)out+=double(pcm[2*i])*pcm[2*i];
+        }
+    }
+    const double db=10*std::log10(out/in);
+    REQUIRE(std::abs(db+1.)<.002);
+    std::cout<<rate<<" Hz: measured inter-band response "<<db<<" dB\n";
+}
 void verify_bridge(unsigned rate){
     CablePlayback player;
     auto p=flat();
@@ -342,6 +370,7 @@ int main(int argc,char** argv){
         REQUIRE(argc==1);
         verify_startup();
         verify_control();
+        for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})verify_narrow_overlap(rate);
         for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);verify_edit_time(rate,12);verify_edit_time(rate,31);}
         for(unsigned rate:{44100u,48000u,96000u,192000u}){
             verify_bass_continuity(rate,10.,10.);

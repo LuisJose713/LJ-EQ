@@ -16,15 +16,13 @@ inline bool apply_equipment_preset(EditorModel& model,unsigned index) noexcept {
     auto candidate=model;if(!apply_music_preset(candidate,0))return false;
     auto s=candidate.draft();const auto& p=equipment_presets[index];
     constexpr std::array<double,8> hz{40,100,250,630,1600,4000,8000,16000};
-    double total=0;
     for(unsigned i=0;i<s.count;++i){
         auto& b=s.bands[i];double g=p.gain.back();
         if(b.hz<=hz.front())g=p.gain.front();else for(unsigned j=1;j<hz.size();++j)if(b.hz<=hz[j]){
             const double t=std::log(b.hz/hz[j-1])/std::log(hz[j]/hz[j-1]);g=p.gain[j-1]+t*(p.gain[j]-p.gain[j-1]);break;
         }
-        b.gain_db=g;total+=std::max(0.,g);
+        b.gain_db=g;
     }
-    s.preamp_db=p.preamp==0?0:std::clamp(std::min(p.preamp,-std::ceil((total+1)*10)/10),-24.,0.);
-    return model.edit(s);
+    return p.preamp==0?model.edit(s):set_preset_level(model,s,p.preamp);
 }
 }

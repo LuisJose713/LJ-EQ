@@ -429,6 +429,11 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   configure_file(windows/build_version.hpp.in generated/build_version.hpp @ONLY)
   find_package(Threads REQUIRED)
   enable_language(RC)
+  # windres can lose the resource file's code_page pragma during preprocessing.
+  # Set the input encoding for Studio and every test using the same dialogs.
+  if(MINGW)
+    set_property(SOURCE windows/studio_resources.rc APPEND PROPERTY COMPILE_OPTIONS --codepage=65001)
+  endif()
   add_library(ljeq_studio_window OBJECT windows/editor_preview.cpp windows/endpoint_keys.cpp windows/app_mixer.cpp)
   target_include_directories(ljeq_studio_window PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(ljeq_studio_window PUBLIC UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)

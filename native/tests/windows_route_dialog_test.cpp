@@ -21,6 +21,9 @@ INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg!=exercise)return studio_ui::route_proc(dlg,msg,wp,lp);
     try{
         auto& route=*reinterpret_cast<studio_ui::RouteDialog*>(GetWindowLongPtrW(dlg,DWLP_USER));
+        wchar_t label[64]{};
+        check(GetDlgItemTextW(dlg,IDC_SYSTEM_DIAG,label,64)>0&&
+              std::wstring_view(label)==L"Diagn\u00f3stico","UTF-8 dialog resource");
         const ljeq::WaveFormat stereo{ljeq::SampleType::ieee_float,48000,2,32,32,8};
         const ljeq::Endpoint cable{L"capture",L"CABLE Output",ljeq::Flow::capture,stereo,true};
         const ljeq::Endpoint phones{L"phones",L"Audífonos",ljeq::Flow::render,stereo,true};

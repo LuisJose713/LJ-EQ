@@ -958,7 +958,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(GetDlgItem(window,6470),BM_CLICK,0,0);
         check(only_panel()&&value(gain)==prior_gain,"return from compact faders");
         SetWindowPos(window,nullptr,0,0,normal.right-normal.left,normal.bottom-normal.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-        check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
+        check(value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile with panel hidden");
         check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,113))&&IsWindowVisible(GetDlgItem(window,126)),
               "restore native menu, preset and master gain");
         check(IsWindowVisible(sidebar_switch)&&IsWindowVisible(inspector_switch)&&
@@ -967,7 +967,8 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
               "compact round trip keeps both panels hidden");
         SendMessageW(inspector_switch,BM_CLICK,0,0);
         check(IsWindowVisible(gain)&&IsWindowVisible(GetDlgItem(window,6491))&&!IsWindowVisible(GetDlgItem(window,6400))&&
-              (panel_state(6473)&MF_CHECKED),"restore just the band panel");
+              (panel_state(6473)&MF_CHECKED)&&value(gain)==prior_gain&&value(hz)==prior_hz,
+              "restore just the band panel with the original gain and frequency");
         SendMessageW(sidebar_switch,BM_CLICK,0,0);
         check(IsWindowVisible(GetDlgItem(window,6400))&&(panel_state(6472)&MF_CHECKED),"restore navigation");
         SendMessageW(compact_fader,TBM_SETPOS,TRUE,new_tick);

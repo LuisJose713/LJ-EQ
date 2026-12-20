@@ -1,7 +1,5 @@
 # LJ-EQ Studio — aviso de uso personal
 
-**Estado:** decisión de alcance del propietario.
-
 LJ-EQ se desarrolla exclusivamente para uso personal en los equipos y sistemas de audio del propietario. No se planea comercializar, vender licencias, ofrecer suscripciones ni prestar soporte a terceros.
 
 El propietario puede instalar, reinstalar, trasladar y utilizar LJ-EQ Studio de forma simultánea en todos sus computadores Windows propios, sin límite de equipos ni fecha de vencimiento. Puede conservar copias privadas del instalador y de sus perfiles. Cambiar componentes o reinstalar Windows no afecta este uso.

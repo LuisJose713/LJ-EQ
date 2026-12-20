@@ -521,11 +521,60 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     set(CPACK_NSIS_FINISH_TITLE_3LINES OFF)
     set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
     set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
-    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+    # CPack's optional uninstall runs before our checks and answers Yes in
+    # silent mode. Keep the installed copy until an explicit in-place update.
+    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL OFF)
     set(CPACK_NSIS_MODIFY_PATH OFF)
+    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS [=[
+      FindWindow $0 "LJEQEditorPreview"
+      StrCmp $0 0 ljeq_check_target
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Usa Archivo > Salir de LJ-EQ para cerrar Studio antes de instalar. Comprueba también el icono junto al reloj." /SD IDOK
+      Goto ljeq_abort_install
+      ljeq_check_target:
+      ReadRegStr $0 SHCTX "Software\LJ-EQ\LJ-EQ Studio" ""
+      StrCmp $0 "" ljeq_check_empty
+      StrCmp $0 "$INSTDIR" 0 ljeq_unknown_target
+      IfFileExists "$INSTDIR\ljeq_editor_preview.exe" 0 ljeq_unknown_target
+      IfFileExists "$INSTDIR\Uninstall.exe" 0 ljeq_unknown_target
+      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Reemplazar los archivos de Studio en $INSTDIR?$\r$\nLos perfiles se conservan en tu cuenta. Guarda antes una copia del paquete anterior y de tus perfiles." /SD IDNO IDYES ljeq_install_ready
+      Goto ljeq_abort_install
+      ljeq_check_empty:
+      FindFirst $0 $1 "$INSTDIR\*"
+      ljeq_next_entry:
+      StrCmp $1 "" ljeq_empty_target
+      StrCmp $1 "." ljeq_skip_entry
+      StrCmp $1 ".." ljeq_skip_entry
+      FindClose $0
+      Goto ljeq_unknown_target
+      ljeq_skip_entry:
+      FindNext $0 $1
+      Goto ljeq_next_entry
+      ljeq_empty_target:
+      FindClose $0
+      Goto ljeq_install_ready
+      ljeq_unknown_target:
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Elige una carpeta vacía para instalar Studio o usa la ubicación de la instalación registrada. Si está incompleta, revísala primero." /SD IDOK
+      ljeq_abort_install:
+      SetErrorLevel 2
+      Abort
+      ljeq_install_ready:
+      ClearErrors
+    ]=])
     # Remove only the startup command owned by this installation and
     # current Windows user. Preserve profiles and explicit opt-out.
     set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS [=[
+      FindWindow $0 "LJEQEditorPreview"
+      StrCmp $0 0 ljeq_uninstall_location
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Usa Archivo > Salir de LJ-EQ antes de desinstalar Studio." /SD IDOK
+      SetErrorLevel 2
+      Abort
+      ljeq_uninstall_location:
+      ReadRegStr $0 SHCTX "Software\LJ-EQ\LJ-EQ Studio" ""
+      StrCmp $0 "$INSTDIR" ljeq_uninstall_ready
+      MessageBox MB_OK|MB_ICONEXCLAMATION "La ubicación de Studio no coincide con el registro de instalación. Comprueba la carpeta antes de continuar." /SD IDOK
+      SetErrorLevel 2
+      Abort
+      ljeq_uninstall_ready:
       ClearErrors
       ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LJ-EQ Studio"
       IfErrors ljeq_startup_cleanup_done
@@ -551,7 +600,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       IfErrors ljeq_cable_offer
       StrCmp $0 "" ljeq_cable_offer ljeq_cable_done
       ljeq_cable_offer:
-      MessageBox MB_YESNO|MB_ICONQUESTION "¿Instalar VB-CABLE para usar el motor propio de LJ-EQ? Se descargará y verificará el controlador de VB-Audio (1,3 MB). Requiere reiniciar después.$\r$\n$\r$\nVB-CABLE es donationware. Puedes apoyar al autor en www.vb-cable.com." IDNO ljeq_cable_done
+      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Instalar VB-CABLE para usar el motor propio de LJ-EQ? Se descargará y verificará el controlador de VB-Audio (1,3 MB). Requiere reiniciar después.$\r$\n$\r$\nVB-CABLE es donationware. Puedes apoyar al autor en www.vb-cable.com." IDNO ljeq_cable_done
       DetailPrint "Descargando y verificando VB-CABLE de VB-Audio..."
       ClearErrors
       ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-vb-cable.ps1"' $0
@@ -583,13 +632,13 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       StrCmp $0 "" ljeq_apo_check_default ljeq_apo_done
       ljeq_apo_check_default:
       IfFileExists "$PROGRAMFILES64\EqualizerAPO\*.*" ljeq_apo_done
-      MessageBox MB_YESNO|MB_ICONQUESTION "¿Instalar también Equalizer APO 1.4.2 como respaldo opcional? Su instalador oficial (12 MB) permite elegir los dispositivos. El motor de LJ-EQ con VB-CABLE funciona sin este respaldo." IDNO ljeq_apo_done
+      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Instalar también Equalizer APO 1.4.2 como respaldo opcional? Su instalador oficial (12 MB) permite elegir los dispositivos. El motor de LJ-EQ con VB-CABLE funciona sin este respaldo." IDNO ljeq_apo_done
       ClearErrors
       ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-external-apo.ps1"' $0
       IfErrors ljeq_apo_failed
       StrCmp $0 "0" ljeq_apo_done
       ljeq_apo_failed:
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio was installed, but Equalizer APO could not be installed. Use Audio > Configure engine or download it from the official SourceForge project."
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio se instaló, pero no se pudo confirmar Equalizer APO. Revisa Audio > Ruta de audio o consulta el proyecto oficial en SourceForge."
       ljeq_apo_done:
       SetRegView 32
       ljeq_apo_skip:

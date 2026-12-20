@@ -85,7 +85,8 @@ namespace palette=studio_ui::palette;
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,gain_slider_id=126;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43,notice_timer=44;
 constexpr UINT curve_only_cmd=6342,overlay_cmd=6343;
-constexpr UINT tone_cmd=6344,mixer_cmd=6345;
+constexpr UINT mixer_cmd=6345,tone_cmd=6346;
+static_assert(studio_ui::exit_studio!=tone_cmd&&studio_ui::exit_studio!=mixer_cmd&&tone_cmd!=mixer_cmd);
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
 static_assert(scene_base+scene_count<=6400);
@@ -100,7 +101,9 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
 }};
 constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339,auto_device_profile_cmd=6340,spectrum_peak_cmd=6341;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6490,console_select_base=6500,view_curve=6470,view_graphic=6471;
-constexpr std::array<UINT,8> console_commands{0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd};
+constexpr std::array<UINT,ljeq::ConsoleLayout::navigation_count> console_commands{
+    0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd,tone_cmd,mixer_cmd};
+static_assert(console_nav_base+console_commands.size()<=console_band_base);
 using Shortcuts=std::array<char,shortcut_actions.size()>;
 constexpr Shortcuts default_shortcuts(){Shortcuts keys{};for(unsigned i=0;i<keys.size();++i)keys[i]=shortcut_actions[i].initial;return keys;}
 bool valid_shortcuts(const Shortcuts& keys){
@@ -611,7 +614,7 @@ struct App {
     std::array<HWND,LJEQ_MAX_BANDS> band_faders{},band_values{};
     std::array<HWND,3> precision_dials{};
     int dial_tracking=-1;
-    std::array<HWND,8> console_nav{};
+    std::array<HWND,console_commands.size()> console_nav{};
     int band_tracking=-1,bank_width=0,bank_height=0;
     unsigned bank_count=0,bank_selection=LJEQ_MAX_BANDS;
     bool bank_uniform=true,bank_meters=true,bank_frequencies=true;
@@ -915,7 +918,8 @@ void install_tooltips(HWND hwnd,App& a){
         L"Configurar la ecualización dinámica.",L"Mostrar u ocultar la fase de los filtros.",
         L"Comparar la edición actual con la referencia guardada.",L"Abrir un perfil guardado.",
         L"Consultar el dispositivo y el estado del audio o configurar una ruta si está detenida.",
-        L"Revisar el análisis de la señal."};
+        L"Revisar el análisis de la señal.",L"Ajustar Bass Boost y Fidelidad.",
+        L"Ver salidas, volumen y silencio de las aplicaciones con audio."};
     static_assert(std::size(navigation_help)==console_commands.size());
     for(unsigned i=0;i<console_commands.size();++i)add(a.console_nav[i],navigation_help[i]);
     add(a.count,L"Seleccionar el número de bandas.");
@@ -1414,7 +1418,8 @@ bool create(HWND hwnd,App& a){
     a.view_buttons[0]=control(hwnd,L"BUTTON",L"Curva",BS_OWNERDRAW|WS_TABSTOP,view_curve);
     a.view_buttons[1]=control(hwnd,L"BUTTON",L"Faders",BS_OWNERDRAW|WS_TABSTOP,view_graphic);
     if(!a.view_buttons[0]||!a.view_buttons[1])return false;
-    const wchar_t* nav_names[]={L"EQ",L"Hi-Fi",L"Dinámica",L"Fase",L"A/B",L"Perfiles",L"Audio",L"Análisis"};
+    const wchar_t* nav_names[]={L"EQ",L"Hi-Fi",L"Dinámica",L"Fase",L"A/B",L"Perfiles",L"Audio",L"Análisis",L"Efectos",L"Apps"};
+    static_assert(std::size(nav_names)==console_commands.size());
     for(unsigned i=0;i<a.console_nav.size();++i){
         a.console_nav[i]=control(hwnd,L"BUTTON",nav_names[i],BS_OWNERDRAW|WS_TABSTOP,console_nav_base+i);
         if(a.console_nav[i])ShowWindow(a.console_nav[i],SW_HIDE);
@@ -1924,8 +1929,8 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
             caption(sections[i],heading.x,heading.y,heading.w,muted);
             box(heading.x+64,heading.y+9,heading.w-64,1,grid);
         }
-    }else for(unsigned index:{4u,6u}){
-        box(17,c.navigation_item(index).y-10,c.rail()-34,1,grid);
+    }else for(unsigned index:{9u,1u}){
+        box(17,c.navigation_item(index).y-8,c.rail()-34,1,grid);
     }
     label(layout.graphic?L"EQ gráfico":L"EQ paramétrico",c.rail()+18,7,178,30,fg,F::value,false);
     wchar_t mode[64]{};
@@ -2732,6 +2737,15 @@ void paint_console_nav_icon(Surface& c,unsigned index,float x,float y,COLORREF c
         stroke({{2,8},{4,8},{4,12},{2,12},{2,10}});
         stroke({{12,8},{10,8},{10,12},{12,12},{12,10}});break;
     case 7:stroke({{2,12},{2,8}});stroke({{5,12},{5,4}});stroke({{8,12},{8,6}});stroke({{11,12},{11,2}});break;
+    case 8:
+        stroke({{1,7},{3,7},{5,2},{7,12},{9,4},{11,7},{13,7}});break;
+    case 9:
+        for(float col:{2.f,7.f,12.f}){
+            const float y0=col==7.f?9.f:4.f;
+            stroke({{col,1},{col,y0-1.5f}});stroke({{col,y0+1.5f},{col,13}});
+            dot(col,y0,1.45f);
+        }
+        break;
     }
 }
 struct RailGdi {
@@ -2779,6 +2793,7 @@ void draw_rail_gdi(const DRAWITEMSTRUCT& d,const App& a){
         text.left+=44;text.right-=5;
         if(d.CtlID==console_nav_base)wcscpy_s(label,L"Ecualizador");
         if(d.CtlID==console_nav_base+4)wcscpy_s(label,L"Comparar");
+        if(d.CtlID==console_nav_base+9)wcscpy_s(label,L"Mezclador");
     }else{text.top+=std::lround(style.y)+23;text.bottom=text.top+20;}
     DrawTextW(dc,label,-1,&text,DT_SINGLELINE|DT_VCENTER|(style.horizontal?DT_LEFT:DT_CENTER)|DT_NOPREFIX|DT_END_ELLIPSIS);
     if(d.itemState&ODS_FOCUS){auto focus=r;InflateRect(&focus,-3,-3);DrawFocusRect(dc,&focus);}
@@ -2841,7 +2856,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             if(style.current)c.menu_fill(2,(height-24)*.5f,3,24,accent,1.5f);
             paint_console_nav_icon(c,index,style.x,style.y,style.ink,style.fill);
             if(style.horizontal){
-                const auto* name=index==0?L"Ecualizador":index==4?L"Comparar":label;
+                const auto* name=index==0?L"Ecualizador":index==4?L"Comparar":index==9?L"Mezclador":label;
                 c.label(name,44,0,w-49,height,style.text,F::body);
             }else c.label(label,0,style.y+23,w,20,style.text,F::caption,true);
         }else if(d.CtlID==view_curve||d.CtlID==view_graphic){
@@ -4465,7 +4480,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             a->shortcuts=candidate;install_main_menu(hwnd,*a);
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
-        if(id==mixer_cmd&&!lp){studio_ui::show_app_mixer(hwnd);return 0;}
+        if(id==mixer_cmd&&!lp){studio_ui::show_app_mixer(hwnd,a->background_services);return 0;}
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();
             if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab||a->session.running()){
@@ -4516,7 +4531,11 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             const auto outcome=dialog.background?DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
                 hwnd,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&dialog)):-1;
             const auto knobs=dialog.draft.knobs;
-            if(outcome!=IDOK||knobs==original||!IsWindow(hwnd)){rollback();return 0;}
+            if(outcome!=IDOK||knobs==original||!IsWindow(hwnd)){
+                rollback();
+                if(outcome==-1&&IsWindow(hwnd))notify_editor(hwnd,*a,L"No se pudieron abrir los efectos",true);
+                return 0;
+            }
             if(!unchanged()){
                 rollback();notify_editor(hwnd,*a,L"Cambió el perfil de audio. Se conservan los ajustes actuales.",true);return 0;
             }
@@ -5036,7 +5055,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     ShowWindow(hwnd,login_start?SW_SHOWMINNOACTIVE:show);if(!login_start)UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         const bool main_message=msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd);
-        if(!main_message){if(!app.hifi_workspace.dialog_message(msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}continue;}
+        if(!main_message){if(!studio_ui::mixer_message(msg)&&!app.hifi_workspace.dialog_message(msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}continue;}
         if(msg.message==WM_KEYDOWN&&msg.wParam==VK_F11&&!(GetKeyState(VK_CONTROL)&0x8000)){
             if(!(msg.lParam&(1LL<<30)))SendMessageW(hwnd,WM_COMMAND,curve_only_cmd,0);
             continue;

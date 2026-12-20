@@ -18,25 +18,28 @@ struct ConsoleLayout {
     constexpr int rail()const noexcept{return std::clamp(78+(width-1020)*2/5,78,158);}
     static constexpr int horizontal_nav_width=132;
     constexpr bool expanded_nav()const noexcept{return enabled()&&rail()-12>=horizontal_nav_width;}
+    static constexpr unsigned navigation_count=10;
     constexpr int navigation_pitch()const noexcept{
-        return expanded_nav()?std::min(56,(height-content_top()-115)/8):
-                              std::min(82,(height-content_top()-44)/8);
+        return expanded_nav()?std::min(56,(height-content_top()-70)/10):
+                              std::min(73,(height-content_top()-34)/10);
     }
     constexpr int strip()const noexcept{return std::clamp(width/5,218,290);}
     constexpr int content_top()const noexcept{return studio_workspace_top;}
     constexpr int panel_height()const noexcept{return height-studio_footer_height-content_top();}
     constexpr ConsoleRect navigation()const noexcept{return {0,0,rail(),height};}
     constexpr ConsoleRect navigation_item(unsigned index)const noexcept{
-        if(index>=8)return {};
-        const int pitch=navigation_pitch();
-        const int group=index<4?0:index<6?1:2;
-        const int offset=expanded_nav()?36+group*34:6+group*14;
-        return {6,content_top()+offset+int(index)*pitch,rail()-12,pitch-5};
+        if(index>=navigation_count)return {};
+        // Preserve command IDs while placing effects and apps next to the EQ.
+        constexpr int order[navigation_count]={0,7,2,3,5,6,8,9,1,4};
+        const int slot=order[index],pitch=navigation_pitch();
+        const int group=slot<4?0:slot<7?1:2;
+        const int offset=expanded_nav()?23+group*22:6+group*12;
+        return {6,content_top()+offset+slot*pitch,rail()-12,pitch-(expanded_nav()?2:4)};
     }
     constexpr ConsoleRect navigation_heading(unsigned group)const noexcept{
         if(!expanded_nav()||group>2)return {};
-        const auto first=navigation_item(group==0?0:group==1?4:6);
-        return {20,first.y-29,rail()-34,21};
+        const auto first=navigation_item(group==0?0:group==1?9:1);
+        return {19,first.y-21,rail()-32,18};
     }
     constexpr ConsoleRect header()const noexcept{return {rail(),0,width-rail(),content_top()};}
     constexpr ConsoleRect panel()const noexcept{

@@ -5,6 +5,7 @@
 #include <future>
 #include <chrono>
 namespace studio_ui::tone_dialog {
+inline constexpr ljeq::ToneControls scenes[]={{30,10},{55,22},{8,48}};
 struct Calculation {
     ljeq::ToneControls knobs{};
     ljeq_settings_v1 curve{};
@@ -29,6 +30,8 @@ inline void read_controls(HWND dlg,State& s){
         return v;
     };
     s.draft.knobs={read(IDC_TONE_BASS,IDC_BASS_AMOUNT,.06),read(IDC_TONE_DETAIL,IDC_DETAIL_AMOUNT,.028)};
+    for(int id=IDC_TONE_WARM;id<=IDC_TONE_CLEAR;++id)
+        if(auto h=GetDlgItem(dlg,id))InvalidateRect(h,nullptr,FALSE);
 }
 inline void warning(HWND dlg,ljeq::ToneResult rc){
     SetDlgItemTextW(dlg,IDC_TONE_STATUS,rc==ljeq::ToneResult::capacity?
@@ -102,7 +105,10 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             id==IDC_SECTION_HEADING||id==IDC_SECTION_SECOND?palette::silver:palette::muted);
         return reinterpret_cast<INT_PTR>(s->background);
     }
-    case WM_DRAWITEM:if(lp&&dialog_action(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),wp==IDOK,wp==IDC_TONE_COMPARE&&s->original))return TRUE;break;
+    case WM_DRAWITEM:if(lp){
+        const bool preset=wp>=IDC_TONE_WARM&&wp<=IDC_TONE_CLEAR&&scenes[wp-IDC_TONE_WARM]==s->draft.knobs;
+        if(dialog_action(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),wp==IDOK,preset||(wp==IDC_TONE_COMPARE&&s->original)))return TRUE;
+    }break;
     case WM_NOTIFY:if(lp&&reinterpret_cast<NMHDR*>(lp)->code==NM_CUSTOMDRAW&&
         stereo_detail::draw_slider(dlg,*reinterpret_cast<NMCUSTOMDRAW*>(lp)))return TRUE;break;
     case WM_TIMER:if(wp==1&&s->preview){preview_tick(dlg,*s);return TRUE;}break;
@@ -119,9 +125,10 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             SetDlgItemTextW(dlg,IDC_TONE_COMPARE,s->original?L"Escuchar EQ":L"Original");
             schedule(dlg,*s);return TRUE;
         }
-        if(LOWORD(wp)==IDC_TONE_RESET){
+        const auto command=LOWORD(wp);
+        if(command==IDC_TONE_RESET||(command>=IDC_TONE_WARM&&command<=IDC_TONE_CLEAR)){
             s->original=false;SetDlgItemTextW(dlg,IDC_TONE_COMPARE,L"Original");
-            set_controls(dlg,*s,{});schedule(dlg,*s);return TRUE;
+            set_controls(dlg,*s,command==IDC_TONE_RESET?ljeq::ToneControls{}:scenes[command-IDC_TONE_WARM]);schedule(dlg,*s);return TRUE;
         }
         if(LOWORD(wp)==IDOK){
             read_controls(dlg,*s);

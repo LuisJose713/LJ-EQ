@@ -10,6 +10,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <utility>
 
@@ -119,6 +120,9 @@ bool scan(Bindings& out){
 }
 struct Change { Row row;bool mute;int value; };
 struct Snapshot { std::vector<Row> rows;bool partial=false,failed=false; };
+// A single modeless mixer per editor thread. The window owns the session
+// worker, so closing it releases all Core Audio references.
+thread_local HWND mixer_window=nullptr;
 struct Mixer {
     HBRUSH background=CreateSolidBrush(palette::canvas);
     std::mutex lock;
@@ -197,7 +201,7 @@ void display(HWND dlg,Mixer& s){
     label(dlg,IDC_MIX_INFO,s.visible.failed?L"Una sesión cambió. Comprueba su nivel antes de volver a ajustarla.":
           s.visible.partial?L"Alguna salida no respondió. Se muestran las sesiones disponibles.":
           rows.empty()?L"Reproduce audio en una aplicación para que aparezca aquí.":
-          L"Sesiones activas por salida  ·  Los cambios se aplican al instante");
+          std::to_wstring(rows.size())+L" activas  ·  Volumen por aplicación y dispositivo");
     label(dlg,IDC_MIX_PAGE,std::to_wstring(s.page+1)+L" / "+std::to_wstring(pages));
     EnableWindow(GetDlgItem(dlg,IDC_MIX_PREV),s.page>0);
     EnableWindow(GetDlgItem(dlg,IDC_MIX_NEXT),s.page+1<pages);
@@ -222,8 +226,12 @@ void display(HWND dlg,Mixer& s){
 }
 INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
-        auto& s=*reinterpret_cast<Mixer*>(lp);
-        SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        auto* state=new(std::nothrow) Mixer;
+        if(!state){DestroyWindow(dlg);return TRUE;}
+        auto& s=*state;
+        SetWindowLongPtrW(dlg,DWLP_USER,reinterpret_cast<LONG_PTR>(state));
+        mixer_window=dlg;
+        if(!s.background){DestroyWindow(dlg);return TRUE;}
         install_studio_chrome(dlg);studio_heading(dlg,IDC_STUDIO_HEADING);
         for(int i=0;i<MIX_ROWS;++i){
             auto h=GetDlgItem(dlg,IDC_MIX_VOLUME+i);
@@ -232,15 +240,16 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             SendMessageW(h,TBM_SETPAGESIZE,0,5);
         }
         display(dlg,s);
+        if(!lp)return TRUE; // Offline editor tests never access system sessions.
         label(dlg,IDC_MIX_INFO,L"Buscando sesiones de audio…");
-        if(!SetTimer(dlg,1,100,nullptr)){EndDialog(dlg,-1);return TRUE;}
+        if(!SetTimer(dlg,1,100,nullptr)){DestroyWindow(dlg);return TRUE;}
         try{
             s.worker=std::jthread([&s]{
                 try{s.run();}catch(...){
                     std::lock_guard guard(s.lock);s.latest={{},true,true};s.ready=true;
                 }
             });
-        }catch(...){EndDialog(dlg,-1);}
+        }catch(...){DestroyWindow(dlg);}
         return TRUE;
     }
     auto* s=reinterpret_cast<Mixer*>(GetWindowLongPtrW(dlg,DWLP_USER));
@@ -273,7 +282,7 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_COMMAND:{
         const auto id=LOWORD(wp);
-        if(id==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
+        if(id==IDCANCEL){DestroyWindow(dlg);return TRUE;}
         if(id==IDC_MIX_PREV||id==IDC_MIX_NEXT){
             if(id==IDC_MIX_PREV){if(s->page)--s->page;}else ++s->page;
             display(dlg,*s);return TRUE;
@@ -309,16 +318,30 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             id>=IDC_MIX_NAME&&id<IDC_MIX_NAME+MIX_ROWS?palette::silver:palette::muted);
         return reinterpret_cast<INT_PTR>(s->background);
     }
-    case WM_CLOSE:EndDialog(dlg,IDCANCEL);return TRUE;
+    case WM_CLOSE:DestroyWindow(dlg);return TRUE;
     case WM_DESTROY:KillTimer(dlg,1);return TRUE;
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(dlg,DWLP_USER,0);
+        if(mixer_window==dlg)mixer_window=nullptr;
+        delete s;
+        return FALSE;
     }
     return FALSE;
 }
 }
-void show_app_mixer(HWND owner){
-    Mixer s;
-    if(!s.background||DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_APP_MIXER),
-       owner,mixer_proc,reinterpret_cast<LPARAM>(&s))==-1)
-        MessageBoxW(owner,L"No se pudo abrir el mezclador.",L"LJ-EQ Studio",MB_OK|MB_ICONWARNING);
+bool mixer_message(MSG& msg){
+    return mixer_window&&(msg.hwnd==mixer_window||IsChild(mixer_window,msg.hwnd))&&
+        IsDialogMessageW(mixer_window,&msg);
+}
+void show_app_mixer(HWND owner,bool monitor_sessions){
+    if(mixer_window){
+        ShowWindow(mixer_window,SW_RESTORE);
+        SetForegroundWindow(mixer_window);
+        return;
+    }
+    const auto dlg=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_APP_MIXER),
+        owner,mixer_proc,static_cast<LPARAM>(monitor_sessions));
+    if(dlg&&dlg==mixer_window)ShowWindow(dlg,SW_SHOW);
+    else MessageBoxW(owner,L"No se pudo abrir el mezclador.",L"LJ-EQ Studio",MB_OK|MB_ICONWARNING);
 }
 }

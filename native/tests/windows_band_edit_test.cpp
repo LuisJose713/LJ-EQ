@@ -298,6 +298,51 @@ LRESULT CALLBACK observe_band_label(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR
     if(msg==WM_SETTEXT)++*reinterpret_cast<unsigned*>(data);
     return DefSubclassProc(h,msg,wp,lp);
 }
+// Exercise actual WM_COMMAND dispatch. Creating the resource directly would
+// miss a collision between the effects command and "Salir de LJ-EQ".
+HWND owned_panel(HWND owner,int control){
+    for(auto h=GetTopWindow(nullptr);h;h=GetWindow(h,GW_HWNDNEXT))
+        if(GetWindow(h,GW_OWNER)==owner&&GetDlgItem(h,control))return h;
+    return nullptr;
+}
+bool effect_opened=false;
+void CALLBACK inspect_effects(HWND owner,UINT,UINT_PTR timer,DWORD){
+    const auto dialog=owned_panel(owner,IDC_TONE_BASS);
+    if(!dialog)return;
+    KillTimer(owner,timer);
+    SendMessageW(GetDlgItem(dialog,IDC_TONE_PUNCH),BM_CLICK,0,0);
+    effect_opened=SendDlgItemMessageW(dialog,IDC_TONE_BASS,TBM_GETPOS,0,0)==55&&
+                  SendDlgItemMessageW(dialog,IDC_TONE_DETAIL,TBM_GETPOS,0,0)==22;
+    PostMessageW(dialog,WM_COMMAND,IDCANCEL,0);
+}
+void check_audio_commands(HWND owner){
+    const auto audio=GetSubMenu(GetMenu(owner),1);
+    UINT effects=0;
+    for(int i=0;i<GetMenuItemCount(audio);++i){
+        wchar_t text[128]{};
+        GetMenuStringW(audio,i,text,128,MF_BYPOSITION);
+        if(std::wstring_view(text).starts_with(L"Bass Boost"))effects=GetMenuItemID(audio,i);
+    }
+    check(effects&&effects!=UINT(-1)&&effects!=studio_ui::exit_studio,"effects cannot exit Studio");
+    for(bool sidebar:{false,true}){
+        effect_opened=false;
+        const auto timer=SetTimer(owner,0x4951,30,inspect_effects);
+        check(timer!=0,"effects timer");
+        if(sidebar)SendMessageW(GetDlgItem(owner,6408),BM_CLICK,0,0);
+        else SendMessageW(owner,WM_COMMAND,effects,0);
+        KillTimer(owner,timer);
+        check(effect_opened&&IsWindow(owner)&&IsWindowEnabled(owner),"effects menu and sidebar preserve editor");
+    }
+    // The offline editor exercises actual creation and disposal, without COM.
+    const auto apps=GetDlgItem(owner,6409);
+    SendMessageW(apps,BM_CLICK,0,0);
+    const auto mixer=owned_panel(owner,IDC_MIX_INFO);
+    check(mixer&&IsWindowVisible(mixer)&&IsWindowEnabled(owner),"mixer stays alongside editor");
+    SendMessageW(apps,BM_CLICK,0,0);
+    check(owned_panel(owner,IDC_MIX_INFO)==mixer,"reuse the mixer");
+    SendMessageW(mixer,WM_CLOSE,0,0);
+    check(!IsWindow(mixer)&&IsWindow(owner),"mixer closes separately");
+}
 void check_secondary_windows(HWND owner){
     std::cerr<<"[editor] tone dialogs\n";
     ljeq_settings_v1 settings{};
@@ -662,7 +707,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(hz)==free_hz&&value(gain)==free_gain,"undo frequency-only gesture");
         std::cerr<<"[editor] phase and navigation\n";
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
-        for(bool wide:{false,true})for(unsigned i=0;i<8;++i)check_rail(window,i,i==0,wide);
+        for(bool wide:{false,true})for(unsigned i=0;i<ljeq::ConsoleLayout::navigation_count;++i)check_rail(window,i,i==0,wide);
         SendMessageW(phase_button,BM_CLICK,0,0);check(value(phase_button).find(L"Sí")!=std::wstring::npos,"phase view enabled");
         check_rail(window,3,true);
         const auto phase_checked=[&](){
@@ -931,6 +976,9 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_COMMAND,6328,0); // Restore workspace
         check(!(curve_only()&MF_CHECKED)&&!(overlay()&MF_CHECKED),"restore both view settings");
         check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"saved layout excludes EQ values");
+        std::cerr<<"[editor] real effects and apps commands\n";
+        check_audio_commands(window);
+        check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"cancel effects preserves curve");
         check_secondary_windows(window);
         std::cerr<<"[editor] tray and shutdown\n";
         check_tray();

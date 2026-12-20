@@ -60,12 +60,14 @@ void verify(ConsoleLayout c){
     group(f,foot);
     check(c.gain().w>=130&&c.status().w>=570);
     std::vector<ConsoleRect> nav;
-    for(unsigned k=0;k<8;++k)nav.push_back(c.navigation_item(k));
+    for(unsigned k=0;k<ConsoleLayout::navigation_count;++k)nav.push_back(c.navigation_item(k));
     for(unsigned group=0;group<3;++group){
         const auto heading=c.navigation_heading(group);
         if(c.expanded_nav())nav.push_back(heading);else check(!heading.w);
     }
     group(n,nav);
+    check(c.navigation_item(8).y<c.navigation_item(2).y);
+    check(c.navigation_item(9).y<c.navigation_item(4).y);
     std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass()};
     if(c.history(3).w)head.push_back(c.history(3));
     group(c.header(),head);check(c.profile().w>=155);
@@ -77,7 +79,7 @@ void verify(ConsoleLayout c){
     check(heading.h>=48&&heading.y+heading.h==c.filter().y);
     check(heading.x==i.x&&heading.w==i.w);
     group(p,{c.view(0),c.view(1),c.history(0),c.history(1),b});
-    check(!c.navigation_item(8).w&&!c.view(2).w&&!c.history(2).w);
+    check(!c.navigation_item(ConsoleLayout::navigation_count).w&&!c.view(2).w&&!c.history(2).w);
     std::vector<ConsoleRect> controls{heading,c.filter()};
     for(unsigned k=0;k<3;++k){
         const auto r=c.field(k),d=c.dial(k);

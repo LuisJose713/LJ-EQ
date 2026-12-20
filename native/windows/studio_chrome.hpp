@@ -257,13 +257,20 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
         const auto accent=caution?palette::warning:palette::aqua;
         chrome::fill(dc,r,palette::panel);
         chrome::fill(dc,{0,r.bottom-1,r.right,r.bottom},palette::rule);
-        // Section marker stays outside the title, including at fractional DPI.
-        chrome::fill(dc,{pad,r.bottom-chrome::px(h,2),pad+chrome::px(h,38),r.bottom},accent);
+        // Match the console mark in each dialog, without a symbol font.
+        constexpr int bars[]={8,16,24,12,18,8};
+        for(int i=0;i<6;++i){
+            const int left=pad+chrome::px(h,i*5);
+            const int height=chrome::px(h,bars[i]);
+            const int top=(r.bottom-height)/2;
+            chrome::fill(dc,{left,top,left+chrome::px(h,3),top+height},
+                         i==3&&!caution?palette::selection:accent);
+        }
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=CreateFontW(-chrome::px(h,21),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,
             DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         const auto old=font?SelectObject(dc,font):nullptr;
-        r.left=pad;r.right-=pad;
+        r.left=pad+chrome::px(h,42);r.right-=pad;
         SetTextColor(dc,caution?accent:palette::silver);SetBkMode(dc,TRANSPARENT);
         DrawTextW(dc,title,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         if(font){SelectObject(dc,old);DeleteObject(font);}
@@ -376,7 +383,7 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
                     pressed?palette::pressed_surface:hover_color(d.hwndItem,chosen?palette::active:palette::raised,palette::hover);
     const bool focused=(d.itemState&ODS_FOCUS)!=0;
     const auto edge=disabled?palette::rule:pressed?palette::pressed:focused?palette::light:
-        primary||chosen?accent:hot?palette::pressed:face;
+        primary||chosen?accent:hot?palette::pressed:palette::outline;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);
     const int radius=chrome::px(d.hwndItem,11);

@@ -241,8 +241,8 @@ class HiFiWorkspaceWindow {
         f=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         old=SelectObject(dc,f);
         label(L"Editor de perfiles · sin salida física",256,17,301,34,palette::warning,DT_RIGHT);
-        label(L"Configuración",18,77,211,22,muted);
-        label(L"Salida",18,200,210,22,muted);
+        label(L"01    Distribución de altavoces",18,77,211,22,fg);
+        label(L"02    Canal de salida",18,200,210,22,fg);
         fill(dc,{px(18),px(190),px(228),px(191)},palette::rule);
         fill(dc,{px(122),px(246),px(124),px(407)},palette::rule);
         for(int y:{257,328,399})fill(dc,{px(104),px(y),px(142),px(y+1)},palette::rule);
@@ -252,8 +252,11 @@ class HiFiWorkspaceWindow {
         label(context,264,76,286,23,accent);
         label(L"EQ + preamp   ·   48 kHz de referencia",556,76,304,23,muted,DT_RIGHT);
         draw_response(dc);
-        label(L"Ajuste de banda",264,363,214,22,muted);
-        label(L"Selecciona un parámetro y usa − o +",480,363,380,22,muted,DT_RIGHT);
+        const auto selected=model.inspect().bands[model.band()];
+        wchar_t readout[96]{};
+        swprintf_s(readout,L"Banda %02u    ·    %.1f Hz    ·    %+.1f dB",model.band()+1,selected.hz,selected.gain);
+        label(readout,264,363,302,22,palette::selection);
+        label(L"Selecciona un parámetro y usa − o +",568,363,292,22,muted,DT_RIGHT);
         label(L"Preamp de la salida",264,470,400,20,muted);
         fill(dc,{0,px(532),r.right,r.bottom},panel);
         label(status.c_str(),18,534,840,24,fg);
@@ -283,6 +286,11 @@ class HiFiWorkspaceWindow {
             else swprintf_s(hz,L"%.0f Hz",b.hz);
             if(b.enabled)swprintf_s(gain,L"%+.1f dB",b.gain);
             else wcscpy_s(gain,L"Inactiva");
+            const int center=(r.left+r.right)/2;
+            const int delta=int(std::lround((r.right-r.left-px(12))*b.gain/48.));
+            const int y=r.bottom-px(6);
+            fill(d.hDC,{r.left+px(6),y,r.right-px(6),y+px(2)},palette::outline);
+            if(b.enabled&&delta)fill(d.hDC,{center+std::min(delta,0),y,center+std::max(delta,0),y+px(2)},color);
             RECT frequency{r.left,r.top+px(5),r.right,mid},value{r.left,mid,r.right,r.bottom-px(5)};
             SetTextColor(d.hDC,active||!uniform_bands?color:fg);
             DrawTextW(d.hDC,hz,-1,&frequency,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);

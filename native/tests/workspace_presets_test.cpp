@@ -11,14 +11,15 @@ int main(){
         WorkspaceVisibility restored{};check(decode_saved_workspace(v.encode(),restored));
         check(workspace_mask(restored)==mask);check(restored.show_meter(true));
         check(v.encode().starts_with("LJEQ-VIEW-2\n"));
-        for(bool minimal:{false,true})for(bool overlay:{false,true}){
-            v.curve_only=minimal;v.reference_overlay=overlay;
+        for(bool minimal:{false,true})for(bool overlay:{false,true})for(bool sidebar:{false,true})for(bool panel:{false,true}){
+            v.curve_only=minimal;v.reference_overlay=overlay;v.sidebar=sidebar;v.band_panel=panel;
             const auto saved=v.encode();
             check(decode_saved_workspace(saved,restored));
+            check(restored.sidebar==sidebar&&restored.band_panel==panel&&saved.starts_with("LJEQ-VIEW-4\n")==(!sidebar||!panel));
             check(workspace_mask(restored)==mask&&restored.curve_only==minimal&&restored.reference_overlay==overlay);
             for(auto preset:{workspace_minimal,workspace_balanced,workspace_professional}){
                 auto next=workspace_from_mask(preset,restored);
-                check(workspace_mask(next)==preset&&next.curve_only==minimal&&next.reference_overlay==overlay);
+                check(next.sidebar==sidebar&&next.band_panel==panel&&workspace_mask(next)==preset&&next.curve_only==minimal&&next.reference_overlay==overlay);
             }
         }
     }

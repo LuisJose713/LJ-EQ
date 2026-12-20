@@ -11,11 +11,21 @@ struct ConsoleLayout {
     int width,height;
     bool show_meters=true,graphic=false;
     int hidden_menu_height=0;
+    bool sidebar=true,band_panel=true;
     static constexpr int min_width=900,min_height=610;
     constexpr bool enabled()const noexcept{return width>=min_width&&height-hidden_menu_height>=min_height;}
     constexpr bool bank_visible()const noexcept{return enabled()||graphic;}
     // Widen gradually so the response graph never jumps across the pointer.
-    constexpr int rail()const noexcept{return std::clamp(78+(width-1020)*2/5,78,158);}
+    constexpr int rail()const noexcept{return sidebar?std::clamp(78+(width-1020)*2/5,78,158):0;}
+    // The toggle stays in the same spot even after removing the entire rail.
+    constexpr ConsoleRect sidebar_toggle()const noexcept{
+        return enabled()?ConsoleRect{12,16,40,36}:ConsoleRect{};
+    }
+    constexpr ConsoleRect inspector_toggle()const noexcept{
+        return enabled()?ConsoleRect{width-52,16,40,36}:ConsoleRect{};
+    }
+    constexpr bool inspector_visible()const noexcept{return enabled()&&band_panel;}
+    constexpr int header_origin()const noexcept{return sidebar?rail():sidebar_toggle().x+sidebar_toggle().w;}
     static constexpr int horizontal_nav_width=132;
     constexpr bool expanded_nav()const noexcept{return enabled()&&rail()-12>=horizontal_nav_width;}
     static constexpr unsigned navigation_count=10;
@@ -23,14 +33,14 @@ struct ConsoleLayout {
         return expanded_nav()?std::min(56,(height-content_top()-70)/10):
                               std::min(73,(height-content_top()-34)/10);
     }
-    constexpr int strip()const noexcept{return std::clamp(218+(width-900)/2,218,336);}
+    constexpr int strip()const noexcept{return band_panel?std::clamp(218+(width-900)/2,218,336):0;}
     // At 336 DIPs each parameter has a full 96 DIP numeric editor.
     constexpr bool dial_row()const noexcept{return enabled()&&strip()>=336;}
     constexpr int content_top()const noexcept{return studio_workspace_top;}
     constexpr int panel_height()const noexcept{return height-studio_footer_height-content_top();}
     constexpr ConsoleRect navigation()const noexcept{return {0,0,rail(),height};}
     constexpr ConsoleRect navigation_item(unsigned index)const noexcept{
-        if(index>=navigation_count)return {};
+        if(!sidebar||index>=navigation_count)return {};
         // Preserve command IDs while placing effects and apps next to the EQ.
         constexpr int order[navigation_count]={0,6,2,3,8,7,5,9,1,4};
         const int slot=order[index],pitch=navigation_pitch();
@@ -48,19 +58,19 @@ struct ConsoleLayout {
         if(!enabled())return {0,0,width,height};
         return {rail()+1,content_top(),width-rail()-strip()-2,panel_height()};
     }
-    constexpr ConsoleRect inspector()const noexcept{return {width-strip(),content_top(),strip(),panel_height()};}
+    constexpr ConsoleRect inspector()const noexcept{return inspector_visible()?ConsoleRect{width-strip(),content_top(),strip(),panel_height()}:ConsoleRect{};}
     constexpr ConsoleRect footer()const noexcept{return {rail(),height-studio_footer_height,width-rail(),studio_footer_height};}
-    constexpr ConsoleRect bypass()const noexcept{return {width-138,17,120,34};}
-    constexpr ConsoleRect stereo()const noexcept{return {width-230,17,84,34};}
+    constexpr ConsoleRect bypass()const noexcept{return {width-160,17,100,34};}
+    constexpr ConsoleRect stereo()const noexcept{return {width-248,17,80,34};}
     // Keep profile actions together, then the band count and stereo controls.
     constexpr ConsoleRect count()const noexcept{return {stereo().x-124,17,114,34};}
-    constexpr ConsoleRect save()const noexcept{return {count().x-(width<992?88:188),17,80,34};}
+    constexpr ConsoleRect save()const noexcept{return {count().x-(width<1000?88:188),17,80,34};}
     constexpr ConsoleRect profile()const noexcept{
-        const int x=std::max(rail()+197,save().x-330);
+        const int x=std::max(header_origin()+197,save().x-330);
         return {x,17,save().x-10-x,34};
     }
     constexpr ConsoleRect history(unsigned i)const noexcept{
-        if(i==3&&enabled()&&width>=992)return {save().x+88,17,92,34};
+        if(i==3&&enabled()&&width>=1000)return {save().x+88,17,92,34};
         if(i>1)return {};
         const auto p=panel();
         return {p.x+p.w-179+int(i)*84,p.y+12,80,30};
@@ -119,9 +129,10 @@ struct ConsoleLayout {
     }
     constexpr ConsoleRect band_heading()const noexcept{
         const auto r=inspector();
-        return enabled()?ConsoleRect{r.x,r.y,r.w,r.h>=530?74:48}:ConsoleRect{};
+        return inspector_visible()?ConsoleRect{r.x,r.y,r.w,r.h>=530?74:48}:ConsoleRect{};
     }
     constexpr ConsoleRect filter()const noexcept{
+        if(!inspector_visible())return {};
         const auto r=band_heading();return {r.x+16,r.y+r.h,r.w-32,32};
     }
     // Retain the existing minimum spacing on short panels. Keep the
@@ -129,7 +140,7 @@ struct ConsoleLayout {
     static constexpr int row_limit=128,action_gap_limit=64;
     constexpr int parameters_top()const noexcept{return filter().y+40;}
     constexpr ConsoleRect parameter(unsigned i)const noexcept{
-        if(i>2)return {};
+        if(!inspector_visible()||i>2)return {};
         const auto r=inspector();const int start=parameters_top();
         if(dial_row()){
             const int w=(r.w-24)/3;
@@ -160,7 +171,7 @@ struct ConsoleLayout {
         return {r.x,r.y+r.h+5,r.w,18};
     }
     constexpr ConsoleRect command(unsigned i)const noexcept{
-        if(i>=6)return {};
+        if(!inspector_visible()||i>=6)return {};
         const auto r=inspector();const int w=(r.w-36)/2;
         const int gap=std::clamp((r.h-438)/12,0,14);
         const int top=dial_row()?parameters_top()+parameter(0).h+12:
@@ -205,7 +216,7 @@ struct ConsoleLayout {
         const auto detail=band_detail();
         const auto bottom=detail.w?detail.y+detail.h:command(5).y+command(5).h;
         const auto r=inspector();
-        if(!enabled()||r.y+r.h-bottom<132)return {};
+        if(!inspector_visible()||r.y+r.h-bottom<132)return {};
         return {r.x+16,bottom+25,r.w-32,92};
     }
     // The last row keeps system usage, signal source and EQ margin separate.

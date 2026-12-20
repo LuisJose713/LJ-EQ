@@ -735,8 +735,16 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(!phase_checked(),"menu clears inactive phase overlay");
         std::cerr<<"[editor] 31-band layout\n";
         const auto original_count=SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0);
-        check(SendMessageW(GetDlgItem(window,100),CB_GETCOUNT,0,0)==20,"12 to 31 bands");
         const auto band_combo=GetDlgItem(window,100);
+        constexpr int choices[]={12,16,18,24,28,31};
+        constexpr int last_choice=static_cast<int>(std::size(choices))-1;
+        check(SendMessageW(band_combo,CB_GETCOUNT,0,0)==last_choice+1,"short band menu");
+        for(int i=0;i<=last_choice;++i){
+            wchar_t label[32]{};
+            check(SendMessageW(band_combo,CB_GETLBTEXTLEN,i,0)<32&&
+                  SendMessageW(band_combo,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(label))>0&&
+                  std::to_wstring(choices[i])+L" bandas"==label,"correct band labels and order");
+        }
         const auto apply_pending_count=[&](){
             MSG change{};
             constexpr auto msg=studio_ui::apply_band_count;
@@ -750,9 +758,8 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(band_combo,CB_SHOWDROPDOWN,TRUE,0);
         COMBOBOXINFO info{};info.cbSize=sizeof(info);
         check(GetComboBoxInfo(band_combo,&info)&&IsWindowVisible(info.hwndList),"open native band list");
-        SendMessageW(info.hwndList,LB_SETTOPINDEX,19,0);
         RECT row{},list_bounds{};
-        check(SendMessageW(info.hwndList,LB_GETITEMRECT,19,reinterpret_cast<LPARAM>(&row))!=LB_ERR&&
+        check(SendMessageW(info.hwndList,LB_GETITEMRECT,last_choice,reinterpret_cast<LPARAM>(&row))!=LB_ERR&&
               GetClientRect(info.hwndList,&list_bounds)&&IntersectRect(&row,&list_bounds,&row),"31-band row visible");
         const LPARAM list_click=MAKELPARAM((row.left+row.right)/2,(row.top+row.bottom)/2);
         using Clock=std::chrono::steady_clock;
@@ -760,9 +767,9 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(info.hwndList,WM_LBUTTONDOWN,MK_LBUTTON,list_click);
         SendMessageW(info.hwndList,WM_LBUTTONUP,0,list_click);
         const auto closed=Clock::now();
-        check(!SendMessageW(band_combo,CB_GETDROPPEDSTATE,0,0)&&SendMessageW(band_combo,CB_GETCURSEL,0,0)==19,
+        check(!SendMessageW(band_combo,CB_GETDROPPEDSTATE,0,0)&&SendMessageW(band_combo,CB_GETCURSEL,0,0)==last_choice,
               "click selects 31 and releases dropdown");
-        check(original_count==19||!IsWindowVisible(GetDlgItem(window,6530)),"popup closes before bank moves");
+        check(original_count==last_choice||!IsWindowVisible(GetDlgItem(window,6530)),"popup closes before bank moves");
         apply_pending_count();
         const auto applied=Clock::now();
         RedrawWindow(window,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
@@ -779,13 +786,13 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(SetWindowSubclass(first_fader,count_position_reads,72,reinterpret_cast<DWORD_PTR>(&bank_reads))!=FALSE,
               "observe count selection work");
         notify_count(CBN_DROPDOWN);
-        for(int n=18;n>=0;--n)select(window,100,n);
+        for(int n=last_choice-1;n>=0;--n)select(window,100,n);
         notify_count(CBN_SELENDCANCEL);
         notify_count(CBN_CLOSEUP);
-        check(!bank_reads&&SendMessageW(band_combo,CB_GETCURSEL,0,0)==19&&IsWindowVisible(GetDlgItem(window,6530)),
+        check(!bank_reads&&SendMessageW(band_combo,CB_GETCURSEL,0,0)==last_choice&&IsWindowVisible(GetDlgItem(window,6530)),
               "cancel browsing all counts without changing the bank");
         notify_count(CBN_DROPDOWN);
-        for(int n=18;n>=0;--n)select(window,100,n);
+        for(int n=last_choice-1;n>=0;--n)select(window,100,n);
         check(!bank_reads&&IsWindowVisible(GetDlgItem(window,6530)),"highlights do not resize the bank");
         notify_count(CBN_SELENDOK);
         notify_count(CBN_CLOSEUP);
@@ -796,15 +803,22 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(bank_reads==1&&!IsWindowVisible(GetDlgItem(window,6530)),"one bank refresh for the final count");
         check(std::abs(std::stod(value(gain))-dragged_gain)<.0001,"resize preserves existing band");
         SendMessageW(window,WM_COMMAND,400,0);
-        check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==19,"undo resize");
-        for(int index=18;index>=0;--index)select(window,100,index);
+        check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==last_choice,"undo resize");
+        for(int index=last_choice-1;index>=0;--index)select(window,100,index);
         check(IsWindowVisible(GetDlgItem(window,6530)),"closed combo coalesces rapid notifications");
         apply_pending_count();
         check(!IsWindowVisible(GetDlgItem(window,6530)),"last queued count wins");
         SendMessageW(window,WM_COMMAND,400,0);
         check(IsWindowVisible(GetDlgItem(window,6530)),"undo coalesced selection in one step");
-        if(original_count!=19)SendMessageW(window,WM_COMMAND,400,0);
+        if(original_count!=last_choice)SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==original_count,"restore original layout");
+        for(int i=1;i<last_choice;++i){
+            select(window,100,i);apply_pending_count();
+            check(IsWindowVisible(GetDlgItem(window,6500+choices[i]-1))&&
+                  !IsWindowVisible(GetDlgItem(window,6500+choices[i])),"menu row creates its exact number of bands");
+            SendMessageW(window,WM_COMMAND,400,0);
+            check(SendMessageW(band_combo,CB_GETCURSEL,0,0)==original_count,"undo restores original row");
+        }
         std::cerr<<"[editor] split channels\n";
         const auto domain=GetDlgItem(window,122),channel=GetDlgItem(window,123);
         check(domain&&channel&&!IsWindowEnabled(channel),"linked editor controls");
@@ -845,6 +859,31 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto prior_preset=SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0);
         const auto prior_preamp=value(GetDlgItem(window,108));
         const auto prior_menu=GetMenu(window);
+        const auto sidebar_switch=GetDlgItem(window,6472),inspector_switch=GetDlgItem(window,6473);
+        const auto panel_state=[&](UINT id){return GetMenuState(GetSubMenu(GetMenu(window),3),id,MF_BYCOMMAND);};
+        for(int id:{6472,6473})check(IsWindowVisible(GetDlgItem(window,id))&&
+            panel_state(id)!=UINT(-1)&&(panel_state(id)&MF_CHECKED),"panels visible by default");
+        RECT left_switch{},right_switch{},first_tab{},last_action{};
+        check(GetWindowRect(sidebar_switch,&left_switch)&&GetWindowRect(inspector_switch,&right_switch)&&
+              GetWindowRect(GetDlgItem(window,6470),&first_tab)&&GetWindowRect(GetDlgItem(window,401),&last_action),
+              "original panel geometry");
+        SetFocus(gain);
+        SendMessageW(window,WM_COMMAND,6473,0);
+        check(GetFocus()==inspector_switch&&IsWindowVisible(GetDlgItem(window,6400))&&
+              !(panel_state(6473)&MF_CHECKED),"hide only band panel and move focus");
+        for(int id:{102,103,104,105,106,107,111,120,122,123,125,6490,6491,6492})
+            check(!IsWindowVisible(GetDlgItem(window,id)),"hide all band panel controls");
+        SetFocus(GetDlgItem(window,6400));
+        SendMessageW(window,WM_COMMAND,6472,0);
+        check(GetFocus()==sidebar_switch&&!(panel_state(6472)&MF_CHECKED),"hide navigation and move focus");
+        for(int id=6400;id<=6409;++id)check(!IsWindowVisible(GetDlgItem(window,id)),"hide navigation controls");
+        RECT now{};
+        check(GetWindowRect(sidebar_switch,&now)&&EqualRect(&now,&left_switch)&&
+              GetWindowRect(inspector_switch,&now)&&EqualRect(&now,&right_switch)&&
+              GetWindowRect(GetDlgItem(window,6470),&now)&&now.left<first_tab.left&&
+              GetWindowRect(GetDlgItem(window,401),&now)&&now.right>last_action.right,
+              "expand graph on both sides with stationary restore buttons");
+        check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"hiding panels leaves EQ intact");
         const auto only_panel=[&](){
             if(GetMenu(window))return false;
             for(int id:{400,401,6470,6471})if(!IsWindowVisible(GetDlgItem(window,id)))return false;
@@ -922,6 +961,15 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(IsWindowVisible(gain)&&value(hz)==prior_hz&&value(gain)==prior_gain&&SendMessageW(GetDlgItem(window,113),CB_GETCURSEL,0,0)==prior_preset,"expand preserves selected curve and profile");
         check(GetMenu(window)==prior_menu&&IsWindowVisible(GetDlgItem(window,113))&&IsWindowVisible(GetDlgItem(window,126)),
               "restore native menu, preset and master gain");
+        check(IsWindowVisible(sidebar_switch)&&IsWindowVisible(inspector_switch)&&
+              !IsWindowVisible(GetDlgItem(window,6400))&&!IsWindowVisible(gain)&&
+              value(sidebar_switch)==L"Mostrar barra lateral"&&value(inspector_switch)==L"Mostrar panel de banda",
+              "compact round trip keeps both panels hidden");
+        SendMessageW(inspector_switch,BM_CLICK,0,0);
+        check(IsWindowVisible(gain)&&IsWindowVisible(GetDlgItem(window,6491))&&!IsWindowVisible(GetDlgItem(window,6400))&&
+              (panel_state(6473)&MF_CHECKED),"restore just the band panel");
+        SendMessageW(sidebar_switch,BM_CLICK,0,0);
+        check(IsWindowVisible(GetDlgItem(window,6400))&&(panel_state(6472)&MF_CHECKED),"restore navigation");
         SendMessageW(compact_fader,TBM_SETPOS,TRUE,new_tick);
         SendMessageW(window,WM_VSCROLL,TB_THUMBPOSITION,reinterpret_cast<LPARAM>(compact_fader));
         SendMessageW(window,WM_VSCROLL,TB_ENDTRACK,reinterpret_cast<LPARAM>(compact_fader));
@@ -1042,12 +1090,21 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto curve_only=[&](){return GetMenuState(GetSubMenu(GetMenu(window),3),6342,MF_BYCOMMAND);};
         check(curve_only()!=UINT(-1)&&!(curve_only()&MF_CHECKED),"F11 preference survived menu rebuild");
         SendMessageW(window,WM_COMMAND,6343,0);
+        const auto toggle_panels=[&](){
+            SendMessageW(sidebar_switch,BM_CLICK,0,0);
+            SendMessageW(inspector_switch,BM_CLICK,0,0);
+        };
+        toggle_panels();
         SendMessageW(window,WM_COMMAND,6327,0); // Save workspace
+        toggle_panels();
         SendMessageW(window,WM_COMMAND,6342,0);
         SendMessageW(window,WM_COMMAND,6343,0);
         check((curve_only()&MF_CHECKED)&&(overlay()&MF_CHECKED),"alternate view settings");
         SendMessageW(window,WM_COMMAND,6328,0); // Restore workspace
         check(!(curve_only()&MF_CHECKED)&&!(overlay()&MF_CHECKED),"restore both view settings");
+        check(!IsWindowVisible(GetDlgItem(window,6400))&&!IsWindowVisible(gain)&&
+              !(panel_state(6472)&MF_CHECKED)&&!(panel_state(6473)&MF_CHECKED),"restore hidden panels from custom workspace");
+        toggle_panels();
         check(value(gain)==prior_gain&&value(hz)==prior_hz&&value(preamp)==prior_preamp,"saved layout excludes EQ values");
         std::cerr<<"[editor] real effects and apps commands\n";
         check_audio_commands(window);
@@ -1103,7 +1160,7 @@ int main(){
     current+=L".workspace-view";custom+=L".workspace-custom";
     std::string visible,stored;
     check(studio_ui::read_profile_bytes(current,visible)&&studio_ui::read_profile_bytes(custom,stored)&&
-          visible==stored&&visible=="LJEQ-VIEW-3\n111100\n","workspace flags persist separately from the audio profile");
+          stored=="LJEQ-VIEW-4\n11110000\n"&&visible=="LJEQ-VIEW-3\n111100\n","workspace flags persist separately from the audio profile");
     ljeq_settings_v1 result{},defaults{};
     unsigned selected=0;
     check(studio_ui::load_profile(file,48000,result,selected)&&selected==3,"persist the last valid edit");

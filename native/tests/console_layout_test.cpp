@@ -25,7 +25,7 @@ void verify(ConsoleLayout c){
     check(c.enabled()==(c.width>=900&&c.height>=610));
     if(!c.enabled()){
         const auto p=c.panel();
-        check(!c.system_usage().w&&!c.band_heading().w);
+        check(!c.system_usage().w&&!c.band_heading().w&&!c.sidebar_toggle().w&&!c.inspector_toggle().w);
         check(p.x==0&&p.y==0&&p.w==c.width&&p.h==c.height);
         std::vector<ConsoleRect> controls{c.view(0),c.view(1),c.history(0),c.history(1)};
         if(!c.graphic){group(p,controls);check(!c.lane(0,16).w);return;}
@@ -68,7 +68,7 @@ void verify(ConsoleLayout c){
     group(n,nav);
     check(c.navigation_item(8).y<c.navigation_item(2).y);
     check(c.navigation_item(9).y<c.navigation_item(4).y);
-    std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass()};
+    std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass(),c.inspector_toggle()};
     if(c.history(3).w)head.push_back(c.history(3));
     group(c.header(),head);check(c.profile().w>=155);
     check(c.profile().x+c.profile().w<c.save().x);
@@ -153,6 +153,38 @@ int main(){
         check(c.feedback().w>=290);
         if(w>=1200)check(c.expanded_nav());
         check(c.panel().w>=600&&c.profile().w>=155);
+    }
+    // Both the narrow icon rail and the wide labeled one give their
+    // entire width back to the editor, without displacing the switch.
+    for(int w=900;w<=2560;++w)for(int h:{610,720,1080})for(bool graphic:{false,true}){
+        const ConsoleLayout open{w,h,true,graphic};
+        auto hidden=open;hidden.sidebar=false;
+        const auto toggle=hidden.sidebar_toggle();
+        check(contains(open.navigation(),open.sidebar_toggle())&&contains(hidden.header(),toggle));
+        check(toggle.x==open.sidebar_toggle().x&&toggle.y==open.sidebar_toggle().y);
+        check(!hidden.rail()&&!hidden.navigation().w&&!hidden.expanded_nav());
+        check(hidden.panel().w==open.panel().w+open.rail()&&hidden.inspector().x==open.inspector().x);
+        check(hidden.footer().x==0&&hidden.footer().w==w);
+        check(hidden.header_origin()>=toggle.x+toggle.w&&hidden.profile().x>=hidden.header_origin()+197);
+        for(unsigned k=0;k<ConsoleLayout::navigation_count;++k)check(!hidden.navigation_item(k).w);
+        for(unsigned k=0;k<3;++k)check(!hidden.navigation_heading(k).w);
+        for(bool sidebar:{false,true}){
+            auto wide=open;wide.sidebar=sidebar;wide.band_panel=false;
+            check(!wide.inspector_visible()&&!wide.inspector().w&&!wide.strip());
+            check(!wide.band_heading().w&&!wide.filter().w&&!wide.command(0).w&&!wide.dial(1).w&&!wide.field(2).w);
+            check(!wide.band_detail().w&&!wide.tips().w);
+            check(wide.panel().w==open.panel().w+open.strip()+(sidebar?0:open.rail()));
+            check(wide.inspector_toggle().x==open.inspector_toggle().x);
+            check(contains(wide.header(),wide.inspector_toggle())&&!overlaps(wide.bypass(),wide.inspector_toggle()));
+            for(unsigned count:{12u,16u,18u,24u,28u,31u}){
+                const auto last=wide.lane(count-1,count);
+                check(wide.band_at(last.x+last.w/2,last.y+last.h/2,count)==count-1);
+            }
+        }
+        for(unsigned count:{12u,31u})for(unsigned i=0;i<count;++i){
+            const auto lane=hidden.lane(i,count);
+            check(contains(hidden.bank(),lane)&&hidden.band_at(lane.x+lane.w/2,lane.y+lane.h/2,count)==i);
+        }
     }
     check(system_cpu_percent({0,0,0},{50,80,20})==50);
     check(system_cpu_percent({0,0,0},{100,100,0})==0);

@@ -4,7 +4,9 @@
 
 Ecualizador paramétrico nativo C++20 para Windows x64. De 12 a 31 bandas en el editor principal, DSP de doble precisión y perfiles locales.
 
-En el selector de bandas puedes elegir cualquier cantidad entre 12 y 31. Las sesiones nuevas empiezan con 12. El editor conserva los perfiles antiguos de 5 a 11 bandas. Al ampliar una curva con ajustes de ganancia, los filtros añadidos empiezan a 0 dB. Al reducirla se retiran los últimos filtros y puedes recuperar la curva anterior con Deshacer. Con la curva plana, 31 bandas distribuyen los controles de 20 Hz a 20 kHz en tercios de octava. La vista de faders usa dos filas cuando hace falta.
+Los botones de las esquinas superiores permiten ocultar y recuperar la barra izquierda (**F9**) y el panel de banda derecho (**F8**) por separado. La curva y los faders aprovechan el espacio libre. También puedes elegir los paneles en **Configuración → Personalizar espacio de trabajo**. LJ-EQ recuerda ambas elecciones al reiniciar y al guardar tu espacio. **F11** controla por separado la vista de solo curva al reducir la ventana.
+
+El selector ofrece **12, 16, 18, 24, 28 y 31 bandas**. Las sesiones nuevas empiezan con 12. Si abres un perfil con otra cantidad, el editor conserva sus filtros y muestra ese valor mientras siga en uso. Al ampliar una curva con ajustes de ganancia, los filtros añadidos empiezan a 0 dB. Al reducirla se retiran los últimos filtros y puedes recuperar la curva anterior con Deshacer. Con la curva plana, 31 bandas distribuyen los controles de 20 Hz a 20 kHz en tercios de octava. La vista de faders usa dos filas cuando hace falta.
 
 La EQ dinámica y el espacio Hi-Fi multicanal mantienen 16 bandas. La ABI 3 amplía el tamaño de los ajustes. Actualiza el ejecutable y la DLL juntos.
 

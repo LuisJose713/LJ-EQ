@@ -35,10 +35,10 @@ struct StudioLayout {
     // Test the space the full console would have with its menu attached.
     // The compact EQ panel gets the entire client area.
     int hidden_menu_height=0;
-    bool curve_only=false;
+    bool curve_only=false,sidebar=true,band_panel=true;
     bool minimal()const noexcept{return curve_only&&compact()&&!graphic;}
     bool compact() const noexcept{return !console().enabled();}
-    ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic,hidden_menu_height};}
+    ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic,hidden_menu_height,sidebar,band_panel};}
     StudioRect graph_panel()const noexcept{
         const auto p=console().panel();return {p.x,p.y,p.w,p.h};
     }

@@ -33,6 +33,13 @@ unsigned validate(int w,int h){
 // header controls, graph margins, grid and footer. Only the origin changes.
 void same_panel(){
     const StudioLayout full{1600,785};
+    auto hidden=full;hidden.sidebar=false;
+    check(hidden.graph().left==full.graph().left-full.console().rail());
+    check(hidden.graph().right==full.graph().right);
+    hidden.band_panel=false;
+    check(hidden.graph().right==full.graph().right+full.console().strip());
+    check(!hidden.inspector().w&&hidden.graph_panel().w==hidden.width-2);
+    for(double hz:{20.,100.,1000.,20000.})check(std::abs(hidden.graph().hz(hidden.graph().x(hz))-hz)<1.e-7);
     const auto panel=full.graph_panel();
     const StudioLayout compact{panel.w,full.console().bank().y-panel.y};
     check(compact.compact()&&compact.width==1104&&compact.height==489);

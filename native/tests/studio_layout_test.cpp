@@ -35,7 +35,7 @@ void same_panel(){
     const StudioLayout full{1600,785};
     const auto panel=full.graph_panel();
     const StudioLayout compact{panel.w,full.console().bank().y-panel.y};
-    check(compact.compact()&&compact.width==1150&&compact.height==489);
+    check(compact.compact()&&compact.width==1104&&compact.height==489);
     auto same=[&](auto big,auto small){
         check(big.x-panel.x==small.x&&big.y-panel.y==small.y&&big.w==small.w&&big.h==small.h);
     };

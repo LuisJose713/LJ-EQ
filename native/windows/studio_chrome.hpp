@@ -257,14 +257,14 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
         const auto accent=caution?palette::warning:palette::aqua;
         chrome::fill(dc,r,palette::panel);
         chrome::fill(dc,{0,r.bottom-1,r.right,r.bottom},palette::rule);
-        // Match the console mark in each dialog, without a symbol font.
-        constexpr int bars[]={8,16,24,12,18,8};
-        for(int i=0;i<6;++i){
-            const int left=pad+chrome::px(h,i*5);
-            const int height=chrome::px(h,bars[i]);
-            const int top=(r.bottom-height)/2;
-            chrome::fill(dc,{left,top,left+chrome::px(h,3),top+height},
-                         i==3&&!caution?palette::selection:accent);
+        // Same three faders as the editor, drawn in the dialog's DPI.
+        for(int i=0;i<3;++i){
+            const int x=pad+chrome::px(h,10*i);
+            const int cy=r.bottom/2+chrome::px(h,i==1?-7:i==0?2:7);
+            chrome::fill(dc,{x+chrome::px(h,3),r.bottom/2-chrome::px(h,13),
+                x+chrome::px(h,5),r.bottom/2+chrome::px(h,13)},palette::steel);
+            chrome::fill(dc,{x,cy-chrome::px(h,3),x+chrome::px(h,8),cy+chrome::px(h,3)},
+                i==1&&!caution?palette::selection:accent);
         }
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=CreateFontW(-chrome::px(h,21),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,
@@ -386,7 +386,7 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
         primary||chosen?accent:hot?palette::pressed:palette::outline;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);
-    const int radius=chrome::px(d.hwndItem,11);
+    const int radius=chrome::px(d.hwndItem,7);
     const auto brush=CreateSolidBrush(face);const auto pen=CreatePen(PS_SOLID,1,edge);
     if(brush&&pen){
         const auto oldBrush=SelectObject(dc,brush),oldPen=SelectObject(dc,pen);

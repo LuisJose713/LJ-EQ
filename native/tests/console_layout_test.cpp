@@ -87,6 +87,7 @@ void verify(ConsoleLayout c){
         controls.push_back(d);controls.push_back(r);controls.push_back({r.x,r.y-23,r.w,18});
     }
     for(unsigned k=0;k<6;++k)controls.push_back(c.command(k));
+    if(c.band_detail().w)controls.push_back(c.band_detail());
     if(c.tips().w)controls.push_back(c.tips());
     for(unsigned k=0;k<3;++k)if(c.parameter_range(k).w)controls.push_back(c.parameter_range(k));
     group(i,controls);
@@ -117,7 +118,7 @@ void verify(ConsoleLayout c){
 int main(){
     // Keep every action within reach of the last dial. Inspect every
     // height around row, caption and spacing changes through 8K.
-    for(int w:{900,991,992,1099,1100,1200,1366,1440,1600,1920,2560,3840,7680})
+    for(int w:{900,991,992,1099,1100,1135,1136,1200,1366,1440,1600,1920,2560,3840,7680})
         for(int h=610;h<=4320;++h){
             const ConsoleLayout c{w,h};
             const auto last=c.parameter(2);
@@ -126,6 +127,13 @@ int main(){
             for(unsigned k=0;k<3;++k){
                 const auto scale=c.parameter_range(k);
                 if(scale.w)check(contains(c.parameter(k),scale)&&!overlaps(scale,c.field(k)));
+            }
+            if(c.dial_row()){
+                check(c.dial(0).y==c.dial(2).y&&c.field(0).y==c.field(2).y);
+                check(c.dial(1).y+c.dial(1).h<c.field(1).y-23);
+                const auto detail=c.band_detail();
+                if(detail.w)check(contains(c.inspector(),detail)&&detail.y>c.command(5).y+31&&
+                    (!c.tips().w||detail.y+detail.h<c.tips().y));
             }
             if(c.tips().w)check(contains(c.inspector(),c.tips())&&c.tips().y>=c.command(5).y+c.command(5).h);
 

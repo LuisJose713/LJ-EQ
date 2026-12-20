@@ -4033,6 +4033,38 @@ void quit_editor(HWND hwnd,App& a){
     }
     DestroyWindow(hwnd);
 }
+// SetMenu, control layout and focus changes dispatch synchronous messages.
+// A nested paint/measure callback must not reserve all the profile, meter
+// and undo temporaries used only by commands on every level of the stack.
+__declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp);
+__declspec(noinline) LRESULT editor_size(HWND hwnd,App* a,WPARAM wp){
+    if(a->status&&(IsWindowVisible(hwnd)||wp==SIZE_MINIMIZED)){
+        const bool minimized=wp==SIZE_MINIMIZED;
+        if(a->minimized!=minimized){
+            a->minimized=minimized;
+            if(!minimized)a->tray.remove(hwnd);
+            a->system_usage_sampler.reset();a->system_usage={};a->next_system_usage=0;
+            a->monitor.set_analysis_enabled(!minimized);
+            if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
+            if(minimized){
+                static const ljeq::StudioSession::Reading empty{};
+                a->reading=empty;clear_spectrum_hold(hwnd,*a);
+                a->main_canvas.release_surface();a->control_canvas.release_surface();
+                a->main_buffer.release();a->control_buffer.release();a->curve_cache.release();
+                if(a->session_dirty)save_session(*a);
+            }else{a->next_spectrum_sample=0;a->next_idle_visual=0;a->startup_deadline=0;}
+        }
+    }
+    if(wp!=SIZE_MINIMIZED&&a->status&&!a->switching_menu){
+        if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
+        layout(hwnd,*a);
+        // SetMenu may send a nested WM_SIZE. Flush only the final layout,
+        // including the dirty child controls, before the next sizing step.
+        InvalidateRect(hwnd,nullptr,FALSE);
+        if(IsWindowVisible(hwnd))RedrawWindow(hwnd,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+    }
+    return 0;
+}
 LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
     auto* a=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -4073,33 +4105,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         a->resizing=false;
         if(!IsIconic(hwnd))RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW|RDW_NOERASE);
         break;
-    case WM_SIZE:{
-        if(a->status&&(IsWindowVisible(hwnd)||wp==SIZE_MINIMIZED)){
-            const bool minimized=wp==SIZE_MINIMIZED;
-            if(a->minimized!=minimized){
-                a->minimized=minimized;
-                if(!minimized)a->tray.remove(hwnd);
-                a->system_usage_sampler.reset();a->system_usage={};a->next_system_usage=0;
-                a->monitor.set_analysis_enabled(!minimized);
-                if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
-                if(minimized){
-                    a->reading={};clear_spectrum_hold(hwnd,*a);
-                    a->main_canvas.release_surface();a->control_canvas.release_surface();
-                    a->main_buffer.release();a->control_buffer.release();a->curve_cache.release();
-                    if(a->session_dirty)save_session(*a);
-                }else{a->next_spectrum_sample=0;a->next_idle_visual=0;a->startup_deadline=0;}
-            }
-        }
-        if(wp!=SIZE_MINIMIZED&&a->status&&!a->switching_menu){
-            if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
-            layout(hwnd,*a);
-            // SetMenu may send a nested WM_SIZE. Flush only the final layout,
-            // including the dirty child controls, before the next sizing step.
-            InvalidateRect(hwnd,nullptr,FALSE);
-            if(IsWindowVisible(hwnd))RedrawWindow(hwnd,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
-        }
-        return 0;
-    }
+    case WM_SIZE:return editor_size(hwnd,a,wp);
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);const auto child=reinterpret_cast<HWND>(lp);SetTextColor(dc,muted);SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>((child==a->status&&!studio(hwnd).console().enabled())?a->background:a->field_background);}
     case WM_CTLCOLORBTN:
@@ -4317,7 +4323,29 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(code==TB_THUMBPOSITION||!grouped)a->gain_tracking=false;
         return 0;
     }
-    case WM_COMMAND:{
+    case WM_COMMAND:return editor_command(hwnd,a,wp,lp);
+    case WM_QUERYENDSESSION:
+        // Persist accepted edits before Windows terminates the process.
+        save_session(*a);a->hifi_workspace.flush();return TRUE;
+    case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();if(!a->native_lab)a->apo.neutral();}return 0;
+    case WM_CLOSE:
+        if(a->native_lab){quit_editor(hwnd,*a);return 0;}
+        // Closing the editor leaves the VB-CABLE bridge and device watcher
+        // alive, including while the first automatic route is being resolved.
+        if(a->dependency.running()||a->dependency_prompt)return 0;
+        if(!a->hifi_workspace.flush()||!save_session(*a)){
+            notify_editor(hwnd,*a,L"No se pudieron guardar los cambios",true);
+            return 0;
+        }
+        a->tray.minimize(hwnd);
+        return 0;
+    case WM_DESTROY:a->tray.remove(hwnd);KillTimer(hwnd,notice_timer);if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
+    case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+__declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp){
+    {
         const auto captured=GetCapture();
         const auto id=LOWORD(wp),event=HIWORD(wp);
         if(id==studio_ui::exit_studio&&!lp){quit_editor(hwnd,*a);return 0;}
@@ -4919,25 +4947,6 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         return 0;
     }
-    case WM_QUERYENDSESSION:
-        // Persist accepted edits before Windows terminates the process.
-        save_session(*a);a->hifi_workspace.flush();return TRUE;
-    case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();if(!a->native_lab)a->apo.neutral();}return 0;
-    case WM_CLOSE:
-        if(a->native_lab){quit_editor(hwnd,*a);return 0;}
-        // Closing the editor leaves the VB-CABLE bridge and device watcher
-        // alive, including while the first automatic route is being resolved.
-        if(a->dependency.running()||a->dependency_prompt)return 0;
-        if(!a->hifi_workspace.flush()||!save_session(*a)){
-            notify_editor(hwnd,*a,L"No se pudieron guardar los cambios",true);
-            return 0;
-        }
-        a->tray.minimize(hwnd);
-        return 0;
-    case WM_DESTROY:a->tray.remove(hwnd);KillTimer(hwnd,notice_timer);if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
-    case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
-    }
-    return DefWindowProcW(hwnd,msg,wp,lp);
 }
 }
 int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::path& session_path,bool background_services,bool native_lab,bool login_start){

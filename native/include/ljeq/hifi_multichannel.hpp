@@ -265,7 +265,10 @@ public:
         ceiling=std::pow(10.,c.ceiling_db/20.);rear=std::pow(10.,c.rear_db/20.);
         release=-std::expm1(-1./(.1*rate));
         for(unsigned i=0;i<6;++i){const auto& p=c.channels[i];if(p.slot!=unused){trim[i]=std::pow(10.,p.trim_db/20.)*(p.invert?-1.:1.);delay[i]=unsigned(std::lround(p.delay_ms*rate/1000.));}}
-        history={};head=0;gain=1;
+        // Clear the delay lines in place. Aggregate assignment can materialize
+        // a 270 KiB temporary in a Windows debug build.
+        for(auto& channel:history)channel.fill(0.);
+        head=0;gain=1;
         rate_=rate;max_delay=0;
         for(unsigned i=0;i<6;++i)if(c.channels[i].slot!=unused)max_delay=std::max(max_delay,delay[i]);
         mailbox.clear();has_pending=false;changed.fill(false);warm=fade=drain=0;

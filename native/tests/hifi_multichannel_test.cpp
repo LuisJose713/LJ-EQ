@@ -11,8 +11,14 @@
 #include <iostream>
 using namespace ljeq::hifi;
 void check(bool b){if(!b)throw std::runtime_error("Hi-Fi regression");}
-int main(){
-    auto e=std::make_unique<Engine>();
+namespace {
+namespace fs=std::filesystem;
+constexpr unsigned rate=48000;
+
+// Keep unrelated configurations in separate call frames. A single test
+// frame used to retain six-channel snapshots and four complete workspaces
+// at once, even when the compiler did not reuse their storage.
+void check_layouts(Engine* e){
     for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned m=0;m<6;++m){
         auto c=defaults(static_cast<Mode>(m));check(!e->configure(rate,c,false));check(e->configure(rate,c,true));
         check(e->channels()==c.outputs);
@@ -33,12 +39,16 @@ int main(){
     c=defaults(Mode::quad);check(e->configure(48000,c,true));in={16,8};check(e->process(in,out,1));
     check(std::abs(out[0])<=.891251&&std::abs(out[0]-2*out[1])<.0001);
     in={NAN,INFINITY};check(e->process(in,out,1));check(out[0]==0&&out[1]==0);
+}
+
+void check_channel_filters(Engine* e){
+    std::array<float,2> in{};
+    std::array<float,6> out{};
     // Verify all 96 independent filters on actual routed PCM. Each band is
     // excited at its own configured centre; the other five channels must
     // retain the flat reference, including the other subwoofer.
     auto baseline=std::make_unique<Engine>();
     auto flat=defaults(Mode::quad_dual);
-    constexpr unsigned rate=48000;
     std::array<float,6> reference{};
     for(unsigned role=0;role<6;++role)for(unsigned band=0;band<16;++band){
         auto edited=flat;
@@ -80,6 +90,11 @@ int main(){
     check(std::abs(out[5]/out[4]-std::pow(10.,-.6))<.0001);
     check(!e->submit_eq(edits,500));
     check(e->configure(rate,flat,true)&&e->processed_revision()==0);
+}
+
+void check_crossover_and_bass(Engine* e){
+    std::array<float,2> in{};
+    std::array<float,6> out{};
     // Verify actual crossover magnitude and phase reconstruction.
     for(unsigned fs:{44100u,48000u,96000u,192000u})for(unsigned slope:{24u,48u}){
         HiFiCrossover cross;check(cross.configure(fs,80,slope));
@@ -142,6 +157,12 @@ int main(){
         Config preset{};check(listening_preset(static_cast<Mode>(m),static_cast<ListeningPreset>(p),preset));
         check(e->configure(rate,preset,true));
     }
+}
+
+void check_mixer(Engine* e){
+    const auto flat=defaults(Mode::quad_dual);
+    std::array<float,2> in{};
+    std::array<float,6> out{};
     // Live mixer, independent of EQ revisions. Logical roles are independent
     // of physical slot order; mute wins over solo, including muted solo.
     auto mix=defaults(Mode::quad);
@@ -174,6 +195,13 @@ int main(){
     for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
     check(out[5]>.02&&out[5]<.03);
     for(unsigned i=0;i<5;++i)check(out[i]==0);
+}
+
+void check_master(Engine* e){
+    const auto flat=defaults(Mode::quad_dual);
+    auto baseline=std::make_unique<Engine>();
+    std::array<float,2> in{};
+    std::array<float,6> out{},reference{};
     // Master is before crossover; identical coefficients but independent
     // histories for left and right. Channel-only submissions keep master.
     auto master_config=defaults(Mode::quad_dual);
@@ -213,6 +241,11 @@ int main(){
         check(std::abs(10*std::log10(left_energy/source)+6)<.12);
         check(std::abs(10*std::log10(right_energy/(source*.25))+6)<.12);
     }
+}
+
+void check_matrix(Engine* e){
+    std::array<float,2> in{};
+    std::array<float,6> out{};
     // Explicit matrix routing, without defeating the crossover.
     auto matrix_config=defaults(Mode::quad);
     enable_matrix(matrix_config);
@@ -231,6 +264,9 @@ int main(){
     check(e->configure(rate,bass_matrix,true));in={.2f,0};
     for(unsigned i=0;i<rate/2;++i)check(e->process(in,out,1));
     check(out[4]>.09&&out[5]==0);
+}
+
+void check_profiles(const fs::path& root){
     // Profile format is bounded, versioned and lossless for accepted values.
     for(unsigned m=0;m<6;++m){
         auto profile=defaults(static_cast<Mode>(m));enable_matrix(profile);
@@ -246,11 +282,6 @@ int main(){
         check(!decode_profile("LJEQ-HIFI 999",rate,decoded));
         check(encode_profile(decoded,rate,roundtrip)&&encoded==roundtrip);
     }
-    // Real filesystem regression in an exclusively created temporary dir.
-    namespace fs=std::filesystem;
-    auto root=fs::temp_directory_path()/("ljeq-hifi-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    check(fs::create_directory(root));
-    struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
     const auto path=root/"system.ljeqhifi";
     Config saved=defaults(Mode::quad_dual),loaded{};
     check(recover_hifi_profile(path,rate,loaded)==RecoveryState::missing);
@@ -271,6 +302,11 @@ int main(){
     check(recover_hifi_profile(link,rate,loaded)==RecoveryState::blocked);
     check(!save_hifi_profile(link,rate,saved));
 #endif
+}
+
+void check_comparison(Engine* e){
+    std::array<float,2> in{};
+    std::array<float,6> out{};
     // A/B compares EQ only, preserving faders, speaker mapping and safety.
     auto compare_config=defaults(Mode::quad);
     compare_config.mixer.master_db=-6;
@@ -297,6 +333,12 @@ int main(){
     check(e->configure(rate,defaults(Mode::stereo),true));
     check(compare.status()==CompareStatus::unavailable&&!compare.select(CompareSlot::b));
     compare.unbind();
+}
+
+void check_edits(Engine* e,const fs::path& root){
+    std::array<float,2> in{};
+    std::array<float,6> out{};
+    Config loaded{};
     // Navigation is read-only. Rapid independent edits must compose from
     // the latest accepted state even before the audio thread drains updates.
     auto isolated=defaults(Mode::quad_dual);
@@ -388,8 +430,13 @@ int main(){
     check(e->configure(rate,defaults(Mode::stereo),true));
     check(save_hifi_session(live_path,*e,generation)==SessionSave::unavailable);
     check(recover_hifi_profile(live_path,rate,loaded)==RecoveryState::primary&&loaded.channels[sub2].eq.preamp==-8);
+}
+
+void check_workspaces(const fs::path& root){
     // Offline workspace cannot modify a running stereo or multichannel engine.
-    Workspace workspace;check(workspace.select_mode(5)&&workspace.select_role(sub2)&&workspace.select_band(5));
+    auto workspace_storage=std::make_unique<Workspace>();
+    auto& workspace=*workspace_storage;
+    check(workspace.select_mode(5)&&workspace.select_role(sub2)&&workspace.select_band(5));
     check(workspace.set_gain(5,sub2,5,-4));
     check(workspace.select_role(front_l)&&workspace.inspect().bands[5].gain==0);
     check(!workspace.set_gain(5,sub2,5,-8));
@@ -413,7 +460,9 @@ int main(){
     check(edited_curve.preamp==-6&&edited_curve.bypass&&edited_curve.bands[5].gain==-4);
     const auto reset_epoch=workspace.selection_epoch();check(workspace.reset_curve(5,sub2)&&!workspace.edit(reset_epoch,Field::gain,2));
     // First-open restore is read-only and cannot overwrite unsaved drafts.
-    Workspace reopened;check(reopened.restore_initial(root)&&reopened.select_mode(5)&&reopened.select_role(sub2)&&reopened.select_band(5));
+    auto reopened_storage=std::make_unique<Workspace>();
+    auto& reopened=*reopened_storage;
+    check(reopened.restore_initial(root)&&reopened.select_mode(5)&&reopened.select_role(sub2)&&reopened.select_band(5));
     check(reopened.inspect().bands[5].gain==-4&&!reopened.current_unsaved());
     check(reopened.edit(reopened.selection_epoch(),Field::gain,-7)&&reopened.current_unsaved());
     check(reopened.load(root)==RecoveryState::blocked&&reopened.inspect().bands[5].gain==-7);
@@ -422,7 +471,9 @@ int main(){
     check(reopened.save(root)&&!reopened.current_unsaved());
     // Close-time persistence touches only dirty layouts and keeps failures.
     const auto close_root=root/"close";check(fs::create_directory(close_root));
-    Workspace closing;check(closing.restore_initial(close_root));
+    auto closing_storage=std::make_unique<Workspace>();
+    auto& closing=*closing_storage;
+    check(closing.restore_initial(close_root));
     check(closing.edit(closing.selection_epoch(),Field::gain,-2));
     check(closing.select_mode(5)&&closing.select_role(sub2)&&closing.edit(closing.selection_epoch(),Field::gain,-8));
     check(fs::create_directory(close_root/"HiFi-5.ljeqhifi"));
@@ -432,7 +483,28 @@ int main(){
     check(closing.selection_epoch()==close_epoch&&closing.inspect().bands[0].gain==-8);
     check(fs::remove(close_root/"HiFi-5.ljeqhifi"));
     check(closing.save_dirty(close_root)&&!closing.has_unsaved());
-    Workspace closed;check(closed.restore_initial(close_root)&&closed.inspect().bands[0].gain==-2);
+    auto closed_storage=std::make_unique<Workspace>();
+    auto& closed=*closed_storage;
+    check(closed.restore_initial(close_root)&&closed.inspect().bands[0].gain==-2);
     check(closed.select_mode(5)&&closed.select_role(sub2)&&closed.inspect().bands[0].gain==-8);
+}
+}
+
+int main(){
+    auto engine=std::make_unique<Engine>();
+    check_layouts(engine.get());
+    check_channel_filters(engine.get());
+    check_crossover_and_bass(engine.get());
+    check_mixer(engine.get());
+    check_master(engine.get());
+    check_matrix(engine.get());
+    // Real filesystem regression in an exclusively created temporary dir.
+    auto root=fs::temp_directory_path()/("ljeq-hifi-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root));
+    struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
+    check_profiles(root);
+    check_comparison(engine.get());
+    check_edits(engine.get(),root);
+    check_workspaces(root);
     std::cout<<"OK: six Hi-Fi layouts, four sample rates, explicit mapping, dual sub delay/polarity and peak protection\n";
 }

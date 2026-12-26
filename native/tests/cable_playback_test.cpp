@@ -20,6 +20,46 @@ AdvancedProfile flat(){
 ljeq_dynamic_band_v1 cut(double db){
     return {sizeof(ljeq_dynamic_band_v1),1,1000,4,-60,db,2,50};
 }
+// The sum of two boosts can exceed the editable preamp range. Compare
+// settled PCM to the expected linear response, including the quiet channel.
+void verify_stacked_bass(unsigned rate){
+    auto p=flat();
+    for(unsigned i:{0u,1u})p.first.bands[i]={50.,18.,2.,1.,LJEQ_BELL,1};
+    CablePlayback player;
+    REQUIRE(player.start(rate,2,p));
+    const unsigned block=rate/100;
+    std::vector<float> pcm(2*block);
+    for(unsigned pass=0;pass<3;++pass){
+        if(pass==1){p.domain=LJEQ_EQ_LR;p.second.preamp_db=-24;}
+        if(pass==2)p.second.bypass=1;
+        if(pass)REQUIRE(player.update(p));
+        double power=0,error=0,min_gain=1;
+        const double left=.7*std::pow(10.,-1./20.);
+        const double right=pass==0?left:pass==1?.7*std::pow(10.,-61./20.):.7;
+        for(unsigned n=0;n<100;++n){
+            for(unsigned i=0;i<block;++i)
+                pcm[2*i]=pcm[2*i+1]=float(.7*std::sin(std::numbers::pi*(n*block+i)/block));
+            REQUIRE(ljeq_process(player.get(),pcm.data(),block)==LJEQ_OK);
+            if(n<60)continue;
+            ljeq_meter_v2 meter{};
+            REQUIRE(ljeq_meter_read_v2(player.get(),&meter,sizeof(meter))==LJEQ_OK);
+            REQUIRE(!meter.audio.clip_blocks);
+            min_gain=std::min(min_gain,double(meter.limiter_min_gain));
+            for(unsigned i=0;i<block;++i){
+                const double tone=std::sin(std::numbers::pi*(n*block+i)/block);
+                const double l=pcm[2*i]/left,r=pcm[2*i+1]/right;
+                power+=tone*tone;
+                error+=(l-tone)*(l-tone)+(r-tone)*(r-tone);
+            }
+        }
+        const double residual=std::sqrt(error/(2*power));
+        std::cout<<rate<<" Hz, pass "<<pass<<", trim "<<player.attenuation_db()
+                 <<" dB, limiter gain "<<min_gain<<", relative RMS error "<<residual<<std::endl;
+        REQUIRE(std::abs(player.attenuation_db()-37.)<.001&&p.first.preamp_db==0);
+        REQUIRE(min_gain>.9999&&residual<.0001);
+        REQUIRE(player.processed()==player.requested());
+    }
+}
 // Both resonances fit in one interval of the 320-step log sweep. Measure
 // a sine near the combined maximum through the actual playback engine.
 void verify_narrow_overlap(unsigned rate){
@@ -439,6 +479,7 @@ int main(int argc,char** argv){
         for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
             for(unsigned packets:{1u,2u,3u})verify_capture_reserve(rate,packets);
             verify_narrow_overlap(rate);
+            verify_stacked_bass(rate);
         }
         for(unsigned rate:{44100,48000,96000,192000}){verify_bridge(rate);verify_extreme_edits(rate);verify_edit_time(rate,12);verify_edit_time(rate,31);}
         for(unsigned rate:{44100u,48000u,96000u,192000u}){

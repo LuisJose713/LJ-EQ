@@ -35,14 +35,15 @@ inline std::string audition_profile(const ljeq_band_v1& band,unsigned rate,unsig
     if(band.kind==LJEQ_BELL)out<<" Q "<<band.q;
     out<<"\r\nEndIf:\r\n";return out.str();
 }
-inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
+inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix,double trim=0){
+    if(!std::isfinite(trim)||trim<0)return {};
     Prepared p{};
     if(!endpoint_guid(guid)||(channels!=1&&channels!=2)||!EditorModel::coefficients(settings,rate,p))return {};
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out<<std::fixed<<std::setprecision(12)<<system_profile_header<<"Device: "<<guid<<"\r\nStage: "<<stage_name(stage)<<"\r\nChannel: all\r\n";
     if(!settings.bypass){
-        if(settings.preamp_db!=0)out<<"Preamp: "<<settings.preamp_db<<" dB\r\n";
+        if(settings.preamp_db!=trim)out<<"Preamp: "<<(settings.preamp_db-trim)<<" dB\r\n";
         for(unsigned i=0;i<settings.count;++i){
             const auto& b=settings.bands[i];
             if(!b.enabled||b.gain_db==0)continue;
@@ -59,8 +60,9 @@ inline std::string system_profile(const ljeq_settings_v1& settings,unsigned rate
     }
     return out.str();
 }
-inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
-    if(!profile.domain)return system_profile(profile.first,rate,channels,guid,stage);
+inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix,double trim=0){
+    if(!std::isfinite(trim)||trim<0)return {};
+    if(!profile.domain)return system_profile(profile.first,rate,channels,guid,stage,trim);
     Prepared a{},b{};
     if(!endpoint_guid(guid)||channels!=2||(profile.domain!=LJEQ_EQ_LR&&profile.domain!=LJEQ_EQ_MS)||
        !AdvancedProfileCodec::neutral(profile.first)||!AdvancedProfileCodec::neutral(profile.second)||
@@ -72,7 +74,7 @@ inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,u
     const auto emit=[&](const ljeq_settings_v1& settings,const char* channel){
         out<<"Channel: "<<channel<<"\r\n";
         if(settings.bypass)return;
-        if(settings.preamp_db!=0)out<<"Preamp: "<<settings.preamp_db<<" dB\r\n";
+        if(settings.preamp_db!=trim)out<<"Preamp: "<<(settings.preamp_db-trim)<<" dB\r\n";
         for(unsigned i=0;i<settings.count;++i){
             const auto& band=settings.bands[i];if(!band.enabled||band.gain_db==0)continue;
             out<<"If: sampleRate > "<<2*band.hz<<"\r\nFilter: ON "
@@ -87,14 +89,14 @@ inline std::string system_profile(const AdvancedProfile& profile,unsigned rate,u
 }
 // A rejected or disconnected route must replace the previous managed profile
 // with neutral content, rather than leaving old endpoint filters in place.
-inline std::string safe_system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix){
-    auto text=system_profile(profile,rate,channels,guid,stage);
+inline std::string safe_system_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage=ApoStage::post_mix,double trim=0){
+    auto text=system_profile(profile,rate,channels,guid,stage,trim);
     return text.empty()?std::string(system_profile_header):std::move(text);
 }
 // A relative, temporary attenuation test. Do not replace the user profile,
 // increase its gain, target every device, or include the diagnostic in autosave.
-inline std::string diagnostic_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage){
-    auto text=system_profile(profile,rate,channels,guid,stage);
+inline std::string diagnostic_profile(const AdvancedProfile& profile,unsigned rate,unsigned channels,std::string_view guid,ApoStage stage,double trim=0){
+    auto text=system_profile(profile,rate,channels,guid,stage,trim);
     if(text.empty())return {};
     text+="Channel: all\r\n# LJ-EQ temporary audio verification\r\nPreamp: -18 dB\r\n";
     return text;

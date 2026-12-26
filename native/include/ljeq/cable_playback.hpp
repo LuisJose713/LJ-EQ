@@ -22,11 +22,10 @@ class CablePlayback {
 public:
     bool start(unsigned rate,unsigned channels,const AdvancedProfile& p) noexcept {
         if(engine)return false;
-        auto output=p;
-        const auto trim=protect_playback(output,rate);
-        auto v=pack(output);
+        const auto trim=playback_attenuation(p,rate);
+        auto v=pack(p);
         ljeq_engine* raw=nullptr;
-        if(ljeq_create_playback(rate,channels,&v,1,&raw)!=LJEQ_OK)return false;
+        if(ljeq_create_playback_trimmed(rate,channels,&v,1,trim,&raw)!=LJEQ_OK)return false;
         engine.reset(raw);
         if(ljeq_configure_limiter(raw,1,-1,100)!=LJEQ_OK||
            ljeq_configure_peak_meter(raw,1)!=LJEQ_OK||
@@ -36,10 +35,9 @@ public:
         return true;
     }
     bool update(const AdvancedProfile& p) noexcept {
-        auto output=p;
-        const auto trim=protect_playback(output,stream_rate);
-        const auto v=pack(output);
-        rejected=ljeq_submit_playback(get(),&v,requested_revision+1)!=LJEQ_OK;
+        const auto trim=playback_attenuation(p,stream_rate);
+        const auto v=pack(p);
+        rejected=ljeq_submit_playback_trimmed(get(),&v,requested_revision+1,trim)!=LJEQ_OK;
         if(!rejected){++requested_revision;trim_db=trim;}
         return !rejected;
     }

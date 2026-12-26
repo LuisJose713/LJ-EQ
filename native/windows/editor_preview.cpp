@@ -1305,9 +1305,9 @@ void submit_system_profile(App& a,bool priority=false,const ljeq_settings_v1* pr
     }
     auto output=advanced(a);
     if(preview&&!output.domain)output.first=*preview;
-    ljeq::protect_playback(output,a.live_rate);
-    auto data=ljeq::safe_system_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage);
-    if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage);
+    const auto trim=ljeq::playback_attenuation(output,a.live_rate);
+    auto data=ljeq::safe_system_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage,trim);
+    if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage,trim);
     if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
     // A temporary audition can also become invalid during a device change.
     // Never retain a previous temporary profile when the new one is rejected.
@@ -1653,7 +1653,7 @@ ljeq::GraphGeometry geometry(HWND hwnd){
 }
 bool ensure_curve(HWND hwnd,App& a,const ljeq::StudioLayout& layout){
     const auto g=layout.graph();
-    const auto n=ljeq::response_samples((g.right-g.left)*dpi(hwnd).factor());
+    const auto n=ljeq::curve_samples_for_frame((g.right-g.left)*dpi(hwnd).factor(),a.resizing,a.curve_valid,a.curve_count);
     const bool resize_curve=n!=a.curve_count;
     a.curve_count=n;
     // Render one filter separately in a copy. The live model and the audio
@@ -2600,7 +2600,7 @@ void paint(HWND hwnd,App& a){
         if(mem){
             // paint_vector clears the entire target. Avoid a redundant full
             // bitmap fill on every animation, meter tick and border movement.
-            if(a.main_canvas.begin(mem,physical,scale)){
+            if(a.main_canvas.begin(mem,a.main_buffer.bounds(),scale)){
                 paint_vector(hwnd,a,a.main_canvas);a.vector_rendered=a.main_canvas.end();
             }
             if(a.vector_rendered||fallback(mem)){
@@ -4340,10 +4340,11 @@ __declspec(noinline) LRESULT editor_size(HWND hwnd,App* a,WPARAM wp){
     if(wp!=SIZE_MINIMIZED&&a->status&&!a->switching_menu){
         if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
         layout(hwnd,*a);
-        // SetMenu may send a nested WM_SIZE. Flush only the final layout,
-        // including the dirty child controls, before the next sizing step.
+        // Keep geometry current. Let USER32 merge intermediate paints
+        // between display frames. WM_EXITSIZEMOVE always flushes the final size.
         InvalidateRect(hwnd,nullptr,FALSE);
-        if(IsWindowVisible(hwnd))RedrawWindow(hwnd,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+        if(IsWindowVisible(hwnd)&&(!a->resizing||drag_frame_due(*a)))
+            RedrawWindow(hwnd,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
     }
     return 0;
 }
@@ -4382,9 +4383,9 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(a->dragging){a->dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
         if(a->status)layout(hwnd,*a);InvalidateRect(hwnd,nullptr,FALSE);return 0;
     case WM_MOVE:update_display_mode(hwnd,*a);break;
-    case WM_ENTERSIZEMOVE:a->resizing=true;a->clear_graph_hover();break;
+    case WM_ENTERSIZEMOVE:a->next_drag_visual={};a->resizing=true;a->clear_graph_hover();break;
     case WM_EXITSIZEMOVE:
-        a->resizing=false;
+        a->resizing=false;a->next_drag_visual={};
         if(!IsIconic(hwnd))RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW|RDW_NOERASE);
         break;
     case WM_SIZE:return editor_size(hwnd,a,wp);

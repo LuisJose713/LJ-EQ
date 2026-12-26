@@ -47,6 +47,9 @@ public:
         if(auto expanded=acquire(reference,bw,bh))return expanded;
         return acquire(reference,w,h);
     }
+    // Bind Direct2D to the same allocation across adjacent resize steps.
+    // Only the visible client rectangle is copied to the paint DC.
+    RECT bounds() const noexcept {return {0,0,width,height};}
     HDC acquire(HDC reference,int w,int h) noexcept {
         // Cap a single buffer at roughly 128 MiB for extreme virtual displays.
         if(!reference||w<=0||h<=0||static_cast<unsigned long long>(w)*h>33554432ull)return nullptr;

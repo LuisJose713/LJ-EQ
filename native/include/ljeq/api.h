@@ -159,6 +159,10 @@ typedef struct ljeq_playback_v1 {
 } ljeq_playback_v1;
 LJEQ_API int32_t ljeq_create_playback(uint32_t rate, uint32_t channels, const ljeq_playback_v1* profile, uint64_t revision, ljeq_engine** out);
 LJEQ_API int32_t ljeq_submit_playback(ljeq_engine* engine, const ljeq_playback_v1* profile, uint64_t revision);
+/* Nonnegative playback attenuation in dB, applied to active banks only.
+   Submitted with the filter revision, independent of the saved preamp. */
+LJEQ_API int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_playback_v1* profile,uint64_t revision,double trim_db,ljeq_engine** out);
+LJEQ_API int32_t ljeq_submit_playback_trimmed(ljeq_engine* engine,const ljeq_playback_v1* profile,uint64_t revision,double trim_db);
 /* Most recent revision whose DSP transition has completed on a nonempty PCM
    block. Zero before processing, or for untagged settings. Does not confirm
    physical playback or compensate for any enabled lookahead delay. */

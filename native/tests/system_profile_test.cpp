@@ -73,6 +73,11 @@ int main(){
     check(lr.find("Gain -9.000000000000")<lr.find("Channel: R\r\n"),"left filter scoped");
     check(lr.find("Gain 6.000000000000")>lr.find("Channel: R\r\n")&&lr.find("Gain 6.000000000000")!=lr.npos,"right filter scoped");
     check(lr.find("Copy:")==lr.npos,"LR has no matrix");
+    const auto protected_lr=ljeq::safe_system_profile(split,48000,2,device,ljeq::ApoStage::post_mix,37.);
+    check(protected_lr.find("Preamp: -40.000000000000")!=lr.npos&&
+          protected_lr.find("Preamp: -44.000000000000")!=lr.npos,"runtime trim preserves relative gain");
+    check(ljeq::safe_system_profile(split,48000,2,device,ljeq::ApoStage::post_mix,-1.)==
+          ljeq::system_profile_header,"reject gain through trim");
     split.domain=LJEQ_EQ_MS;
     const auto ms=ljeq::system_profile(split,48000,2,device);
     check(ms.find("Copy: L=0.5*L+0.5*R R=0.5*L+-0.5*R")<ms.find("Channel: L\r\n"),"encode before filters");

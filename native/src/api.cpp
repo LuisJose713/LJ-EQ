@@ -52,11 +52,19 @@ bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,c
     out=p;return true;
 }
 bool prepare_playback(const ljeq_playback_v1* p,uint32_t rate,uint32_t channels,
-                      uint64_t revision,ljeq::PlaybackPacket& packet) noexcept {
+                      uint64_t revision,ljeq::PlaybackPacket& packet,double trim_db=0) noexcept {
+    if(!std::isfinite(trim_db)||trim_db<0||trim_db>LJEQ_MAX_BANDS*LJEQ_MAX_BAND_GAIN_DB+2.)return false;
     if(!p||p->struct_size!=sizeof(*p)||(channels!=1&&channels!=2))return false;
     if(p->domain){
         if(channels!=2||!convert_split(rate,p->domain,&p->first,&p->second,packet.filters))return false;
     }else if(!convert(&p->first,rate,packet.filters))return false;
+    // Same revision and crossfade as the filters. No gain computation on
+    // the render thread and no change to the v1 profile or bypass contract.
+    if(trim_db>0){
+        const double gain=std::pow(10.,-trim_db/20.);
+        if(!p->first.bypass)packet.filters.gain*=gain;
+        if(p->domain&&!p->second.bypass)packet.filters.second_gain*=gain;
+    }
     packet.filters.revision=revision;
     for(unsigned i=0;i<LJEQ_DYNAMIC_SLOTS;++i){
         const auto& b=p->dynamic_bands[i];
@@ -149,10 +157,13 @@ int32_t ljeq_create_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* 
     return make_engine(rate,2,p,out);
 }
 int32_t ljeq_create_playback(uint32_t rate,uint32_t channels,const ljeq_playback_v1* p,uint64_t revision,ljeq_engine** out){
+    return ljeq_create_playback_trimmed(rate,channels,p,revision,0,out);
+}
+int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_playback_v1* p,uint64_t revision,double trim_db,ljeq_engine** out){
     if(!out)return LJEQ_INVALID;
     *out=nullptr;
     ljeq::PlaybackPacket initial{};
-    if(!revision||!prepare_playback(p,rate,channels,revision,initial))return LJEQ_INVALID;
+    if(!revision||!prepare_playback(p,rate,channels,revision,initial,trim_db))return LJEQ_INVALID;
 #if !defined(LJEQ_STATIC_API)
     std::unique_ptr<ljeq::PlaybackControl> playback(new(std::nothrow) ljeq::PlaybackControl{});
     if(!playback)return LJEQ_NO_MEMORY;
@@ -191,9 +202,12 @@ int32_t ljeq_bind_native_playback(ljeq_engine* e,const ljeq_playback_v1& profile
 }
 #endif
 int32_t ljeq_submit_playback(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision){
+    return ljeq_submit_playback_trimmed(e,p,revision,0);
+}
+int32_t ljeq_submit_playback_trimmed(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision,double trim_db){
     if(!e||!e->playback||revision<=e->playback->submitted)return LJEQ_INVALID;
     ljeq::PlaybackPacket next{};
-    if(!prepare_playback(p,e->rate,e->channels,revision,next))return LJEQ_INVALID;
+    if(!prepare_playback(p,e->rate,e->channels,revision,next,trim_db))return LJEQ_INVALID;
     e->playback->mailbox.push(next);
     e->playback->submitted=revision;
     return LJEQ_OK;

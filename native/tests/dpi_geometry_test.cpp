@@ -18,6 +18,17 @@ int main(){
     check(response_samples(1920)==1921&&response_samples(3840)==3841&&response_samples(7680)==4096);
     check(response_samples(1000)==response_samples(1010));
     check(response_samples(DpiGeometry{192}.px(1800))==3713);
+    unsigned cached=response_samples(800),changes=0,baseline=0,previous=cached;
+    for(unsigned width=801;width<=3840;++width){
+        const auto next=curve_samples_for_frame(width,true,true,cached);
+        const auto full=response_samples(width);
+        changes+=next!=cached;baseline+=full!=previous;
+        cached=next;previous=full;
+    }
+    check(!changes&&baseline==23);
+    check(curve_samples_for_frame(3840,false,true,cached)==3841);
+    check(curve_samples_for_frame(3840,true,false,cached)==3841);
+    check(curve_samples_for_frame(800,true,true,0)==response_samples(800));
     for(unsigned hz:{24u,30u,50u,60u,75u,90u,100u,120u,144u,165u,180u,200u,240u})
         check(display_paint_hz(hz)==hz&&std::abs(display_paint_interval_ms(hz)*hz-1000.)<1e-9);
     check(display_paint_hz(0)==60&&display_paint_hz(1)==60&&display_paint_hz(360)==240);

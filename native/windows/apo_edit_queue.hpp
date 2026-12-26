@@ -13,6 +13,7 @@ class ApoEditQueue {
         uint32_t domain;
         ljeq_settings_v1 first,second;
         std::optional<wire::NativeBands> dynamic;
+        RoomMix room;
     };
     EndpointProfilePublisher publisher;
     std::optional<Edit> pending;
@@ -20,7 +21,7 @@ class ApoEditQueue {
     unsigned attempts=0;
     bool attempted=false;
     HRESULT last=E_PENDING;
-    // Laboratory CAPX control budget; external Equalizer APO is unchanged.
+    // CAPX control budget for the native endpoint.
     static constexpr uint64_t interval_ms=30,retry_ms=250;
     static constexpr unsigned max_attempts=3;
     static bool transient(HRESULT hr) noexcept {
@@ -36,8 +37,9 @@ public:
     bool has_pending()const noexcept{return pending.has_value();}
     static bool valid_edit(unsigned rate,unsigned channels,uint32_t domain,
                            const ljeq_settings_v1& first,const ljeq_settings_v1& second,
-                           const std::optional<wire::NativeBands>& dynamic={}) noexcept {
+                           const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}) noexcept {
         Prepared a{},b{};wire::StereoBytes bytes{};
+        if(room!=RoomMix{}&&(!dynamic||!room.valid()||!room_supported(channels,domain,first,second)))return false;
         return (!dynamic||wire::valid_native_bands(*dynamic,rate))&&(channels==1||channels==2)&&(!domain||channels==2)&&
            EditorModel::coefficients(first,rate,a)&&(!domain||EditorModel::coefficients(second,rate,b))&&
            wire::encode_stereo(domain,first,second,1,bytes)!=0;
@@ -45,9 +47,9 @@ public:
     // Validate before replacing the last valid pending profile.
     bool enqueue(unsigned rate,unsigned channels,uint32_t domain,
                  const ljeq_settings_v1& first,const ljeq_settings_v1& second,
-                 const std::optional<wire::NativeBands>& dynamic={}) noexcept {
-        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second,dynamic))return false;
-        pending=Edit{++requested,rate,channels,domain,first,second,dynamic};
+                 const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}) noexcept {
+        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second,dynamic,room))return false;
+        pending=Edit{++requested,rate,channels,domain,first,second,dynamic,room};
         // A new slider position must not bypass the active retry backoff.
         // Preserve the attempt budget while replacing an in-flight edit.
         last=E_PENDING;return true;
@@ -70,7 +72,7 @@ public:
         if(!due(now))return S_FALSE;
         attempted=true;last_attempt=now;++attempts;
         const auto& edit=*pending;
-        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second,edit.dynamic));
+        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second,edit.dynamic,edit.room));
         if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
         else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;publisher.release_writer();}
         return last;

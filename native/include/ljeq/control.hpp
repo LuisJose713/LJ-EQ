@@ -52,6 +52,7 @@ public:
 // Owned by desktop playback or embedded in the native APO. The producer never edits
 // consumer scratch or the current bank. All filters arrive in one exchange.
 struct PlaybackPacket {
+    RoomMix room{};
     Prepared filters{};
     std::array<DynamicEq::PreparedBand,LJEQ_DYNAMIC_SLOTS> bands{};
 };
@@ -60,6 +61,8 @@ struct PlaybackControl {
     std::uint64_t submitted=0; // producer only
     PlaybackPacket incoming{}; // audio thread only
 #if defined(LJEQ_STATIC_API)
+    SpatialRoom spatial{48000};
+    RoomMix room{};
     // Temporary linked EQ has its own mailbox. Never let an audition replace
     // an unconsumed persistent edit. Restore from prepared filters on expiry.
     struct Preview { Prepared filters{}; unsigned frames=0; };
@@ -116,6 +119,7 @@ public:
         // reappear after reset. Acknowledge only on the first real PCM block.
         state.mailbox.clear();
 #if defined(LJEQ_STATIC_API)
+        state.spatial.configure(initial.filters.rate);state.room=initial.room;
         state.preview.clear();state.saved=initial.filters;
         state.remaining=0;state.auditioning=false;
 #endif
@@ -127,6 +131,8 @@ public:
     bool process(float* samples,std::size_t frames,PlaybackControl* playback=nullptr) noexcept {
         // Empty callbacks cannot advance PCM or acknowledge a revision.
         if(!samples||!frames)return false;
+        SpatialRoom* spatial=nullptr;
+        RoomMix target{};
         if(playback){
             // The static fade lasts at least as long as each dynamic fade.
             // Never acknowledge an edit while any part of it is still queued.
@@ -139,7 +145,12 @@ public:
                 std::uint32_t changes=0;
                 for(std::size_t i=0;i<p.bands.size();++i)
                     if(p.bands[i]!=playback->active[i])changes|=1u<<i;
-                if(begin_edit(p.filters,changes!=0)&&changes){
+                bool fade=changes!=0;
+#if defined(LJEQ_STATIC_API)
+                fade=fade||playback->room!=p.room;
+                playback->room=p.room;
+#endif
+                if(begin_edit(p.filters,fade)&&changes){
                     for(std::size_t i=0;i<p.bands.size();++i){
                         if(!(changes&(1u<<i)))continue;
                         engine.offer_dynamic(p.bands[i]);
@@ -160,6 +171,8 @@ public:
                 if(playback->auditioning&&!playback->remaining&&begin_edit(playback->saved))
                     playback->auditioning=false;
             }
+            target=playback->room;
+            if(target!=RoomMix{}||!playback->spatial.dry())spatial=&playback->spatial;
             if(playback->remaining)
                 playback->remaining=frames>=playback->remaining?0:playback->remaining-static_cast<unsigned>(frames);
 #endif
@@ -175,7 +188,7 @@ public:
             }
         }
         const bool was_transitioning=engine.transitioning();
-        const bool clipped=engine.process(samples,frames,playback!=nullptr);
+        const bool clipped=engine.process(samples,frames,playback!=nullptr,spatial,target);
         if(frames&&samples&&!engine.transitioning()){
             if(was_transitioning)current_revision=transition_revision;
             processed_revision.store(current_revision,std::memory_order_release);

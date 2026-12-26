@@ -50,7 +50,14 @@ Escuchar por la salida predeterminada de Windows
    Solo si ya está configurado el APO propio y se confirma su aislamiento
    podrás iniciar la prueba. La medición por sí sola no confirma el efecto.
 3. La prueba de señal procesa PCM en memoria y no envía audio al equipo.
-   Solo, Espacio para audífonos y la mezcla 5.1 están pendientes.
+4. Con la prueba del APO propio activa, EQ enlazado y acceso temporal
+   de Windows, Solo aísla una banda durante cinco segundos de audio.
+   Pulsa Volver para cancelar. Bass Boost y Fidelidad usan el mismo
+   canal temporal para escuchar los ajustes antes de guardarlos.
+5. En estéreo, Audio > Espacio para audífonos ofrece Estudio, Amplio y
+   Sala. Apagado conserva la señal sin reflexiones. La mezcla se guarda
+   junto con la curva del dispositivo y queda suspendida en bypass.
+   El efecto parte de dos canales. La entrada 5.1 sigue pendiente.
 
 Graves adaptativos
 

@@ -203,7 +203,8 @@ Esta protección actúa sobre las muestras digitales. Los picos entre muestras r
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
 - En la prueba nativa con EQ enlazado y acceso CAPX volátil, mover Bass Boost o Fidelidad solicita cinco segundos de escucha por ajuste. Original permite comparar. Cancelar pide volver al perfil anterior. El motor vuelve automáticamente al perfil guardado al vencer el tiempo de audio, con una transición suave. Aplicar guarda la curva. Si Windows no ofrece acceso temporal, se conserva la edición gráfica.
 - **Solo** aísla la banda seleccionada durante cinco segundos en la misma ruta temporal. Usa un paso de banda para campanas y paso bajo o alto para estantes. Mantiene el preamplificador y añade 12 dB de atenuación. Pulsa **Volver** para terminar antes. Cambiar el perfil invalida la prueba.
-- Espacio para audífonos y mezcla 5.1 quedan pendientes de integración.
+- **Audio → Espacio para audífonos** permite elegir Apagado, Estudio, Amplio o Sala con el APO propio en estéreo. Estudio mezcla parte de cada canal en el oído contrario con un retardo corto. Amplio y Sala añaden reflexiones. La mezcla arranca apagada y se conserva con la curva de la salida en CAPX. Se suspende al usar bypass o una ruta incompatible. El limitador sigue protegiendo ambos canales después del efecto.
+- El espacio parte de una señal estéreo. La entrada discreta 5.1 sigue pendiente. Los perfiles anteriores se leen sin activar el efecto. Actualiza el APO y Studio juntos para usar los perfiles con espacio.
 
 Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.
 

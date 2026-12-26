@@ -17,6 +17,7 @@
 #include "system_usage.hpp"
 #include "default_output.hpp"
 #include <ljeq/playback_headroom.hpp>
+#include <ljeq/spatial_room.hpp>
 #include "update_check.hpp"
 #include "studio_resources.h"
 #include "studio_message.hpp"
@@ -84,8 +85,10 @@ constexpr UINT mixer_cmd=6345,tone_cmd=6346;
 static_assert(studio_ui::exit_studio!=tone_cmd&&studio_ui::exit_studio!=mixer_cmd&&tone_cmd!=mixer_cmd);
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
-constexpr UINT adaptive_bass_base=6370,room_cmd=6395,night_base=6396;
-static_assert(room_cmd!=studio_ui::exit_studio);
+constexpr UINT adaptive_bass_base=6370,room_cmd=6392,night_base=6396;
+constexpr std::array<ljeq::RoomMix,4> room_levels{{{},{35,0,0},{42,28,12},{55,45,40}}};
+constexpr std::array<const wchar_t*,room_levels.size()> room_names{L"Apagado",L"Estudio",L"Amplio",L"Sala"};
+static_assert(room_cmd>studio_ui::exit_studio&&room_cmd+room_levels.size()<=night_base);
 static_assert(scene_base+scene_count<=adaptive_bass_base&&adaptive_bass_base+ljeq::adaptive_bass_names.size()<=room_cmd);
 static_assert(ljeq::adaptive_bass_start+2<=ljeq::night_start&&night_base+ljeq::night_names.size()<=6400);
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
@@ -547,6 +550,7 @@ struct App {
     std::unique_ptr<ljeq::windows::StudioNativeRoute> native_route;
     bool native_lab_failed=false;
 #endif
+    std::optional<ljeq::RoomMix> room_mix;
     bool background_services=true,system_dirty=true,native_lab=false;
     const wchar_t* monitor_label=L"Buscando salida";
     bool minimized=false;
@@ -651,7 +655,7 @@ bool install_main_menu(HWND hwnd,App& a){
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&
-        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&AppendMenuW(audio,MF_STRING|MF_GRAYED,room_cmd,L"Espacio para audífonos · Pendiente")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -659,6 +663,10 @@ bool install_main_menu(HWND hwnd,App& a){
         (!a.advisor_visible||(separate(tools)&&item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok)ok=AppendMenuW(file,MF_SEPARATOR,0,nullptr)&&item(file,studio_ui::exit_studio,L"Salir de LJ-EQ");
+    if(ok){
+        auto room=group(audio,L"Espacio para audífonos");ok=room!=nullptr;
+        for(unsigned i=0;ok&&i<room_names.size();++i)ok=item(room,room_cmd+i,room_names[i]);
+    }
     if(ok){
         auto bass=group(audio,L"Graves adaptativos");ok=bass!=nullptr;
         for(unsigned i=0;ok&&i<ljeq::adaptive_bass_names.size();++i)
@@ -1229,7 +1237,12 @@ void submit_system_profile(App& a){
         return;
     }
     if(a.domain&&current.channels!=2)return;
-    if(a.native_route->submit(current.id,current.rate,current.channels,advanced(a)))
+    const auto profile=advanced(a);
+    if(!a.room_mix&&a.native_report&&a.native_requested.matches(current))
+        a.room_mix=a.native_report->stored_room;
+    const auto room=ljeq::room_supported(current.channels,profile.domain,profile.first,profile.second)?
+        a.room_mix.value_or(ljeq::RoomMix{}):ljeq::RoomMix{};
+    if(a.native_route->submit(current.id,current.rate,current.channels,profile,room))
         a.system_dirty=false;
 #else
     (void)a;
@@ -3365,6 +3378,7 @@ void monitor_tick(HWND hwnd,App& a){
         cancel_audio_probe(a);cancel_solo(a);
         clear_spectrum_hold(hwnd,a);
         if(m.id!=a.output_id&&!m.id.empty())notify_editor(hwnd,a,L"Salida de Windows detectada");
+        a.room_mix.reset();
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;
@@ -3805,6 +3819,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 for(unsigned i=0;i<ljeq::adaptive_bass_names.size();++i)
                     CheckMenuItem(menu,first+i,MF_BYCOMMAND|(level==i?MF_CHECKED:MF_UNCHECKED));
             }
+            if(first==room_cmd){
+                const auto mix=a->room_mix.value_or(ljeq::RoomMix{});
+                for(unsigned i=0;i<room_levels.size();++i)
+                    CheckMenuItem(menu,first+i,MF_BYCOMMAND|(mix==room_levels[i]?MF_CHECKED:MF_UNCHECKED));
+            }
             if(first==night_base){
                 const auto level=ljeq::night_level(a->dynamic);
                 for(unsigned i=0;i<ljeq::night_names.size();++i)
@@ -4193,8 +4212,29 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                 L" · Perfil nativo sin verificación audible":L" · Solo perfil, APO propio pendiente";
             SetWindowTextW(a->status,message.c_str());notify_editor(hwnd,*a,message.c_str());return 0;
         }
-        if(id==room_cmd&&!lp){
-            notify_editor(hwnd,*a,L"El efecto de sala aún no está disponible en el APO propio",true);return 0;
+        if(id>=room_cmd&&id<room_cmd+room_levels.size()&&!lp){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+            const auto level=id-room_cmd;
+            const auto profile=advanced(*a);
+            if(a->solo||a->audio_probe||a->session.running()||
+               (level&&!ljeq::room_supported(a->output_channels,profile.domain,profile.first,profile.second))){
+                notify_editor(hwnd,*a,L"Activa la EQ estéreo y termina Solo o la prueba de señal",true);return 0;
+            }
+            if(a->native_lab&&a->native_route&&!a->native_lab_failed&&a->native_route->snapshot().running){
+                const auto previous=a->room_mix;
+                a->room_mix=room_levels[level];a->system_dirty=true;submit_system_profile(*a);
+                if(a->system_dirty){
+                    a->room_mix=previous;
+                    notify_editor(hwnd,*a,L"No se pudo enviar el espacio. Revisa la salida de audio.",true);
+                }else{
+                    std::wstring message=L"Espacio para audífonos · ";
+                    message+=room_names[level];message+=L" · Enviado al control nativo";
+                    notify_editor(hwnd,*a,message.c_str());
+                }
+                return 0;
+            }
+#endif
+            notify_editor(hwnd,*a,L"Abre Audio → Ruta de audio para comprobar el APO propio de esta salida",true);return 0;
         }
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();

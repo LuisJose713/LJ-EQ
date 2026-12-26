@@ -491,6 +491,9 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
     // Report the exact settings the host would latch at its next format lock,
     // without mistaking persisted CAPX values for an active audio effect.
     if(static_valid){
+        result.stored_room=profile.room;
+        out<<L"Stored headphone mix (front/rear/room): "<<profile.room.front<<L"/"
+           <<profile.room.rear<<L"/"<<profile.room.room<<L" % (playback unverified).\n";
         ljeq::windows::AdvancedProfile advanced{};
         const auto status=ljeq::windows::read_advanced_property(store.Get(),wire_id,mix.rate,advanced);
         report(out,L"Advanced profile read",status);

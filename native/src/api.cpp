@@ -177,7 +177,7 @@ int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_
     (*out)->owned_playback=std::move(playback);
     (*out)->playback=(*out)->owned_playback.get();
 #endif
-    // Cable playback can use the native bounded replay policy as well.
+    // Use the same bounded replay policy for the playback API.
     // Only catch up faster when the cascade fits the same work budget.
     (*out)->control.enable_native_adaptive_replay();
     (*out)->control.initialize_playback(*(*out)->playback,initial);
@@ -215,10 +215,12 @@ int32_t ljeq_preview_native(ljeq_engine* e,const ljeq_settings_v1* curve,uint64_
 // engine. Zero is reserved for a neutral startup without a CAPX revision.
 // Reset reuses those same pages and discards pending audio and control state.
 int32_t ljeq_bind_native_playback(ljeq_engine* e,const ljeq_playback_v1& profile,
-                                  uint64_t revision,bool reset,double trim_db) noexcept {
+                                  uint64_t revision,bool reset,double trim_db,ljeq::RoomMix room) noexcept {
     if(!e||e->spectrum||e->loudness||bool(e->playback)!=reset)return LJEQ_INVALID;
     ljeq::PlaybackPacket initial{};
     if(!prepare_playback(&profile,e->rate,e->channels,revision,initial,trim_db))return LJEQ_INVALID;
+    if(!room.valid()||(room!=ljeq::RoomMix{}&&!ljeq::room_supported(e->channels,profile.domain,profile.first,profile.second)))return LJEQ_INVALID;
+    initial.room=room;
     // Format negotiation created the engine with the raw coefficients.
     // Install the protected gain before the first frame as well as on reset.
     if(!e->control.reset(initial.filters,e->channels))return LJEQ_INVALID;
@@ -232,14 +234,24 @@ int32_t ljeq_bind_native_playback(ljeq_engine* e,const ljeq_playback_v1& profile
 int32_t ljeq_submit_playback(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision){
     return ljeq_submit_playback_trimmed(e,p,revision,0);
 }
-int32_t ljeq_submit_playback_trimmed(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision,double trim_db){
+static int32_t submit_packet(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision,double trim_db,ljeq::RoomMix room) noexcept {
     if(!e||!e->playback||revision<=e->playback->submitted)return LJEQ_INVALID;
     ljeq::PlaybackPacket next{};
     if(!prepare_playback(p,e->rate,e->channels,revision,next,trim_db))return LJEQ_INVALID;
+    if(!room.valid()||(room!=ljeq::RoomMix{}&&!ljeq::room_supported(e->channels,p->domain,p->first,p->second)))return LJEQ_INVALID;
+    next.room=room;
     e->playback->mailbox.push(next);
     e->playback->submitted=revision;
     return LJEQ_OK;
 }
+int32_t ljeq_submit_playback_trimmed(ljeq_engine* e,const ljeq_playback_v1* p,uint64_t revision,double trim_db){
+    return submit_packet(e,p,revision,trim_db,{});
+}
+#if defined(LJEQ_STATIC_API)
+int32_t ljeq_submit_native_playback(ljeq_engine* e,const ljeq_playback_v1& p,uint64_t revision,double trim_db,ljeq::RoomMix room) noexcept {
+    return submit_packet(e,&p,revision,trim_db,room);
+}
+#endif
 void ljeq_destroy(ljeq_engine* e){destroy_engine(e);}
 int32_t ljeq_check_format(const ljeq_engine* e,uint32_t rate,uint32_t channels){
     return e&&e->rate==rate&&e->channels==channels?LJEQ_OK:LJEQ_INVALID;

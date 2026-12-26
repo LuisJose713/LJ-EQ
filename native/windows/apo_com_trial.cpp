@@ -291,7 +291,7 @@ public:
             if(FAILED(hr))return hr;
         }
         if(system_host){
-            const auto rc=adapter.bind_native(startup_sequence);
+            const auto rc=adapter.bind_native(startup_sequence,startup.room);
             if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
         }else if(const auto sequence=control.accepted_sequence()){
             const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);
@@ -380,7 +380,7 @@ public:
         }
         (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::NativeProfile& candidate){
             const auto& bands=candidate.dynamic?*candidate.dynamic:dynamic_bands;
-            const auto rc=adapter.submit_native(candidate.domain,candidate.first,candidate.second,bands,candidate.sequence);
+            const auto rc=adapter.submit_native(candidate.domain,candidate.first,candidate.second,bands,candidate.sequence,candidate.room);
             if(rc==LJEQ_OK){settings=candidate.first;second=candidate.second;domain=candidate.domain;}
             return rc;
         });

@@ -45,8 +45,76 @@ void codec(const ljeq_settings_v1& flat){
     msg.first.count=msg.second.count=LJEQ_MAX_BANDS;
     msg.dynamic->fill(reduction);
     const std::u16string longest(endpoint_limit,u'X');
-    require(encode_native(longest,msg,buf)==buf.size()&&decode_native(buf,longest,out)&&
+    const auto dry=encode_native(longest,msg,buf);
+    require(dry+4==buf.size()&&decode_native(std::span(buf).first(dry),longest,out)&&out.room==RoomMix{},"v1 dry");
+    msg.room={100,78,33};
+    require(encode_native(longest,msg,buf)==buf.size()&&decode_native(buf,longest,out)&&out.room==msg.room&&
             out.dynamic->at(0).enabled&&out.dynamic->at(15).enabled&&out.domain==LJEQ_EQ_MS,"maximum packet");
+}
+void room_codec(const ljeq_settings_v1& flat){
+    using namespace wire;
+    NativeProfile msg{19,0,flat,flat},out{};
+    NativeBytes buf{};
+    msg.room={35,0,0};
+    require(!encode_native(id,msg,buf),"room needs explicit bank");
+    msg.dynamic.emplace();
+    msg.first.bypass=1;require(!encode_native(id,msg,buf),"room bypass");
+    msg.first.bypass=0;msg.room.rear=101;
+    require(!encode_native(id,msg,buf),"room bounds");
+    msg.room={42,28,12};msg.dynamic->at(15)=reduction;
+    const auto n=encode_native(id,msg,buf);
+    auto data=std::span(buf).first(n);
+    require(n&&decode_native(data,id,out)&&out.room==msg.room&&out.dynamic->at(15).enabled,"room plus dynamics");
+    for(std::size_t i=0;i<n;++i){
+        require(!decode_native(data.first(i),id,out),"truncated room");
+        buf[i]^=1;require(!decode_native(data,id,out),"corrupt room");buf[i]^=1;
+    }
+    for(unsigned invalid:{0u,101u,101u<<8,101u<<16,1u<<24}){
+        std::size_t at=n-checksum-native_band_bytes-4;
+        put(data,at,invalid,4);
+        at=n-checksum;const auto sum=crc(data.first(at));put(data,at,sum,4);
+        require(!decode_native(data,id,out)&&out.room==msg.room,"invalid mix with valid checksum");
+    }
+}
+void room_audio(unsigned rate,const ljeq_settings_v1& flat){
+    DirectEffect host;
+    constexpr unsigned frames=64;
+    constexpr RoomMix full{100,100,100};
+    require(host.lock(rate,1,frames,flat)==LJEQ_OK&&host.bind_native(1,full)==LJEQ_INVALID,"mono room");
+    host.unlock();
+    require(host.lock(rate,2,frames,flat)==LJEQ_OK&&host.bind_native(1)==LJEQ_OK,"room bind");
+    auto bypass=flat;bypass.bypass=1;
+    require(host.submit_native(0,bypass,flat,{},2,full)==LJEQ_INVALID&&
+        host.submit_native(0,flat,flat,{},2,{0,101,0})==LJEQ_INVALID,"invalid mix unchanged");
+    std::array<float,frames*2> in{},out{};
+    uint64_t revision=0;
+    const auto process=[&](){
+        require(host.process(in,out,frames).status==LJEQ_OK&&
+                host.processed_revision(revision)==LJEQ_OK,"room PCM");
+        for(float x:out)require(std::isfinite(x)&&std::abs(x)<=1,"room bounded");
+    };
+    const unsigned blocks=rate/frames/10+1;
+    process();require(revision==1,"dry startup");
+    require(host.submit_native(0,flat,flat,{},2,full)==LJEQ_OK,"enable mix");
+    process();require(revision==1,"early room acknowledgement");
+    for(unsigned i=0;i<blocks;++i)process();
+    require(revision==2,"room acknowledged");
+    in[0]=1;process();in[0]=0;
+    require(std::abs(out[0]-float(1/2.12))<1e-6,"room normalized");
+    const auto arrival=unsigned(.00032*rate+.5);
+    for(unsigned i=0;i<arrival;++i)require(out[2*i+1]==0,"early crossfeed");
+    require(out[2*arrival+1]>.005f,"crossfeed");
+    require(host.reset()==LJEQ_OK,"reset wet");
+    for(unsigned i=0;i<blocks;++i){process();require(out==in,"room tail after reset");}
+    in[0]=1;process();require(out[2*arrival+1]>.005f&&revision==2,"wet restored");
+    for(unsigned i=0;i<frames;++i){in[i*2]=.95f;in[i*2+1]=-.875f;}
+    require(host.submit_native(0,bypass,flat,{},3)==LJEQ_OK,"bypass");
+    for(unsigned i=0;i<blocks;++i)process();
+    require(out==in&&revision==3,"dry bit exact");
+    require(host.submit_native(0,flat,flat,{},4,full)==LJEQ_OK&&
+            host.submit_native(0,flat,flat,{},5)==LJEQ_OK,"replace room edit");
+    for(unsigned i=0;i<blocks;++i){process();require(out==in,"obsolete reflections");}
+    require(revision==5,"room latest wins");
 }
 void rapid_left_edits(unsigned rate,const ljeq_settings_v1& flat){
     // Exercise the complete native mailbox, including edits queued while
@@ -428,9 +496,9 @@ void audio(unsigned rate,const ljeq_settings_v1& flat){
 }
 int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
-    codec(flat);
+    codec(flat);room_codec(flat);
     volatile_commands(flat);tone_preview(flat);system_response();
-    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})solo_audio(rate,flat);
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){solo_audio(rate,flat);room_audio(rate,flat);}
     for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){native_headroom(rate,flat);native_overload(rate,flat);}
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);

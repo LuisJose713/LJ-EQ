@@ -554,7 +554,22 @@ bool system_test(GetFactory get){
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
     notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
     ok=apo->Reset()==S_OK&&measure(-9,-9)&&ok;
+    // Identical channels have zero side signal. A rear-only mix therefore
+    // leaves exactly the tap normalization, also after a host reset.
+    m.sequence=3;m.first.preamp_db=0;m.dynamic.emplace();m.room={0,100,0};
+    if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
+    ljeq::wire::NativeProfile checked_room{};
+    if(startup_profile(store.Get(),primary_wire,48000,1,checked_room)!=E_INVALIDARG)return false;
+    notify->HandleNotification(&n);
+    const double room_db=-20*std::log10(1.44);
+    ok=measure(room_db,room_db)&&apo->Reset()==S_OK&&measure(room_db,room_db)&&ok;
+    m.sequence=4;m.room={};m.dynamic.reset();
+    if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
+    notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;
+    // Restore the revision-1 fixture for the separate publisher tests.
+    m.sequence=1;m.first.preamp_db=-12;
+    if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
     notify->HandleNotification(&n); // unlocked: ignored
     ok=cfg->LockForProcess(1,ins,1,outs)==S_OK&&measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;

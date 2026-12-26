@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/smooth_transition.hpp>
+#include <ljeq/spatial_room.hpp>
 #include <array>
 #include <ljeq/api.h>
 #include <cmath>
@@ -297,7 +298,8 @@ public:
         }
         changing=true;return true;
     }
-    bool process(float* samples,std::size_t frames,bool combined_profile=false) noexcept {
+    bool process(float* samples,std::size_t frames,bool combined_profile=false,
+                 SpatialRoom* spatial=nullptr,RoomMix mix_target={}) noexcept {
         if(!channels||!samples)return false;
         bool over=false;block_min_gain=1;
         for(std::size_t f=0;f<frames;++f){
@@ -324,6 +326,7 @@ public:
             // Keep nonfinite dynamic-EQ output out of limiter history and gain state.
             for(double& sample:routed)if(!std::isfinite(sample)){sample=0;over=true;}
             if(channels==1)routed[1]=0;
+            else if(spatial)spatial->process_pair(routed[0],routed[1],mix_target,!replay_pending);
             if(use_guard)guard.process(routed[0],routed[1]);
             else if(use_lookahead)lookahead.process(routed[0],routed[1]);
             else limiter.process(routed[0],routed[1]);

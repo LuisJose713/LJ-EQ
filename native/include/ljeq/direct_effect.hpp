@@ -12,9 +12,11 @@ int32_t ljeq_reset_resident(ljeq_engine*,uint32_t,const ljeq_settings_v1*,const 
 #endif
 #if defined(LJEQ_STATIC_API)
 #include <ljeq/playback_headroom.hpp>
+#include <ljeq/spatial_room.hpp>
 int32_t ljeq_preview_native(ljeq_engine*,const ljeq_settings_v1*,uint64_t,double) noexcept;
 int32_t ljeq_solo_native(ljeq_engine*,const ljeq_settings_v1&,uint64_t,unsigned) noexcept;
-int32_t ljeq_bind_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,bool,double) noexcept;
+int32_t ljeq_bind_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,bool,double,ljeq::RoomMix) noexcept;
+int32_t ljeq_submit_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,double,ljeq::RoomMix) noexcept;
 #endif
 
 namespace ljeq {
@@ -31,6 +33,7 @@ class DirectEffect {
     std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS> dynamic_bands{};
 #if defined(LJEQ_STATIC_API)
     bool native_mode=false;
+    RoomMix accepted_room{};
     double accepted_trim_db=0;
     using Bands=std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>;
     static ljeq_playback_v1 packet(uint32_t domain,const ljeq_settings_v1& a,
@@ -44,14 +47,14 @@ class DirectEffect {
     double native_trim(const ljeq_playback_v1& p) const noexcept {
         return playback_attenuation(p.first,p.domain?&p.second:nullptr,rate);
     }
-    int32_t initialize_native(uint64_t revision,bool resetting) noexcept {
+    int32_t initialize_native(uint64_t revision,bool resetting,RoomMix room) noexcept {
         const auto p=packet(last_domain,last,last_second,dynamic_bands);
         // A reset reuses the most recently accepted revision, even when
         // PCM has not drained its mailbox. Avoid another frequency sweep.
         const double trim=resetting?accepted_trim_db:native_trim(p);
-        const auto rc=ljeq_bind_native_playback(engine,p,revision,resetting,trim);
+        const auto rc=ljeq_bind_native_playback(engine,p,revision,resetting,trim,room);
         if(rc!=LJEQ_OK)return rc;
-        accepted_trim_db=trim;
+        accepted_trim_db=trim;accepted_room=room;
         // Keep the selected intersample guard and its latency. Otherwise
         // catch transient overs at full scale with stereo-linked gain.
         // A neutral startup must pass in-range PCM, including +/-1, intact.
@@ -84,7 +87,7 @@ public:
         ljeq_destroy(engine);engine=nullptr;rate=channels=maximum=0;peak_enabled=spectrum_size=loudness_enabled=0;
         limiter_enabled=0;limiter_ceiling=-1;limiter_release=100;lookahead_ms=0;intersample=false;latest_control=false;dynamic_bands={};
 #if defined(LJEQ_STATIC_API)
-        native_mode=false;accepted_trim_db=0;
+        native_mode=false;accepted_trim_db=0;accepted_room={};
 #endif
     }
 #if defined(LJEQ_STATIC_API)
@@ -100,21 +103,21 @@ public:
         return ljeq_preview_native(engine,curve,base,curve?playback_attenuation(*curve,nullptr,rate):0.);
     }
     // System host only. Called after quiescent startup configuration.
-    int32_t bind_native(uint64_t revision) noexcept {
+    int32_t bind_native(uint64_t revision,RoomMix room={}) noexcept {
         if(native_mode||latest_control||limiter_enabled||peak_enabled)return LJEQ_INVALID;
-        const auto rc=initialize_native(revision,false);
+        const auto rc=initialize_native(revision,false,room);
         if(rc==LJEQ_OK){native_mode=true;last_revision=revision;}
         return rc;
     }
     int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,
-                          const Bands& bands,uint64_t revision) noexcept {
+                          const Bands& bands,uint64_t revision,RoomMix room={}) noexcept {
         if(!native_mode)return LJEQ_INVALID;
         const auto p=packet(domain,a,b,bands);
         const auto trim=native_trim(p);
-        const auto rc=ljeq_submit_playback_trimmed(engine,&p,revision,trim);
+        const auto rc=ljeq_submit_native_playback(engine,p,revision,trim,room);
         if(rc==LJEQ_OK){
             last=a;last_second=b;last_domain=domain;dynamic_bands=bands;
-            last_revision=revision;accepted_trim_db=trim;
+            last_revision=revision;accepted_trim_db=trim;accepted_room=room;
         }
         return rc;
     }
@@ -173,7 +176,7 @@ public:
     int32_t reset() noexcept {
         if(!engine)return LJEQ_INVALID;
 #if defined(LJEQ_STATIC_API)
-        if(native_mode)return initialize_native(last_revision,true);
+        if(native_mode)return initialize_native(last_revision,true,accepted_room);
 #endif
 #if defined(LJEQ_APO_RESIDENT_ENGINE)
         // Reuse the current locked region rather than requiring two engines

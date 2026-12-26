@@ -66,6 +66,10 @@ con Equilibrado. Los dos detectores enlazados en estéreo actúan a 42 y
 85 Hz cuando el grave se mantiene fuerte. Conservan la curva y el preamp.
 El ajuste inicial es Desactivado. Para quitarlo vuelve a elegir Desactivado.
 El bypass de los filtros estáticos deja la dinámica activa.
+En la prueba nativa, Audio > Bypass de efectos omite la EQ, el preamplificador,
+la dinámica, el balance, la anchura y el espacio de ambos canales. Conserva
+la protección de picos y su latencia. Verifica el estado guardado en Audio >
+Estado del audio y edición. Desmarca la opción para recuperar los efectos.
 
 La prueba PCM y el APO propio procesan los ajustes de dinámica.
 El modo usa las bandas dinámicas 11 y 12. Si tienes ajustes propios en

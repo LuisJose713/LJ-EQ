@@ -39,6 +39,7 @@ private:
         ljeq_settings_v1 first,second;
         std::optional<wire::NativeBands> dynamic;
         RoomMix room;
+        bool bypass_effects;
     };
     struct AdvancedEdit {
         uint64_t ticket;
@@ -77,7 +78,7 @@ private:
                         if(!edit&&!advanced&&!queue.has_pending())preview_edit=std::exchange(preview_mailbox,std::nullopt);
                     }
                     if(edit){
-                        if(!queue.enqueue(edit->rate,edit->channels,edit->domain,edit->first,edit->second,edit->dynamic,edit->room)){terminal=E_INVALIDARG;break;}
+                        if(!queue.enqueue(edit->rate,edit->channels,edit->domain,edit->first,edit->second,edit->dynamic,edit->room,edit->bypass_effects)){terminal=E_INVALIDARG;break;}
                         active_ticket=edit->ticket;active_submitted=edit->submitted;
                     }
                     if(!advanced&&!preview_edit&&!queue.due(GetTickCount64()))continue;
@@ -102,7 +103,7 @@ private:
                         }else if(!advanced&&resolved==S_OK&&device)newer=std::exchange(mailbox,std::nullopt);
                     }
                     if(newer){
-                        if(!queue.enqueue(newer->rate,newer->channels,newer->domain,newer->first,newer->second,newer->dynamic,newer->room)){terminal=E_INVALIDARG;break;}
+                        if(!queue.enqueue(newer->rate,newer->channels,newer->domain,newer->first,newer->second,newer->dynamic,newer->room,newer->bypass_effects)){terminal=E_INVALIDARG;break;}
                         active_ticket=newer->ticket;active_submitted=newer->submitted;
                     }
                     const auto commit_start=Clock::now();
@@ -175,14 +176,14 @@ public:
         return true;
     }
     bool submit(unsigned rate,unsigned channels,uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,
-                const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}){
-        if(!ApoEditQueue::valid_edit(rate,channels,domain,first,second,dynamic,room))return false;
+                const std::optional<wire::NativeBands>& dynamic={},RoomMix room={},bool bypass_effects=false){
+        if(!ApoEditQueue::valid_edit(rate,channels,domain,first,second,dynamic,room,bypass_effects))return false;
         {
             std::lock_guard lock(mutex);
             if(stopping||!latest.running||latest.requested==std::numeric_limits<uint64_t>::max()||
                latest.advanced_requested!=latest.advanced_stored)return false;
             preview_mailbox.reset();
-            mailbox=Edit{++latest.requested,Clock::now(),rate,channels,domain,first,second,dynamic,room};latest.status=E_PENDING;
+            mailbox=Edit{++latest.requested,Clock::now(),rate,channels,domain,first,second,dynamic,room,bypass_effects};latest.status=E_PENDING;
         }
         wake.notify_one();return true;
     }

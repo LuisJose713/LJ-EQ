@@ -81,7 +81,7 @@ namespace palette=studio_ui::palette;
 constexpr UINT count_id=100,list_id=101,kind_id=102,hz_id=103,gain_id=104,q_id=105,slope_id=106,enable_id=107,preamp_id=108,bypass_id=109,flat_id=111,preset_id=113,save_id=114,load_id=115,test_id=116,route_id=117,stereo_id=118,update_id=119,headroom_id=120,phase_id=121,domain_id=122,channel_id=123,dynamic_id=124,solo_id=125,gain_slider_id=126;
 constexpr UINT_PTR signal_timer=41,autosave_timer=42,system_timer=43,notice_timer=44;
 constexpr UINT curve_only_cmd=6342,overlay_cmd=6343;
-constexpr UINT mixer_cmd=6345,tone_cmd=6346;
+constexpr UINT mixer_cmd=6345,tone_cmd=6346,fx_bypass_cmd=6347;
 static_assert(studio_ui::exit_studio!=tone_cmd&&studio_ui::exit_studio!=mixer_cmd&&tone_cmd!=mixer_cmd);
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
@@ -551,6 +551,7 @@ struct App {
     bool native_lab_failed=false;
 #endif
     std::optional<ljeq::RoomMix> room_mix;
+    std::optional<bool> effects_bypass;
     bool background_services=true,system_dirty=true,native_lab=false;
     const wchar_t* monitor_label=L"Buscando salida";
     bool minimized=false;
@@ -655,6 +656,7 @@ bool install_main_menu(HWND hwnd,App& a){
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
         item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&
+        item(audio,fx_bypass_cmd,L"Bypass de efectos · Conservar protección")&&
         separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
@@ -1240,9 +1242,11 @@ void submit_system_profile(App& a){
     const auto profile=advanced(a);
     if(!a.room_mix&&a.native_report&&a.native_requested.matches(current))
         a.room_mix=a.native_report->stored_room;
+    if(!a.effects_bypass&&a.native_report&&a.native_requested.matches(current))
+        a.effects_bypass=a.native_report->stored_bypass;
     const auto room=ljeq::room_supported(current.channels,profile.domain,profile.first,profile.second)?
         a.room_mix.value_or(ljeq::RoomMix{}):ljeq::RoomMix{};
-    if(a.native_route->submit(current.id,current.rate,current.channels,profile,room))
+    if(a.native_route->submit(current.id,current.rate,current.channels,profile,room,a.effects_bypass.value_or(false)))
         a.system_dirty=false;
 #else
     (void)a;
@@ -1250,7 +1254,7 @@ void submit_system_profile(App& a){
 }
 #ifdef LJEQ_NATIVE_PREFLIGHT
 uint64_t preview_revision(const App& a,const studio_ui::DefaultReading& current){
-    if(!a.native_lab||!a.native_route||a.native_lab_failed||a.system_dirty||a.domain||
+    if(!a.native_lab||!a.native_route||a.native_lab_failed||a.system_dirty||a.effects_bypass.value_or(false)||a.domain||
        a.model.draft().bypass||a.audio_probe||a.session.running()||!a.native_report||
        a.native_report->preview!=S_OK||!a.native_requested.matches(current)||
        !current.native_trial_possible()||current.id!=a.output_id||
@@ -3225,7 +3229,7 @@ void native_status_dialog(HWND hwnd,App& a){
             if(choice!=IDYES)return;
             if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
                 L"Se guardarán la curva y la EQ dinámica en el perfil CAPX de la salida actual si sigue siendo compatible y no tiene otros APO detectados. "
-                L"Los cambios pueden persistir después de cerrar. Usa volumen bajo. Antes de terminar, desactiva la dinámica y activa Bypass en cada canal. "
+                L"Los cambios pueden persistir después de cerrar. Usa volumen bajo. Antes de terminar, activa Audio → Bypass de efectos y comprueba que se guardó. "
                 L"Si cambia la salida o falla el control, se detendrá el envío. No se instalan controladores.",
                 L"Probar",L"Cancelar",true)!=IDYES)return;
             const auto m=a.monitor.read();
@@ -3378,7 +3382,7 @@ void monitor_tick(HWND hwnd,App& a){
         cancel_audio_probe(a);cancel_solo(a);
         clear_spectrum_hold(hwnd,a);
         if(m.id!=a.output_id&&!m.id.empty())notify_editor(hwnd,a,L"Salida de Windows detectada");
-        a.room_mix.reset();
+        a.room_mix.reset();a.effects_bypass.reset();
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
         a.system_dirty=true;
@@ -3426,7 +3430,8 @@ void monitor_tick(HWND hwnd,App& a){
                 status+=L" · HRESULT "+std::to_wstring(static_cast<unsigned long>(state.status));
             }else if(a.domain&&channels!=2)status+=L" · EQ de dos canales suspendido. Selecciona estéreo enlazado.";
             else if(!a.system_dirty&&state.stored&&state.stored==state.requested)
-                status+=L" · Perfil CAPX guardado · Audición sin verificar";
+                status+=a.effects_bypass.value_or(false)?L" · Bypass de efectos guardado · Protección de picos independiente":
+                    L" · Perfil CAPX guardado · Audición sin verificar";
             else status+=L" · Enviando perfil CAPX";
         }else if(a.native_lab_failed)status+=L" · Ruta no disponible";
         else{status+=L" · ";status+=native_trial_status(a,m);}
@@ -3540,6 +3545,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nEQ mode: ";report+=diagnostic_eq.domain==LJEQ_EQ_MS?L"M/S":diagnostic_eq.domain==LJEQ_EQ_LR?L"L/R":L"Stereo linked";
         report+=L"\r\nEQ first preamp dB: "+std::to_wstring(diagnostic_eq.first.preamp_db);
         if(diagnostic_eq.domain)report+=L"\r\nEQ second preamp dB: "+std::to_wstring(diagnostic_eq.second.preamp_db);
+        report+=L"\r\nEffects bypass requested: ";report+=a.effects_bypass.value_or(false)?L"yes":L"no";
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
         report+=L"\r\nAutomatic device profiles: ";report+=a.auto_device_profiles?L"enabled":L"disabled";
         report+=L"\r\nAutomatic device selection: ";report+=a.auto_device_result;
@@ -3811,6 +3817,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             };
             mark(phase_id,a->show_phase);mark(bypass_id,a->model.draft().bypass!=0);
         }else if(!HIWORD(lp)&&menu&&root&&menu==GetSubMenu(root,1)){
+            CheckMenuItem(menu,fx_bypass_cmd,MF_BYCOMMAND|(a->effects_bypass.value_or(false)?MF_CHECKED:MF_UNCHECKED));
             CheckMenuItem(menu,tone_cmd,MF_BYCOMMAND|(a->tone?MF_CHECKED:MF_UNCHECKED));
         }else if(!HIWORD(lp)&&menu){
             const auto first=GetMenuItemID(menu,0);
@@ -4211,6 +4218,26 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             if(level)message+=a->native_lab?
                 L" · Perfil nativo sin verificación audible":L" · Solo perfil, APO propio pendiente";
             SetWindowTextW(a->status,message.c_str());notify_editor(hwnd,*a,message.c_str());return 0;
+        }
+        if(id==fx_bypass_cmd&&!lp){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+            if(a->native_lab&&a->native_route&&!a->native_lab_failed&&a->native_route->snapshot().running&&
+               a->effects_bypass.has_value()&&!a->audio_probe&&!a->session.running()){
+                cancel_solo(*a);
+                const bool previous=*a->effects_bypass;
+                a->effects_bypass=!previous;a->system_dirty=true;submit_system_profile(*a);
+                if(a->system_dirty){
+                    a->effects_bypass=previous;
+                    notify_editor(hwnd,*a,L"No se pudo enviar el cambio. Revisa la salida de audio.",true);
+                }else{
+                    notify_editor(hwnd,*a,previous?L"Se solicitó restaurar los efectos de la curva":
+                        L"Bypass solicitado para ambos canales. La protección de picos se conserva.");
+                }
+                return 0;
+            }
+#endif
+            notify_editor(hwnd,*a,L"Comprueba la ruta nativa y finaliza la prueba de señal antes de usar el bypass",true);
+            return 0;
         }
         if(id>=room_cmd&&id<room_cmd+room_levels.size()&&!lp){
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -4843,7 +4870,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
             L"Solo para un APO ya registrado en una salida compatible, sin otros efectos detectados. "
             L"La curva y la EQ dinámica se guardan en CAPX y pueden persistir al cerrar. "
             L"No se instalarán controladores. Usa volumen bajo. "
-            L"Antes de cerrar, desactiva la dinámica y activa Bypass en cada canal.",
+            L"Antes de cerrar, activa Audio → Bypass de efectos y comprueba que se guardó.",
             L"Probar",L"Cancelar",true)!=IDYES)return 0;
 #else
         return 6;

@@ -79,8 +79,12 @@ Usa Studio y el APO de la misma compilación para probar la curva y las 16
 bandas dinámicas en una sola actualización. Al volver a un perfil sin
 dinámica, Studio limpia las bandas anteriores. La protección de picos se
 configura por separado al abrir el flujo. Usa volumen bajo y, antes de
-cerrar, desactiva la dinámica y activa Bypass en cada canal. Vuelve a abrir
-Studio para regresar al modo normal. Un cambio de dispositivo, formato o efecto termina
+cerrar, activa **Audio → Bypass de efectos** y comprueba en Estado del audio
+que quedó guardado. Esta opción omite la EQ, el preamplificador, la dinámica,
+el balance, la anchura y el espacio de ambos canales. Conserva la protección
+de picos y su latencia. El perfil CAPX guarda tanto la curva como el estado de
+bypass. Desmarca la opción en la prueba nativa para recuperar los efectos.
+El botón Bypass del canal conserva su función independiente. Un cambio de dispositivo, formato o efecto termina
 la autorización de esa sesión. Si no hay candidato, solo se ofrece actualizar
 el diagnóstico. Faltan la integración firmada para la salida y la prueba de reproducción en el equipo.
 

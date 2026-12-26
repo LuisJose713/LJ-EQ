@@ -118,9 +118,9 @@ public:
     }
     // Studio's AdvancedProfile is the canonical L/R or M/S editor snapshot,
     // including the entire dynamic bank. Even an empty bank is explicit.
-    bool submit(std::wstring_view endpoint,unsigned hz,unsigned count,const ljeq::AdvancedProfile& profile,RoomMix room={}){
+    bool submit(std::wstring_view endpoint,unsigned hz,unsigned count,const ljeq::AdvancedProfile& profile,RoomMix room={},bool bypass_effects=false){
         if(!observe(endpoint,hz,count))return false;
-        return control.submit(rate,channels,profile.domain,profile.first,profile.second,profile.dynamic,room);
+        return control.submit(rate,channels,profile.domain,profile.first,profile.second,profile.dynamic,room,bypass_effects);
     }
     bool preview(std::wstring_view endpoint,unsigned hz,unsigned count,uint64_t base,const ljeq_settings_v1* curve){
         return observe(endpoint,hz,count)&&control.preview(base,hz,count,curve);

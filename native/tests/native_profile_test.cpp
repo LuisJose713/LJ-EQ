@@ -69,7 +69,7 @@ void room_codec(const ljeq_settings_v1& flat){
         require(!decode_native(data.first(i),id,out),"truncated room");
         buf[i]^=1;require(!decode_native(data,id,out),"corrupt room");buf[i]^=1;
     }
-    for(unsigned invalid:{0u,101u,101u<<8,101u<<16,1u<<24}){
+    for(unsigned invalid:{0u,101u,101u<<8,101u<<16,1u<<25,1u<<31}){
         std::size_t at=n-checksum-native_band_bytes-4;
         put(data,at,invalid,4);
         at=n-checksum;const auto sum=crc(data.first(at));put(data,at,sum,4);
@@ -115,6 +115,48 @@ void room_audio(unsigned rate,const ljeq_settings_v1& flat){
             host.submit_native(0,flat,flat,{},5)==LJEQ_OK,"replace room edit");
     for(unsigned i=0;i<blocks;++i){process();require(out==in,"obsolete reflections");}
     require(revision==5,"room latest wins");
+}
+void effects_bypass(unsigned rate,const ljeq_settings_v1& flat){
+    constexpr unsigned frames=64;
+    for(unsigned domain:{0u,LJEQ_EQ_LR,LJEQ_EQ_MS}){
+        wire::NativeProfile original{1,domain,flat,flat};
+        original.first.preamp_db=-12;original.second.preamp_db=-6;
+        original.first.bands[0].gain_db=12;
+        if(!domain){original.first.balance=60;original.first.width=25;}
+        original.dynamic.emplace().at(15)=reduction;
+        original.room={55,45,40};
+        DirectEffect host;
+        require(host.lock(rate,2,frames,flat)==LJEQ_OK&&host.bind_native(1)==LJEQ_OK,"FX startup");
+        std::array<float,frames*2> in{},out{},wet{};
+        for(unsigned i=0;i<frames;++i){
+            in[i*2]=float(.45*std::sin(2*std::numbers::pi*i/frames));
+            in[i*2+1]=float(.16*std::cos(4*std::numbers::pi*i/frames));
+        }
+        const auto blocks=rate/frames/5+1;
+        for(unsigned revision=2;revision<=5;++revision){
+            original.sequence=revision;
+            original.bypass_effects=revision%2!=0;
+            wire::NativeBytes bytes{};wire::NativeProfile next{};
+            const auto n=wire::encode_native(id,original,bytes);
+            require(n&&wire::decode_native(std::span(bytes).first(n),id,next)&&next.domain==domain&&
+                next.bypass_effects==original.bypass_effects&&next.first.preamp_db==-12&&
+                next.room==original.room&&next.dynamic->at(15).enabled,"preserve FX snapshot");
+            next.prepare_render();
+            require(host.submit_native(next.domain,next.first,next.second,*next.dynamic,next.sequence,next.room)==LJEQ_OK,"FX submit");
+            if(next.bypass_effects)require(host.solo_native(0,revision)==LJEQ_INVALID&&
+                host.preview_native(&flat,revision)==LJEQ_INVALID,"FX bypass blocks preview");
+            for(unsigned i=0;i<blocks;++i)require(host.process(in,out,frames).status==LJEQ_OK,"FX process");
+            uint64_t done=0;require(host.processed_revision(done)==LJEQ_OK&&done==revision,"FX revision");
+            if(!next.bypass_effects){
+                require(out!=in,"restored FX");
+                if(revision==2)wet=out;
+                else for(unsigned i=0;i<out.size();++i)require(std::abs(wet[i]-out[i])<.0001,"restored mix");
+            }else{
+                require(out==in,"neutral stereo after FX bypass");
+                require(host.reset()==LJEQ_OK&&host.process(in,out,frames).status==LJEQ_OK&&out==in,"dry reset");
+            }
+        }
+    }
 }
 void rapid_left_edits(unsigned rate,const ljeq_settings_v1& flat){
     // Exercise the complete native mailbox, including edits queued while
@@ -498,7 +540,7 @@ int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);room_codec(flat);
     volatile_commands(flat);tone_preview(flat);system_response();
-    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){solo_audio(rate,flat);room_audio(rate,flat);}
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){solo_audio(rate,flat);room_audio(rate,flat);effects_bypass(rate,flat);}
     for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){native_headroom(rate,flat);native_overload(rate,flat);}
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);

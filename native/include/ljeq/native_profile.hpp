@@ -16,6 +16,15 @@ struct NativeProfile {
     ljeq_settings_v1 first{},second{};
     std::optional<NativeBands> dynamic{};
     RoomMix room{};
+    bool bypass_effects=false;
+    // Only call on a render copy after validation. The stored snapshot
+    // retains the complete editable curve and the unmodified dynamic bank.
+    // The latency and release state of the endpoint guard stay independent.
+    void prepare_render() noexcept {
+        if(!bypass_effects)return;
+        domain=0;first.bypass=1;first.mode=LJEQ_STEREO;first.balance=0;first.width=100;
+        second=first;dynamic.emplace();room={};
+    }
 };
 constexpr uint32_t native_magic=0x4e514a4c;
 constexpr std::size_t native_header=16,native_band_bytes=52;
@@ -32,8 +41,10 @@ inline bool valid_native_bands(const NativeBands& bands,unsigned rate) noexcept 
 }
 inline std::size_t encode_native(std::u16string_view id,const NativeProfile& profile,NativeBytes& packet) noexcept {
     // Keep the exact v1 representation for dry profiles. Version 2 adds
-    // three percentages and a reserved byte inside the same checksum.
+    // three percentages and a flags byte inside the same checksum.
+    if(profile.bypass_effects&&!profile.dynamic)return 0;
     const bool spatial=profile.room!=RoomMix{};
+    const bool extended=spatial||profile.bypass_effects;
     if(spatial&&(!profile.dynamic||!profile.room.valid()||
        !room_supported(2,profile.domain,profile.first,profile.second)))return 0;
     StereoBytes body{};
@@ -48,9 +59,10 @@ inline std::size_t encode_native(std::u16string_view id,const NativeProfile& pro
     uint32_t mask=0;
     for(unsigned i=0;i<bands.size();++i)if(bands[i].struct_size)mask|=1u<<i;
     std::size_t p=0;
-    put(out,p,native_magic,4);put(out,p,spatial?2:1,4);put(out,p,size,4);put(out,p,mask,4);
+    put(out,p,native_magic,4);put(out,p,extended?2:1,4);put(out,p,size,4);put(out,p,mask,4);
     p+=size;
-    if(spatial)put(out,p,profile.room.front|(profile.room.rear<<8)|(profile.room.room<<16),4);
+    if(extended)put(out,p,profile.room.front|(profile.room.rear<<8)|(profile.room.room<<16)|
+                    (profile.bypass_effects?1u<<24:0u),4);
     for(const auto& b:bands)if(b.struct_size){
         put(out,p,b.enabled,4);
         for(double x:{b.hz,b.q,b.threshold_db,b.range_db,b.attack_ms,b.release_ms})
@@ -75,7 +87,9 @@ inline bool decode_native(std::span<const uint8_t> bytes,std::u16string_view id,
         envelope=bytes.subspan(p,size);p+=size;
         if(version==2){
             const auto mix=u32();
-            next.room={mix&255,(mix>>8)&255,mix>>16};
+            if(mix>>25)return false;
+            next.bypass_effects=(mix&(1u<<24))!=0;
+            next.room={mix&255,(mix>>8)&255,(mix>>16)&255};
             if(!mix||!next.room.valid())return false;
         }
         auto& bands=next.dynamic.emplace();

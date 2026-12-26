@@ -563,7 +563,14 @@ bool system_test(GetFactory get){
     notify->HandleNotification(&n);
     const double room_db=-20*std::log10(1.44);
     ok=measure(room_db,room_db)&&apo->Reset()==S_OK&&measure(room_db,room_db)&&ok;
-    m.sequence=4;m.room={};m.dynamic.reset();
+    m.sequence=4;m.bypass_effects=true;m.first.preamp_db=-12;m.first.balance=60;m.first.width=25;
+    if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
+    notify->HandleNotification(&n);
+    ok=measure(0,0)&&apo->Reset()==S_OK&&measure(0,0)&&ok;
+    m.sequence=5;m.bypass_effects=false;m.first.preamp_db=0;m.first.balance=0;m.first.width=100;
+    if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
+    notify->HandleNotification(&n);ok=measure(room_db,room_db)&&ok;
+    m.sequence=6;m.room={};m.dynamic.reset();
     if(write_profile_property(store.Get(),primary_wire,m)!=S_OK)return false;
     notify->HandleNotification(&n);ok=measure(0,0)&&ok;
     ok=cfg->UnlockForProcess()==S_OK&&ok;

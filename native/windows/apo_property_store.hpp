@@ -132,7 +132,7 @@ public:
     template<class Verify>
     HRESULT publish_checked(IPropertyStore* store,unsigned rate,unsigned channels,uint32_t domain,
                             const ljeq_settings_v1& first,const ljeq_settings_v1& second,Verify&& verify,
-                            const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}) noexcept {
+                            const std::optional<wire::NativeBands>& dynamic={},RoomMix room={},bool bypass_effects=false) noexcept {
         if(!store||!length||(room!=RoomMix{}&&channels!=2))return E_INVALIDARG;
         const std::u16string_view endpoint{id.data(),length};
         Prepared a{},b{};
@@ -157,7 +157,7 @@ public:
             return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
         const auto floor=std::max<uint64_t>(attempted,hr==S_OK?previous.sequence:0);
         if(floor==std::numeric_limits<uint64_t>::max())return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
-        const wire::NativeProfile candidate{floor+1,domain,first,second,dynamic,room};
+        const wire::NativeProfile candidate{floor+1,domain,first,second,dynamic,room,bypass_effects};
         wire::NativeBytes expected{},actual{};
         const auto n=wire::encode_native(endpoint,candidate,expected);
         if(!n)return E_INVALIDARG;
@@ -263,10 +263,10 @@ public:
     }
     HRESULT publish(IMMDevice* endpoint,unsigned rate,unsigned channels,uint32_t domain,
                     const ljeq_settings_v1& first,const ljeq_settings_v1& second,
-                    const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}) noexcept {
+                    const std::optional<wire::NativeBands>& dynamic={},RoomMix room={},bool bypass_effects=false) noexcept {
         const auto hr=with_user_store(endpoint,[&](IPropertyStore* store,std::u16string_view) noexcept {
             return publisher.publish_checked(store,rate,channels,domain,first,second,
-                [&]() noexcept {return verify_startup_endpoint(endpoint,expected);},dynamic,room);
+                [&]() noexcept {return verify_startup_endpoint(endpoint,expected);},dynamic,room,bypass_effects);
         });
         if(hr==HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)||hr==E_UNEXPECTED||hr==E_INVALIDARG)
             lease.release();

@@ -16,6 +16,7 @@ struct NativePreflightReport {
     // Separate stage results: E_PENDING means not evaluated, not failure.
     HRESULT protection=E_PENDING,activation=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING,edit=E_PENDING,preview=E_PENDING;
     RoomMix stored_room{};
+    bool stored_bypass=false;
     bool eligible_for_edit_probe() const noexcept {
         return decision==deployment::Decision::candidate_only&&native_seen&&!external_seen&&
             protection==S_OK&&activation==S_OK&&capx==S_OK&&guard==S_OK&&

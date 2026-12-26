@@ -14,6 +14,7 @@ class ApoEditQueue {
         ljeq_settings_v1 first,second;
         std::optional<wire::NativeBands> dynamic;
         RoomMix room;
+        bool bypass_effects;
     };
     EndpointProfilePublisher publisher;
     std::optional<Edit> pending;
@@ -37,8 +38,9 @@ public:
     bool has_pending()const noexcept{return pending.has_value();}
     static bool valid_edit(unsigned rate,unsigned channels,uint32_t domain,
                            const ljeq_settings_v1& first,const ljeq_settings_v1& second,
-                           const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}) noexcept {
+                           const std::optional<wire::NativeBands>& dynamic={},RoomMix room={},bool bypass_effects=false) noexcept {
         Prepared a{},b{};wire::StereoBytes bytes{};
+        if(bypass_effects&&!dynamic)return false;
         if(room!=RoomMix{}&&(!dynamic||!room.valid()||!room_supported(channels,domain,first,second)))return false;
         return (!dynamic||wire::valid_native_bands(*dynamic,rate))&&(channels==1||channels==2)&&(!domain||channels==2)&&
            EditorModel::coefficients(first,rate,a)&&(!domain||EditorModel::coefficients(second,rate,b))&&
@@ -47,9 +49,9 @@ public:
     // Validate before replacing the last valid pending profile.
     bool enqueue(unsigned rate,unsigned channels,uint32_t domain,
                  const ljeq_settings_v1& first,const ljeq_settings_v1& second,
-                 const std::optional<wire::NativeBands>& dynamic={},RoomMix room={}) noexcept {
-        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second,dynamic,room))return false;
-        pending=Edit{++requested,rate,channels,domain,first,second,dynamic,room};
+                 const std::optional<wire::NativeBands>& dynamic={},RoomMix room={},bool bypass_effects=false) noexcept {
+        if(requested==std::numeric_limits<uint64_t>::max()||!valid_edit(rate,channels,domain,first,second,dynamic,room,bypass_effects))return false;
+        pending=Edit{++requested,rate,channels,domain,first,second,dynamic,room,bypass_effects};
         // A new slider position must not bypass the active retry backoff.
         // Preserve the attempt budget while replacing an in-flight edit.
         last=E_PENDING;return true;
@@ -72,7 +74,7 @@ public:
         if(!due(now))return S_FALSE;
         attempted=true;last_attempt=now;++attempts;
         const auto& edit=*pending;
-        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second,edit.dynamic,edit.room));
+        last=require_complete(publisher.publish(device,edit.rate,edit.channels,edit.domain,edit.first,edit.second,edit.dynamic,edit.room,edit.bypass_effects));
         if(last==S_OK){stored=edit.ticket;pending.reset();attempts=0;}
         else if(!transient(last)||attempts>=max_attempts){pending.reset();attempts=0;publisher.release_writer();}
         return last;
@@ -87,7 +89,7 @@ public:
             if(hr!=S_OK)return hr;
             wire::NativeProfile original{};
             if(read_profile_property(saved,id,original)!=S_OK||!publisher.matches_confirmed(original)||
-               original.domain||original.first.bypass)return E_UNEXPECTED;
+               original.domain||original.first.bypass||original.bypass_effects)return E_UNEXPECTED;
             if((hr=publisher.verify_endpoint(device))!=S_OK)return hr;
             return write_preview_property(transient_store.Get(),id,temp);
         });

@@ -229,7 +229,8 @@ public:
             settings=second=flat;domain=0;startup_sequence=0;dynamic_bands={};
             if(context.capx){
                 if(ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,a.format.rate,a.format.channels,startup)==S_OK){
-                    settings=startup.first;second=startup.second;domain=startup.domain;startup_sequence=startup.sequence;
+                    auto render=startup;render.prepare_render();
+                    settings=render.first;second=render.second;domain=render.domain;startup_sequence=startup.sequence;
                 }
             }
         }
@@ -276,6 +277,8 @@ public:
                 if(FAILED(hr))return hr;
             }
         }
+        // Keep the original bytes for the ownership recheck above.
+        startup.prepare_render();
         int32_t advanced_status=LJEQ_OK;
         if(system_host?advanced.peak_guard:peak_guard)
             advanced_status=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
@@ -378,7 +381,8 @@ public:
             }
             return;
         }
-        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::NativeProfile& candidate){
+        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](ljeq::wire::NativeProfile candidate){
+            candidate.prepare_render();
             const auto& bands=candidate.dynamic?*candidate.dynamic:dynamic_bands;
             const auto rc=adapter.submit_native(candidate.domain,candidate.first,candidate.second,bands,candidate.sequence,candidate.room);
             if(rc==LJEQ_OK){settings=candidate.first;second=candidate.second;domain=candidate.domain;}

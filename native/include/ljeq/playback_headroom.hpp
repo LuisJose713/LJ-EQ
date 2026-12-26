@@ -19,11 +19,15 @@ inline double playback_trim(const ljeq_settings_v1& s,unsigned rate) noexcept {
 }
 // A runtime gain is separate from the editable [-24,0] dB preamp.
 // Overlapping boosts can exceed that range, even with modest individual gains.
-inline double playback_attenuation(const AdvancedProfile& p,unsigned rate) noexcept {
-    if(!wire::valid(p.first)||(p.domain&&!wire::valid(p.second)))return 0;
-    double trim=playback_trim(p.first,rate);
-    if(p.domain)trim=std::max(trim,playback_trim(p.second,rate));
+inline double playback_attenuation(const ljeq_settings_v1& first,const ljeq_settings_v1* second,
+                                   unsigned rate) noexcept {
+    if(!wire::valid(first)||(second&&!wire::valid(*second)))return 0;
+    double trim=playback_trim(first,rate);
+    if(second)trim=std::max(trim,playback_trim(*second,rate));
     return trim<1.e-7?0:trim;
+}
+inline double playback_attenuation(const AdvancedProfile& p,unsigned rate) noexcept {
+    return playback_attenuation(p.first,p.domain?&p.second:nullptr,rate);
 }
 // For callers that need a representable, persistable profile only.
 inline double protect_playback(AdvancedProfile& p,unsigned rate) noexcept {

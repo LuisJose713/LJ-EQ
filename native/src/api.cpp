@@ -187,14 +187,14 @@ int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_
 // engine. Zero is reserved for a neutral startup without a CAPX revision.
 // Reset reuses those same pages and discards pending audio and control state.
 int32_t ljeq_bind_native_playback(ljeq_engine* e,const ljeq_playback_v1& profile,
-                                  uint64_t revision,bool reset) noexcept {
+                                  uint64_t revision,bool reset,double trim_db) noexcept {
     if(!e||e->spectrum||e->loudness||bool(e->playback)!=reset)return LJEQ_INVALID;
     ljeq::PlaybackPacket initial{};
-    if(!prepare_playback(&profile,e->rate,e->channels,revision,initial))return LJEQ_INVALID;
-    if(reset){
-        if(!e->control.reset(initial.filters,e->channels))return LJEQ_INVALID;
-        e->meter.~Meter();new(&e->meter) ljeq::Meter{};
-    }
+    if(!prepare_playback(&profile,e->rate,e->channels,revision,initial,trim_db))return LJEQ_INVALID;
+    // Format negotiation created the engine with the raw coefficients.
+    // Install the protected gain before the first frame as well as on reset.
+    if(!e->control.reset(initial.filters,e->channels))return LJEQ_INVALID;
+    if(reset){e->meter.~Meter();new(&e->meter) ljeq::Meter{};}
     e->playback=&e->native_playback;
     e->control.enable_native_adaptive_replay();
     e->control.initialize_playback(*e->playback,initial);

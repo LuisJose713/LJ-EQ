@@ -1,4 +1,5 @@
 #include <ljeq/native_profile.hpp>
+#include <ljeq/adaptive_bass.hpp>
 #include <ljeq/effect_host.hpp>
 #include <cmath>
 #include <iostream>
@@ -104,7 +105,8 @@ void rapid_left_edits(unsigned rate,const ljeq_settings_v1& flat){
             wet+=double(actual[2*j])*actual[2*j];
         }
     }
-    require(std::abs(10*std::log10(wet/dry)+9)<.03,"last left gain");
+    // The 12 dB right boost sets a shared 13 dB trim for the entire run.
+    require(std::abs(10*std::log10(wet/dry)+9+13)<.03,"last left gain with linked trim");
 }
 void repeated_profile(unsigned rate,const ljeq_settings_v1& flat){
     const unsigned fade=rate/50;
@@ -143,6 +145,84 @@ void repeated_profile(unsigned rate,const ljeq_settings_v1& flat){
     require(std::abs(y[0]-.02f)<1.e-7f&&std::abs(y[1]-.04f)<1.e-7f,"new balance reaches PCM");
     require(live.submit_native(0,a,a,{},10)==LJEQ_OK,"repeat balance");
     process(1,10);
+}
+// This exercises the static host used by the system APO with no Windows
+// device, audio cable, external equalizer, or playback worker.
+void native_headroom(unsigned rate,const ljeq_settings_v1& flat){
+    const unsigned frames=rate/100;
+    std::array<float,3840> pcm{},out{};
+    auto bass=flat;
+    for(unsigned i:{0u,1u})bass.bands[i]={50.,18.,2.,1.,LJEQ_BELL,1};
+    DirectEffect host;
+    require(host.lock(rate,2,frames,bass)==LJEQ_OK&&host.bind_native(1)==LJEQ_OK,"boosted startup");
+    uint32_t delay=1;
+    require(host.latency_frames(delay)==LJEQ_OK&&!delay,"sample protection added latency");
+    auto verify=[&](uint64_t revision,double left_db,double right_db){
+        double reference=0,error=0;
+        const double l=.7*std::pow(10.,left_db/20.),r=-.35*std::pow(10.,right_db/20.);
+        for(unsigned n=0;n<100;++n){
+            for(unsigned i=0;i<frames;++i){
+                const double x=std::sin(std::numbers::pi*(n*frames+i)/frames);
+                pcm[2*i]=float(.7*x);pcm[2*i+1]=float(-.35*x);
+            }
+            require(host.process(pcm,out,frames).status==LJEQ_OK,"native clipping");
+            if(n<60)continue;
+            ljeq_meter_v2 meter{};
+            require(host.meter(meter)==LJEQ_OK&&!meter.audio.clip_blocks&&
+                    meter.limiter_min_gain>.9999,"steady tone needed limiting");
+            for(unsigned i=0;i<frames;++i){
+                const double x=std::sin(std::numbers::pi*(n*frames+i)/frames);
+                const double dl=out[2*i]/l-x,dr=out[2*i+1]/r-x;
+                error+=dl*dl+dr*dr;reference+=2*x*x;
+            }
+        }
+        uint64_t done=0;
+        require(host.processed_revision(done)==LJEQ_OK&&done==revision,"headroom revision");
+        require(std::sqrt(error/reference)<.0001,"wrong native gain or waveform");
+    };
+    verify(1,-1,-1);
+    auto right=flat;right.preamp_db=-24;
+    require(host.submit_native(LJEQ_EQ_LR,bass,right,{},2)==LJEQ_OK,"live linked trim");
+    verify(2,-1,-61);
+    right.bypass=1;
+    require(host.submit_native(LJEQ_EQ_LR,bass,right,{},3)==LJEQ_OK,"queued edit");
+    require(host.submit_native(0,flat,flat,{},2)==LJEQ_INVALID&&host.reset()==LJEQ_OK,"reset after stale edit");
+    verify(3,-1,0);
+    require(host.submit_native(LJEQ_EQ_MS,bass,bass,{},4)==LJEQ_OK,"M/S boosted edit");
+    verify(4,-1,-1);
+    // Recover a neutral stream with neither a stale trim nor a -1 dB
+    // ceiling. Then check a single overshoot preserves the stereo ratio.
+    require(host.submit_native(0,flat,flat,{},5)==LJEQ_OK&&host.reset()==LJEQ_OK,"neutral reset");
+    pcm[0]=1.f;pcm[1]=-1.f;
+    require(host.process(pcm,out,1).status==LJEQ_OK&&out[0]==1.f&&out[1]==-1.f,"neutral full scale");
+    pcm[0]=2.f;pcm[1]=-.5f;
+    require(host.process(pcm,out,1).status==LJEQ_OK&&out[0]==1.f&&out[1]==-.25f,"stereo transient");
+    require(host.reset()==LJEQ_OK,"clear gain history");
+    pcm[0]=.75f;
+    require(host.process(pcm,out,1).status==LJEQ_OK&&out[0]==.75f&&out[1]==-.5f,"stale limiter gain");
+    // Drive a complete endpoint envelope through the live native path.
+    // The two dynamic detectors must still engage after the static trim.
+    wire::NativeProfile sent{6,0,flat,flat},decoded{};
+    sent.first.bands[0]={42.,12.,1.,1.,LJEQ_BELL,1};
+    require(set_adaptive_bass(sent.dynamic.emplace(),rate,2),"adaptive profile");
+    wire::NativeBytes bytes{};
+    const auto size=wire::encode_native(id,sent,bytes);
+    require(size&&wire::decode_native(std::span(bytes).first(size),id,decoded)&&decoded.dynamic&&
+            host.submit_native(decoded.domain,decoded.first,decoded.second,*decoded.dynamic,decoded.sequence)==LJEQ_OK,
+            "native adaptive delivery");
+    double dry=0,wet=0;
+    for(unsigned n=0;n<150;++n){
+        for(unsigned i=0;i<frames;++i)
+            pcm[2*i]=pcm[2*i+1]=float(.7*std::sin(2*std::numbers::pi*42*(n*frames+i)/rate));
+        require(host.process(pcm,out,frames).status==LJEQ_OK,"adaptive render");
+        if(n<50)continue;
+        for(unsigned i=0;i<frames;++i){
+            dry+=double(pcm[2*i])*pcm[2*i];wet+=double(out[2*i])*out[2*i];
+        }
+    }
+    const double change=10*std::log10(wet/dry);
+    require(std::abs(change+4.074)<.06,"adaptive depth after automatic trim");
+    std::cout<<rate<<" Hz: native +36 dB at 50 Hz, -37 dB trim, no clipped blocks\n";
 }
 void audio(unsigned rate,const ljeq_settings_v1& flat){
     DirectEffect host;
@@ -200,6 +280,7 @@ void audio(unsigned rate,const ljeq_settings_v1& flat){
 int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})native_headroom(rate,flat);
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);
         rapid_left_edits(rate,flat);

@@ -567,7 +567,7 @@ struct App {
     std::array<float,test_frames*2> signal_in{},signal_out{};
     uint64_t signal_position=0;
     bool session_pending=false;
-    bool solo=false;ULONGLONG solo_deadline=0;
+    bool solo=false;ULONGLONG solo_deadline=0;uint64_t solo_revision=0;unsigned solo_slot=0;
     bool audio_probe=false;ULONGLONG probe_deadline=0;
     studio_ui::BackBuffer main_buffer,control_buffer;
     studio_ui::Canvas main_canvas,control_canvas;
@@ -895,7 +895,7 @@ void install_tooltips(HWND hwnd,App& a){
     add(a.slope,L"Pendiente del filtro.");
     add(a.headroom,L"Ajustar automáticamente el margen de ganancia.");
     add(a.bypass,L"Omitir la ecualización de la curva.");
-    add(a.solo_button,L"Solo está pendiente de integración en el APO propio.");
+    add(a.solo_button,L"Escucha esta banda durante 5 s en el APO propio. Pulsa otra vez para volver.");
     add(a.phase,L"Mostrar u ocultar la respuesta de fase.");
     add(a.dynamic_button,L"Abrir los controles de ecualización dinámica.");
     add(a.inspector_toggle,L"Mostrar u ocultar el panel de banda (F8).");
@@ -1235,11 +1235,30 @@ void submit_system_profile(App& a){
     (void)a;
 #endif
 }
+#ifdef LJEQ_NATIVE_PREFLIGHT
+uint64_t preview_revision(const App& a,const studio_ui::DefaultReading& current){
+    if(!a.native_lab||!a.native_route||a.native_lab_failed||a.system_dirty||a.domain||
+       a.model.draft().bypass||a.audio_probe||a.session.running()||!a.native_report||
+       a.native_report->preview!=S_OK||!a.native_requested.matches(current)||
+       !current.native_trial_possible()||current.id!=a.output_id||
+       current.rate!=a.live_rate||current.channels!=a.output_channels)return 0;
+    const auto state=a.native_route->snapshot();
+    return state.running&&state.requested==state.stored&&state.advanced_requested==state.advanced_stored?
+        state.revision:0;
+}
+#endif
 void cancel_solo(App& a){
     if(!a.solo)return;a.solo=false;a.solo_deadline=0;
     if(a.gain_slider)EnableWindow(a.gain_slider,!a.model.draft().bypass&&!a.audio_probe);
     sync_console_bank(a);
-    set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a);
+    set_text_if_changed(a.solo_button,L"Solo");
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    if(a.native_route&&!a.native_lab_failed&&a.solo_revision){
+        const auto m=a.monitor.read();
+        if(m.native_trial_possible())a.native_route->preview(m.id,m.rate,m.channels,a.solo_revision,nullptr);
+    }
+#endif
+    a.solo_revision=0;
 }
 void cancel_audio_probe(App& a){
     if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;
@@ -1253,7 +1272,7 @@ void publish_editor_change(App& a,HWND typing){
     if(a.tone&&(a.domain||!ljeq::same_curve(a.tone->rendered,a.model.draft())))a.tone.reset();
     if(a.console_nav[8])InvalidateRect(a.console_nav[8],nullptr,FALSE);
     keep_current_device_curve(a);
-    cancel_audio_probe(a);
+    cancel_solo(a);cancel_audio_probe(a);
     a.system_dirty=true;
     submit_system_profile(a);
     a.typing_group=typing;
@@ -3277,7 +3296,7 @@ void monitor_tick(HWND hwnd,App& a){
     const auto now=GetTickCount64();
     if(now<a.startup_deadline)return;
     if(audio_busy){a.auto_device_gate.suspend();return;}
-    if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
+    if(a.solo&&(now>=a.solo_deadline||a.solo_slot!=a.selected))cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
         a.auto_device_gate.suspend();
@@ -3288,6 +3307,7 @@ void monitor_tick(HWND hwnd,App& a){
         }
 #ifdef LJEQ_NATIVE_PREFLIGHT
         if(a.native_lab&&a.native_route){a.native_route->stop();a.native_lab_failed=true;}
+        if(IsWindowEnabled(a.solo_button))EnableWindow(a.solo_button,FALSE);
 #endif
         cancel_audio_probe(a);cancel_solo(a);
         if(!a.output_guid.empty()){
@@ -3371,6 +3391,17 @@ void monitor_tick(HWND hwnd,App& a){
             }catch(...){a.native_lab_failed=true;}
         }
         submit_system_profile(a);
+        const auto base=preview_revision(a,m);
+        if(a.solo){
+            const auto result=a.native_route?a.native_route->snapshot().preview_status:E_FAIL;
+            if(base!=a.solo_revision||(FAILED(result)&&result!=E_PENDING)){
+                cancel_solo(a);
+                notify_editor(hwnd,a,L"Solo interrumpido. Revisa la salida y el acceso temporal.",true);
+            }
+        }
+        const auto& curve=a.model.draft();
+        const bool can_solo=a.solo||(base&&a.selected<curve.count&&curve.bands[a.selected].enabled);
+        if((IsWindowEnabled(a.solo_button)!=FALSE)!=can_solo)EnableWindow(a.solo_button,can_solo);
         if(a.minimized)return; // CAPX control stays active without loopback or repaint.
         publish_reading(a,m.audio);
         std::wstring status=L"APO propio · "+m.name;
@@ -4025,6 +4056,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         save_session(*a);a->hifi_workspace.flush();return TRUE;
     case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();}return 0;
     case WM_CLOSE:
+        cancel_solo(*a);
         // Keep the monitor and native session alive in the tray.
         if(!a->hifi_workspace.flush()||!save_session(*a)){
             notify_editor(hwnd,*a,L"No se pudieron guardar los cambios",true);
@@ -4184,22 +4216,18 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                     output_id==a->output_id;
             };
 #ifdef LJEQ_NATIVE_PREFLIGHT
-            bool auditioned=false;std::uint64_t dialog_revision=0;
+            bool auditioned=false;
             const auto route=a->native_route.get();
-            if(a->native_lab&&!a->native_lab_failed&&route&&!a->system_dirty&&a->native_report&&
-               a->native_report->endpoint==output_id&&a->native_report->preview==S_OK){
-                const auto state=route->snapshot();
-                dialog_revision=state.revision;
-                if(state.running&&dialog_revision&&state.requested==state.stored){
-                    dialog.preview=[&](const ljeq_settings_v1& curve){
-                        if(!IsWindow(hwnd)||!unchanged()||a->native_lab_failed||a->native_route.get()!=route)return false;
-                        const auto m=a->monitor.read();
-                        const bool accepted=m.native_trial_possible()&&
-                            route->preview(m.id,m.rate,m.channels,dialog_revision,&curve);
-                        auditioned|=accepted;
-                        return accepted;
-                    };
-                }
+            const auto dialog_revision=preview_revision(*a,a->monitor.read());
+            if(dialog_revision){
+                dialog.preview=[&](const ljeq_settings_v1& curve){
+                    if(!IsWindow(hwnd)||!unchanged()||a->native_route.get()!=route)return false;
+                    const auto m=a->monitor.read();
+                    const bool accepted=preview_revision(*a,m)==dialog_revision&&
+                        route->preview(m.id,m.rate,m.channels,dialog_revision,&curve);
+                    auditioned|=accepted;
+                    return accepted;
+                };
             }
 #endif
             const auto outcome=dialog.background?DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
@@ -4447,7 +4475,22 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
         if(!lp&&event==0){const auto button=GetDlgItem(hwnd,id);if(button&&!IsWindowEnabled(button))return 0;}
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
         if(id==solo_id&&event==BN_CLICKED){
-            notify_editor(hwnd,*a,L"Solo aún no está disponible en el APO propio",true);return 0;
+            if(a->solo){cancel_solo(*a);return 0;}
+#ifdef LJEQ_NATIVE_PREFLIGHT
+            const auto current=a->monitor.read();
+            const auto revision=preview_revision(*a,current);
+            const auto& curve=a->model.draft();
+            if(revision&&a->selected<curve.count&&curve.bands[a->selected].enabled&&
+               a->native_route->solo(current.id,current.rate,current.channels,revision,a->selected)){
+                a->solo=true;a->solo_slot=a->selected;a->solo_revision=revision;
+                a->solo_deadline=GetTickCount64()+5000;
+                EnableWindow(a->gain_slider,FALSE);sync_console_bank(*a);
+                set_text_if_changed(a->solo_button,L"Volver");
+                notify_editor(hwnd,*a,L"Solo solicitado · 5 s · Pulsa Volver para terminar");
+                return 0;
+            }
+#endif
+            notify_editor(hwnd,*a,L"Solo requiere EQ enlazado y acceso temporal al APO propio",true);return 0;
         }
         if(id==dynamic_id&&event==BN_CLICKED){
             if(a->dragging)return 0;

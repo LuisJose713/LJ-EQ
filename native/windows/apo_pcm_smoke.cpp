@@ -202,7 +202,7 @@ bool worker_test(){
        state.last_commit_us>state.last_submit_to_store_us)return false;
     // The mock denies volatile access. No fallback into the user store
     // and no disruption of subsequent profile writes.
-    if(worker.preview(state.revision+1,&first)||!worker.preview(state.revision,&first))return false;
+    if(worker.preview(state.revision+1,48000,2,&first)||!worker.preview(state.revision,48000,2,&first))return false;
     const auto preview_deadline=GetTickCount64()+5000;
     auto audition=worker.snapshot();
     while(audition.running&&audition.preview_status==E_PENDING&&GetTickCount64()<preview_deadline){
@@ -523,15 +523,21 @@ bool system_test(GetFactory get){
     {
         ComPtr<IPropertyStore> temp;
         if(PSCreateMemoryPropertyStore(IID_PPV_ARGS(temp.GetAddressOf()))!=S_OK)return false;
-        auto audition=m;
-        audition.first.preamp_db=-15;
+        ljeq::wire::PreviewRequest audition{m.sequence,GetTickCount64(),48000,2,ljeq::wire::PreviewAction::tone};
+        audition.curve=m.first;audition.curve.preamp_db=-15;
         p.propertyStore=temp.Get();p.propertyKey=preview_key;
-        if(write_profile_property(temp.Get(),primary_wire,audition,preview_key)!=S_OK)return false;
+        if(write_preview_property(temp.Get(),primary_wire,audition)!=S_OK)return false;
         notify->HandleNotification(&n);ok=measure(-9,-9)&&ok; // wrong store type
         p.propertyStoreType=AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_VOLATILE;
         notify->HandleNotification(&n);ok=measure(-15,-15)&&ok;
-        audition.first.bypass=1;
-        if(write_profile_property(temp.Get(),primary_wire,audition,preview_key)!=S_OK)return false;
+        audition.action=ljeq::wire::PreviewAction::solo;audition.slot=0;audition.issued_ms=GetTickCount64();
+        if(write_preview_property(temp.Get(),primary_wire,audition)!=S_OK)return false;
+        notify->HandleNotification(&n);
+        // The first default low shelf rejects this 1 kHz test tone.
+        for(unsigned block=0;block<60;++block)rt->APOProcess(1,inputs,1,outputs);
+        for(const auto sample:y)if(!std::isfinite(sample)||std::abs(sample)>.008f)return false;
+        audition.action=ljeq::wire::PreviewAction::cancel;audition.issued_ms=GetTickCount64();
+        if(write_preview_property(temp.Get(),primary_wire,audition)!=S_OK)return false;
         notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
         p.propertyStore=store.Get();p.propertyKey=profile_key;p.propertyStoreType=original_type;
     }

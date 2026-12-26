@@ -10,7 +10,7 @@
 #include <propsys.h>
 #include <propvarutil.h>
 #include <wrl/client.h>
-#include <ljeq/native_profile.hpp>
+#include <ljeq/native_preview.hpp>
 #include <ljeq/editor_model.hpp>
 namespace ljeq::windows {
 inline constexpr GUID profile_context={0x8d633d62,0x6d09,0x4f5e,{0x95,0x7a,0x5e,0x8c,0x4f,0xab,0x70,0x31}};
@@ -56,11 +56,9 @@ inline HRESULT probe_profile_edit_access(IMMDevice* endpoint) noexcept {
 // A single bounded text property carries the whole versioned snapshot.
 // Endpoint identity and CRC are rechecked by the receiver. This is not
 // cryptographic authentication; trust comes from Windows' store permissions.
-inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::NativeProfile& m,REFPROPERTYKEY key=profile_key) noexcept {
+inline HRESULT write_packet(IPropertyStore* store,REFPROPERTYKEY key,const wire::NativeBytes& packet,std::size_t size) noexcept {
     if(!store)return E_POINTER;
-    wire::NativeBytes packet{};
-    const auto size=wire::encode_native(endpoint,m,packet);
-    if(!size)return E_INVALIDARG;
+    if(!size||size>packet.size())return E_INVALIDARG;
     std::array<wchar_t,property_chars+1> chars{};constexpr wchar_t hex[]=L"0123456789abcdef";
     for(std::size_t i=0;i<size;++i){chars[2*i]=hex[packet[i]>>4];chars[2*i+1]=hex[packet[i]&15];}
     PropertyValue value;auto hr=InitPropVariantFromString(chars.data(),&value.value);
@@ -69,7 +67,19 @@ inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view 
     if(hr!=S_OK)return require_complete(hr);
     return require_complete(store->Commit());
 }
-inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::NativeProfile& out,REFPROPERTYKEY key=profile_key) noexcept {
+inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::NativeProfile& m) noexcept {
+    wire::NativeBytes packet{};
+    const auto size=wire::encode_native(endpoint,m,packet);
+    return write_packet(store,profile_key,packet,size);
+}
+inline HRESULT write_preview_property(IPropertyStore* store,std::u16string_view endpoint,const wire::PreviewRequest& m) noexcept {
+    if(!m.valid_at(GetTickCount64()))return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    wire::NativeBytes packet{};
+    const auto size=wire::encode_preview(endpoint,m,packet);
+    return write_packet(store,preview_key,packet,size);
+}
+template<class Decode>
+inline HRESULT read_packet(IPropertyStore* store,REFPROPERTYKEY key,Decode decode) noexcept {
     if(!store)return E_POINTER;
     PropertyValue value;auto hr=store->GetValue(key,&value.value);if(hr!=S_OK)return require_complete(hr);
     if(value.value.vt==VT_EMPTY)return S_FALSE;
@@ -80,7 +90,13 @@ inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view e
     auto hex=[](wchar_t c)->int{return c>=L'0'&&c<=L'9'?c-L'0':c>=L'a'&&c<=L'f'?c-L'a'+10:-1;};
     wire::NativeBytes packet{};
     for(std::size_t i=0;i<n/2;++i){const int a=hex(chars[2*i]),b=hex(chars[2*i+1]);if(a<0||b<0)return E_INVALIDARG;packet[i]=static_cast<uint8_t>((a<<4)|b);}
-    return wire::decode_native(std::span(packet).first(n/2),endpoint,out)?S_OK:E_INVALIDARG;
+    return decode(std::span(packet).first(n/2))?S_OK:E_INVALIDARG;
+}
+inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::NativeProfile& out) noexcept {
+    return read_packet(store,profile_key,[&](auto data){return wire::decode_native(data,endpoint,out);});
+}
+inline HRESULT read_preview_property(IPropertyStore* store,std::u16string_view endpoint,wire::PreviewRequest& out) noexcept {
+    return read_packet(store,preview_key,[&](auto data){return wire::decode_preview(data,endpoint,GetTickCount64(),out);});
 }
 // Non-RT publisher, scoped to one endpoint and one exclusively owned writer.
 // Read the persisted revision before each commit so reopening the editor does
@@ -324,8 +340,7 @@ template<class Submit> HRESULT refresh_profile(IPropertyStore* store,std::u16str
     return rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:E_INVALIDARG;
 }
 // Volatile values are consumed only on notification, never on startup.
-// The sequence identifies an already accepted persistent snapshot. A bypass
-// bit in this separate property is a cancel request, never a bypass edit.
+// The sequence identifies an already accepted persistent snapshot.
 inline bool preview_notification(const APO_NOTIFICATION* n) noexcept {
     if(!n||n->type!=APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE)return false;
     const auto& p=n->audioSystemEffectsPropertyChange;

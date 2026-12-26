@@ -202,7 +202,8 @@ Esta protección actúa sobre las muestras digitales. Los picos entre muestras r
 - El APO procesa la curva enlazada, los modos L/R y M/S estéreo y las 16 bandas dinámicas. La prueba interna utiliza PCM sintético sin reproducirlo.
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
 - En la prueba nativa con EQ enlazado y acceso CAPX volátil, mover Bass Boost o Fidelidad solicita cinco segundos de escucha por ajuste. Original permite comparar. Cancelar pide volver al perfil anterior. El motor vuelve automáticamente al perfil guardado al vencer el tiempo de audio, con una transición suave. Aplicar guarda la curva. Si Windows no ofrece acceso temporal, se conserva la edición gráfica.
-- Solo, Espacio para audífonos y mezcla 5.1 quedan pendientes de integración.
+- **Solo** aísla la banda seleccionada durante cinco segundos en la misma ruta temporal. Usa un paso de banda para campanas y paso bajo o alto para estantes. Mantiene el preamplificador y añade 12 dB de atenuación. Pulsa **Volver** para terminar antes. Cambiar el perfil invalida la prueba.
+- Espacio para audífonos y mezcla 5.1 quedan pendientes de integración.
 
 Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.
 

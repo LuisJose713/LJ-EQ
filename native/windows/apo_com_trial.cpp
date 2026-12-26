@@ -368,10 +368,14 @@ public:
         std::array<char16_t,ljeq::wire::endpoint_limit> id{};
         for(std::size_t i=0;i<size;++i)id[i]=static_cast<char16_t>(context.endpoint_id[i]);
         if(preview){
-            ljeq::wire::NativeProfile temp{};
-            if(ljeq::windows::read_profile_property(p.propertyStore,{id.data(),size},temp,ljeq::windows::preview_key)==S_OK&&
-               !temp.domain&&!temp.dynamic&&temp.sequence==startup_sequence)
-                (void)adapter.preview_native(temp.first.bypass?nullptr:&temp.first,temp.sequence);
+            ljeq::wire::PreviewRequest temp{};
+            if(ljeq::windows::read_preview_property(p.propertyStore,{id.data(),size},temp)!=S_OK||
+               temp.sequence!=startup_sequence||temp.rate!=processing_rate||temp.channels!=channels)return;
+            switch(temp.action){
+                case ljeq::wire::PreviewAction::solo:(void)adapter.solo_native(temp.slot,temp.sequence);break;
+                case ljeq::wire::PreviewAction::tone:(void)adapter.preview_native(&temp.curve,temp.sequence);break;
+                case ljeq::wire::PreviewAction::cancel:(void)adapter.preview_native(nullptr,temp.sequence);break;
+            }
             return;
         }
         (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::NativeProfile& candidate){

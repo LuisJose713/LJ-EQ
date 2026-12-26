@@ -49,7 +49,7 @@ private:
     std::condition_variable wake;
     std::optional<Edit> mailbox;
     std::optional<AdvancedEdit> advanced_mailbox;
-    std::optional<wire::NativeProfile> preview_mailbox;
+    std::optional<wire::PreviewRequest> preview_mailbox;
     Snapshot latest{};
     bool stopping=false;
     std::thread worker;
@@ -65,7 +65,7 @@ private:
                 for(;;){
                     std::optional<Edit> edit;
                     std::optional<AdvancedEdit> advanced;
-                    std::optional<wire::NativeProfile> preview_edit;
+                    std::optional<wire::PreviewRequest> preview_edit;
                     {
                         std::unique_lock lock(mutex);
                         if(queue.has_pending())wake.wait_for(lock,std::chrono::milliseconds(queue.wait_ms(GetTickCount64())),[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
@@ -96,7 +96,7 @@ private:
                         std::lock_guard lock(mutex);
                         if(stopping)break;
                         if(preview_edit){
-                            if(mailbox||advanced_mailbox)continue;
+                            if(resolved==S_OK&&device&&(mailbox||advanced_mailbox))continue;
                             if(preview_mailbox)preview_edit=std::exchange(preview_mailbox,std::nullopt);
                         }else if(!advanced&&resolved==S_OK&&device)newer=std::exchange(mailbox,std::nullopt);
                     }
@@ -108,7 +108,7 @@ private:
                     if(preview_edit&&resolved==S_OK&&device){
                         const auto status=queue.preview(device.Get(),*preview_edit);
                         std::lock_guard lock(mutex);
-                        latest.preview_status=status;
+                        if(!preview_mailbox)latest.preview_status=status;
                         continue; // Optional volatile access never poisons saved edits.
                     }
                     if(resolved==S_OK&&device)result=advanced?
@@ -185,16 +185,16 @@ public:
         }
         wake.notify_one();return true;
     }
-    bool preview(uint64_t base,const ljeq_settings_v1* curve){
-        wire::NativeProfile temp{};
-        temp.sequence=base;
-        if(curve){
-            if(curve->bypass||!wire::valid(*curve))return false;
-            temp.first=*curve;
-        }else{
-            if(ljeq_defaults(&temp.first,sizeof(temp.first))!=LJEQ_OK)return false;
-            temp.first.bypass=1;
+    bool preview(uint64_t base,unsigned rate,unsigned channels,const ljeq_settings_v1* curve,
+                 unsigned slot=LJEQ_MAX_BANDS){
+        wire::PreviewRequest temp{base,GetTickCount64(),rate,channels};
+        if(slot!=LJEQ_MAX_BANDS){
+            if(curve)return false;
+            temp.action=wire::PreviewAction::solo;temp.slot=slot;
+        }else if(curve){
+            temp.action=wire::PreviewAction::tone;temp.curve=*curve;
         }
+        if(!temp.valid_at(temp.issued_ms))return false;
         {
             std::lock_guard lock(mutex);
             if(stopping||!latest.running||!base||base!=latest.revision||latest.requested!=latest.stored||

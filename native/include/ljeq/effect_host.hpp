@@ -50,6 +50,7 @@ public:
     int32_t loudness_poll(ljeq_loudness_v1& out) noexcept {return effect.loudness_poll(out);}
     int32_t enable_latest_control() noexcept {return effect.enable_latest_control();}
 #if defined(LJEQ_STATIC_API)
+    int32_t solo_native(unsigned slot,uint64_t base) noexcept {return effect.solo_native(slot,base);}
     int32_t preview_native(const ljeq_settings_v1* curve,uint64_t base) noexcept {return effect.preview_native(curve,base);}
     int32_t bind_native(uint64_t revision) noexcept {return effect.bind_native(revision);}
     int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,

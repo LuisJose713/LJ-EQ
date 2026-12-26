@@ -1,5 +1,6 @@
 #include <ljeq/api.h>
 #include <ljeq/control.hpp>
+#include <ljeq/band_audition.hpp>
 #include <new>
 #include <memory>
 #include <ljeq/spectrum_tap.hpp>
@@ -183,6 +184,18 @@ int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_
     return LJEQ_OK;
 }
 #if defined(LJEQ_STATIC_API)
+// Solo always uses the confirmed filter, never untrusted input coefficients.
+// Keep any existing preamp attenuation and the current output routing.
+int32_t ljeq_solo_native(ljeq_engine* e,const ljeq_settings_v1& saved,uint64_t base,unsigned slot) noexcept {
+    if(!e||!e->playback||!base||base!=e->playback->submitted||slot>=saved.count||
+       slot>=LJEQ_MAX_BANDS||saved.bypass||!saved.bands[slot].enabled)return LJEQ_INVALID;
+    ljeq::PlaybackControl::Preview next{};
+    if(!ljeq::prepare_audition(saved.bands[slot],e->rate,next.filters))return LJEQ_INVALID;
+    next.filters.stereo={static_cast<ljeq::Channels>(saved.mode),saved.balance,static_cast<int>(saved.width)};
+    next.filters.gain*=std::pow(10.,saved.preamp_db/20.);
+    next.filters.revision=base;next.frames=5*e->rate;
+    e->playback->preview.push(next);return LJEQ_OK;
+}
 // Producer only. A null curve cancels an audition. Never change submitted,
 // the dynamic bank, or the settings restored by a quiescent reset.
 int32_t ljeq_preview_native(ljeq_engine* e,const ljeq_settings_v1* curve,uint64_t base,double trim) noexcept {

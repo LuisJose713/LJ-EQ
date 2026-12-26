@@ -13,6 +13,7 @@ int32_t ljeq_reset_resident(ljeq_engine*,uint32_t,const ljeq_settings_v1*,const 
 #if defined(LJEQ_STATIC_API)
 #include <ljeq/playback_headroom.hpp>
 int32_t ljeq_preview_native(ljeq_engine*,const ljeq_settings_v1*,uint64_t,double) noexcept;
+int32_t ljeq_solo_native(ljeq_engine*,const ljeq_settings_v1&,uint64_t,unsigned) noexcept;
 int32_t ljeq_bind_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,bool,double) noexcept;
 #endif
 
@@ -87,6 +88,11 @@ public:
 #endif
     }
 #if defined(LJEQ_STATIC_API)
+    int32_t solo_native(unsigned slot,uint64_t base) noexcept {
+        if(!native_mode||last_domain||last.bypass||base!=last_revision||slot>=last.count||
+           !last.bands[slot].enabled)return LJEQ_INVALID;
+        return ljeq_solo_native(engine,last,base,slot);
+    }
     int32_t preview_native(const ljeq_settings_v1* curve,uint64_t base) noexcept {
         if(!native_mode||last_domain||last.bypass||last_revision!=base)return LJEQ_INVALID;
         if(curve&&(curve->mode!=last.mode||curve->balance!=last.balance||curve->width!=last.width))

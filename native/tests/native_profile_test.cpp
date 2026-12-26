@@ -1,4 +1,4 @@
-#include <ljeq/native_profile.hpp>
+#include <ljeq/native_preview.hpp>
 #include "apo_response_fixture.hpp"
 #include <ljeq/adaptive_bass.hpp>
 #include <ljeq/effect_host.hpp>
@@ -255,6 +255,62 @@ void native_overload(unsigned rate,const ljeq_settings_v1& flat){
     require(host.process(in,out,1).status==LJEQ_OK&&out[0]==in[0]&&out[1]==in[1],"hold leaked through reset");
     std::cout<<rate<<" Hz: 50 Hz overload normalized RMS error "<<residual<<"\n";
 }
+void volatile_commands(const ljeq_settings_v1& flat){
+    using namespace wire;
+    NativeBytes packet{};
+    for(const auto action:{PreviewAction::cancel,PreviewAction::tone,PreviewAction::solo}){
+        PreviewRequest req{7,100,48000,2,action,action==PreviewAction::solo?30u:0u,flat},decoded{};
+        const auto size=encode_preview(id,req,packet);
+        auto data=std::span(packet).first(size);
+        NativeProfile persisted{};
+        require(size&&!decode_native(data,id,persisted)&&decode_preview(data,id,1600,decoded)&&
+                decoded.sequence==7&&decoded.slot==req.slot&&decoded.action==action&&decoded.rate==48000&&
+                decoded.channels==2,"volatile request");
+        require(!decode_preview(data,id,99,decoded)&&!decode_preview(data,id,1601,decoded)&&
+                !decode_preview(data,u"render-B",101,decoded),"stale or foreign command");
+        for(std::size_t i=0;i<size;++i){
+            require(!decode_preview(data.first(i),id,101,decoded),"truncated volatile command");
+            data[i]^=1;
+            require(!decode_preview(data,id,101,decoded),"corrupt volatile command");
+            data[i]^=1;
+        }
+    }
+    PreviewRequest invalid{1,100,48000,2,PreviewAction::solo,LJEQ_MAX_BANDS};
+    require(!encode_preview(id,invalid,packet),"invalid solo slot");
+}
+void solo_audio(unsigned rate,const ljeq_settings_v1& flat){
+    const unsigned frames=rate/100;
+    std::array<float,3840> in{},out{};
+    DirectEffect host;
+    auto s=flat;s.preamp_db=-3;s.bands[2].hz=1000.;s.bands[2].q=4.;s.bands[3].enabled=0;
+    require(host.lock(rate,2,frames,s)==LJEQ_OK&&host.bind_native(17)==LJEQ_OK,"solo startup");
+    auto measure=[&](unsigned blocks,double hz){
+        double x=0,y=0;
+        for(unsigned block=0;block<blocks;++block){
+            for(unsigned i=0;i<frames;++i){
+                in[2*i]=float(.5*std::sin(2*std::numbers::pi*hz*(block*frames+i)/rate));
+                in[2*i+1]=-.5f*in[2*i];
+            }
+            require(host.process(in,out,frames).status==LJEQ_OK,"solo render");
+            if(block+5>=blocks)for(unsigned i=0;i<frames;++i){
+                require(out[2*i+1]==-.5f*out[2*i],"solo stereo image");
+                x+=in[2*i]*in[2*i];y+=out[2*i]*out[2*i];
+            }
+        }
+        uint64_t rev=0;
+        require(host.processed_revision(rev)==LJEQ_OK&&rev==17,"solo must not commit");
+        return 10*std::log10(y/x);
+    };
+    require(host.solo_native(2,16)==LJEQ_INVALID&&host.solo_native(3,17)==LJEQ_INVALID&&
+            host.solo_native(s.count,17)==LJEQ_INVALID,"invalid solo");
+    require(host.solo_native(2,17)==LJEQ_OK&&std::abs(measure(25,1000)+15)<.01,"solo centre");
+    require(measure(25,100)<-40,"solo rejection");
+    require(host.preview_native(nullptr,17)==LJEQ_OK&&std::abs(measure(25,1000)+3)<.01,"solo cancel");
+    require(host.solo_native(0,17)==LJEQ_OK&&measure(30,1000)<-60,"solo low pass");
+    require(host.solo_native(7,17)==LJEQ_OK&&measure(30,1000)<-55,"solo high pass");
+    require(host.reset()==LJEQ_OK&&std::abs(measure(10,1000)+3)<.01,"solo reset");
+    if(rate==48000)require(host.solo_native(2,17)==LJEQ_OK&&std::abs(measure(510,1000)+3)<.01,"solo expiry");
+}
 void tone_preview(const ljeq_settings_v1& flat){
     DirectEffect host;
     constexpr unsigned rate=48000,frames=480;
@@ -373,7 +429,8 @@ void audio(unsigned rate,const ljeq_settings_v1& flat){
 int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);
-    tone_preview(flat);system_response();
+    volatile_commands(flat);tone_preview(flat);system_response();
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})solo_audio(rate,flat);
     for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){native_headroom(rate,flat);native_overload(rate,flat);}
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);

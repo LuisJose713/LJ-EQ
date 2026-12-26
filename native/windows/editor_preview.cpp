@@ -643,15 +643,12 @@ struct App {
     ljeq::analysis::FrozenPeak frozen_peak{};
     std::optional<ljeq::CurveProbe> curve_probe;
     void clear_graph_hover() noexcept{hovered_band=LJEQ_MAX_BANDS;curve_probe.reset();}
-    enum class DragAxis { free, gain, frequency };
-    DragAxis drag_axis=DragAxis::free;
+    ljeq::GraphDrag graph_drag{};
     bool dragging=false;
     std::chrono::steady_clock::time_point next_drag_visual{};
     ULONGLONG next_drag_meter=0;
     HMONITOR display_monitor=nullptr;
     unsigned display_hz=60;
-    double offset_x=0,offset_y=0,drag_start_x=0,drag_start_y=0;
-    bool drag_moved=false;
     ~App(){if(detached_menu)DestroyMenu(detached_menu);if(background)DeleteObject(background);if(field_background)DeleteObject(field_background);for(auto f:{body,title,value,caption_font,native_body,native_caption})if(f)DeleteObject(f);}
     App()=default;
     App(const App&)=delete;
@@ -1842,7 +1839,7 @@ const wchar_t* graph_legend(const App& a,bool abbreviated){
     if(a.show_phase)return L"EQ · dB     /     Fase · ±180°";
     if(a.workspace_view.spectrum&&(a.frozen_spectrum||a.spectrum_display))
         return a.frozen_spectrum?L"EQ en vivo · FFT congelada":a.peak_hold?L"FFT · dBFS + picos 1,5 s":L"EQ · dB     /     FFT · dBFS";
-    return L"Mayús · ganancia    Ctrl · frecuencia";
+    return L"Vertical · ganancia    Ctrl · ajuste en Hz";
 }
 COLORREF response_summary(const App& a,wchar_t (&label)[96]){
     const auto& r=a.curve_readout;
@@ -2090,8 +2087,8 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
             for(int row=0;row<2;++row){
                 const int y=tips.y+37+row*27;
                 box(tips.x,y,54,21,palette::raised);
-                label(row?L"Ctrl":L"Mayús",tips.x,y,54,21,fg,F::caption,true);
-                caption(row?L"Solo frecuencia":L"Solo ganancia",tips.x+65,y+1,tips.w-65,muted);
+                label(row?L"Ctrl":L"Vertical",tips.x,y,54,21,fg,F::caption,true);
+                caption(row?L"Ajuste fino en Hz":L"Solo ganancia",tips.x+65,y+1,tips.w-65,muted);
             }
         }
     }
@@ -2698,14 +2695,16 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     const auto& s=a.model.draft();const unsigned hit=hit_band(hwnd,a,x,y);
     if(hit==s.count)return;
     SetFocus(hwnd);a.clear_graph_hover();
-    a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}a.offset_x=x-g.x(s.bands[hit].hz);a.offset_y=y-g.y(s.bands[hit].gain_db);
+    a.selected=hit;
+    if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}
     fields(a);
-    // Choose the constraint at mouse-down, so releasing a key mid-gesture
-    // cannot make the band jump to a different frequency or gain.
-    a.drag_axis=(modifiers&MK_SHIFT)?App::DragAxis::gain:(modifiers&MK_CONTROL)?App::DragAxis::frequency:studio(hwnd).compact()?App::DragAxis::gain:App::DragAxis::free;
+    const bool frequency=(modifiers&MK_CONTROL)&&!(modifiers&MK_SHIFT);
+    a.graph_drag=ljeq::GraphDrag::begin(g,s,hit,x,y,frequency);
     SetCapture(hwnd);a.dragging=GetCapture()==hwnd;a.drag_recorded=false;a.next_drag_visual={};a.next_drag_meter=0;
-    a.drag_start_x=x;a.drag_start_y=y;a.drag_moved=false;
-    InvalidateRect(hwnd,nullptr,FALSE);SetWindowTextW(a.status,a.drag_axis==App::DragAxis::gain?L"Solo ganancia · Frecuencia bloqueada":a.drag_axis==App::DragAxis::frequency?L"Solo frecuencia · Ganancia bloqueada":L"Arrastre libre · Shift: ganancia · Ctrl: frecuencia (antes de arrastrar)");
+    if(a.dragging)SetCursor(LoadCursorW(nullptr,frequency?IDC_SIZEWE:IDC_SIZENS));
+    InvalidateRect(hwnd,nullptr,FALSE);
+    SetWindowTextW(a.status,frequency?L"Ajuste de frecuencia · Hasta un semitono por arrastre":
+        L"Solo ganancia · Ctrl al iniciar para ajustar la frecuencia");
 }
 void finish_graph_drag(HWND hwnd,App& a){
     if(!a.dragging)return;
@@ -2736,7 +2735,10 @@ bool graph_key(HWND hwnd,App& a,WPARAM key){
     }
     auto s=a.model.draft();auto& b=s.bands[a.selected];const bool fine=(GetKeyState(VK_SHIFT)&0x8000)!=0;
     if(key==VK_UP||key==VK_DOWN)b.gain_db=std::clamp(b.gain_db+(key==VK_UP?1.:-1.)*(fine?.1:1.),-LJEQ_MAX_BAND_GAIN_DB,LJEQ_MAX_BAND_GAIN_DB);
-    else if(key==VK_LEFT||key==VK_RIGHT)b.hz=std::clamp(b.hz*std::pow(2.,(key==VK_RIGHT?1.:-1.)/(fine?120.:12.)),20.,20000.);
+    else if(key==VK_LEFT||key==VK_RIGHT){
+        const auto range=ljeq::graph_frequency_range(geometry(hwnd),s,a.selected);
+        b.hz=range.limit(b.hz*std::exp2((key==VK_RIGHT?1.:-1.)/(fine?120.:12.)));
+    }
     else return false;
     const auto& old=a.model.draft().bands[a.selected];
     if(b.hz!=old.hz||b.gain_db!=old.gain_db){b.enabled=1;commit_band_edit(hwnd,a,s,true);}
@@ -2811,20 +2813,8 @@ bool continue_gesture(HWND hwnd,App& a,const ljeq_settings_v1& settings,MovingCo
 void drag(HWND hwnd,App& a,double x,double y){
     if(!a.dragging)return;
     const auto g=geometry(hwnd);if(!g.valid())return;
-    // A click or tiny pointer jitter selects the node without changing its
-    // settings. For constrained gestures only movement on the active axis
-    // can start an edit. Coordinates are DPI-independent logical pixels.
-    if(!a.drag_moved){
-        const double dx=a.drag_axis==App::DragAxis::gain?0.:x-a.drag_start_x;
-        const double dy=a.drag_axis==App::DragAxis::frequency?0.:y-a.drag_start_y;
-        if(dx*dx+dy*dy<4.){drag_visual_tick(hwnd,a);return;}
-        a.drag_moved=true;
-    }
-    auto s=a.model.draft();auto& b=s.bands[a.selected];
-    const double hz=a.drag_axis==App::DragAxis::gain?b.hz:g.hz(x-a.offset_x);
-    const double gain=a.drag_axis==App::DragAxis::frequency?b.gain_db:g.gain(y-a.offset_y);
-    if(std::abs(hz-b.hz)>=1e-8||std::abs(gain-b.gain_db)>=1e-8){
-        b.hz=hz;b.gain_db=gain;b.enabled=1;
+    auto s=a.model.draft();
+    if(a.graph_drag.move(g,x,y,s.bands[a.selected])){
         if(a.drag_recorded)continue_gesture(hwnd,a,s,MovingControl::node);
         else a.drag_recorded=commit_band_edit(hwnd,a,s,true);
     }
@@ -4439,7 +4429,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                    studio(hwnd).console().band_at(d.dip(pt.x),d.dip(pt.y),a->model.draft().count)<a->model.draft().count){
                     SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
                 }
-                if(a->dragging||hit_band(hwnd,*a,d.dip(pt.x),d.dip(pt.y))<a->model.draft().count){SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));return TRUE;}
+                if(a->dragging||hit_band(hwnd,*a,d.dip(pt.x),d.dip(pt.y))<a->model.draft().count){
+                    const bool frequency=a->dragging?a->graph_drag.frequency:
+                        (GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_SHIFT)&0x8000);
+                    SetCursor(LoadCursorW(nullptr,frequency?IDC_SIZEWE:IDC_SIZENS));return TRUE;
+                }
             }
         }break;
     case WM_LBUTTONDBLCLK:reset_node(hwnd,*a,dpi(hwnd).dip(GET_X_LPARAM(lp)),dpi(hwnd).dip(GET_Y_LPARAM(lp)));return 0;

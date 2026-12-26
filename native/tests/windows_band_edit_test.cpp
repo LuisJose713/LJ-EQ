@@ -671,6 +671,11 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);
         SendMessageW(window,WM_LBUTTONUP,0,click);
         check(value(hz)==initial_hz&&value(gain)==initial_gain,"node selection never edits settings");
+        // Crossing several bands with no vertical movement is selection only.
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,click);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON|MK_CONTROL,point(18000,-6.5));
+        SendMessageW(window,WM_LBUTTONUP,0,point(20,-6.5));
+        check(value(hz)==initial_hz&&value(gain)==initial_gain,"horizontal motion ignored in full view");
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_SHIFT,click);
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(2000,-6.5));
         SendMessageW(window,WM_LBUTTONUP,0,point(2000,-6.5));
@@ -700,28 +705,38 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         RemoveWindowSubclass(other_fader,count_position_reads,71);
         check(!other_reads,"graph drag leaves unrelated faders alone");
         dragged_hz=std::stod(value(hz));dragged_gain=std::stod(value(gain));
-        check(std::abs(dragged_hz-1100)<40&&std::abs(dragged_gain-5)<1,"drag reaches the editor before mouse-up");
-        SendMessageW(window,WM_LBUTTONUP,0,end);
+        check(value(hz)==initial_hz&&std::abs(dragged_gain-5)<1,"diagonal drag updates gain only before mouse-up");
+        SendMessageW(window,WM_LBUTTONUP,MK_CONTROL,point(20,5));
+        check(value(hz)==initial_hz,"mouse-up cannot switch the captured axis");
         SendMessageW(window,WM_COMMAND,400,0);
         check(value(hz)==initial_hz&&value(gain)==initial_gain,"drag is one undo step");
         SendMessageW(window,WM_COMMAND,401,0);
         // Modifier keys are latched for one gesture, including mouse-up
         // after the modifier is released. Each gesture remains undoable.
         std::cerr<<"[editor] modifier gestures\n";
-        const auto free_hz=value(hz),free_gain=value(gain);
+        const auto fixed_hz=value(hz),fixed_gain=value(gain);
         const auto start=point(dragged_hz,dragged_gain);
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_SHIFT,start);
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(2000,-3));
         SendMessageW(window,WM_LBUTTONUP,0,point(2000,-3));
-        check(value(hz)==free_hz&&std::abs(std::stod(value(gain))+3)<1,"Shift locks frequency through release");
+        check(value(hz)==fixed_hz&&std::abs(std::stod(value(gain))+3)<1,"Shift locks frequency through release");
         SendMessageW(window,WM_COMMAND,400,0);
-        check(value(hz)==free_hz&&value(gain)==free_gain,"undo gain-only gesture");
+        check(value(hz)==fixed_hz&&value(gain)==fixed_gain,"undo gain-only gesture");
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_CONTROL,start);
         SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(2000,-3));
         SendMessageW(window,WM_LBUTTONUP,0,point(2000,-3));
-        check(value(gain)==free_gain&&std::abs(std::stod(value(hz))-2000)<80,"Ctrl locks gain through release");
+        const auto upper=dragged_hz*std::exp2(1./12.);
+        check(value(gain)==fixed_gain&&std::abs(std::stod(value(hz))-upper)<.01,
+              "Ctrl locks gain and limits the entire gesture to one semitone");
         SendMessageW(window,WM_COMMAND,400,0);
-        check(value(hz)==free_hz&&value(gain)==free_gain,"undo frequency-only gesture");
+        check(value(hz)==fixed_hz&&value(gain)==fixed_gain,"undo frequency-only gesture");
+        SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON|MK_CONTROL,start);
+        SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,point(20000,24));
+        SendMessageW(window,WM_LBUTTONUP,0,point(20,-24));
+        check(value(gain)==fixed_gain&&std::abs(std::stod(value(hz))-dragged_hz/std::exp2(1./12.))<.01,
+              "reverse through the original frequency and stop at the lower bound");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(value(hz)==fixed_hz&&value(gain)==fixed_gain,"one undo restores both limits");
         std::cerr<<"[editor] phase and navigation\n";
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
         for(bool wide:{false,true})for(unsigned i=0;i<ljeq::ConsoleLayout::navigation_count;++i)check_rail(window,i,i==0,wide);
@@ -1173,7 +1188,7 @@ int main(){
     ljeq::EditorModel rock;
     check(ljeq_defaults(&defaults,sizeof(defaults))==LJEQ_OK&&rock.bind(48000,defaults)&&rock.new_flat_layout(12)&&ljeq::apply_music_preset(rock,1),"reference profile");
     auto expected=rock.draft();
-    expected.bands[3].hz=result.bands[3].hz;
+    check(result.bands[3].hz==expected.bands[3].hz,"saved centre remains exactly at its preset frequency");
     expected.bands[3].gain_db=result.bands[3].gain_db;
     expected.bands[3].q=1.75;
     check(std::abs(result.bands[3].hz-dragged_hz)<.01&&std::abs(result.bands[3].gain_db-dragged_gain)<.0001,"persist graph coordinates");

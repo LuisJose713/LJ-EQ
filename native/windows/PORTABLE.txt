@@ -155,9 +155,13 @@ lectura muestra la respuesta de los filtros. El nivel de la música aparece
 en los medidores. La vista de solo curva y puntos conserva su diseño limpio.
 
 Al arrastrar un punto verás su frecuencia y ganancia junto al cursor.
-En el gráfico, mantén Mayús al empezar para mover solo la ganancia o Ctrl
-para mover solo la frecuencia. En la vista compacta el arrastre normal es
-vertical. Haz doble clic en un punto para devolver su ganancia a 0 dB.
+En todas las vistas, arrastra hacia arriba o abajo para cambiar la ganancia.
+El movimiento lateral se ignora. Para afinar la frecuencia sin cambiar la
+ganancia, mantén Ctrl al iniciar el arrastre y mueve el punto a los lados.
+Puedes moverlo hasta un semitono por gesto. El punto se detiene antes de
+la banda vecina. Las flechas izquierda y derecha respetan esa separación.
+Para cambios mayores usa el campo de frecuencia o la perilla del inspector.
+Haz doble clic en un punto para devolver su ganancia a 0 dB.
 
 En la consola amplia, arrastra las perillas verticalmente. Si empiezas con
 Mayús, el ajuste es más fino hasta soltar el ratón. También puedes escribir

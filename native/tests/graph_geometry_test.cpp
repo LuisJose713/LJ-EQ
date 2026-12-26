@@ -20,7 +20,61 @@ void compare_segments(const GraphGeometry& g,unsigned samples,const ljeq_setting
     });
     check(covered==samples-1);
 }
+void check_drag(){
+    // The eighth point at 503.2 Hz used to follow the pointer past 880 Hz
+    // and 1.16 kHz, then back down to 77 Hz during the same gesture.
+    const GraphGeometry g{216,286,1192,565};
+    ljeq_settings_v1 s{};
+    constexpr double centres[]={25,38,63,88,149,225,321,503.2,880,1160,1690,2930,4400,6070,10100,17400};
+    s.count=16;
+    for(unsigned i=0;i<s.count;++i)s.bands[i]={centres[i],0,1,.85,LJEQ_BELL,1};
+    auto& b=s.bands[7];b.gain_db=6.1;
+    const double x=g.x(b.hz)-4,y=g.y(b.gain_db)+3;
+    auto vertical=GraphDrag::begin(g,s,7,x,y,false);
+    check(!vertical.move(g,2000,y,b)&&!vertical.move(g,-100,y+1,b));
+    check(vertical.move(g,g.x(1419.9),g.y(3.3)+3,b));
+    check(b.hz==503.2&&std::abs(b.gain_db-3.3)<1.e-10);
+    check(vertical.move(g,g.x(77.),g.y(14.5)+3,b));
+    check(b.hz==503.2&&std::abs(b.gain_db-14.5)<1.e-10);
+    check(vertical.move(g,-100,-100,b)&&b.gain_db==24&&b.hz==503.2);
+    check(vertical.move(g,2000,2000,b)&&b.gain_db==-24&&b.hz==503.2);
+
+    const double semitone=std::exp2(1./12.);
+    auto horizontal=GraphDrag::begin(g,s,7,x,g.y(-24),true);
+    check(!horizontal.move(g,x+1,0,b));
+    check(horizontal.move(g,2000,-100,b)&&std::abs(b.hz-503.2*semitone)<1.e-9);
+    for(unsigned i=0;i<100;++i)check(!horizontal.move(g,2000+i,100+i,b));
+    check(horizontal.move(g,-100,-100,b)&&std::abs(b.hz-503.2/semitone)<1.e-9);
+    check(horizontal.move(g,x,0,b)&&std::abs(b.hz-503.2)<1.e-9&&b.gain_db==-24);
+    check(b.q==1&&b.slope==.85&&b.kind==LJEQ_BELL);
+    for(unsigned i=0;i<s.count;++i)if(i!=7)check(s.bands[i].hz==centres[i]);
+
+    // Screen neighbours need not be adjacent in the profile. A disabled
+    // node also owns its space when it is re-enabled. Try repeated gestures.
+    s.bands[1].hz=600;s.bands[1].enabled=0;
+    s.bands[15].hz=410;
+    for(double to:{20000.,20.}){
+        for(unsigned i=0;i<100;++i){
+            const auto range=graph_frequency_range(g,s,7);
+            b.hz=range.limit(to);
+            check(g.x(600)-g.x(b.hz)>=20.-1.e-9&&g.x(b.hz)-g.x(410)>=20.-1.e-9);
+        }
+        check(std::abs(std::abs(g.x(b.hz)-g.x(to==20.?410.:600.))-20.)<1.e-8);
+    }
+    b.hz=500;s.bands[1].hz=501;
+    auto range=graph_frequency_range(g,s,7);
+    check(range.high==500&&range.low<500);
+    s.bands[15].hz=499;
+    range=graph_frequency_range(g,s,7);
+    check(range.low==500&&range.high==500);
+    s.bands[1].hz=s.bands[15].hz=500;
+    range=graph_frequency_range(g,s,7);
+    check(range.low<500&&range.high>500);
+    s.bands[0].hz=20;s.bands[15].hz=20000;
+    check(graph_frequency_range(g,s,0).low==20&&graph_frequency_range(g,s,15).high==20000);
+}
 int main(){
+    check_drag();
     for(auto g:{GraphGeometry{65,83,1000,400},GraphGeometry{65,83,700,287},GraphGeometry{0,0,2000,900}}){
         check(g.valid());
         for(double hz:{20.,40.,73.,800.,1000.,16000.,20000.})check(std::abs(g.hz(g.x(hz))-hz)<1e-8);

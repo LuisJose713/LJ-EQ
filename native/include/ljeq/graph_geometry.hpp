@@ -19,6 +19,55 @@ struct GraphGeometry {
         return std::clamp(range-2*range*((py-top)/(bottom-top)),-LJEQ_MAX_BAND_GAIN_DB,LJEQ_MAX_BAND_GAIN_DB);
     }
 };
+// Horizontal graph edits are fine adjustments. Reserve the selected halo
+// (13 DIPs), the next marker (5 DIPs) and room for both outlines. Derive
+// neighbours from actual frequencies, including disabled and unsorted slots.
+struct GraphFrequencyRange {
+    double low=20,high=20000;
+    double limit(double hz) const noexcept {return std::clamp(hz,low,high);}
+};
+inline GraphFrequencyRange graph_frequency_range(const GraphGeometry& g,
+        const ljeq_settings_v1& settings,unsigned selected) noexcept {
+    if(selected>=settings.count||settings.count>LJEQ_MAX_BANDS)return {20,20};
+    const double centre=settings.bands[selected].hz;
+    if(!g.valid())return {centre,centre};
+    const double semitone=std::exp2(1./12.);
+    const double gap=std::pow(1000.,std::min(1.,20./(g.right-g.left)));
+    double low=std::max(20.,centre/semitone),high=std::min(20000.,centre*semitone);
+    for(unsigned i=0;i<settings.count;++i){
+        const double hz=settings.bands[i].hz;
+        if(hz<centre)low=std::max(low,hz*gap);
+        if(hz>centre)high=std::min(high,hz/gap);
+    }
+    // Existing close pairs may separate, but never snap or move closer.
+    // Coincident centres in an imported profile can be pulled apart.
+    return {std::min(low,centre),std::max(high,centre)};
+}
+
+// Latch one axis, the pointer offset and both limits on mouse-down.
+// A stream of move events cannot walk the limits along with the node.
+struct GraphDrag {
+    bool frequency=false,moved=false;
+    double start=0,origin=0;
+    GraphFrequencyRange range{};
+    static GraphDrag begin(const GraphGeometry& g,const ljeq_settings_v1& s,
+                           unsigned selected,double x,double y,bool frequency) noexcept {
+        const auto& b=s.bands[selected];
+        if(frequency)return {true,false,x,g.x(b.hz),graph_frequency_range(g,s,selected)};
+        return {false,false,y,g.y(b.gain_db),{}};
+    }
+    bool move(const GraphGeometry& g,double x,double y,ljeq_band_v1& b) noexcept {
+        const double delta=(frequency?x:y)-start;
+        if(!g.valid()||(!moved&&std::abs(delta)<2.))return false;
+        moved=true;
+        const double next=frequency?range.limit(g.hz(origin+delta)):g.gain(origin+delta);
+        double& value=frequency?b.hz:b.gain_db;
+        if(std::abs(value-next)<1.e-8)return false;
+        value=next;
+        b.enabled=1;
+        return true;
+    }
+};
 // Each distinct centre owns one contiguous region on the log axis. Search
 // for its last segment instead of testing every filter at every pixel. Lower
 // original indices still win exact ties, including superimposed filters.

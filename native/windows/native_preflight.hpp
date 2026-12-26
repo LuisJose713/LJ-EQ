@@ -36,7 +36,7 @@ inline const wchar_t* trial_status(const NativePreflightReport& r,std::wstring_v
     if(r.decision==Decision::inspect_failed)return L"Falta verificar el controlador, los efectos o el formato de la salida.";
     if(r.decision==Decision::unsupported_format)return L"La prueba requiere PCM flotante mono o estéreo de 44,1 a 192 kHz.";
     if(!r.native_seen)return r.external_seen?
-        L"LJ-EQ no figura en los efectos revisados. Conserva Equalizer APO hasta disponer del paquete nativo firmado para esta salida.":
+        L"LJ-EQ no figura en los efectos revisados. Se detectó Equalizer APO. Esta salida requiere el paquete propio firmado y una revisión de los efectos instalados.":
         L"LJ-EQ no figura en los efectos revisados. Se necesita el paquete nativo firmado para esta salida.";
     if(r.decision==Decision::existing_effects||r.external_seen)
         return L"Hay otros efectos junto a LJ-EQ. La prueba aislada queda bloqueada para evitar doble procesamiento.";

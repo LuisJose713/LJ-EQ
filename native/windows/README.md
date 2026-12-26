@@ -17,22 +17,9 @@ https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-i
 
 Stage 3A portable stream bridge: bounded capture → decode → FIFO → native DSP → render encoding. Linux Release 8/8 CTest passed, including live -6 dB at 8 kHz, 24-bit integer to float, six integer output container/valid-bit combinations and silence on underrun. No resampler, clock drift compensation, dither or Windows audio execution. Engine must be created with the same rate/channel count as both formats and outlive the bridge. The bridge is tested independently of the Windows SDK.
 
-## Stage 3B — experimental shared-mode audio trial
+## Native stream check
 
-SDK-specific code is present but NOT compiled or run on Windows. Build explicitly with MSVC and the Windows SDK:
-
-    cmake -S native -B native-win -A x64 -DLJEQ_WINDOWS_PROBE=ON -DLJEQ_WINDOWS_STREAM_TRIAL=ON
-    cmake --build native-win --config Release
-    ctest --test-dir native-win -C Release --output-on-failure
-    native-win\Release\ljeq_endpoint_probe.exe
-
-After manually installing a compatible VB-CABLE and routing the test application's sound to it, use the two endpoint IDs from the probe:
-
-    native-win\Release\ljeq_stream_trial.exe "<capture-id>" "<physical-render-id>"
-
-No default device changes, no driver install, no loopback, no microphone by default, no audio recording. The tool explicitly checks the direction and active status, recognizes VB-CABLE names heuristically, rejects named virtual outputs, requires typed START confirmation, checks matching rate/channel count, and initializes event-driven shared capture/render. Start with low physical volume. The trial stops after 30 seconds or Esc; -/+ changes 8 kHz cut within -12..0 dB, 0 resets that band, preamp stays -6 dB. It reports missing/dropped frames, discontinuities and DSP counters. It does not compensate independent clock drift, guarantee topology from names, support exclusive mode, provide an APO, own virtual device, or provide production safety. A disconnect/error terminates the trial rather than automatically switching devices. Restore the physical Windows output manually when done.
-
-No Windows SDK build, actual endpoint playback, or measured latency yet. Portable bridge tests remain 8/8 on Linux. Do not merge or package this experimental target before a real SDK build and low-volume hardware validation. References: https://learn.microsoft.com/en-us/windows/win32/coreaudio/capturing-a-stream and https://learn.microsoft.com/en-us/windows/win32/coreaudio/rendering-a-stream
+Run `ljeq_stream_trial.exe` without arguments. This offline check uses the native profile mailbox to apply and remove adaptive bass at six sample rates. It does not open a device or verify Windows playback.
 
 ## Stage 3C — independent clock correction prototype
 
@@ -198,6 +185,6 @@ Save and My profiles use named .ljeq files, default directory LocalAppData/LJ-EQ
 
 Portable StudioSession owns DirectEffect and AnalysisWorker, validates start/submit/process/stop, joins analysis before unlock. Native preview adds a user-triggered muted 48 kHz stereo signal test, 50 ms UI timer feeding internal multitone PCM; output discarded, no device I/O. Vector workspace shows measured peak/RMS/M/S/I/LRA readiness and FFT on a separate dBFS axis; LRA marked provisional until 60 s, offline values shown as unavailable. Settings changes submitted with BUSY retry, session stops on processing failure. GDI fallback retains editor with explicit vector-meter limitation. Targeted Linux StudioSession regression passed: 192000 PCM frames, unchanged flat PCM, LUFS and live -6 dB preamp, invalid start, restart. Windows code not compiled or visually verified here. Timer test is not real-time audio acceptance or TIDAL processing. No Actions or releases. Next: actual endpoint discovery and route lifecycle, stereo controls, remaining native feature parity.
 
-## Stage 5A — in-window live WASAPI route (experimental)
+## Studio system audio
 
-Audio route selects recognized VB-CABLE capture and separately confirmed physical output; reuses the event-driven WASAPI shared-mode trial, equal nominal rate/channels, adaptive clock compensation and watchdog. Dedicated worker, explicit start/stop, no default-device changes, no recording. UI settings mailbox, analysis worker reads actual DSP peak/RMS/FFT/LUFS; optional peak meter enabled and linked sample limiter set to -1 dBFS (not true peak or hearing protection). Captured PCM reaches the selected output; timer only reads status, never drives hardware. Route requires external VB-CABLE, TIDAL shared output to CABLE Input, Windows Listen disabled, matching device mix formats and low physical volume. Exclusive streams can bypass/block. Live analysis measures processed frames rather than full hardware stream; missing/dropped/discontinuity counts displayed. No Windows compiler/hardware verification in this environment, no release or Actions changes. First compile and manual low-volume test required; do not claim real-time or bit-perfect acceptance.
+The editor uses a read-only WASAPI monitor. Only an independently provisioned, isolated LJ-EQ APO can receive native edits. See the [personal setup guide](../../README.md).

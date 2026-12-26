@@ -15,31 +15,28 @@ en native-packages. Acepta UAC y conserva la ruta predeterminada:
 C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
 Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
 El acceso directo al escritorio es opcional. El Setup local no está firmado.
-Algunos paquetes ofrecen instalar Equalizer APO si falta, con confirmación.
-El instalador oficial permite elegir la salida física y solicitar reinicio.
+Setup incluye solo Studio, el DSP de LJ-EQ y la documentación.
+Sin un APO propio configurado en la salida, Studio solo edita y mide.
+El script comprueba esa condición antes de abrir Setup automáticamente.
 Studio no registra su APO propio ni reemplaza motores existentes automáticamente.
 
 Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja
 ljeq_native.dll en la misma carpeta. Los perfiles de ambos modos están
 en %LOCALAPPDATA%\LJ-EQ\Profiles y no se borran al desinstalar Studio.
 Para abrir Studio al iniciar sesión, activa Configuración > Iniciar con
-Windows · minimizado. Si usas CABLE como salida predeterminada, Studio debe
-estar activo para enviar el audio a tus audífonos o altavoces.
+Windows · minimizado.
 
 Cerrar la ventana sin detener el audio
 
-En uso normal, la X y Alt+F4 dejan Studio en segundo plano. El audio,
-los cambios de salida y el control de volumen siguen activos. Abre la
+La X y Alt+F4 dejan Studio en segundo plano. El monitor y
+la sesión nativa siguen activos. Abre la
 ventana desde el icono junto al reloj o el acceso directo. Si Windows
 no puede mostrar el icono, Studio permanece en la barra de tareas.
 
 Para cerrar el proceso usa Archivo > Salir de LJ-EQ o el menú del icono.
-Si Windows usa CABLE Input, Studio intenta transferir el audio a la salida
-física antes de salir. Puede bajar su volumen y conserva el silencio.
-Si Windows rechaza el cambio durante la reproducción, Studio sigue activo.
-Al abrirlo de nuevo intenta retomar CABLE Input cuando la ruta esté lista,
-si Windows sigue usando la misma salida. Puede haber una pausa breve.
-Las aplicaciones fijadas a CABLE Input podrían no seguir el cambio.
+Antes de cerrar una versión antigua, selecciona la salida física en
+Windows a volumen bajo y revisa la salida de tus aplicaciones. Esta
+versión no redirige la señal desde dispositivos virtuales.
 
 Escuchar por la salida predeterminada de Windows
 
@@ -49,74 +46,11 @@ Escuchar por la salida predeterminada de Windows
    Audio > Estado del audio y edición para los mensajes detallados. Si cambias
    la salida, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
    compartida mono o estéreo entre 44,1 y 192 kHz.
-2. Para oír el ecualizador en esa misma salida, si aún no tienes el motor,
-   abre Audio y configura el motor externo Equalizer APO. En el Selector de dispositivos de Equalizer APO
-   selecciona la salida física que utilizas y sigue las indicaciones de
-   reinicio. En Windows, activa las mejoras de audio para esa salida.
-3. En Audio > Ruta de audio, pulsa Vincular APO externo. Al confirmar,
-   Studio agrega una referencia a LJ-EQ-Studio.txt en la configuración
-   compartida de Equalizer APO. Con un vínculo antiguo, Actualizar vínculo
-   habilita el soporte de premezcla. Si retiras la referencia, Studio
-   respeta tu decisión al detectar salidas y abrir Diagnóstico. Si aparece
-   un error de escritura, revisa el permiso para modificar la carpeta config
-   de Equalizer APO. Habilita también en el Selector cualquier otra salida
-   a la que quieras cambiar mientras escuchas.
-   Si el estado indica APO no registrado, solo pre-mix o mejoras desactivadas,
-   pulsa Configurar APO externo para abrir el Selector de dispositivos.
-   El medidor puede no estar disponible en algunos formatos; esto no impide
-   por sí solo que Equalizer APO procese las bandas.
-4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.
-   Mueve una banda mientras suena la música. Studio envía filtros paramétricos independientes,
-   el preamplificador y los controles estéreo durante el arrastre. «Solo
-   medición» significa que no se ha establecido una ruta de EQ audible.
-5. Desde Audio, abre Diagnóstico y ejecuta la prueba temporal de -18 dB
-   a volumen bajo. No subas el volumen durante la prueba. Si no oyes un
-   cambio, copia Ayuda > Copiar diagnóstico del motor mientras suena música.
-   El estado NOT READY del APO propio no diagnostica el motor externo.
-
-Perfiles por dispositivo
-
-Con una salida compatible y vinculada, usa Archivo > Guardar perfil de esta
-salida. Repite para cada dispositivo. Audio > Cargar perfil por dispositivo
-automáticamente está desactivado inicialmente. Actívalo solo si deseas que
-Studio cargue los perfiles guardados al cambiar de salida. Baja el volumen
-físico antes de cambiar de dispositivo. Si no existe un perfil compatible,
-se conserva la curva actual. No se sobrescriben perfiles de dispositivo.
-Puedes cargar manualmente el perfil desde Archivo o desactivar la opción
-automática desde Audio. Esta función no instala efectos ni controladores.
-
-Registro por salida de audio
-
-La instalación normal conserva el selector oficial de Equalizer APO. El
-registro automático experimental queda deshabilitado hasta verificar la
-compatibilidad física y la recuperación de la configuración. Los dispositivos
-ya registrados no necesitan registrarse de nuevo. No se eliminan efectos
-existentes ni se modifican controladores automáticamente.
-
-Ruta con VB-CABLE y el motor nativo de Studio
-
-1. Deja CABLE Input como salida predeterminada de Windows y desactiva
-   «Escuchar este dispositivo» en CABLE Output. Al abrirse, Studio conecta
-   el cable automáticamente, también al iniciar sesión si está habilitado
-   «Iniciar con Windows». Elige Bluetooth, audífonos, salidas USB o parlantes
-   en ese orden. Al desconectar los audífonos podrían sonar los parlantes.
-2. La barra inferior indica el destino y el volumen de CABLE Input en %.
-   Preamp ajusta la ganancia previa del ecualizador en dB. Con la ruta en
-   marcha, pulsa Audio en la barra lateral para consultar el destino y el
-   estado del motor sin interrumpir la música. Usa «Detener audio» en la
-   barra inferior si quieres detener el envío. Prueba a volumen bajo.
-   Usa el mismo número de canales en el cable y el destino. Si difieren las
-   frecuencias, Studio solicita la conversión en modo compartido a Windows.
-3. En estéreo puedes alternar EQ enlazado, L/R y M/S en marcha. En mono
-   usa el modo enlazado. Omitir EQ desactiva filtros y preamp del canal.
-   La dinámica global y el limitador de muestras a −1 dBFS son independientes.
-4. «Esperando PCM» indica que aún no se ha procesado el primer bloque.
-   «Actualizando» indica un cambio pendiente. «DSP nativo» confirma que
-   se procesó la revisión. Comprueba la salida física a volumen bajo.
-5. Si detienes la ruta, elige Audio > Ruta de audio > Usar salida automática
-   para reanudarla. Para salir del modo de cable, selecciona la salida física
-   directamente en Windows.
-   En la ruta directa con Equalizer APO externo no se aplica la EQ dinámica.
+2. Abre Audio > Ruta de audio y revisa el diagnóstico de la salida.
+   Solo si ya está configurado el APO propio y se confirma su aislamiento
+   podrás iniciar la prueba. La medición por sí sola no confirma el efecto.
+3. La prueba de señal procesa PCM en memoria y no envía audio al equipo.
+   Solo, Espacio para audífonos y la mezcla 5.1 están pendientes.
 
 Graves adaptativos
 
@@ -126,8 +60,7 @@ con Equilibrado. Los dos detectores enlazados en estéreo actúan a 42 y
 El ajuste inicial es Desactivado. Para quitarlo vuelve a elegir Desactivado.
 El bypass de los filtros estáticos deja la dinámica activa.
 
-En Windows, este ajuste necesita la ruta de LJ-EQ con VB-CABLE. Equalizer
-APO externo omite la dinámica aunque guardes el ajuste en el perfil.
+La prueba PCM y el APO propio procesan los ajustes de dinámica.
 El modo usa las bandas dinámicas 11 y 12. Si tienes ajustes propios en
 ellas, se conservan. Si editas una de estas dos bandas manualmente, la
 pareja pasa a ser personalizada y se controla desde Configuración > EQ
@@ -138,7 +71,7 @@ Motor propio (laboratorio)
 El diagnóstico nativo es de solo lectura. Guardar un borrador de efectos
 avanzados no modifica el audio de Windows. El APO propio no se instala con
 el EXE de Studio; requiere paquete firmado, integración OEM y pruebas reales.
-No desactives el motor externo que ya funciona ni las protecciones de Windows.
+Conserva la versión anterior y las protecciones de Windows.
 
 Distribución de altavoces en Hi-Fi
 
@@ -173,12 +106,11 @@ Si al realzar una banda baja el volumen general, abre Herramientas >
 LJ Intelligence · Analizar perfil. El informe muestra qué bandas aportan
 más al realce combinado en su frecuencia máxima y cuánta atenuación añade
 la protección. El preamp efectivo incluye esa atenuación. La curva mantiene
-los ajustes del editor. En la ruta por cable, «Auto» indica el descuento en
-dB una vez que el motor ha procesado el cambio.
+los ajustes del editor. La estimación no mide el volumen en tus audífonos.
 
 Guarda la referencia A, edita B y abre Herramientas > A/B · Estimar
 compensación de nivel. El informe compara las dos curvas con y sin la
-protección automática de la ruta por cable o del perfil APO externo.
+protección automática del motor nativo.
 Estima la energía con ruido rosa entre 20 Hz y 20 kHz. La diferencia real
 depende de la música. Solo sugiere bajar el perfil de mayor nivel cuando
 el preamp lo permite. La comparación no cambia los ajustes.
@@ -207,14 +139,11 @@ Si no puedes verificar el paquete, conserva la versión anterior. Antes de
 cambiar de versión, guarda una copia de tus perfiles y del paquete anterior,
 usa Archivo > Salir de LJ-EQ y extrae cada ZIP en una carpeta nueva.
 
-Equalizer APO: https://sourceforge.net/projects/equalizerapo/
-VB-CABLE: https://vb-audio.com/Cable/
 Proyecto: https://github.com/LuisJose713/LJ-EQ
 
 Ganancia por banda: -24 a +24 dB; escala de respuesta: +/-36 dB.
 Las ganancias positivas se acumulan. Baja Preamp y el volumen de escucha
-antes de usar realces extremos. La ruta APO externa no comparte el limitador
-interno de LJ-EQ; verifica que no se produzca saturacion.
+antes de usar realces extremos. Comprueba el nivel al cambiar la curva.
 
 Auto Preamp calcula el pico estimado de la respuesta combinada y ajusta
 el preamp con 1 dB de margen. Es una accion manual de un clic, no un limitador
@@ -227,23 +156,16 @@ una aplicación en una salida. Puedes ajustar de 0 a 100 % o silenciar sin
 perder el nivel. Los cambios se aplican inmediatamente en Windows. Cerrar el
 panel conserva los niveles y detiene la búsqueda de sesiones.
 
-El panel incluye CABLE y las salidas físicas. La propia salida de LJ-EQ se
+El panel incluye las salidas activas. La propia salida de LJ-EQ se
 omite para evitar silenciar la mezcla completa. Si varias sesiones de una
 aplicación tienen niveles diferentes, se indica «Varios». Mover el control
 las ajusta al mismo porcentaje. El modo exclusivo queda fuera del mezclador
 de sesiones de Windows.
 
 Escucha de graves y fidelidad
-En Audio > Bass Boost y fidelidad puedes escuchar los cambios sobre la curva
-estéreo enlazada con la ruta CABLE o con Equalizer APO conectado. El motor
-externo puede tardar en recargar su configuración. Los cambios rápidos se
-agrupan para descartar cálculos anteriores. Si la vista previa no está
-disponible, puedes guardar la edición con Aplicar.
-
-Original permite escuchar la curva anterior a ambos efectos. Pulsa Escuchar
-EQ para volver a los porcentajes elegidos. Cancelar o cerrar el cuadro
-recupera el ajuste con el que entraste. Aplicar confirma una sola edición
-que puedes deshacer. Poner a cero devuelve ambas intensidades a 0 %.
+En Audio > Bass Boost y fidelidad, ajusta los porcentajes sobre la curva
+estéreo enlazada. Aplicar guarda los cambios en un paso que puedes deshacer.
+Cancelar conserva la curva anterior. No hay escucha previa temporal.
 
 Al reiniciar, Studio recupera los porcentajes desde los datos auxiliares
 .tone de la sesión si reproducen exactamente la curva guardada. Los perfiles

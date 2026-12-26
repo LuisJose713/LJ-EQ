@@ -6,7 +6,7 @@ Ecualizador paramétrico nativo C++20 para Windows x64. De 12 a 31 bandas en el 
 
 **Antes de escuchar**, baja el volumen. Los presets nuevos calculan el preamplificador con la respuesta conjunta de los filtros. Algunas curvas de 31 bandas pueden sonar bastante más fuertes. Abrir un perfil guardado conserva sus valores.
 
-Puedes usar el mismo paquete en tus PC propios, sin activación. Cada equipo guarda sus ajustes en `%LOCALAPPDATA%\LJ-EQ`. En instalaciones nuevas, las consultas de actualización son manuales. Si quieres que Studio se abra al iniciar sesión, activa **Configuración → Iniciar con Windows · minimizado**. Con CABLE como salida predeterminada, Studio debe permanecer activo para oír la música.
+Puedes usar el mismo paquete en tus PC propios, sin activación. Cada equipo guarda sus ajustes en `%LOCALAPPDATA%\LJ-EQ`. En instalaciones nuevas, las consultas de actualización son manuales. Si quieres que Studio se abra al iniciar sesión, activa **Configuración → Iniciar con Windows · minimizado**.
 
 Los botones de las esquinas superiores permiten ocultar y recuperar la barra izquierda (**F9**) y el panel de banda derecho (**F8**) por separado. La curva y los faders aprovechan el espacio libre. También puedes elegir los paneles en **Configuración → Personalizar espacio de trabajo**. LJ-EQ recuerda ambas elecciones al reiniciar y al guardar tu espacio. **F11** controla por separado la vista de solo curva al reducir la ventana.
 
@@ -31,21 +31,17 @@ Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script
 .\Crear-native-installer.cmd
 ```
 
-El script compila Studio, ejecuta las pruebas, genera el instalador local sin firma `LJ-EQ-Studio-0.6.5-x64-Setup-UNSIGNED.exe` en `native-packages` y lo abre automáticamente con UAC solo si todas las etapas terminan correctamente. Antes de actualizar, usa **Archivo → Salir de LJ-EQ** para cerrar el proceso. Para generar el instalador sin abrirlo, usa `.\Crear-native-installer.cmd --build-only`. La instalación predeterminada usa `C:\Program Files\LJ-EQ Studio`. Conserva una copia de tus perfiles antes de probar una actualización.
+El script compila Studio, ejecuta las pruebas y genera el instalador personal sin firma en `native-packages`. Antes de abrirlo con UAC, ejecuta una comprobación de solo lectura de la salida actual. Si esa salida no admite la prueba del APO propio, deja el instalador cerrado para conservar la versión instalada. Con `.\Crear-native-installer.cmd --build-only` solo se genera el instalador.
 
-El instalador personal detecta las dependencias de audio. Si falta **VB-CABLE estándar**, ofrece descargar el paquete original de [VB-Audio](https://www.vb-cable.com/) para usar el DSP de LJ-EQ. VB-CABLE es donationware y las contribuciones son bienvenidas. Consulta las [condiciones del proveedor](https://vb-audio.com/Services/licensing.htm). Con tu aceptación, Setup verifica el SHA-256 del ZIP y del ejecutable x64, comprueba Authenticode, ejecuta el instalador oficial y comprueba el registro del servicio. No incluye los cables A+B ni C+D.
+## Audio de Windows con LJ-EQ Native
 
-Reinicia Windows después de instalar el controlador. Con **CABLE Input** como salida predeterminada de Windows, Studio detecta **CABLE Output** del mismo adaptador e inicia la reproducción al abrirse, incluso minimizado. Mantén desactivado **Escuchar este dispositivo** en CABLE Output para evitar una segunda ruta. Studio prioriza Bluetooth, audífonos, otras salidas USB y altavoces compatibles. Al desconectar un dispositivo, la música puede pasar a los parlantes. El nombre de la salida y el volumen de CABLE Input aparecen en la barra inferior.
+Studio y Setup ya no instalan, enlazan ni controlan VB-CABLE o Equalizer APO. Tampoco eliminan controladores o perfiles compartidos de una instalación anterior. Si Windows sigue enviando música a CABLE Input, selecciona tus audífonos o altavoces a volumen bajo antes de cerrar la versión anterior. Verifica también la salida que usa cada aplicación.
 
-**Consultar el audio sin interrumpirlo.** Mientras Studio envía el sonido de VB-CABLE a una salida física, pulsa **Audio** en la barra lateral para consultar el dispositivo y el estado del motor. El porcentaje junto al nombre corresponde a CABLE Input. **Preamp** ajusta la ganancia previa del ecualizador en dB. Para interrumpir el envío usa **Detener audio** en la barra inferior.
+**La instalación del editor por sí sola no ecualiza Windows.** Se necesita el APO propio firmado y registrado en la salida física. Abre **Audio → Ruta de audio**. Si el APO no está disponible, Studio permite editar perfiles, medir la mezcla y probar el DSP en memoria. Conserva la versión anterior hasta verificar la reproducción.
 
 **Cerrar la ventana y seguir escuchando.** En uso normal, la **X** y **Alt+F4** dejan Studio en segundo plano. Para abrirlo otra vez, pulsa el icono junto al reloj o ejecuta el acceso directo. Si la bandeja no está disponible, la ventana queda minimizada en la barra de tareas.
 
-**Salir por completo.** Usa **Archivo → Salir de LJ-EQ** o el menú del icono. Si Windows usa CABLE Input, Studio intenta pasar la reproducción predeterminada a la salida física antes de detener el motor. Conserva el silencio y puede bajar el volumen físico al nivel de CABLE Input. Si Windows rechaza el cambio durante la reproducción, Studio sigue activo y avisa. Al abrirlo otra vez, si sigue seleccionada esa salida, intenta retomar CABLE Input después de arrancar el motor. El cambio usa una interfaz de Windows no documentada y puede causar una pausa breve. Los reproductores fijados a un dispositivo concreto podrían seguir en CABLE Input.
-
-Para reanudar después de detener la ruta, elige **Audio → Ruta de audio → Usar salida automática**. Si eliges una salida física directamente en Windows, Studio sigue esa salida. Los cambios automáticos entre audífonos y parlantes durante la reproducción mantienen CABLE Input como predeterminado.
-
-Equalizer APO sigue disponible como respaldo opcional. Si falta, Setup ofrece su instalador oficial con verificación SHA-256. Una instalación silenciosa de Studio no inicia instaladores de terceros. No se fuerza un reinicio ni se registra el APO experimental. Si falla una descarga, vuelve a ejecutar Setup para reintentar. Desinstalar Studio no elimina los controladores compartidos.
+**Salir por completo.** Usa **Archivo → Salir de LJ-EQ**. Studio conserva la salida que seleccionaste en Windows.
 
 El proceso de compilación del instalador también construye el APO propio con memoria DSP bloqueada mediante VirtualLock y ejecuta las pruebas COM, CAPX y PCM de laboratorio junto con las pruebas de Studio. Si fallan, no se genera un nuevo Setup. El DLL queda en `native-installer-build/Release`, separado del instalador; el candidato incluye el diagnóstico de solo lectura y deja fuera el registro y la instalación del APO propio experimental. Para generar el EXE de Studio basta el SDK de Windows junto con las herramientas de compilación anteriores. El WDK y las herramientas de catálogos se reservan para las pruebas del componente de audio.
 
@@ -75,13 +71,7 @@ La firma privada sirve para comprobar el paquete en desarrollo. Windows puede re
 
 ### Prueba aislada desde Studio
 
-En un equipo que ya tenga el componente APO propio provisionado y una salida
-sin otros efectos detectados, abre **Audio > Motor nativo · Estado**. Si el
-preflight de la salida actual devuelve candidato de laboratorio, se habilita
-**Probar nativo**. Con consentimiento explícito, Studio neutraliza su perfil
-externo y comprueba el resultado antes de conectar el trabajador CAPX a esa salida. La opción `--native-apo-lab` aplica la misma comprobación. Si la configuración es ilegible o el archivo vinculado no pertenece a Studio, se cancela la prueba. Se vuelve a verificar
-identidad, formato y efectos en cada escritura. No se instala, registra ni
-desinstala ningún APO. El estado «perfil guardado» no certifica audición.
+En Windows x64 con el APO de LJ-EQ ya integrado, abre **Audio → Ruta de audio**. Studio habilita **Probar nativo** únicamente en una salida compatible y aislada. La opción `--native-apo-lab` requiere la misma verificación. El programa revalida la salida, los efectos y el formato antes de escribir el perfil CAPX. Un perfil guardado no confirma que el audio haya pasado por el efecto.
 
 Usa Studio y el APO de la misma compilación para probar la curva y las 16
 bandas dinámicas en una sola actualización. Al volver a un perfil sin
@@ -90,9 +80,7 @@ configura por separado al abrir el flujo. Usa volumen bajo y, antes de
 cerrar, desactiva la dinámica y activa Bypass en cada canal. Vuelve a abrir
 Studio para regresar al modo normal. Un cambio de dispositivo, formato o efecto termina
 la autorización de esa sesión. Si no hay candidato, solo se ofrece actualizar
-el diagnóstico. La instalación estándar sigue usando Equalizer APO; faltan
-paquetes de extensión compatibles, firma de producción y validación física
-antes de la activación automática del motor propio.
+el diagnóstico. Faltan la integración firmada para la salida y la prueba de reproducción en el equipo.
 
 ## Diagnóstico del controlador físico
 
@@ -199,24 +187,14 @@ La opción de retener picos se inicia desactivada en cada sesión. **Congelar es
 
 ## Audio y límites
 
-- En la salida automática, WASAPI mide la mezcla compartida. Para aplicar los filtros externos, Equalizer APO debe estar instalado, vinculado y activo en la salida física elegida. Guardar el perfil por sí solo no confirma el efecto audible. Las aplicaciones deben usar la mezcla compartida.
+- WASAPI mide la mezcla compartida. Las aplicaciones que salen por modo exclusivo quedan fuera de esta prueba.
 - Hi-Fi permite editar perfiles de distribución de altavoces 2.0, 2.1, 2.2, 4.0, 4.1 y 4.2. La asignación a salidas físicas está pendiente.
-- Con VB-CABLE, el DSP de LJ-EQ procesa el perfil y envía la mezcla a la salida física elegida. En estéreo admite EQ enlazado, L/R y Mid/Side. La EQ dinámica tiene 16 bandas globales y el limitador de picos de muestra actúa a −1 dBFS. Consulta las [pruebas y límites](docs/REVISION-AUDIO.md).
+- El APO procesa la curva enlazada, los modos L/R y M/S estéreo y las 16 bandas dinámicas. La prueba interna utiliza PCM sintético sin reproducirlo.
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
-- Dynamic EQ y protección avanzada no deben confundirse con efectos activos en la ruta externa.
+- Las funciones Solo, Espacio para audífonos, mezcla 5.1 y escucha temporal de Bass Boost antes de aplicar quedan pendientes de integración. Los cambios de graves y fidelidad se conservan al pulsar Aplicar.
 
 Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.
 
-### Espacio para audífonos en Windows
+### Dinámica
 
-Con la ruta de VB-CABLE activa y una salida estéreo, abre **Audio → Espacio para audífonos**. Usa **Música** como punto de partida para voces y **Cine** para una escena más amplia. Los tres controles admiten ajustes independientes durante la escucha.
-
-- **Frente** mezcla una señal filtrada y ligeramente retrasada del canal opuesto para suavizar la separación entre ambos oídos.
-- **Traseros** usa la diferencia entre izquierda y derecha cuando la fuente es estéreo. Con una entrada 5.1, emplea directamente el par trasero o lateral y muestra el nombre correspondiente.
-- **Ambiente** añade tres reflexiones tempranas. La salida sigue siendo estéreo.
-
-Para usar **5.1 → estéreo**, Windows debe ofrecer en CABLE Output seis canales PCM con la distribución trasera o lateral declarada. La salida física debe tener dos canales a la misma frecuencia. Comprueba la indicación 5.1 en **Audio → Ruta de audio**. El formato indica la capacidad de la entrada, no garantiza que la aplicación envíe sonido por los seis canales. Studio mezcla el centro y el canal de bajas frecuencias en ambos oídos. Los retardos y filtros de oído opuesto se ajustan con Frente y Traseros o Laterales. La mezcla a dos canales se conserva incluso al desactivar los efectos. El programa no cambia el formato de los dispositivos.
-
-**Sin efecto** lleva los tres controles a cero. **Cancelar** recupera la mezcla anterior. **Aplicar** conserva el ajuste hasta detener la ruta. El bypass del perfil suspende el procesamiento espacial. La mezcla reserva margen para los retardos, de modo que el nivel puede bajar al subir la intensidad. Los cambios se suavizan en un máximo de 20 ms antes de la EQ y del limitador.
-
-En **Audio → Modo nocturno** puedes atenuar las bandas fuertes con tres intensidades. El ajuste usa las bandas dinámicas 13 a 16 y se conserva con el perfil. Si alguna está personalizada, se respeta y se bloquea el ajuste automático. La ruta externa de Equalizer APO no ejecuta estos dos efectos.
+En **Audio → Modo nocturno** puedes atenuar las bandas fuertes con tres intensidades. El ajuste usa las bandas dinámicas 13 a 16 y se conserva con el perfil. Si alguna está personalizada, se respeta y se bloquea el ajuste automático.

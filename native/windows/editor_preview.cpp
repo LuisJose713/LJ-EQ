@@ -1,4 +1,4 @@
-// Native Windows Studio; explicit opt-in WASAPI route and muted signal test.
+// Windows Studio controls only LJ-EQ Native. Loopback is read-only.
 #include "studio_chrome.hpp"
 #include "studio_tray.hpp"
 #include "gain_fader_paint.hpp"
@@ -16,13 +16,7 @@
 #include "child_layout.hpp"
 #include "system_usage.hpp"
 #include "default_output.hpp"
-#include "output_handoff.hpp"
-#include "apo_link.hpp"
-#include "dependency_install.hpp"
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-#include "auto_device_enroll.hpp"
-#endif
-#include <ljeq/recovery_budget.hpp>
+#include <ljeq/playback_headroom.hpp>
 #include "update_check.hpp"
 #include "studio_resources.h"
 #include "studio_message.hpp"
@@ -60,8 +54,6 @@
 #include "app_mixer.hpp"
 #include "dynamic_dialog.hpp"
 #include <ljeq/studio_session.hpp>
-#include "route_dialog.hpp"
-#include "room_dialog.hpp"
 #include <numbers>
 #include <ljeq/headroom.hpp>
 #include <ljeq/curve_readout.hpp>
@@ -105,7 +97,7 @@ constexpr std::array<ShortcutAction,8> shortcut_actions{{
     {bypass_id,L"Bypass",'B'},{compare_cmd,L"Comparar A/B",'A'},
     {store_a_cmd,L"Guardar referencia A",'R'},{phase_id,L"Mostrar fase",'P'}
 }};
-constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,retry_recovery_cmd=6338,status_details_cmd=6339,auto_device_profile_cmd=6340,spectrum_peak_cmd=6341;
+constexpr UINT shortcut_base=6000,shortcut_reset=6300,help_cmd=6301,spectrum_hold_cmd=6302,spectrum_speed_base=6310,auto_updates_cmd=6313,native_advanced_cmd=6314,hifi_workspace_cmd=6315,startup_cmd=6316,copy_diagnostics_cmd=6317,band_multicolor_cmd=6318,band_uniform_cmd=6319,view_spectrum_cmd=6320,view_meters_cmd=6321,view_frequencies_cmd=6322,view_gain_labels_cmd=6323,view_minimal_cmd=6324,view_balanced_cmd=6325,view_professional_cmd=6326,view_save_cmd=6327,view_restore_cmd=6328,advisor_cmd=6329,advisor_visibility_cmd=6330,crossfeed_base=6331,ab_level_cmd=6334,spectrum_advisor_cmd=6335,device_save_cmd=6336,device_load_cmd=6337,status_details_cmd=6339,auto_device_profile_cmd=6340,spectrum_peak_cmd=6341;
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6490,console_select_base=6500,view_curve=6470,view_graphic=6471,sidebar_cmd=6472,inspector_cmd=6473;
 constexpr std::array<UINT,ljeq::ConsoleLayout::navigation_count> console_commands{
     0,hifi_workspace_cmd,dynamic_id,phase_id,compare_cmd,load_id,route_id,advisor_cmd,tone_cmd,mixer_cmd};
@@ -544,25 +536,8 @@ struct App {
     unsigned menu_dpi=0;
     HMENU main_menu(HWND hwnd)const noexcept{return detached_menu?detached_menu:GetMenu(hwnd);}
     ljeq::StudioSession session;
-    studio_ui::live_detail::LiveRoute live;
     studio_ui::StudioTray tray;
     studio_ui::DefaultOutput monitor;
-    std::future<studio_ui::auto_output::Route> output_scan;
-    studio_ui::handoff::ReturnPath return_path;
-    bool return_checked=false,return_starting=false;
-    std::wstring live_output_id,auto_output_id,auto_master_id,auto_capture_id;
-    bool auto_paused=false;
-    std::unique_ptr<studio_ui::auto_output::Watcher> output_watcher;
-    ljeq::OutputRecovery output_recovery;
-    bool stale_output_scan=false;
-    studio_ui::ApoLink apo;
-    studio_ui::DependencyInstall dependency;
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-    studio_ui::AutoDeviceEnroll auto_enroll;
-#endif
-    ljeq::RecoveryBudget profile_recovery;
-    unsigned long long recovery_failures=0,recovery_successes=0,recovery_manual_requests=0;
-    bool profile_retry_outstanding=false,dependency_offered=false,dependency_prompt=false,factory_offer_shown=false;
     studio_ui::UpdateCheck updates;
 #ifdef LJEQ_NATIVE_PREFLIGHT
     std::future<ljeq::windows::NativePreflightReport> native_scan;
@@ -571,13 +546,10 @@ struct App {
     ULONGLONG native_retry=0;
     std::unique_ptr<ljeq::windows::StudioNativeRoute> native_route;
     bool native_lab_failed=false;
-    bool native_trial_fallback_consent=false;
-    std::wstring native_fallback_notice;
 #endif
     bool background_services=true,system_dirty=true,native_lab=false;
     const wchar_t* monitor_label=L"Buscando salida";
     bool minimized=false;
-    unsigned long long minimized_live_visual_ticks_skipped=0;
     studio_ui::SystemUsageSampler system_usage_sampler;
     studio_ui::SystemUsage system_usage;
     ULONGLONG next_system_usage=0;
@@ -587,10 +559,9 @@ struct App {
     std::wstring output_id;
     unsigned output_channels=0;
     ljeq::deployment::NativePresence output_native=ljeq::deployment::NativePresence::unknown;
-    ljeq::ApoStage output_stage=ljeq::ApoStage::post_mix;
-    ULONGLONG next_profile_retry=0,next_update_check=0,next_apo_discovery=0,next_monitor_retry=0;
+    ULONGLONG next_update_check=0,next_monitor_retry=0;
     unsigned live_rate=48000;
-    std::wstring live_format,live_device,display_output;
+    std::wstring display_output;
     unsigned display_rate=0;
     ljeq::StudioSession::Reading reading{};
     std::array<float,test_frames*2> signal_in{},signal_out{};
@@ -679,8 +650,8 @@ bool install_main_menu(HWND hwnd,App& a){
     bool ok=file&&audio&&tools&&config&&help;
     if(ok)ok=item(file,save_id,L"Guardar perfil")&&item(file,load_id,L"Cargar perfil")&&
         separate(file)&&item(file,device_save_cmd,L"Guardar perfil de esta salida")&&item(file,device_load_cmd,L"Cargar perfil de esta salida")&&
-        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&item(audio,retry_recovery_cmd,L"Reintentar reparación del EQ")&&
-        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&item(audio,room_cmd,L"Espacio para audífonos…")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
+        item(audio,hifi_workspace_cmd,L"Hi-Fi multicanal · Perfiles")&&item(audio,route_id,L"Ruta de audio")&&item(audio,status_details_cmd,L"Estado del audio y edición")&&
+        separate(audio)&&item(audio,mixer_cmd,L"Volumen por aplicación…")&&item(audio,tone_cmd,L"Bass Boost y fidelidad…")&&AppendMenuW(audio,MF_STRING|MF_GRAYED,room_cmd,L"Espacio para audífonos · Pendiente")&&item(audio,stereo_id,L"Estéreo")&&item(audio,test_id,L"Prueba de señal")&&
         item(tools,undo_cmd,L"Deshacer")&&item(tools,redo_cmd,L"Rehacer")&&item(tools,bypass_id,L"Bypass")&&
         separate(tools)&&item(tools,compare_cmd,L"Comparar A/B")&&item(tools,ab_level_cmd,L"A/B · Estimar compensación de nivel")&&item(tools,store_a_cmd,L"Guardar referencia A")&&item(tools,phase_id,L"Mostrar fase")&&
         item(config,dynamic_id,L"EQ dinámica")&&item(config,route_id,L"Configurar audio")&&
@@ -924,14 +895,14 @@ void install_tooltips(HWND hwnd,App& a){
     add(a.slope,L"Pendiente del filtro.");
     add(a.headroom,L"Ajustar automáticamente el margen de ganancia.");
     add(a.bypass,L"Omitir la ecualización de la curva.");
-    add(a.solo_button,L"Escuchar la banda seleccionada cuando la ruta lo permite.");
+    add(a.solo_button,L"Solo está pendiente de integración en el APO propio.");
     add(a.phase,L"Mostrar u ocultar la respuesta de fase.");
     add(a.dynamic_button,L"Abrir los controles de ecualización dinámica.");
     add(a.inspector_toggle,L"Mostrar u ocultar el panel de banda (F8).");
     add(a.sidebar_toggle,L"Mostrar u ocultar la barra lateral (F9).");
     add(a.view_buttons[0],L"Mostrar la curva paramétrica.");
     add(a.view_buttons[1],L"Mostrar los faders de las bandas.");
-    add(a.route,L"Abre la ruta de audio o detiene el envío a la salida física si ya está en marcha.");
+    add(a.route,L"Comprueba si la salida física permite usar LJ-EQ Native.");
     add(a.gain_slider,L"Ajusta el preamplificador del EQ entre −24 y 0 dB. El volumen de Windows se controla por separado.");
     constexpr const wchar_t* navigation_help[]={
         L"Volver a la curva del ecualizador.",L"Editar perfiles de altavoces en el espacio Hi-Fi.",
@@ -1233,31 +1204,11 @@ void update_display_mode(HWND hwnd,App& a,bool force=false){
         a.display_hz=ljeq::display_paint_hz(mode.dmDisplayFrequency);
     a.next_drag_visual={};
 }
-// A new edit must not discard an already visible failed publication before
-// the GUI's periodic recovery supervisor has accounted for it.
-void observe_external_recovery(App& a,ULONGLONG now){
-    if(!a.profile_retry_outstanding)return;
-    using W=studio_ui::ApoLink::WriteState;
-    const auto state=a.apo.state();
-    if(state==W::applied){
-        if(a.profile_recovery.failures())++a.recovery_successes;
-        a.profile_recovery.reset();a.profile_retry_outstanding=false;
-    }else if(state==W::failed){
-        ++a.recovery_failures;a.profile_recovery.failure(now);
-        a.profile_retry_outstanding=false;a.system_dirty=true;
-    }
-}
-// Only a verified physical endpoint with the external effect in a usable
-// stage may participate. This does not authorize any installation or driver change.
 bool automatic_device_eligible(App& a,const studio_ui::DefaultReading& m){
-    using E=studio_ui::EndpointEffect;
-    return a.auto_device_profiles&&a.background_services&&!a.native_lab&&!a.live.active()&&!a.session.running()&&
-        !a.dependency.running()&&a.apo.linked()&&a.monitor.running()&&m.endpoint_ready&&!m.cable&&!m.id.empty()&&!m.name.empty()&&
+    return a.auto_device_profiles&&a.background_services&&!a.native_lab&&!a.session.running()&&
+        a.monitor.running()&&m.endpoint_ready&&!m.cable&&m.matches_render_guid()&&!m.name.empty()&&
         ljeq::endpoint_guid(m.guid)&&ljeq::deployment::output_format(m.rate,m.channels).supported()&&
-        m.id==a.output_id&&m.guid==a.output_guid&&m.rate==a.live_rate&&m.channels==a.output_channels&&
-        ljeq::deployment::allow_external_profile(m.native)&&ljeq::deployment::allow_external_profile(a.output_native)&&
-        ((m.effect==E::post_mix&&a.output_stage==ljeq::ApoStage::post_mix)||
-         (m.effect==E::pre_mix&&a.apo.supports_pre_mix()&&a.output_stage==ljeq::ApoStage::pre_mix));
+        m.id==a.output_id&&m.guid==a.output_guid&&m.rate==a.live_rate&&m.channels==a.output_channels;
 }
 void keep_current_device_curve(App& a){
     if(!a.auto_device_profiles||!a.session_ready||!a.monitor.running())return;
@@ -1267,70 +1218,34 @@ void keep_current_device_curve(App& a){
         a.auto_device_result=L"Current curve retained after explicit action";
     }
 }
-void submit_system_profile(App& a,bool priority=false,const ljeq_settings_v1* preview=nullptr){
+void submit_system_profile(App& a){
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    if(a.native_lab){
-        if(a.system_dirty&&a.native_route&&!a.native_lab_failed&&
-           a.native_route->submit(a.output_id,a.live_rate,a.output_channels,advanced(a)))
-            a.system_dirty=false;
-        return;
-    }
-#endif
-    // A final drag event can arrive after the dirty edit was already queued.
-    // Revalidate the binding and promote the latest complete profile.
-    if((!a.system_dirty&&!priority)||!a.monitor.running()||!a.apo.linked()||GetTickCount64()<a.next_profile_retry)return;
+    if(!a.native_lab||!a.system_dirty||!a.native_route||a.native_lab_failed)return;
     const auto current=a.monitor.read();
-    // Compare the same derived binding used by monitor_tick. Unknown format,
-    // virtual endpoints and empty GUIDs must remove stale filters, not leave
-    // the previous non-neutral profile behind.
-    const bool usable=!current.id.empty()&&!current.name.empty()&&!current.cable&&
-        ljeq::endpoint_guid(current.guid)&&ljeq::deployment::output_format(current.rate,current.channels).supported();
-    const auto stage=current.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
-    const bool same=current.id==a.output_id&&current.guid==a.output_guid&&
-        current.rate==a.live_rate&&current.channels==a.output_channels&&stage==a.output_stage;
-    using namespace ljeq::deployment;
-    if(external_profile_action(current.native,usable,same)!=ExternalProfileAction::apply||
-       !allow_external_profile(a.output_native)){
-        // A newer monitor snapshot can arrive mid-edit. If the previous
-        // binding is still eligible, retry on the next tick even if Windows
-        // restores it before we ever observe the intermediate format again.
-        a.apo.publish(std::string(ljeq::system_profile_header),true);
-        a.system_dirty=!a.output_guid.empty()&&a.output_channels!=0&&allow_external_profile(a.output_native);
+    if(!current.native_trial_possible()||current.id!=a.output_id||current.guid!=a.output_guid||
+       current.rate!=a.live_rate||current.channels!=a.output_channels){
+        a.native_route->stop();
+        a.native_lab_failed=true;
         return;
     }
-    observe_external_recovery(a,GetTickCount64());
-    if(!a.profile_recovery.allowed(GetTickCount64()))return;
-    if(automatic_device_eligible(a,current)){
-        const auto identity=studio_ui::device_profile_path(a.session_path,current.guid);
-        // Keep the previous endpoint-scoped file during the short settling
-        // period, instead of writing the previous device's curve to this one.
-        // The existing publisher still handles every normal edit after lookup.
-        if(!identity.empty()&&!a.auto_device_gate.resolved(identity))return;
-    }
-    auto output=advanced(a);
-    if(preview&&!output.domain)output.first=*preview;
-    const auto trim=ljeq::playback_attenuation(output,a.live_rate);
-    auto data=ljeq::safe_system_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage,trim);
-    if(a.audio_probe&&!a.output_guid.empty())data=ljeq::diagnostic_profile(output,a.live_rate,a.output_channels,a.output_guid,a.output_stage,trim);
-    if(a.solo&&!a.output_guid.empty())data=ljeq::audition_profile(a.model.draft().bands[std::min(a.selected,a.model.draft().count-1)],a.live_rate,a.output_channels,a.output_guid,a.output_stage);
-    // A temporary audition can also become invalid during a device change.
-    // Never retain a previous temporary profile when the new one is rejected.
-    if(data.empty())data=std::string(ljeq::system_profile_header);
-    a.apo.publish(std::move(data),priority);
-    a.profile_retry_outstanding=true;
-    a.system_dirty=false;
+    if(a.domain&&current.channels!=2)return;
+    if(a.native_route->submit(current.id,current.rate,current.channels,advanced(a)))
+        a.system_dirty=false;
+#else
+    (void)a;
+#endif
 }
 void cancel_solo(App& a){
     if(!a.solo)return;a.solo=false;a.solo_deadline=0;
     if(a.gain_slider)EnableWindow(a.gain_slider,!a.model.draft().bypass&&!a.audio_probe);
     sync_console_bank(a);
-    set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a,true);
+    set_text_if_changed(a.solo_button,L"Solo");a.system_dirty=true;submit_system_profile(a);
 }
 void cancel_audio_probe(App& a){
     if(!a.audio_probe)return;a.audio_probe=false;a.probe_deadline=0;
     if(a.gain_slider)EnableWindow(a.gain_slider,!a.model.draft().bypass&&!a.solo);
     sync_console_bank(a);
-    a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
+    a.system_dirty=true;submit_system_profile(a);
 }
 void publish_editor_change(App& a,HWND typing){
     // A manual filter edit commits the visible curve. Never undo a user's
@@ -1345,7 +1260,6 @@ void publish_editor_change(App& a,HWND typing){
     a.clear_graph_hover();
     a.curve_valid=false;
     if(a.session.running())a.session_pending=true;
-    if(a.live.active())a.live.update(advanced(a));
 }
 constexpr std::array<unsigned,6> band_choices{12,16,18,24,28,31};
 static_assert(band_choices.front()==ljeq::studio_min_bands&&band_choices.back()==LJEQ_MAX_BANDS);
@@ -1369,7 +1283,7 @@ void refresh(HWND hwnd,App& a,HWND typing=nullptr){
     set_text_if_changed(a.dynamic_button,advanced(a).dynamic_enabled()?L"Dinámica activa":L"EQ dinámica");
     set_text_if_changed(a.domain_button,a.domain==LJEQ_EQ_LR?L"EQ L/R":a.domain==LJEQ_EQ_MS?L"EQ M/S":L"EQ estéreo");
     set_text_if_changed(a.channel_button,a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):L"Enlazados");
-    EnableWindow(a.channel_button,a.domain!=0);EnableWindow(a.stereo,a.domain==0);EnableWindow(a.domain_button,!a.live.active()||a.live.supports_split());
+    EnableWindow(a.channel_button,a.domain!=0);EnableWindow(a.stereo,a.domain==0);EnableWindow(a.domain_button,TRUE);
     const auto& s=a.model.draft();a.selected=std::min(a.selected,s.count-1);
     if(!a.band_menu_open)sync_band_count(a.count,s.count);
     const std::wstring label=a.saved_name.empty()?L"Personalizado":a.saved_name.substr(0,48);
@@ -1444,7 +1358,7 @@ bool create(HWND hwnd,App& a){
     a.domain_button=control(hwnd,L"BUTTON",L"EQ estéreo",BS_OWNERDRAW|WS_TABSTOP,domain_id);
     a.channel_button=control(hwnd,L"BUTTON",L"Izquierda",BS_OWNERDRAW|WS_TABSTOP,channel_id);
     a.dynamic_button=control(hwnd,L"BUTTON",L"EQ dinámica",BS_OWNERDRAW|WS_TABSTOP,dynamic_id);
-    a.solo_button=control(hwnd,L"BUTTON",L"Solo",BS_OWNERDRAW|WS_TABSTOP,solo_id);
+    a.solo_button=control(hwnd,L"BUTTON",L"Solo",BS_OWNERDRAW|WS_DISABLED,solo_id);
     a.flat=control(hwnd,L"BUTTON",L"Restablecer",BS_OWNERDRAW|WS_TABSTOP,flat_id);
     a.update=control(hwnd,L"BUTTON",L"Buscar actualizaciones",BS_OWNERDRAW|WS_TABSTOP,update_id);
     a.status=control(hwnd,L"STATIC",L"Sin audio | Ningún dispositivo activo",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS);
@@ -1782,18 +1696,11 @@ void clear_spectrum_hold(HWND hwnd,App& a){
 // The graph must identify the actual signal source rather than imply that
 // Windows loopback alone proves the native system effect is executing.
 const wchar_t* graph_source(const App& a){
-    if(a.live.active()){
-        if(a.live.edit_rejected())return L"DSP · Edición rechazada";
-        const auto processed=a.live.processed();
-        if(!processed)return L"DSP · Esperando PCM";
-        if(processed<a.live.requested())return L"DSP · Actualizando";
-        return L"DSP nativo · WASAPI";
-    }
     if(a.session.running())return L"Señal de prueba";
     if(a.monitor.running())return a.monitor_label;
     return L"Sin señal";
 }
-COLORREF graph_source_color(const App& a){return a.live.active()?accent:a.session.running()?RGB(205,159,245):muted;}
+COLORREF graph_source_color(const App& a){return a.session.running()?RGB(205,159,245):muted;}
 // Draw only the already published measurement. No extra audio capture or DSP.
 template<class Box,class Label>
 void paint_console_meter(const App& a,const ljeq::ConsoleLayout& l,Box box,Label label){
@@ -1828,7 +1735,7 @@ void paint_console_meter(const App& a,const ljeq::ConsoleLayout& l,Box box,Label
 const wchar_t* response_mode(const App& a,wchar_t (&label)[64]){
     const wchar_t* channel=a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):
         a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):L"Estéreo";
-    const auto rate=a.live.active()?a.live_rate:a.session.running()?test_rate:a.monitor.running()?a.display_rate:0u;
+    const auto rate=a.session.running()?test_rate:a.monitor.running()?a.display_rate:0u;
     const auto suffix=a.model.draft().bypass?L" · BYPASS":L"";
     if(rate)swprintf_s(label,L"%ls · %.5g kHz%ls",channel,rate/1000.,suffix);
     else swprintf_s(label,L"%ls%ls",channel,suffix);
@@ -1852,13 +1759,6 @@ COLORREF response_summary(const App& a,wchar_t (&label)[96]){
     const auto& r=a.curve_readout;
     if(a.model.draft().bypass){wcscpy_s(label,L"BYPASS · EQ omitido");return muted;}
     if(!a.curve_valid||!r.valid){wcscpy_s(label,L"Curva no disponible");return muted;}
-    // Only show a live trim once this revision has processed audio.
-    // External configuration writes alone cannot confirm playback.
-    if(a.live.active()&&!a.live.edit_rejected()&&a.live.attenuation_db()>=.05&&
-       a.live.requested()!=0&&a.live.processed()==a.live.requested()){
-        swprintf_s(label,L"EQ %+.1f dB · Auto −%.1f dB",r.peak_db,a.live.attenuation_db());
-        return r.limited?palette::warning:accent;
-    }
     if(r.limited)swprintf_s(label,L"Máx. EQ %+.1f dB · Reduce realces",r.peak_db);
     else if(r.hz>0){
         wchar_t hz[32]{};frequency_label(hz,r.hz);
@@ -1867,7 +1767,6 @@ COLORREF response_summary(const App& a,wchar_t (&label)[96]){
     return r.limited?palette::overload:r.boost?RGB(235,184,104):accent;
 }
 const wchar_t* output_label(const App& a){
-    if(a.live.active())return a.live_device.empty()?L"Salida WASAPI":a.live_device.c_str();
     if(a.session.running())return L"PCM interno · sin salida física";
     if(!a.monitor.running()||a.display_output.empty())return L"Salida de Windows";
     return a.display_output.c_str();
@@ -2107,30 +2006,13 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         }
     }
     const auto pre=c.preamp(),output=c.output(),route=c.route();
-    const bool live=a.live.active();
-    const int level=live?a.live.cable_level():-1;
-    const bool silent=level==-2||level==0;
-    const auto indicator=silent?palette::warning:live?accent:muted;
+    const auto indicator=muted;
     // A speaker silhouette identifies the output independently of the device name.
     box(route.x+1,f.y+16,4,6,indicator);
     for(int i=0;i<5;++i)box(route.x+5+i,f.y+16-i,1,6+2*i,indicator);
-    if(silent){
-        for(int i=0;i<5;++i){
-            box(route.x+12+i,f.y+17+i,1,1,indicator);
-            box(route.x+12+i,f.y+21-i,1,1,indicator);
-        }
-    }else box(route.x+12,f.y+16,2,6,indicator);
-    const int badge=level==-1?0:output.w>=325?98:62;
-    if(badge){
-        const int right=output.x+output.w-badge;
-        wchar_t volume[32]{};
-        if(level==-2)wcscpy_s(volume,L"Silencio");
-        else swprintf_s(volume,badge>62?L"CABLE  %d%%":L"%d%%",level);
-        box(right,output.y+2,badge,output.h-4,tint(indicator,panel,12));
-        label(volume,right,output.y+2,badge,output.h-4,indicator,F::caption,true);
-    }
-    label(output_label(a),output.x+22,output.y,output.w-26-badge,output.h,
-          silent?palette::warning:fg,output.w>=348?F::body:F::caption,false);
+    box(route.x+12,f.y+16,2,6,indicator);
+    label(output_label(a),output.x+22,output.y,output.w-26,output.h,
+          fg,output.w>=348?F::body:F::caption,false);
 
     if(c.meters()){
         const auto m=c.meter();
@@ -2634,8 +2516,8 @@ void choose_listening_scene(HWND hwnd,App& a,unsigned offset){
         notify_editor(hwnd,a,reason,true);
     };
     if(offset>=scene_count)return;
-    if(a.native_lab||a.session.running()||a.solo||a.audio_probe||
-       (a.live.active()?!a.live.supports_split():a.monitor.running()&&a.output_channels!=2)){
+    if(a.session.running()||a.solo||a.audio_probe||
+       (a.monitor.running()&&a.output_channels!=2)){
         reject(L"Las escenas requieren una salida estéreo sin pruebas activas");return;
     }
     const auto scene=offset/scene_steps,level=offset%scene_steps;
@@ -2710,7 +2592,7 @@ void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     if(hit==s.count)return;
     SetFocus(hwnd);a.clear_graph_hover();
     a.selected=hit;
-    if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}
+    if(a.solo){a.system_dirty=true;submit_system_profile(a);}
     fields(a);
     const bool frequency=(modifiers&MK_CONTROL)&&!(modifiers&MK_SHIFT);
     a.graph_drag=ljeq::GraphDrag::begin(g,s,hit,x,y,frequency);
@@ -2725,14 +2607,14 @@ void finish_graph_drag(HWND hwnd,App& a){
     a.dragging=false;
     if(GetCapture()==hwnd)ReleaseCapture();
     // The final pointer position is already in the model. Promote the
-    // external write or retry a pending native edit without duplicating CAPX.
-    if(a.drag_recorded)submit_system_profile(a,true);
+    // Retry a pending edit without duplicating a confirmed CAPX write.
+    if(a.drag_recorded)submit_system_profile(a);
     InvalidateRect(hwnd,nullptr,FALSE);
 }
 void reset_node(HWND hwnd,App& a,double x,double y){
     const unsigned hit=hit_band(hwnd,a,x,y);
     auto s=a.model.draft();if(hit>=s.count)return;
-    SetFocus(hwnd);a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}
+    SetFocus(hwnd);a.selected=hit;if(a.solo){a.system_dirty=true;submit_system_profile(a);}
     if(s.bands[hit].gain_db!=0){s.bands[hit].gain_db=0;commit_band_edit(hwnd,a,s,true);}
     fields(a);
     InvalidateRect(hwnd,nullptr,FALSE);
@@ -2744,7 +2626,7 @@ bool graph_key(HWND hwnd,App& a,WPARAM key){
         const auto count=a.model.draft().count;
         if(!count)return false;
         a.selected=(a.selected+count+(key==VK_NEXT?1:count-1))%count;
-        if(a.solo){a.system_dirty=true;submit_system_profile(a,true);}
+        if(a.solo){a.system_dirty=true;submit_system_profile(a);}
         fields(a);InvalidateRect(hwnd,nullptr,FALSE);return true;
     }
     auto s=a.model.draft();auto& b=s.bands[a.selected];const bool fine=(GetKeyState(VK_SHIFT)&0x8000)!=0;
@@ -2773,8 +2655,7 @@ void drag_visual_tick(HWND hwnd,App& a){
     const auto meter_now=GetTickCount64();
     if(meter_now>=a.next_drag_meter){
         a.next_drag_meter=meter_now+50;
-        if(a.live.active())publish_reading(a,a.live.read());
-        else if(a.monitor.running()&&!a.session.running()){
+        if(a.monitor.running()&&!a.session.running()){
             const auto current=a.monitor.read();
             // Do not show old-device samples against a different endpoint curve.
             publish_reading(a,current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate&&current.channels==a.output_channels?
@@ -3027,7 +2908,7 @@ bool draw_control_vector(const DRAWITEMSTRUCT& d,App& a){
             c.label(label,21,down?1.f:0.f,w-22,height,ink,F::caption,true);
         }else if(button&&(d.CtlID==route_id||d.CtlID==test_id)){
             const bool route=d.CtlID==route_id;
-            const bool stop=route?a.live.active():a.session.running();
+            const bool stop=!route&&a.session.running();
             const auto ink=disabled?palette::disabled:stop?palette::warning:highlighted?palette::light:fg;
             const auto face=disabled?panel:down?palette::pressed_surface:
                 studio_ui::hover_color(d.hwndItem,stop?palette::selected:palette::raised,palette::hover);
@@ -3171,7 +3052,6 @@ void profile_file(HWND hwnd,App& a,bool save){
             const auto recovery=studio_ui::recover_advanced_profile(path,a.live_rate,p);
             recovered=recovery==studio_ui::Recovery::backup;
             if(recovery!=studio_ui::Recovery::primary&&!recovered){SetWindowTextW(a.status,L"Perfil inválido o inaccesible | Ajustes conservados");return;}
-            if(p.domain&&a.live.active()&&!a.live.supports_split()){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
             if(recovered&&studio_ui::message(hwnd,L"Recuperar perfil",L"El original no se puede leer. ¿Cargar la última copia válida?",L"Cargar copia",L"Cancelar",true)!=IDYES)return;
             if(a.session_dirty&&!save_session(a)){SetWindowTextW(a.status,L"No se pudo guardar la sesión actual");return;}
             const auto before=snapshot(a);
@@ -3186,17 +3066,17 @@ void profile_file(HWND hwnd,App& a,bool save){
 // Explicit commands only. No change to automatic switching, publication,
 // autosave or device drivers. Recheck the endpoint after modal UI and disk reads.
 bool device_profile_available(App& a,const studio_ui::DefaultReading& m){
-    return a.background_services&&!a.native_lab&&!a.live.active()&&!a.session.running()&&
+    return a.background_services&&!a.native_lab&&!a.session.running()&&
         a.monitor.running()&&m.endpoint_ready&&!m.cable&&!m.id.empty()&&!m.name.empty()&&
         ljeq::endpoint_guid(m.guid)&&ljeq::deployment::output_format(m.rate,m.channels).supported()&&
         m.id==a.output_id&&m.guid==a.output_guid&&m.rate==a.live_rate&&m.channels==a.output_channels&&
-        ljeq::deployment::allow_external_profile(m.native)&&a.apo.linked()&&!a.solo&&!a.audio_probe;
+        m.matches_render_guid()&&!a.solo&&!a.audio_probe;
 }
 void device_profile_command(HWND hwnd,App& a,bool save){
     try{
         const auto m=a.monitor.read();
         if(!device_profile_available(a,m)){
-            SetWindowTextW(a.status,L"Selecciona una salida física compatible y vinculada antes de gestionar su perfil");return;
+            SetWindowTextW(a.status,L"Selecciona una salida física compatible antes de gestionar su perfil");return;
         }
         const auto path=studio_ui::device_profile_path(a.session_path,m.guid);
         if(path.empty()){SetWindowTextW(a.status,L"Almacenamiento de perfiles no disponible");return;}
@@ -3242,11 +3122,11 @@ void device_profile_command(HWND hwnd,App& a,bool save){
     }catch(...){SetWindowTextW(a.status,L"No se pudo gestionar el perfil de dispositivo");}
 }
 void start_default(App& a){
-    if(!a.background_services||a.live.active()||a.session.running()||GetTickCount64()<a.startup_deadline)return;
+    if(!a.background_services||a.session.running()||GetTickCount64()<a.startup_deadline)return;
     a.monitor.set_analysis_enabled(!a.minimized);
     if(a.monitor.running())return;
     a.output_native=ljeq::deployment::NativePresence::unknown;
-    a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;
+    a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;
     a.monitor_label=L"Buscando salida";a.display_output.clear();a.display_rate=0;
     a.monitor.start();
 }
@@ -3256,9 +3136,6 @@ bool pause_default(HWND hwnd,App& a){
         return false;
     }
     cancel_audio_probe(a);cancel_solo(a);
-    if(!a.apo.neutral()){
-        SetWindowTextW(a.status,L"No se pudo retirar el perfil del sistema. Revisa los permisos de Equalizer APO antes de cambiar de ruta.");return false;
-    }
     clear_spectrum_hold(hwnd,a);a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
 }
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -3299,7 +3176,6 @@ const wchar_t* native_trial_status(const App& a,const studio_ui::DefaultReading&
     if(!a.native_report||!a.native_requested.matches(m))return L"Comprobando la salida de Windows";
     return ljeq::windows::trial_status(*a.native_report,m.id,m.rate,m.channels,m.native_trial_possible());
 }
-ljeq::deployment::RuntimeSelection normal_engine_selection(App&,const studio_ui::DefaultReading&);
 void native_status_dialog(HWND hwnd,App& a){
     const auto shown=a.monitor.read();
     const auto& current=shown.id;
@@ -3307,10 +3183,6 @@ void native_status_dialog(HWND hwnd,App& a){
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
         const bool candidate=native_trial_ready(a,shown);
         auto detail=std::wstring(native_trial_status(a,shown));
-        if(!a.native_lab&&!a.live.active()&&!a.session.running())
-            detail+=normal_engine_selection(a,shown).engine==ljeq::deployment::RuntimeEngine::external?
-                L"\r\nEqualizer APO está disponible como respaldo. Falta comprobar el audio real.":
-                L"\r\nRespaldo de Equalizer APO bloqueado o sin confirmar en esta salida.";
         detail+=L"\r\nEl instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n";
         const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,current);
         if(!stages.empty())detail+=L"Última comprobación: "+stages+L"\r\n\r\n";
@@ -3322,29 +3194,19 @@ void native_status_dialog(HWND hwnd,App& a){
             if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
                 L"Se guardarán la curva y la EQ dinámica en el perfil CAPX de la salida actual si sigue siendo compatible y no tiene otros APO detectados. "
                 L"Los cambios pueden persistir después de cerrar. Usa volumen bajo. Antes de terminar, desactiva la dinámica y activa Bypass en cada canal. "
-                L"Primero se dejará neutro el perfil de Studio en Equalizer APO si está vinculado. "
-                L"Si falla la ruta nativa, Studio podrá recuperar Equalizer APO sin reiniciar solamente en una salida donde el APO propio no esté registrado y el respaldo ya esté disponible. "
-                L"Si no es seguro, detendrá el control y conservará el aviso. No se instala ni elimina ningún controlador.",
+                L"Si cambia la salida o falla el control, se detendrá el envío. No se instalan controladores.",
                 L"Probar",L"Cancelar",true)!=IDYES)return;
             const auto m=a.monitor.read();
-            if(a.native_lab||a.live.active()||a.session.running()||a.dependency.running()||a.dependency_prompt||
+            if(a.native_lab||a.session.running()||
                !studio_ui::NativeScanBinding(shown).matches(m)||!native_trial_ready(a,m)
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-               ||a.auto_enroll.running()
-#endif
                ){
                 studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió o hay otra operación de audio activa. No se inició la prueba.",L"Entendido");
                 return;
             }
             // The existing worker independently revalidates the exact endpoint
             // and isolated native effect inventory before every CAPX write.
-            // No automatic handoff from an external or ambiguous effect chain.
+            // Keep endpoint verification independent of the dialog snapshot.
             cancel_audio_probe(a);cancel_solo(a);
-            if(!a.apo.prepare_native_handoff()){
-                a.system_dirty=true;
-                studio_ui::message(hwnd,L"Motor nativo",L"No se pudo neutralizar el perfil externo. No se inició la prueba.",L"Entendido");
-                return;
-            }
             const auto after=a.monitor.read();
             if(!studio_ui::NativeScanBinding(m).matches(after)||!native_trial_ready(a,after)){
                 studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió mientras se preparaba la prueba. Revisa Audio.",L"Entendido");
@@ -3357,7 +3219,6 @@ void native_status_dialog(HWND hwnd,App& a){
                     a.system_dirty=true;return;
                 }
                 a.native_route=std::move(route);a.native_lab=true;a.native_lab_failed=false;
-                a.native_trial_fallback_consent=true;a.native_fallback_notice.clear();
                 a.system_dirty=true;
                 set_text_if_changed(a.status,L"APO propio · prueba aislada · verificando perfil CAPX");
                 InvalidateRect(hwnd,nullptr,FALSE);
@@ -3367,40 +3228,12 @@ void native_status_dialog(HWND hwnd,App& a){
             }
             return;
         }
-        detail+=L"\r\n\r\nNOT READY se refiere únicamente al APO propio experimental. Para el motor externo, consulta Audio > Diagnóstico y Ayuda > Copiar diagnóstico del motor.";
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
         if(choice==IDYES)native_scan_tick(a,a.monitor.read(),true);
     }else studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",
         L"Analizando la salida de Windows en segundo plano. Vuelve a abrir este diagnóstico cuando esté disponible. No se han modificado los controladores.",L"Entendido");
 }
 #endif
-void offer_dependency(HWND hwnd,App& a){
-    if(a.native_lab||a.dependency.running()||a.dependency_prompt||a.apo.installed()||
-        !ljeq::deployment::allow_external_profile(a.monitor.read().native))return;
-    a.dependency_offered=true;a.dependency_prompt=true;
-    struct Guard{bool& flag;~Guard(){flag=false;}} guard{a.dependency_prompt};
-    if(studio_ui::message(hwnd,L"Preparar motor de respaldo",
-        L"Falta Equalizer APO. LJ-EQ puede descargar la versión verificada y abrir su instalador oficial. "
-        L"Windows solicitará autorización de administrador; el instalador puede pedir seleccionar la salida y reiniciar.",
-        L"Instalar",L"Más tarde",true)!=IDYES)return;
-    if(!a.dependency.start(hwnd))
-        studio_ui::message(hwnd,L"Motor de respaldo",a.dependency.state==studio_ui::DependencyInstall::State::unavailable?
-            L"El asistente verificado requiere LJ-EQ instalado en Program Files. La edición portátil no ejecuta scripts elevados.":
-            L"No se inició el instalador. Puedes volver a intentar desde Ruta de audio.",L"Entendido");
-}
-// Recheck the actual endpoint after modal UI and before temporary changes.
-// The monitoring thread can publish a different format while the dialog is open.
-bool audition_available(App& a,const studio_ui::DefaultReading& m){
-    using E=studio_ui::EndpointEffect;
-    return !a.native_lab&&!a.live.active()&&!a.session.running()&&a.monitor.running()&&
-        a.apo.linked()&&!m.cable&&!m.name.empty()&&!m.id.empty()&&m.id==a.output_id&&
-        !a.output_guid.empty()&&m.guid==a.output_guid&&
-        ljeq::deployment::audition_format(m.rate,m.channels,a.live_rate,a.output_channels,a.domain!=0)&&
-        ljeq::deployment::allow_external_profile(m.native)&&ljeq::deployment::allow_external_profile(a.output_native)&&
-        a.profile_recovery.allowed(GetTickCount64())&&m.effect!=E::disabled&&m.effect!=E::absent&&
-        (m.effect==E::pre_mix?(a.apo.supports_pre_mix()&&a.output_stage==ljeq::ApoStage::pre_mix):
-                             a.output_stage==ljeq::ApoStage::post_mix);
-}
 void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,ULONGLONG now){
     if(!a.auto_device_profiles)return;
     if(!automatic_device_eligible(a,m)){a.auto_device_gate.suspend();return;}
@@ -3408,8 +3241,7 @@ void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,U
         const auto identity=studio_ui::device_profile_path(a.session_path,m.guid);
         if(identity.empty()||a.auto_device_gate.resolved(identity))return;
         if(a.dragging||GetCapture()||a.typing_group||a.gain_tracking||a.band_tracking>=0||
-           a.dial_tracking>=0||a.menu_loop_active||!IsWindowEnabled(hwnd)||a.solo||a.audio_probe||
-           a.profile_recovery.exhausted()){
+           a.dial_tracking>=0||a.menu_loop_active||!IsWindowEnabled(hwnd)||a.solo||a.audio_probe){
             a.auto_device_gate.keep_current(identity);
             a.auto_device_result=L"Current curve retained during interaction or recovery";
             a.system_dirty=true;return;
@@ -3439,39 +3271,11 @@ void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,U
         a.auto_device_result=recovery==studio_ui::Recovery::backup?L"Saved backup selected":L"Saved device profile selected";
     }catch(...){a.auto_device_result=L"Automatic lookup failed; current curve retained";}
 }
-// Normal Studio has no production native handoff evidence yet. Reflect
-// the actual existing external route admission, never infer playback from
-// a detected CLSID, a CAPX write, or a successful monitor.
-ljeq::deployment::RuntimeSelection normal_engine_selection(App& a,const studio_ui::DefaultReading& m){
-    using namespace ljeq::deployment;
-    using E=studio_ui::EndpointEffect;
-    using W=studio_ui::ApoLink::WriteState;
-    const bool eligible=m.endpoint_ready&&!m.id.empty()&&!m.name.empty()&&!m.cable&&
-        ljeq::endpoint_guid(m.guid)&&output_format(m.rate,m.channels).supported()&&
-        (!a.domain||m.channels==2)&&a.apo.linked()&&!a.profile_recovery.exhausted()&&
-        a.apo.state()!=W::failed&&
-        (m.effect==E::post_mix||(m.effect==E::pre_mix&&a.apo.supports_pre_mix()));
-    return runtime_selection({false,false,false,eligible,allow_external_profile(m.native)},m.native);
-}
 void monitor_tick(HWND hwnd,App& a){
-    if(!a.background_services||a.dependency_prompt){a.auto_device_gate.suspend();return;}
-    const bool audio_busy=a.live.active()||a.session.running()||!IsWindowEnabled(a.test);
+    if(!a.background_services){a.auto_device_gate.suspend();return;}
+    const bool audio_busy=a.session.running()||!IsWindowEnabled(a.test);
     const auto now=GetTickCount64();
     if(now<a.startup_deadline)return;
-    // Completion of the elevated helper is independent of audio monitoring.
-    // Otherwise a test route can leave a finished installation marked running.
-    if(a.dependency.poll()){
-        a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;a.profile_recovery.reset();
-        a.profile_retry_outstanding=false;
-        if(!audio_busy)SetWindowTextW(a.status,a.dependency.state==studio_ui::DependencyInstall::State::success?
-            L"Instalador finalizado; comprobando motor":L"Instalación no completada; reintenta desde Ruta de audio");
-    }
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-    if(a.auto_enroll.poll()){
-        a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;
-        a.profile_recovery.reset();a.profile_retry_outstanding=false;
-    }
-#endif
     if(audio_busy){a.auto_device_gate.suspend();return;}
     if(a.solo&&now>=a.solo_deadline)cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
@@ -3487,9 +3291,8 @@ void monitor_tick(HWND hwnd,App& a){
 #endif
         cancel_audio_probe(a);cancel_solo(a);
         if(!a.output_guid.empty()){
-            if(!a.native_lab)a.apo.publish(std::string(ljeq::system_profile_header),true);
             a.output_guid.clear();a.output_id.clear();a.output_channels=0;
-            a.system_dirty=true;a.next_profile_retry=0;
+            a.system_dirty=true;
         }
         if(now<a.next_monitor_retry)return;
         a.next_monitor_retry=now+2000;start_default(a);
@@ -3499,45 +3302,7 @@ void monitor_tick(HWND hwnd,App& a){
     // Update admission before any profile submission, including cancellation of
     // temporary audition on a changed endpoint. A stale device must not authorize writes.
     const auto presence=m.id.empty()?ljeq::deployment::NativePresence::unknown:m.native;
-    if(presence!=a.output_native){a.output_native=presence;a.system_dirty=true;a.next_profile_retry=0;a.next_apo_discovery=0;}
-    if(!a.native_lab&&now>=a.next_apo_discovery){
-        a.next_apo_discovery=now+5000;
-        // Re-read the root configuration even when previously linked.
-        const bool linked=a.apo.linked();
-        a.apo.discover();
-        if(!linked&&a.apo.linked())a.next_profile_retry=0;
-        // Also recover a previously published profile after external changes.
-        if(a.apo.linked())a.system_dirty=true;
-    }
-    // Stock demo attenuation is unrelated to the user's Studio profile.
-    // Offer one reversible cleanup, with a volume warning, never during
-    // background startup, a drag, an elevated setup, or native trial.
-    if(!a.native_lab&&!a.minimized&&!a.dragging&&!a.factory_offer_shown&&
-       IsWindowEnabled(hwnd)&&m.endpoint_ready&&!m.cable&&!m.id.empty()&&
-       ljeq::deployment::allow_external_profile(m.native)&&a.apo.linked()&&
-       a.apo.factory_defaults()&&!a.dependency.running()
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-       &&!a.auto_enroll.running()
-#endif
-       ){
-        a.factory_offer_shown=true;a.dependency_prompt=true;
-        struct PromptGuard{bool& flag;~PromptGuard(){flag=false;}} guard{a.dependency_prompt};
-        if(studio_ui::message(hwnd,L"Configuración de sonido de fábrica",
-            L"Equalizer APO conserva el ejemplo original: -6 dB y dos filtros de graves ajenos a Studio. "
-            L"Pueden alterar la curva y el volumen. Baja el volumen físico antes de continuar. "
-            L"Studio puede desactivarlos en todas las salidas gestionadas por Equalizer APO y guardar una copia de seguridad. "
-            L"No cambiará perfiles personalizados ni controladores.",
-            L"Corregir",L"Conservar",true)==IDYES){
-            const auto current=a.monitor.read();
-            if(current.id==m.id&&current.endpoint_ready&&!current.cable&&
-               ljeq::deployment::allow_external_profile(current.native)&&a.apo.neutralize_factory()){
-                a.next_apo_discovery=0;a.system_dirty=true;a.next_profile_retry=0;
-            }else{
-                studio_ui::message(hwnd,L"Configuración de sonido",L"No se pudo completar la corrección: cambió la configuración o faltan permisos. No se sobrescriben ajustes personalizados.",L"Entendido");
-            }
-        }
-        return;
-    }
+    if(presence!=a.output_native){a.output_native=presence;a.system_dirty=true;}
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(!a.minimized||(a.native_lab&&!a.native_route&&!a.native_lab_failed))native_scan_tick(a,m);
     else if(!a.native_requested.matches(m)){
@@ -3552,10 +3317,6 @@ void monitor_tick(HWND hwnd,App& a){
     const bool format_known=format.supported();
     const unsigned rate=format.graph_rate,channels=format.channels;
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
-    const auto stage=m.effect==studio_ui::EndpointEffect::pre_mix&&a.apo.supports_pre_mix()?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
-    if((a.audio_probe||a.solo)&&!audition_available(a,m)){
-        cancel_audio_probe(a);cancel_solo(a);
-    }
     const bool visual_active=a.reading.running||m.audio.running||a.spectrum_display.has_value();
     bool visual_changed=a.display_output!=(identified?m.name:std::wstring{})||
         a.display_rate!=(identified?m.rate:0u);
@@ -3572,17 +3333,11 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.native_lab)a.monitor_label=a.native_lab_failed?L"APO propio · detenido":
         a.native_route?L"APO propio · prueba":L"APO propio · pendiente";
 #endif
-    else if(m.cable&&!a.native_lab)a.monitor_label=a.auto_paused?L"Audio en pausa":L"Buscando salida física";
-    else if(m.native==ljeq::deployment::NativePresence::present)a.monitor_label=L"APO propio · detectado";
-    else if(!ljeq::deployment::allow_external_profile(m.native))a.monitor_label=L"Efectos sin confirmar";
-    else if(m.cable||guid.empty()||!a.apo.linked()||
-            m.effect==studio_ui::EndpointEffect::disabled||m.effect==studio_ui::EndpointEffect::absent||
-            (m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())||(a.domain&&channels!=2))
-        a.monitor_label=L"Solo medición · Windows";
-    else if(a.apo.state()==studio_ui::ApoLink::WriteState::failed)a.monitor_label=L"Error al guardar EQ";
-    else a.monitor_label=L"EQ externo · sin verificar";
+    else if(m.cable)a.monitor_label=L"Selecciona una salida física";
+    else if(m.native==ljeq::deployment::NativePresence::present)a.monitor_label=L"APO detectado · Sin control";
+    else a.monitor_label=L"Solo medición · Sin EQ";
     visual_changed|=std::wcscmp(previous_monitor_label,a.monitor_label)!=0;
-    if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels||stage!=a.output_stage){
+    if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels){
         visual_changed=true;
         // Do not carry drag coordinates or a selected-band edit across a
         // device/format rebind. Any already accepted settings remain intact.
@@ -3590,10 +3345,9 @@ void monitor_tick(HWND hwnd,App& a){
         cancel_audio_probe(a);cancel_solo(a);
         clear_spectrum_hold(hwnd,a);
         if(m.id!=a.output_id&&!m.id.empty())notify_editor(hwnd,a,L"Salida de Windows detectada");
-        a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;a.output_stage=stage;
-        a.profile_recovery.reset();a.profile_retry_outstanding=false;
+        a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
-        a.system_dirty=true;a.next_profile_retry=0;
+        a.system_dirty=true;
     }
 #ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.native_lab){
@@ -3605,9 +3359,8 @@ void monitor_tick(HWND hwnd,App& a){
         }
         if(!a.native_route&&!a.native_lab_failed&&identified&&native_trial_ready(a,m)){
             try{
-                const bool prepared=a.apo.prepare_native_handoff();
                 const auto after=a.monitor.read();
-                if(!prepared||!studio_ui::NativeScanBinding(m).matches(after)||!native_trial_ready(a,after)){
+                if(!studio_ui::NativeScanBinding(m).matches(after)||!native_trial_ready(a,after)){
                     a.native_lab_failed=true;
                 }else{
                     a.native_route=std::make_unique<ljeq::windows::StudioNativeRoute>(after.id,after.rate,after.channels);
@@ -3617,44 +3370,6 @@ void monitor_tick(HWND hwnd,App& a){
                 a.system_dirty=true;
             }catch(...){a.native_lab_failed=true;}
         }
-        if(a.native_route&&a.native_lab_failed&&a.native_trial_fallback_consent){
-            const auto stopped=a.native_route->snapshot();
-            const auto current=a.monitor.read();
-            const bool same=current.id==m.id&&current.guid==m.guid&&
-                current.rate==m.rate&&current.channels==m.channels&&current.effect==m.effect&&
-                current.endpoint_ready&&current.native==m.native&&!current.cable;
-            // Recheck registration only after a terminal worker failure and
-            // a viable, already linked external route. Never re-enable a
-            // possibly live native stage or force enrollment as recovery.
-            if(!stopped.running&&same&&current.matches_render_guid()&&
-               ljeq::deployment::allow_external_profile(current.native)&&now>=a.next_apo_discovery){
-                a.next_apo_discovery=now+1000;
-                a.apo.discover();
-                const bool eligible=normal_engine_selection(a,current).engine==ljeq::deployment::RuntimeEngine::external;
-                using namespace ljeq::deployment;
-                const auto fresh=studio_ui::native_presence(current.guid);
-                const auto latest=a.monitor.read();
-                const bool unchanged=latest.id==current.id&&latest.guid==current.guid&&
-                    latest.rate==current.rate&&latest.channels==current.channels&&
-                    latest.effect==current.effect&&latest.native==current.native&&
-                    latest.endpoint_ready&&!latest.cable;
-                if(resume_external_after_native_failure(a.native_trial_fallback_consent,a.native_lab_failed,!stopped.running,
-                    unchanged,current.native,fresh,eligible)){
-                    // Keep the stopped route for its diagnostic snapshot.
-                    // No join on the GUI thread, no native writes after this.
-                    a.native_fallback_notice=L"Fallo de ruta nativa; retomando Equalizer APO";
-                    if(FAILED(stopped.status)&&stopped.status!=HRESULT_FROM_WIN32(ERROR_CANCELLED))
-                        a.native_fallback_notice+=L" (HRESULT "+std::to_wstring(static_cast<unsigned long>(stopped.status))+L")";
-                    a.native_lab=false;a.native_trial_fallback_consent=false;
-                    a.profile_recovery.reset();a.profile_retry_outstanding=false;
-                    a.next_profile_retry=0;a.next_apo_discovery=0;a.system_dirty=true;
-                    // The next normal monitor tick revalidates before
-                    // submitting. Do not claim the profile is already stored.
-                    set_text_if_changed(a.status,a.native_fallback_notice.c_str());
-                    return;
-                }
-            }
-        }
         submit_system_profile(a);
         if(a.minimized)return; // CAPX control stays active without loopback or repaint.
         publish_reading(a,m.audio);
@@ -3662,9 +3377,10 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.native_route){
             const auto state=a.native_route->snapshot();
             if(a.native_lab_failed||!state.running){
-                status+=L" · Error de LJ-EQ Native · Respaldo bloqueado: neutralización no verificada. Reabre Studio.";
+                status+=L" · Control detenido. Revisa la salida y vuelve a abrir Studio.";
                 status+=L" · HRESULT "+std::to_wstring(static_cast<unsigned long>(state.status));
-            }else if(state.stored&&state.stored==state.requested)
+            }else if(a.domain&&channels!=2)status+=L" · EQ de dos canales suspendido. Selecciona estéreo enlazado.";
+            else if(!a.system_dirty&&state.stored&&state.stored==state.requested)
                 status+=L" · Perfil CAPX guardado · Audición sin verificar";
             else status+=L" · Enviando perfil CAPX";
         }else if(a.native_lab_failed)status+=L" · Ruta no disponible";
@@ -3672,81 +3388,31 @@ void monitor_tick(HWND hwnd,App& a){
         const bool status_changed=set_text_if_changed(a.status,status.c_str());
         if(ljeq::analysis::monitor_repaint_due(now,a.next_idle_visual,visual_active,visual_changed||status_changed))
             InvalidateRect(hwnd,nullptr,FALSE);
-        return; // No external profile write while the isolated trial owns control.
-    }
-#endif
-    using WriteState=studio_ui::ApoLink::WriteState;
-    observe_external_recovery(a,now);
-    if(!a.minimized&&!a.dependency_offered&&!a.dependency.running()&&identified&&format_known&&!m.cable&&!a.apo.installed()&&
-        ljeq::deployment::allow_external_profile(m.native)){offer_dependency(hwnd,a);return;}
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-    // Only the current physical Windows render endpoint; never capture, never
-    // auto-repair a disabled/unknown/conflicting effect chain, never prompt
-    // during a modal dialog, startup minimization or another installation.
-    if(!a.minimized&&IsWindowEnabled(hwnd)&&!a.dragging&&identified&&format_known&&m.endpoint_ready&&
-       !m.cable&&!guid.empty()&&m.effect==studio_ui::EndpointEffect::absent&&
-       ljeq::deployment::allow_external_profile(m.native)&&a.apo.installed()&&a.apo.linked()&&
-       !a.dependency.running()&&!a.auto_enroll.running()&&!a.auto_enroll.tried(guid)){
-        a.auto_enroll.start(hwnd,guid);
+        return;
     }
 #endif
     automatic_device_tick(hwnd,a,m,now);
     submit_system_profile(a);
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
-    const auto selection=normal_engine_selection(a,m);
-    std::wstring status=L"Salida de Windows";
-    if(identified&&!m.cable){
-        status+=L" · ";status+=ljeq::deployment::native_unavailable_text(selection.reason);
-        if(selection.engine==ljeq::deployment::RuntimeEngine::external)
-            status+=L" · Respaldo: Equalizer APO";
-        else status+=L" · Respaldo no disponible o bloqueado";
-    }
-#ifdef LJEQ_NATIVE_PREFLIGHT
-    if(!a.native_fallback_notice.empty()){
-        status+=L" · ";status+=a.native_fallback_notice;
-    }
-#endif
+    std::wstring status=L"LJ-EQ Native · Solo medición";
     if(!m.name.empty())status+=L" · "+m.name;
-    if(!identified)status+=m.status==E_PENDING?L" · Detectando dispositivo":L" · Esperando una salida mono o estéreo disponible";
-    else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO propio detectado; filtros externos bloqueados. Activación y neutralización pendientes de verificar";
-    else if(m.native==ljeq::deployment::NativePresence::unknown)status+=L" · Inventario de efectos sin confirmar; perfil externo suspendido";
-    else if(m.cable)status+=a.auto_paused?L" · Audio en pausa. Elige Usar salida automática para reanudar":L" · Buscando salida física para VB-CABLE";
-    else if(a.dependency.running())status+=L" · Instalando motor de respaldo";
-    else if(!a.apo.linked())status+=a.apo.installed()?L" · Solo medición · Audio > Ruta de audio > Vincular APO externo":L" · Solo medición · Motor de respaldo no instalado (Audio)";
-    else if(guid.empty())status+=L" · Solo medición · Windows no devolvió el identificador del dispositivo";
+    if(!identified)status+=L" · Esperando salida de Windows";
+    else if(m.cable)status+=L" · Selecciona tus audífonos o altavoces en Windows";
+    else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO detectado. Comprueba la salida en Audio";
+    else status+=L" · APO propio sin confirmar. No se está enviando la curva";
+    if(identified&&guid.empty())status+=L" · Falta el identificador del dispositivo";
     else if(!format_known)status+=L" · EQ suspendido · Se requiere formato mono o estéreo de 44,1 a 192 kHz";
     else if(a.domain&&channels!=2)status+=L" · EQ avanzado suspendido · Se requiere estéreo";
-    else if(a.profile_recovery.exhausted())status+=L" · Reparación agotada · Abre Ruta de audio para reintentar";
-    else if(a.profile_recovery.failures()){
-        status+=L" · Recuperación EQ "+std::to_wstring(a.profile_recovery.failures())+L"/"+std::to_wstring(ljeq::RecoveryBudget::max_attempts);
-        if(a.profile_recovery.wait_ms(now))status+=L" · Esperando reintento";
-    }
-    else if(a.apo.state()==WriteState::failed)status+=L" · Recuperando perfil de Equalizer APO";
-    else if(m.effect==studio_ui::EndpointEffect::disabled)status+=L" · Mejoras de audio desactivadas en Windows";
-    else if(m.effect==studio_ui::EndpointEffect::absent){
-        status+=L" · APO no registrado en esta salida";
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-        if(a.auto_enroll.target==guid){status+=L" · ";status+=a.auto_enroll.status();}
-#endif
-    }
-    else if(m.effect==studio_ui::EndpointEffect::pre_mix&&!a.apo.supports_pre_mix())status+=L" · APO pre-mix: falta vincular la etapa (permisos)";
-    else if(m.effect==studio_ui::EndpointEffect::unknown)status+=L" · Registro del APO externo sin confirmar · Revisa Audio";
-    else status+=!a.system_dirty&&a.apo.state()==WriteState::applied?(a.output_stage==ljeq::ApoStage::pre_mix?L" · APO externo: filtros pre-mix guardados (audición no verificada)":L" · APO externo: filtros post-mix guardados (audición no verificada)"):L" · Actualizando perfil";
     if(identified&&!ready)status+=L" · Medidor no disponible";
-    if(format_known&&(!a.domain||channels==2)&&a.apo.linked()&&!guid.empty()&&a.curve_valid&&a.curve_readout.valid&&a.curve_readout.peak_db>0.5)
+    if(format_known&&(!a.domain||channels==2)&&!guid.empty()&&a.curve_valid&&a.curve_readout.valid&&a.curve_readout.peak_db>0.5)
         status+=a.curve_readout.limited?L" · Reduce los realces":L" · Riesgo de saturación: baja Preamp";
-    if(a.apo.factory_defaults())status+=L" · Ajustes de ejemplo externos activos";
     if(a.domain){
         status+=a.domain==LJEQ_EQ_LR?L" · L/R":L" · M/S";
-        if(channels==2)status+=L" · Sin limitador en APO externo";
         const auto p=advanced(a);
         if(a.domain==LJEQ_EQ_MS&&std::abs((p.first.bypass?0.:p.first.preamp_db)-(p.second.bypass?0.:p.second.preamp_db))>=6.)
             status+=L" · M/S: diferencia de preamp >= 6 dB";
     }
-    if(a.solo)status+=L" · SOLO temporal | -12 dB | Pulsa Solo para volver";
-    if(a.audio_probe)status+=L" · PRUEBA -18 dB temporal · No cambia tu perfil";
-    if(advanced(a).dynamic_enabled())status+=L" · Dynamic EQ no disponible en APO externo";
     if(a.model.draft().bypass)status+=a.domain?L" · BYPASS canal editado":L" · BYPASS";
     const bool status_changed=set_text_if_changed(a.status,status.c_str());
     if(ljeq::analysis::monitor_repaint_due(now,a.next_idle_visual,visual_active,visual_changed||status_changed))
@@ -3803,7 +3469,6 @@ void stop_signal(HWND hwnd,App& a,const wchar_t* message){
     SetWindowTextW(a.status,message);start_default(a);
 }
 void toggle_signal(HWND hwnd,App& a){
-    if(a.live.active()){SetWindowTextW(a.status,L"Detén el audio antes de iniciar la prueba interna");return;}
     if(a.session.running()){stop_signal(hwnd,a,L"Prueba detenida | Sin audio activo");return;}
     if(!pause_default(hwnd,a))return;
     if(a.session.start(test_rate,2,test_frames,advanced(a))!=LJEQ_OK){
@@ -3814,90 +3479,27 @@ void toggle_signal(HWND hwnd,App& a){
     SetWindowTextW(a.test,L"Detener prueba");InvalidateRect(a.test,nullptr,FALSE);InvalidateRect(hwnd,nullptr,FALSE);
     SetWindowTextW(a.status,L"Prueba interna | Sin reproducción ni captura");
 }
-void finish_route(HWND hwnd,App& a,const wchar_t* message){
-    a.return_starting=false;a.return_path={};a.live_output_id.clear();
-    a.auto_output_id.clear();a.auto_master_id.clear();a.auto_capture_id.clear();
-    a.output_recovery.next=0;a.stale_output_scan=true;
-    clear_spectrum_hold(hwnd,a);KillTimer(hwnd,signal_timer);a.live.stop();a.reading={};
-    const auto settings=a.model.draft();a.model.bind(48000,settings);a.live_rate=48000;a.curve_valid=false;
-    SetWindowTextW(a.route,L"Ruta de audio");EnableWindow(a.domain_button,TRUE);EnableWindow(a.test,TRUE);InvalidateRect(a.route,nullptr,FALSE);
-    SetWindowTextW(a.status,message);InvalidateRect(hwnd,nullptr,FALSE);start_default(a);
-}
 // Manual, read-only diagnostic. No GUIDs, device names, paths, account
 // names, profile values or captured samples are included in the clipboard.
 bool copy_engine_diagnostic(HWND hwnd,App& a){
     try{
         const auto m=a.monitor.read();
-        using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
         const auto presence=m.native==ljeq::deployment::NativePresence::present?L"present":m.native==ljeq::deployment::NativePresence::absent_in_inspected_slots?L"absent in inspected slots":L"unknown";
-        const auto effect=m.effect==E::post_mix?L"post-mix":m.effect==E::pre_mix?L"pre-mix":m.effect==E::disabled?L"disabled":m.effect==E::absent?L"absent":L"unknown";
-        const auto w=a.apo.state();
         std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";
-        if(a.live.active()){
-            report+=L"Cable WASAPI: "+a.live_format;
-            report+=L"\r\nAutomatic routing: ";report+=a.auto_output_id.empty()?L"no":L"yes";
-            report+=L"\r\nSource rate: "+std::to_wstring(a.live_rate);
-            const auto level=a.live.cable_level();
-            report+=L"\r\nCABLE Input volume: ";
-            if(level<0)report+=level==-2?L"muted":L"not bound";
-            else report+=std::to_wstring(level)+L"%";
-            report+=L"\r\nDevice notifications: ";
-            report+=a.output_watcher&&a.output_watcher->watching()?L"active":L"unavailable";
-            report+=L"\r\nDSP requested / processed: "+std::to_wstring(a.live.requested())+L" / "+std::to_wstring(a.live.processed());
-            report+=L"\r\nAutomatic headroom (dB): "+std::to_wstring(a.live.attenuation_db());
-            report+=L"\r\nDSP edit rejected: ";report+=a.live.edit_rejected()?L"yes":L"no";
-            report+=L"\r\nMissing / dropped / discontinuities: "+std::to_wstring(a.live.missing_frames())+L" / "+std::to_wstring(a.live.dropped_frames())+L" / "+std::to_wstring(a.live.discontinuities());
-        }else{
-            report+=L"Native APO: ";report+=presence;report+=L"\r\nExternal effect: ";report+=effect;
-            report+=L"\r\nPCM rate / channels: "+std::to_wstring(m.rate)+L" / "+std::to_wstring(m.channels);
-            report+=L"\r\nEndpoint metadata verified: ";report+=m.endpoint_ready?L"yes":L"no";
-            report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
-        }
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-        report+=L"\r\nAutomatic enrollment: ";report+=a.auto_enroll.status();
-        report+=L"\r\nAutomatic enrollment exit code: "+std::to_wstring(a.auto_enroll.exit_code);
-#endif
-        report+=L"\r\nPreferred engine: LJ-EQ Native";
-        if(!a.native_lab&&!a.live.active()&&!a.session.running()){
-            const auto selection=normal_engine_selection(a,m);
-            report+=L"\r\nNative availability: ";report+=ljeq::deployment::native_unavailable_text(selection.reason);
-            report+=L"\r\nFallback route: ";
-            report+=selection.engine==ljeq::deployment::RuntimeEngine::external?
-                L"Equalizer APO eligible; audible processing not verified":L"unavailable or blocked; no automatic effect changes";
-        }
-        report+=L"\r\nExternal configuration present: ";report+=a.apo.installed()?L"yes":L"no";
-        report+=L"\r\nStock external demo attenuation detected: ";report+=a.apo.factory_defaults()?L"yes":L"no (custom settings may still exist)";
+        report+=L"Audio engine: LJ-EQ Native only\r\nNative APO: ";report+=presence;
+        report+=L"\r\nPCM rate / channels: "+std::to_wstring(m.rate)+L" / "+std::to_wstring(m.channels);
+        report+=L"\r\nEndpoint metadata verified: ";report+=m.endpoint_ready?L"yes":L"no";
+        report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
         const auto diagnostic_eq=advanced(a);
         report+=L"\r\nAdaptive bass profile (0-3): "+std::to_wstring(ljeq::adaptive_bass_level(diagnostic_eq.dynamic));
         report+=L"\r\nEQ mode: ";report+=diagnostic_eq.domain==LJEQ_EQ_MS?L"M/S":diagnostic_eq.domain==LJEQ_EQ_LR?L"L/R":L"Stereo linked";
         report+=L"\r\nEQ first preamp dB: "+std::to_wstring(diagnostic_eq.first.preamp_db);
         if(diagnostic_eq.domain)report+=L"\r\nEQ second preamp dB: "+std::to_wstring(diagnostic_eq.second.preamp_db);
-        report+=L"\r\nExternal selector available: ";report+=a.apo.selector_path().empty()?L"no":L"yes";
-        report+=L"\r\nExternal link: ";report+=a.apo.linked()?L"yes":L"no";
-        report+=L"\r\nExternal pre-mix hook: ";report+=a.apo.supports_pre_mix()?L"yes":L"no";
-        report+=L"\r\nExternal write access root / profile (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
-        report+=L"\r\nExternal profile authorized: ";report+=!a.native_lab&&ljeq::deployment::allow_external_profile(m.native)?L"yes":L"no";
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
-        report+=L"\r\nExternal last queue-to-store ms (not audible latency): "+std::to_wstring(a.apo.last_store_ms());
-        report+=L"\r\nExternal last store quick retries: "+std::to_wstring(a.apo.last_store_retries());
-        const auto external_stats=a.apo.diagnostics();
-        report+=L"\r\nExternal session submitted / coalesced: "+std::to_wstring(external_stats.submitted)+L" / "+std::to_wstring(external_stats.coalesced);
-        report+=L"\r\nExternal session rewritten / verified unchanged / unsuccessful cycles: "+std::to_wstring(external_stats.rewrites)+L" / "+std::to_wstring(external_stats.verified_only)+L" / "+std::to_wstring(external_stats.unsuccessful_cycles);
-        report+=L"\r\nExternal unsuccessful cycles: superseded during retry / other unsuccessful: "+
-            std::to_wstring(external_stats.superseded_retry_cycles)+L" / "+std::to_wstring(external_stats.terminal_write_cycles());
-        report+=L"\r\nExternal last / max actual rewrite ms (not audible latency): "+std::to_wstring(external_stats.last_rewrite_ms)+L" / "+std::to_wstring(external_stats.max_rewrite_ms);
-        report+=L"\r\nExternal session quick retries: "+std::to_wstring(external_stats.quick_retries);
-        report+=L"\r\nExternal session watcher notifications OK / failed: "+std::to_wstring(external_stats.notifications)+L" / "+std::to_wstring(external_stats.notification_failures);
-        report+=L"\r\nExternal recovery budget failures / limit: "+std::to_wstring(a.profile_recovery.failures())+L" / "+std::to_wstring(ljeq::RecoveryBudget::max_attempts);
-        report+=L"\r\nExternal recovery exhausted: ";report+=a.profile_recovery.exhausted()?L"yes":L"no";
-        report+=L"\r\nExternal recovery wait ms: "+std::to_wstring(a.profile_recovery.wait_ms(GetTickCount64()));
-        report+=L"\r\nExternal recovery observed failures / recovered / manual requests: "+std::to_wstring(a.recovery_failures)+L" / "+std::to_wstring(a.recovery_successes)+L" / "+std::to_wstring(a.recovery_manual_requests);
         report+=L"\r\nAutomatic device profiles: ";report+=a.auto_device_profiles?L"enabled":L"disabled";
         report+=L"\r\nAutomatic device selection: ";report+=a.auto_device_result;
-        report+=L"\r\nExternal profile write: ";report+=w==W::applied?L"stored":w==W::failed?L"failed":w==W::pending?L"pending":L"idle";
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
-        report+=L"\r\nMinimized cable UI ticks skipped (session): "+std::to_wstring(a.minimized_live_visual_ticks_skipped);
         // On-demand process-only resource evidence. No sampler, timers,
         // audio-worker changes, persistent log or system-wide enumeration.
         PROCESS_MEMORY_COUNTERS_EX process_memory{};
@@ -3914,14 +3516,13 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
             report+=L"\r\nStudio CPU time user / kernel ms: "+std::to_wstring(ticks(user)/10000)+L" / "+std::to_wstring(ticks(kernel)/10000);
         }else report+=L"\r\nStudio CPU time: unavailable";
         report+=L"\r\nResource sample monotonic ms: "+std::to_wstring(GetTickCount64());
-        report+=L"\r\nResource counters exclude the Windows audio engine and external APO host.";
+        report+=L"\r\nResource counters exclude the Windows audio engine.";
 #ifdef LJEQ_NATIVE_PREFLIGHT
-        if(a.native_report&&a.native_requested.matches(m)&&!a.live.active()&&!a.session.running()){
+        if(a.native_report&&a.native_requested.matches(m)&&!a.session.running()){
             report+=L"\r\nÚltima revisión para prueba nativa: ";report+=native_trial_status(a,m);
             const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,m.id);
             if(!stages.empty())report+=L"\r\nLast native preflight (historical read-only evidence): "+stages;
         }
-        if(!a.native_fallback_notice.empty())report+=L"\r\nLast native recovery: "+a.native_fallback_notice;
         if(a.native_route){
             const auto n=a.native_route->snapshot();
             report+=L"\r\nNative requested / stored / revision: "+std::to_wstring(n.requested)+L" / "+std::to_wstring(n.stored)+L" / "+std::to_wstring(n.revision);
@@ -3950,8 +3551,7 @@ void show_spectrum_advice(HWND hwnd,App& a){
     // a frozen display, generated test tone or temporary solo/diagnostic.
     ljeq::StudioSession::Reading reading{};
     if(!a.session.running()&&!a.solo&&!a.audio_probe){
-        if(a.live.active())reading=a.live.read();
-        else if(a.monitor.running()){
+        if(a.monitor.running()){
             const auto current=a.monitor.read();
             if(current.status==S_OK&&current.id==a.output_id&&current.rate==a.live_rate)reading=current.audio;
         }
@@ -4012,7 +3612,7 @@ void show_audio_advice(HWND hwnd,const App& a){
         if(peak.strongest[1].db>0&&trim>=1.)
             body+=L"Para recuperar nivel, prueba a reducir uno de esos realces y compara A/B.\r\n";
     }else body+=L"Sin realces combinados apreciables.\r\n";
-    swprintf_s(line,L"\r\nCon protección automática del cable o perfil APO externo\r\n"
+    swprintf_s(line,L"\r\nCon protección automática de LJ-EQ Native\r\n"
                    L"Atenuación adicional %.1f dB   ·   Preamp efectivo %+.1f dB\r\n",
                    trim,settings.preamp_db-trim);
     body+=line;
@@ -4021,267 +3621,14 @@ void show_audio_advice(HWND hwnd,const App& a){
     studio_ui::message(hwnd,L"LJ Intelligence",body.c_str());
 }
 void audio_diagnostic(HWND hwnd,App& a){
-    if(a.native_lab)return;
-    cancel_audio_probe(a);cancel_solo(a);
-    const auto m=a.monitor.read();
-    if(!ljeq::deployment::allow_external_profile(m.native)){
-        SetWindowTextW(a.status,L"No se autoriza una prueba del APO externo mientras el APO propio esté presente o sin clasificar.");return;
-    }
-    a.apo.discover();
-    using E=studio_ui::EndpointEffect;using W=studio_ui::ApoLink::WriteState;
-    const wchar_t* effect=m.effect==E::post_mix?L"Post-mix registrado":m.effect==E::pre_mix?L"Pre-mix registrado":m.effect==E::disabled?L"Mejoras desactivadas":m.effect==E::absent?L"No registrado":L"No determinado";
-    const auto state=a.apo.state();
-    std::wstring report=L"Salida: "+(m.name.empty()?std::wstring(L"No detectada"):m.name);
-    report+=L"\nGUID: "+std::wstring(m.guid.begin(),m.guid.end());
-    report+=L"\nFormato: "+std::to_wstring(m.rate)+L" Hz / "+std::to_wstring(m.channels)+L" canales";
-    report+=L"\nEfecto: "+std::wstring(effect);
-    report+=L"\nConfiguración: "+a.apo.config_path().wstring();
-    report+=a.apo.linked()?L"\nInclude: vinculado":L"\nInclude: NO vinculado";
-    report+=L"\nAcceso escritura raíz / perfil (0 = OK): "+std::to_wstring(a.apo.write_access(true))+L" / "+std::to_wstring(a.apo.write_access(false));
-    report+=state==W::applied?L"\nÚltima escritura: verificada":state==W::failed?L"\nÚltima escritura: error":state==W::pending?L"\nÚltima escritura: pendiente":L"\nÚltima escritura: sin cambios";
-    report+=L"\nBypass del canal editado: "+std::wstring(a.model.draft().bypass?L"Sí":L"No");
-    const bool possible=audition_available(a,m)&&!ljeq::diagnostic_profile(advanced(a),a.live_rate,a.output_channels,a.output_guid,a.output_stage).empty();
-    if(!possible){report+=L"\n\nNo se puede iniciar la prueba. Revisa el dispositivo, las mejoras y los permisos. En TIDAL desactiva el modo exclusivo.";studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Entendido");return;}
-    report+=L"\n\nReproduce música en modo compartido, a volumen bajo. La prueba añade -18 dB durante 8 segundos y luego restaura tu perfil. Si no oyes cambio, el efecto no está comprobado. No subas el volumen durante la prueba.";
-    if(studio_ui::message(hwnd,L"Diagnóstico de audio",report.c_str(),L"Probar -18 dB",L"Cerrar")!=IDYES)return;
-    const auto latest=a.monitor.read();
-    if(latest.id!=m.id||latest.guid!=m.guid||latest.effect!=m.effect||latest.rate!=m.rate||
-       latest.channels!=m.channels||!audition_available(a,latest)){
-        SetWindowTextW(a.status,L"La ruta cambió. Vuelve a comprobar la salida antes de probar el audio.");return;
-    }
-    a.audio_probe=true;a.probe_deadline=GetTickCount64()+8000;if(a.gain_slider)EnableWindow(a.gain_slider,FALSE);sync_console_bank(a);a.system_dirty=true;a.next_profile_retry=0;submit_system_profile(a,true);
-    SetWindowTextW(a.status,L"Prueba solicitada: -18 dB durante 8 s | No subas el volumen");
-}
-void open_cable(HWND hwnd,App& a,const studio_ui::auto_output::Route& route,bool automatic){
-    if(!route.input.mix||!route.output.mix)return;
-    if(a.domain&&route.output.mix->channels!=2){SetWindowTextW(a.status,L"L/R y M/S requieren una ruta estéreo");return;}
-    if(a.live.active()){
-        a.live.stop();a.reading={};clear_spectrum_hold(hwnd,a);
-    }else if(!pause_default(hwnd,a))return;
-    const auto settings=a.model.draft();a.live_rate=route.input.mix->rate;a.curve_valid=false;
-    if(!a.model.bind(a.live_rate,settings)||!a.live.start(route.input,route.output,advanced(a),route.master)){
-        finish_route(hwnd,a,L"No se pudo iniciar la ruta");return;
-    }
-    if(automatic){
-        a.auto_output_id=route.output.id;a.auto_master_id=route.master;a.auto_capture_id=route.input.id;
-    }else a.auto_paused=true;
-    const auto& fmt=*route.output.mix;
-    a.live_output_id=route.output.id;
-    a.live_device=route.output.name;
-    a.live_format=std::to_wstring(fmt.rate)+L" Hz / "+std::to_wstring(fmt.valid_bits)+L" bits"+(fmt.type==ljeq::SampleType::ieee_float?L" flotante":L" PCM")+L" / "+std::to_wstring(fmt.channels)+L" canales";
-    if(a.live.discrete())a.live_format=L"5.1 → Estéreo · "+a.live_format;
-    if(!SetTimer(hwnd,signal_timer,50,nullptr)){finish_route(hwnd,a,L"No se pudo iniciar el monitor");return;}
-    SetWindowTextW(a.route,L"Detener audio");EnableWindow(a.domain_button,a.live.supports_split());EnableWindow(a.test,FALSE);InvalidateRect(a.route,nullptr,FALSE);SetWindowTextW(a.status,L"Iniciando WASAPI...");
-}
-void automatic_output_tick(HWND hwnd,App& a){
-    if(!a.background_services||a.native_lab||a.auto_paused||a.session.running()||
-       a.dependency_prompt||a.dependency.running()||!IsWindowEnabled(hwnd))return;
-    const bool following=!a.auto_output_id.empty();
-    if(a.return_starting)return;
-    if(!a.return_checked&&!following&&!a.live.active()){
-        const auto id=a.monitor.read().id;
-        if(id.empty())return;
-        a.return_checked=true;
-        try{
-            auto saved=studio_ui::handoff::previous(a.session_path);
-            if(!saved.cable.empty()&&saved.physical==id&&saved.cable!=id)a.return_path=std::move(saved);
-            else if(!saved.cable.empty())studio_ui::handoff::forget(a.session_path);
-        }catch(...){}
-    }
-    const bool returning=!a.return_path.cable.empty();
-    if(!following&&(a.live.active()||(!returning&&!a.monitor.cable_default())))return;
-    if(following&&!a.live.active())return; // signal_tick owns worker failure cleanup
-    const auto now=GetTickCount64();
-    try{
-        if(!a.output_watcher)a.output_watcher=std::make_unique<studio_ui::auto_output::Watcher>();
-        auto& recovery=a.output_recovery;
-        if(const auto event=a.output_watcher->take()){
-            recovery.changed((event&studio_ui::auto_output::Events::arrived)!=0);
-            if(a.output_scan.valid())a.stale_output_scan=true;
-        }
-        if(!a.output_scan.valid()){
-            if(!recovery.begin(now,following,a.output_watcher->watching()))return;
-            a.stale_output_scan=false;
-            a.output_scan=std::async(std::launch::async,studio_ui::auto_output::discover,
-                                     a.auto_output_id,recovery.unavailable,a.auto_master_id,a.auto_capture_id,
-                                     a.return_path.cable,a.return_path.physical,false);
-            return;
-        }
-        if(a.output_scan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-        const auto route=a.output_scan.get();
-        if(a.stale_output_scan){recovery.next=0;return;}
-        if(returning){
-            const auto saved=a.return_path;
-            a.return_path={};
-            if(route.master!=saved.cable||route.output.id.empty()||a.monitor.read().id!=saved.physical)return;
-            open_cable(hwnd,a,route,true);
-            if(a.live.active()){a.return_path=saved;a.return_starting=true;}
-            return;
-        }
-        if(route.unchanged){
-            if(!route.blocked_present)recovery.unavailable.clear();
-            return;
-        }
-        if(route.direct){
-            if(following)finish_route(hwnd,a,L"Salida directa de Windows");
-            return;
-        }
-        if(route.output.id.empty()){
-            recovery.next=now+1200;
-            if(!following){
-                a.monitor_label=L"Buscando salida física";
-                set_text_if_changed(a.status,L"Buscando CABLE Output y una salida física compatible");
-            }
-            return;
-        }
-        if(following&&a.auto_output_id==route.output.id&&a.auto_master_id==route.master&&
-           a.auto_capture_id==route.input.id)return;
-        if(!following&&a.monitor.read().id!=route.master)return;
-        if(route.output.id==recovery.unavailable)return;
-        open_cable(hwnd,a,route,true);
-        InvalidateRect(hwnd,nullptr,FALSE);
-    }catch(...){a.output_recovery.next=now+3000;}
-}
-void toggle_route(HWND hwnd,App& a){
-    if(a.native_lab){
 #ifdef LJEQ_NATIVE_PREFLIGHT
-        // Even a blocked command-line trial needs a way to refresh its
-        // read-only scan. The route picker and external writes stay closed.
-        native_status_dialog(hwnd,a);
+    if(a.session.running()){notify_editor(hwnd,a,L"Detén la prueba PCM para revisar la salida",true);return;}
+    native_status_dialog(hwnd,a);
 #else
-        SetWindowTextW(a.status,L"Prueba APO propio: no se permite cambiar al motor externo. Cierra y reabre Studio.");
+    studio_ui::message(hwnd,L"LJ-EQ Native",L"Esta compilación permite editar perfiles y medir el audio. El control del APO requiere la compilación de Windows x64 con el SDK de Microsoft.",L"Entendido");
 #endif
-        return;
-    }
-    using LR=studio_ui::live_detail::LiveRoute;
-    if(a.live.active()){a.auto_paused=true;finish_route(hwnd,a,L"Audio detenido · Pulsa Usar salida automática para reanudar");return;}
-    cancel_audio_probe(a);
-    if(a.session.running())stop_signal(hwnd,a,L"Prueba de señal detenida");
-    try{
-        studio_ui::RouteDialog route;
-        route.default_name=a.monitor.read().name;
-        a.apo.discover();route.apo_installed=a.apo.installed();route.apo_linked=a.apo.linked();route.apo_selector=a.apo.selector_path().wstring();
-        route.apo_upgrade=a.apo.needs_pre_mix_upgrade();
-        const auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),hwnd,studio_ui::route_proc,reinterpret_cast<LPARAM>(&route));
-        if(result==IDC_SYSTEM_DIAG){audio_diagnostic(hwnd,a);return;}
-#ifdef LJEQ_NATIVE_PREFLIGHT
-        if(result==IDC_NATIVE_STATUS){native_status_dialog(hwnd,a);return;}
-#endif
-        if(result==IDC_SYSTEM_USE){
-            a.auto_paused=false;a.output_recovery={};a.stale_output_scan=true;
-            if(a.monitor.cable_default()){
-                notify_editor(hwnd,a,L"Buscando salida automática");
-                automatic_output_tick(hwnd,a);return;
-            }
-        }
-        if(result==IDC_SYSTEM_LINK||result==IDC_SYSTEM_USE){
-            if(!ljeq::deployment::allow_external_profile(a.monitor.read().native)){
-                studio_ui::message(hwnd,L"Motor de respaldo",
-                    L"No se autoriza vincular ni publicar filtros externos: el inventario del APO propio está incompleto o contiene un efecto nativo. "
-                    L"Selecciona una salida física activa en Windows, vuelve a abrir Audio y consulta Copiar diagnóstico del motor. No se han modificado los controladores.",L"Entendido");return;
-            }
-            a.profile_recovery.reset();a.profile_retry_outstanding=false;
-            if(!a.apo.installed()){offer_dependency(hwnd,a);return;}
-            if(result==IDC_SYSTEM_LINK){
-                const auto before=a.monitor.read();
-                if(studio_ui::message(hwnd,L"Vincular Equalizer APO",
-                    L"Studio añadirá una referencia a LJ-EQ-Studio.txt en el archivo compartido config.txt de Equalizer APO. "
-                    L"Esto permite aplicar tus filtros en las salidas configuradas. Baja el volumen antes de continuar.",
-                    L"Vincular",L"Cancelar",true)!=IDYES)return;
-                const auto current=a.monitor.read();
-                if(!current.endpoint_ready||current.cable||current.id.empty()||current.id!=before.id||
-                   current.guid.empty()||current.guid!=before.guid||
-                   !ljeq::deployment::allow_external_profile(current.native)||
-                   !ljeq::deployment::allow_external_profile(studio_ui::native_presence(current.guid))){
-                    studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo confirmar la salida física y sus efectos. Revisa la ruta antes de vincular.");
-                    return;
-                }
-                if(!a.apo.connect_existing()){
-                    studio_ui::message(hwnd,L"Equalizer APO",L"No se pudo vincular la configuración. Revisa que la carpeta config de Equalizer APO permita escritura y que no exista otro archivo llamado LJ-EQ-Studio.txt.",L"Entendido");
-                    return;
-                }
-            }
-#ifdef LJEQ_AUTO_DEVICE_ENROLL
-            if(result==IDC_SYSTEM_USE)a.auto_enroll.retry(a.monitor.read().guid);
-#endif
-            start_default(a);a.system_dirty=true;return;
-        }
-        if(result!=IDOK){
-            if(result!=IDCANCEL)SetWindowTextW(a.status,L"No se pudo abrir la selección de dispositivos");
-            return;
-        }
-        const auto current=a.monitor.read();
-        studio_ui::auto_output::Route chosen;
-        chosen.input=route.input;chosen.output=route.output;
-        if(current.cable)chosen.master=current.id;
-        open_cable(hwnd,a,chosen,false);
-    }catch(...){finish_route(hwnd,a,L"Error al configurar la ruta de audio");}
 }
 void signal_tick(HWND hwnd,App& a){
-    using LR=studio_ui::live_detail::LiveRoute;
-    if(a.live.status()==LR::State::failed){
-        // A disconnected or busy headset must not block the other outputs.
-        if(!a.auto_output_id.empty()){
-            a.output_recovery.failed(a.auto_output_id,GetTickCount64());
-            a.stale_output_scan=true;
-        }
-        wchar_t text[160]{};swprintf_s(text,L"Ruta detenida | HRESULT 0x%08lX | fallo %u",static_cast<unsigned long>(a.live.last_error()),a.live.fault_code());
-        finish_route(hwnd,a,text);return;
-    }
-    if(a.live.active()){
-        if(a.return_starting&&a.live.status()==LR::State::playing){
-            bool switched=false;
-            try{
-                studio_ui::handoff::Defaults system;
-                const auto& saved=a.return_path;
-                switched=system.connect()&&system.move(saved.physical,saved.cable,saved.console,true);
-                if(switched)studio_ui::handoff::forget(a.session_path);
-            }catch(...){}
-            a.return_starting=false;a.return_path={};
-            if(!switched){finish_route(hwnd,a,L"Salida directa de Windows");return;}
-        }
-        // The live worker owns playback and continuity supervision. Keep the
-        // timer and failure handling, but skip hidden-window meter snapshots,
-        // status formatting and repaint requests. Restore resumes on the next tick.
-        if(a.minimized){++a.minimized_live_visual_ticks_skipped;return;}
-        publish_reading(a,a.live.read());
-        if(a.live.status()==LR::State::playing){
-            const auto& meter=a.reading.meter.audio.audio;
-            const bool measured=a.reading.meter_status==LJEQ_OK&&meter.frames>0;
-            const bool signal=measured&&std::max(meter.peak_l,meter.peak_r)>0.00001f;
-            const auto profile=advanced(a);
-            std::wstring text=graph_source(a);
-            if(!a.live.edit_rejected()&&a.live.processed()==a.live.requested()){
-                text+=a.domain==LJEQ_EQ_LR?L" · L/R":a.domain==LJEQ_EQ_MS?L" · M/S":L" · Enlazado";
-                if(profile.first.bypass)text+=!a.domain?L" · EQ omitido":a.domain==LJEQ_EQ_LR?L" · L omitido":L" · Mid omitido";
-                if(a.domain&&profile.second.bypass)text+=a.domain==LJEQ_EQ_LR?L" · R omitido":L" · Side omitido";
-                if(profile.dynamic_enabled())text+=L" · Dinámica";
-                if(const auto level=ljeq::adaptive_bass_level(profile.dynamic)){
-                    text+=L" · Graves adaptativos · ";text+=ljeq::adaptive_bass_names[level];
-                }
-                if(a.live.attenuation_db()>.05){
-                    wchar_t margin[48]{};
-                    swprintf_s(margin,L" · Margen −%.1f dB",a.live.attenuation_db());
-                    text+=margin;
-                }
-            }
-            if(measured)text+=signal?L" · Señal":L" · Silencio";
-            const float gain=a.reading.meter.audio.limiter_min_gain;
-            if(measured&&gain>0&&gain<0.999f){
-                wchar_t reduction[48]{};
-                swprintf_s(reduction,L" · Limitador %.1f dB",20.0*std::log10(gain));
-                text+=reduction;
-            }
-            if(a.live.missing_frames()||a.live.dropped_frames()||a.live.discontinuities())
-                text+=L" · Faltan "+std::to_wstring(a.live.missing_frames())+L" / perdidos "+std::to_wstring(a.live.dropped_frames())+L" / cortes "+std::to_wstring(a.live.discontinuities());
-            text+=L" · "+a.live_device+L" · "+a.live_format;
-            // Meter reports processed output, not the original streaming codec.
-            set_text_if_changed(a.status,text.c_str());
-        }
-        InvalidateRect(hwnd,nullptr,FALSE);return;
-    }
-    if(a.live.status()==LR::State::stopped&&!a.session.running()&&IsWindowEnabled(a.test)==FALSE){finish_route(hwnd,a,L"Ruta de audio detenida");return;}
-
     if(!a.session.running())return;
     if(a.session_pending){
         const auto rc=a.session.submit(advanced(a));
@@ -4322,10 +3669,6 @@ void system_usage_tick(HWND hwnd,App& a){
 void quit_editor(HWND hwnd,App& a){
     // A failed save or a cancelled exit must always leave an accessible UI.
     if(!IsWindowVisible(hwnd)||IsIconic(hwnd))a.tray.restore(hwnd);
-    if(a.dependency.running()||a.dependency_prompt){
-        notify_editor(hwnd,a,L"Espera a que termine la instalación",true);
-        return;
-    }
     if(!a.hifi_workspace.flush()){
         notify_editor(hwnd,a,L"No se pudieron guardar los perfiles Hi-Fi",true);
         return;
@@ -4333,17 +3676,6 @@ void quit_editor(HWND hwnd,App& a){
     if(!save_session(a)&&studio_ui::message(hwnd,L"No se pudo guardar la sesión",
         L"Si cierras ahora, puedes perder los últimos cambios. Guarda un perfil manualmente o conserva la aplicación abierta.",
         L"Cerrar sin guardar",L"Conservar",true)!=IDYES)return;
-    if(a.background_services&&!a.native_lab){
-        bool ready=false;
-        try{
-            ready=studio_ui::handoff::leave(a.session_path,a.live_output_id,
-                a.live.active()||a.monitor.cable_default()||!a.auto_output_id.empty());
-        }catch(...){}
-        if(!ready){
-            notify_editor(hwnd,a,L"Windows no confirmó el cambio de salida. LJ-EQ sigue activo para conservar el audio.",true);
-            return;
-        }
-    }
     DestroyWindow(hwnd);
 }
 // SetMenu, control layout and focus changes dispatch synchronous messages.
@@ -4358,7 +3690,6 @@ __declspec(noinline) LRESULT editor_size(HWND hwnd,App* a,WPARAM wp){
             if(!minimized)a->tray.remove(hwnd);
             a->system_usage_sampler.reset();a->system_usage={};a->next_system_usage=0;
             a->monitor.set_analysis_enabled(!minimized);
-            a->live.set_visuals_enabled(!minimized);
             if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
             if(minimized){
                 static const ljeq::StudioSession::Reading empty{};
@@ -4435,7 +3766,6 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             };
             mark(phase_id,a->show_phase);mark(bypass_id,a->model.draft().bypass!=0);
         }else if(!HIWORD(lp)&&menu&&root&&menu==GetSubMenu(root,1)){
-            CheckMenuItem(menu,room_cmd,MF_BYCOMMAND|(a->live.active()&&a->live.room_mix()!=ljeq::RoomMix{}?MF_CHECKED:MF_UNCHECKED));
             CheckMenuItem(menu,tone_cmd,MF_BYCOMMAND|(a->tone?MF_CHECKED:MF_UNCHECKED));
         }else if(!HIWORD(lp)&&menu){
             const auto first=GetMenuItemID(menu,0);
@@ -4532,7 +3862,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(wp==notice_timer){
             KillTimer(hwnd,notice_timer);a->notice[0]=0;InvalidateRect(hwnd,nullptr,FALSE);return 0;
         }
-        if(wp==system_timer){automatic_output_tick(hwnd,*a);monitor_tick(hwnd,*a);if(!a->minimized){update_tick(*a);system_usage_tick(hwnd,*a);}return 0;}
+        if(wp==system_timer){monitor_tick(hwnd,*a);if(!a->minimized){update_tick(*a);system_usage_tick(hwnd,*a);}return 0;}
         if(wp==signal_timer){signal_tick(hwnd,*a);return 0;}
         if(wp==autosave_timer){KillTimer(hwnd,autosave_timer);if(!save_session(*a)){SetWindowTextW(a->status,L"Falló el guardado automático | Guarda un perfil manualmente");notify_editor(hwnd,*a,L"Error de guardado automático",true);}return 0;}
         break;
@@ -4540,7 +3870,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows y TIDAL",L"Deja tus audífonos o altavoces como salida predeterminada de Windows. LJ-EQ sigue el dispositivo cuando cambias de salida.\n\nPara oír el ecualizador en esa salida, activa el dispositivo en el Selector de dispositivos de Equalizer APO, sigue sus indicaciones de reinicio y pulsa «Vincular APO externo» en «Ruta de audio». Activa las mejoras de audio de Windows para ese dispositivo.\n\nEn TIDAL usa la salida del sistema y desactiva el modo exclusivo. Con CABLE Input como salida de Windows, Studio inicia la ruta automáticamente y sigue su volumen. Prioridad de salida: Bluetooth, audífonos y altavoces. Desactiva Escuchar este dispositivo en CABLE Output para evitar duplicados.",L"Entendido");return 0;
+        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows",L"Elige tus audífonos o altavoces en Windows y usa la salida compartida. En Audio > Ruta de audio revisa el APO propio. Si falta, Studio solo mide y guarda perfiles. La prueba interna procesa una señal silenciosa.",L"Entendido");return 0;
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;
@@ -4570,7 +3900,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             const auto code=LOWORD(wp);
             if(code==TB_ENDTRACK){
                 const bool changed=a->dial_tracking>=0;a->dial_tracking=-1;
-                if(changed)submit_system_profile(*a,true);
+                if(changed)submit_system_profile(*a);
                 return 0;
             }
             auto settings=a->model.draft();
@@ -4604,7 +3934,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const auto code=LOWORD(wp);
         if(code==TB_ENDTRACK){
             a->band_tracking=-1;
-            submit_system_profile(*a,true);
+            submit_system_profile(*a);
             InvalidateRect(child,nullptr,FALSE);
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
@@ -4641,7 +3971,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(a->syncing_fields||!a->session_ready||a->model.draft().bypass||a->dragging||a->solo||a->audio_probe){a->gain_tracking=false;fields(*a);return 0;}
         const auto code=LOWORD(wp);
-        if(code==TB_ENDTRACK){a->gain_tracking=false;submit_system_profile(*a,true);return 0;}
+        if(code==TB_ENDTRACK){a->gain_tracking=false;submit_system_profile(*a);return 0;}
         if(code>TB_ENDTRACK)return 0;
         const bool grouped=code==TB_THUMBTRACK||code==TB_THUMBPOSITION;
         auto settings=a->model.draft();
@@ -4693,19 +4023,16 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_QUERYENDSESSION:
         // Persist accepted edits before Windows terminates the process.
         save_session(*a);a->hifi_workspace.flush();return TRUE;
-    case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();if(!a->native_lab)a->apo.neutral();}return 0;
+    case WM_ENDSESSION:if(wp){save_session(*a);a->hifi_workspace.flush();}return 0;
     case WM_CLOSE:
-        if(a->native_lab){quit_editor(hwnd,*a);return 0;}
-        // Closing the editor leaves the VB-CABLE bridge and device watcher
-        // alive, including while the first automatic route is being resolved.
-        if(a->dependency.running()||a->dependency_prompt)return 0;
+        // Keep the monitor and native session alive in the tray.
         if(!a->hifi_workspace.flush()||!save_session(*a)){
             notify_editor(hwnd,*a,L"No se pudieron guardar los cambios",true);
             return 0;
         }
         a->tray.minimize(hwnd);
         return 0;
-    case WM_DESTROY:a->tray.remove(hwnd);KillTimer(hwnd,notice_timer);if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();if(!a->native_lab)a->apo.neutral();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->live.stop();a->session.stop();PostQuitMessage(0);return 0;
+    case WM_DESTROY:a->tray.remove(hwnd);KillTimer(hwnd,notice_timer);if(a->tooltips){DestroyWindow(a->tooltips);a->tooltips=nullptr;}KillTimer(hwnd,system_timer);a->monitor.stop();KillTimer(hwnd,signal_timer);KillTimer(hwnd,autosave_timer);a->session.stop();PostQuitMessage(0);return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -4804,16 +4131,12 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                 a->history.record(snapshot(*a));a->dynamic=candidate;
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
             }
-            const bool live=a->live.active();
-            if(live&&a->live.edit_rejected()){
-                notify_editor(hwnd,*a,L"El DSP rechazó el cambio de graves adaptativos",true);return 0;
-            }
             std::wstring message=L"Graves adaptativos · ";
             message+=ljeq::adaptive_bass_names[level];
-            if(level)message+=live?L" · Enviado al DSP":a->session.running()?L" · Prueba PCM":
-                a->native_lab?L" · Perfil de laboratorio":L" · Solo perfil, requiere VB-CABLE";
+            if(level)message+=a->session.running()?L" · Prueba PCM":
+                a->native_lab?L" · Perfil de laboratorio":L" · Solo perfil, APO propio pendiente";
             SetWindowTextW(a->status,message.c_str());
-            notify_editor(hwnd,*a,message.c_str(),level&&!live&&!a->session.running()&&!a->native_lab);
+            notify_editor(hwnd,*a,message.c_str(),level&&!a->session.running()&&!a->native_lab);
             return 0;
         }
         if(id>=night_base&&id<night_base+ljeq::night_names.size()&&!lp){
@@ -4832,27 +4155,18 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                 a->history.record(snapshot(*a));a->dynamic=candidate;
                 a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
             }
-            if(a->live.active()&&a->live.edit_rejected()){
-                notify_editor(hwnd,*a,L"El DSP rechazó el cambio de modo nocturno",true);return 0;
-            }
             std::wstring message=L"Modo nocturno · ";
             message+=ljeq::night_names[level];
-            if(level)message+=a->live.active()?L" · Enviado al DSP":a->native_lab?
-                L" · Perfil nativo sin verificación audible":L" · Solo perfil. Equalizer APO externo no aplica dinámica";
+            if(level)message+=a->native_lab?
+                L" · Perfil nativo sin verificación audible":L" · Solo perfil, APO propio pendiente";
             SetWindowTextW(a->status,message.c_str());notify_editor(hwnd,*a,message.c_str());return 0;
         }
         if(id==room_cmd&&!lp){
-            if(!a->live.active()||!a->live.supports_split()){
-                notify_editor(hwnd,*a,L"Activa la ruta estéreo de CABLE en Audio > Ruta de audio",true);return 0;
-            }
-            if(a->dragging||a->solo||a->audio_probe||a->model.draft().bypass||(a->domain&&a->other.bypass)){
-                notify_editor(hwnd,*a,L"Activa el EQ y termina Solo o la prueba para ajustar el espacio",true);return 0;
-            }
-            studio_ui::room_dialog::edit(hwnd,a->live);return 0;
+            notify_editor(hwnd,*a,L"El efecto de sala aún no está disponible en el APO propio",true);return 0;
         }
         if(id==tone_cmd&&!lp){
             const auto current=a->model.draft();
-            if(a->domain||current.bypass||a->audio_probe||a->solo||a->native_lab||a->session.running()){
+            if(a->domain||current.bypass||a->audio_probe||a->solo||a->session.running()){
                 notify_editor(hwnd,*a,L"Activa el EQ estéreo enlazado sin Solo ni pruebas para usar estos efectos",true);return 0;
             }
             const auto rate=a->live_rate;
@@ -4861,55 +4175,26 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             auto base=old?old->base:current;
             base.mode=current.mode;base.balance=current.balance;base.width=current.width;base.bypass=current.bypass;
             studio_ui::tone_dialog::State dialog{{base,current,original},rate};
-            const bool cable=a->live.active();
-            const auto output_id=cable?a->live_output_id:a->output_id;
+            const auto output_id=a->output_id;
             const auto unchanged=[&]{
                 const auto& now=a->model.draft();
-                return !a->domain&&!a->solo&&!a->audio_probe&&!a->native_lab&&!a->session.running()&&
+                return !a->domain&&!a->solo&&!a->audio_probe&&!a->session.running()&&
                     a->tone==old&&!now.bypass&&a->live_rate==rate&&ljeq::same_curve(current,now)&&
                     current.mode==now.mode&&current.balance==now.balance&&current.width==now.width&&
-                    a->live.active()==cable&&output_id==(cable?a->live_output_id:a->output_id);
-            };
-            // The session, device profiles and undo stack only see committed
-            // edits. The dialog's timer is the sole producer of preview audio.
-            bool sent=false;
-            if(cable||(a->monitor.running()&&a->apo.linked()&&!a->output_guid.empty())){
-                dialog.preview=[&](const ljeq_settings_v1& curve){
-                    if(!IsWindow(hwnd)||!unchanged())return false;
-                    if(cable){
-                        auto output=advanced(*a);output.first=curve;
-                        a->live.update(output);
-                        if(a->live.edit_rejected())return false;
-                    }else{
-                        a->system_dirty=true;
-                        submit_system_profile(*a,false,&curve);
-                        if(a->system_dirty)return false;
-                    }
-                    sent=true;return true;
-                };
-            }
-            const auto rollback=[&]{
-                if(!sent||!IsWindow(hwnd))return;
-                // Never restore a stale snapshot over an automatic route change.
-                if(cable){
-                    if(a->live.active()&&output_id==a->live_output_id)a->live.update(advanced(*a));
-                }else if(a->monitor.running()){
-                    a->system_dirty=true;submit_system_profile(*a,true);
-                }
+                    output_id==a->output_id;
             };
             const auto outcome=dialog.background?DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
                 hwnd,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&dialog)):-1;
             const auto knobs=dialog.draft.knobs;
             if(outcome!=IDOK||knobs==original||!IsWindow(hwnd)){
-                rollback();
                 if(outcome==-1&&IsWindow(hwnd))notify_editor(hwnd,*a,L"No se pudieron abrir los efectos",true);
                 return 0;
             }
             if(!unchanged()){
-                rollback();notify_editor(hwnd,*a,L"Cambió el perfil de audio. Se conservan los ajustes actuales.",true);return 0;
+                notify_editor(hwnd,*a,L"Cambió el perfil de audio. Se conservan los ajustes actuales.",true);return 0;
             }
             auto layer=knobs.active()?std::make_shared<const ljeq::ToneLayer>(dialog.draft):nullptr;
-            if(!edit_recorded(*a,dialog.draft.rendered)){rollback();return 0;}
+            if(!edit_recorded(*a,dialog.draft.rendered)){return 0;}
             a->tone=layer;a->active_preset=0;a->saved_name.clear();
             refresh(hwnd,*a);
             wchar_t message[128]{};
@@ -4921,8 +4206,8 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             choose_listening_scene(hwnd,*a,id-scene_base);return 0;
         }
         if(id>=crossfeed_base&&id<crossfeed_base+3&&lp==0){
-            // Never interrupt tests, auditions or the running native lab.
-            if(a->dragging||a->native_lab||(a->live.active()&&!a->live.supports_split())||a->session.running()||a->solo||a->audio_probe||
+            // Keep tests and temporary auditions isolated.
+            if(a->dragging||a->session.running()||a->solo||a->audio_probe||
                (a->monitor.running()&&a->output_channels!=2)){
                 SetWindowTextW(a->status,L"Crossfeed no disponible en esta ruta · EQ sin cambios");return 0;
             }
@@ -4964,7 +4249,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                            delta>0?L"B":L"A",delta>0?report.b_preamp:report.a_preamp);
                 body+=line;
             }else body+=L"El rango del preamp no permite igualar bajando solo el perfil más fuerte.";
-            body+=L"\r\n\r\nModelo de ruido rosa de 20 Hz a 20 kHz para cable o perfil APO externo. "
+            body+=L"\r\n\r\nModelo de ruido rosa de 20 Hz a 20 kHz para el motor nativo. "
                   L"El cálculo excluye el limitador y la sonoridad de la canción. No se cambió ningún perfil.";
             studio_ui::message(hwnd,L"A/B · Nivel estimado",body.c_str());return 0;
         }
@@ -4998,11 +4283,6 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             wchar_t status[1024]{},hint[256]{};
             GetWindowTextW(a->status,status,1024);GetWindowTextW(a->edit_hint,hint,256);
             std::wstring details=output_label(*a);
-            if(a->live.active()){
-                const auto level=a->live.cable_level();
-                if(level==-2)details+=L"\nCABLE Input en silencio";
-                else if(level>=0)details+=L"\nVolumen de CABLE Input al "+std::to_wstring(level)+L"%";
-            }
             details+=L"\n\n";details+=status;
             if(*hint){details+=L"\n\nEdición: ";details+=hint;}
             if(a->curve_valid&&a->curve_readout.valid&&a->curve_readout.peak_db>0.5)
@@ -5142,11 +4422,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
         if(!lp&&event==0){const auto button=GetDlgItem(hwnd,id);if(button&&!IsWindowEnabled(button))return 0;}
         if(id==update_id&&event==BN_CLICKED){update_clicked(hwnd,*a);return 0;}
         if(id==solo_id&&event==BN_CLICKED){
-            cancel_audio_probe(*a);
-            if(a->solo){cancel_solo(*a);SetWindowTextW(a->status,L"Escucha normal restaurada");return 0;}
-            if(a->domain||!audition_available(*a,a->monitor.read())){SetWindowTextW(a->status,L"Solo requiere salida compatible y vinculada. Revisa Audio y usa EQ Stereo.");return 0;}
-            a->solo=true;a->solo_deadline=GetTickCount64()+30000;if(a->gain_slider)EnableWindow(a->gain_slider,FALSE);sync_console_bank(*a);set_text_if_changed(a->solo_button,L"Salir Solo");a->system_dirty=true;submit_system_profile(*a,true);
-            SetWindowTextW(a->status,L"Solo solicitado | -12 dB | 30 s | Audición física no verificada");return 0;
+            notify_editor(hwnd,*a,L"Solo aún no está disponible en el APO propio",true);return 0;
         }
         if(id==dynamic_id&&event==BN_CLICKED){
             if(a->dragging)return 0;
@@ -5154,14 +4430,14 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             if(studio_ui::edit_dynamic(hwnd,candidate,a->model.draft(),a->live_rate,a->selected)){
                 bool changed=false;for(unsigned i=0;i<candidate.size();++i)changed|=!ljeq::same_dynamic_band(candidate[i],a->dynamic[i]);
                 if(changed){a->history.record(snapshot(*a));a->dynamic=candidate;a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);}
-                SetWindowTextW(a->status,a->live.active()?L"EQ dinámica · Cambio enviado al DSP":a->session.running()?L"EQ dinámica · Prueba PCM":
+                SetWindowTextW(a->status,a->session.running()?L"EQ dinámica · Prueba PCM":
                     a->native_lab?L"EQ dinámica · Perfil de prueba nativo · Audición sin verificar":
-                    L"EQ dinámica guardada · Sin efecto en Equalizer APO externo");
+                    L"EQ dinámica guardada · APO propio pendiente");
             }return 0;
         }
         if(id==domain_id&&event==BN_CLICKED){
             cancel_solo(*a);
-            if((a->live.active()&&!a->live.supports_split())||a->dragging)return 0;
+            if(a->dragging)return 0;
             const auto before=snapshot(*a);
             if(a->session_dirty&&!save_session(*a)){SetWindowTextW(a->status,L"No se pudo guardar la sesión actual; modo conservado");return 0;}
             const auto p=advanced(*a);
@@ -5188,7 +4464,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             if(settings.preamp_db!=result.preamp_db){
                 settings.preamp_db=result.preamp_db;
                 if(!commit_band_edit(hwnd,*a,settings,true))return 0;
-                a->system_dirty=true;submit_system_profile(*a,true);
+                a->system_dirty=true;submit_system_profile(*a);
             }
             wchar_t message[160]{};
             swprintf_s(message,L"Auto Preamp: %+.1f dB | Pico EQ estimado: %+.1f dB",result.preamp_db,result.peak_db);
@@ -5205,10 +4481,6 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                 notify_editor(hwnd,*a,L"Referencia A guardada");return 0;
             }
             const auto apply=[&](const EditSnapshot& next){
-                if(a->live.active()&&next.domain&&!a->live.supports_split()){
-                    SetWindowTextW(a->status,L"L/R y M/S requieren una ruta estéreo · historial conservado");
-                    return false;
-                }
                 cancel_solo(*a);
                 if(restore(*a,next))return true;
                 SetWindowTextW(a->status,L"No se pudo restaurar el perfil · historial conservado");
@@ -5231,7 +4503,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             const auto field=reinterpret_cast<HWND>(lp);
             if(event==EN_SETFOCUS||event==EN_KILLFOCUS)InvalidateRect(hwnd,nullptr,FALSE);
             if(event==EN_CHANGE)edit_field(hwnd,*a,field);
-            if(event==EN_KILLFOCUS){a->typing_group=nullptr;fields(*a);a->system_dirty=true;submit_system_profile(*a,true);}
+            if(event==EN_KILLFOCUS){a->typing_group=nullptr;fields(*a);a->system_dirty=true;submit_system_profile(*a);}
             return 0;
         }
         if(id==kind_id&&event==CBN_SELCHANGE&&!a->syncing_fields){
@@ -5264,7 +4536,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                 const auto offset=static_cast<unsigned>(index)-normal_presets;
                 const auto mode=offset%2?ljeq::VocalFocus::reduce_natural:ljeq::VocalFocus::focus_natural;
                 const unsigned intensity=offset<=4?100:25*((offset-5)/2+1);
-                if(a->dragging||a->native_lab||(a->live.active()&&!a->live.supports_split())||(a->monitor.running()&&a->output_channels!=2)||
+                if(a->dragging||(a->monitor.running()&&a->output_channels!=2)||
                     !ljeq::vocal_preset(a->model.draft(),a->live_rate,a->selected,mode,p,intensity)){
                     set_combo_if_changed(a->preset,a->active_preset);SetWindowTextW(a->status,L"Perfil vocal natural no disponible en esta ruta · EQ sin cambios");return 0;
                 }
@@ -5282,7 +4554,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             else if(index==normal_presets+1||index==normal_presets+2){
                 ljeq::AdvancedProfile p{};
                 const auto mode=index==normal_presets+1?ljeq::VocalFocus::reduce_center:ljeq::VocalFocus::focus_center;
-                if((a->live.active()&&!a->live.supports_split())||!ljeq::vocal_preset(a->model.draft(),a->live_rate,a->selected,mode,p)){
+                if(!ljeq::vocal_preset(a->model.draft(),a->live_rate,a->selected,mode,p)){
                     set_combo_if_changed(a->preset,a->active_preset);SetWindowTextW(a->status,L"Perfil vocal no disponible en esta ruta");return 0;
                 }
                 EditSnapshot next{p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
@@ -5313,7 +4585,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                 std::wstring message=preset_name(a->active_preset);
                 message+=L" | EQ estéreo enlazado | Preamp ajustado";
                 if(a->model.draft().bypass)message+=L" | EQ omitido";
-                message+=a->live.active()?L" | Actualización de audio solicitada":a->monitor.running()?L" | Salida de Windows":a->session.running()?L" | Prueba de señal":L" | Sin audio";
+                message+=a->monitor.running()?L" | Salida de Windows":a->session.running()?L" | Prueba de señal":L" | Sin audio";
                 SetWindowTextW(a->status,message.c_str());
             }else{
                 SendMessageW(a->preset,CB_SETCURSEL,a->active_preset,0);
@@ -5327,37 +4599,10 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             }
         }else if(id==test_id&&event==BN_CLICKED)toggle_signal(hwnd,*a);
         else if(id==route_id&&event==BN_CLICKED){
-            // Generic Audio navigation is informational during playback.
-            // Only the visible, explicitly labelled stop button may interrupt it.
-            if(a->live.active()&&reinterpret_cast<HWND>(lp)!=a->route)
-                SendMessageW(hwnd,WM_COMMAND,status_details_cmd,0);
-            else toggle_route(hwnd,*a);
+            audio_diagnostic(hwnd,*a);
         }
         else if((id==save_id||id==load_id)&&event==BN_CLICKED)profile_file(hwnd,*a,id==save_id);
         else if((id==device_save_cmd||id==device_load_cmd)&&lp==0)device_profile_command(hwnd,*a,id==device_save_cmd);
-        else if(id==retry_recovery_cmd&&lp==0){
-            const auto m=a->monitor.read();
-            using E=studio_ui::EndpointEffect;
-            // Explicit retry of the current owned profile only. Do not restart
-            // WASAPI, register effects, link an unknown configuration or change EQ.
-            const auto stage=m.effect==E::pre_mix?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
-            if(!device_profile_available(*a,m)||
-               (m.effect!=E::post_mix&&m.effect!=E::pre_mix)||
-               (m.effect==E::pre_mix&&!a->apo.supports_pre_mix())||
-               stage!=a->output_stage||!ljeq::deployment::allow_external_profile(a->output_native)||
-               (a->domain&&m.channels!=2)){
-                SetWindowTextW(a->status,L"No se autoriza reparar esta ruta. Revisa Audio y el diagnóstico.");return 0;
-            }
-            if(a->apo.state()==studio_ui::ApoLink::WriteState::pending){
-                SetWindowTextW(a->status,L"Ya hay una actualización de EQ en curso");return 0;
-            }
-            observe_external_recovery(*a,GetTickCount64());
-            ++a->recovery_manual_requests;
-            a->profile_recovery.reset();a->profile_retry_outstanding=false;
-            a->system_dirty=true;a->next_profile_retry=0;
-            submit_system_profile(*a,true);
-            SetWindowTextW(a->status,L"Reparación del perfil solicitada · Sin reiniciar audio");return 0;
-        }
         else if(id==count_id&&event==CBN_SELCHANGE){
             const auto index=SendMessageW(a->count,CB_GETCURSEL,0,0);
             const auto before=snapshot(*a);
@@ -5412,7 +4657,6 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.minimized=login_start;
     app.startup_deadline=0;
     app.monitor.set_analysis_enabled(!login_start);
-    app.live.set_visuals_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
     app.auto_device_profiles=background_services&&!app.native_lab&&studio_ui::automatic_device_preference(session_path);
     app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);
@@ -5490,7 +4734,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
         if(studio_ui::message(nullptr,L"Prueba directa del APO propio",
             L"Solo para un APO ya registrado en una salida compatible, sin otros efectos detectados. "
             L"La curva y la EQ dinámica se guardan en CAPX y pueden persistir al cerrar. "
-            L"Si existe un vínculo con Equalizer APO, se dejará neutro el perfil de Studio. No se instalarán controladores. Usa volumen bajo. "
+            L"No se instalarán controladores. Usa volumen bajo. "
             L"Antes de cerrar, desactiva la dinámica y activa Bypass en cada canal.",
             L"Probar",L"Cancelar",true)!=IDYES)return 0;
 #else

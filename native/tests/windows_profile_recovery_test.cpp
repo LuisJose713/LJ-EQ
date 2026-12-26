@@ -136,6 +136,14 @@ int main(){
     check(save_profile_protected(d2,stereo2,48000,true));
     check(read_automatic_device_profile(path,g2,48000,1,automatic)==Recovery::incompatible&&automatic.domain==0);
     check(read_automatic_device_profile(path,g2,48000,2,automatic)==Recovery::primary&&automatic.domain==LJEQ_EQ_MS);
+    automatic.dynamic[10]=ljeq::default_dynamic_band(42.);
+    automatic.dynamic[10].enabled=1;
+    const auto complete=ljeq::AdvancedProfileCodec::encode_for_storage(automatic,48000);
+    check(!complete.empty()&&save_profile_protected(d2,complete,48000,true));
+    automatic={};
+    check(read_automatic_device_profile(path,g2,48000,2,automatic)==Recovery::primary);
+    check(automatic.domain==LJEQ_EQ_MS&&automatic.dynamic_enabled()&&automatic.dynamic[10].hz==42.);
+    check(read_automatic_device_profile(path,g2,48000,1,automatic)==Recovery::incompatible);
     AutomaticDeviceProfileGate gate;
     check(!gate.observe(false,true,d1,0)&&!gate.observe(false,true,d1,1000));
     check(!gate.observe(true,true,d1,1000)&&!gate.observe(true,true,d1,1499));

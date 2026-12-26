@@ -7,43 +7,24 @@
 #include <ljeq/recovery_budget.hpp>
 
 namespace studio_ui {
-enum class EndpointEffect { unknown, absent, disabled, pre_mix, post_mix };
+enum class EndpointEffect { unknown, enabled, disabled };
 inline EndpointEffect endpoint_effect(const std::string& guid){
     if(!ljeq::endpoint_guid(guid))return EndpointEffect::unknown;
     const std::wstring key=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\"+
         std::wstring(guid.begin(),guid.end())+L"\\FxProperties";
     HKEY raw=nullptr;
     const auto opened=RegOpenKeyExW(HKEY_LOCAL_MACHINE,key.c_str(),0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&raw);
-    if(opened!=ERROR_SUCCESS)return opened==ERROR_FILE_NOT_FOUND?EndpointEffect::absent:EndpointEffect::unknown;
+    if(opened!=ERROR_SUCCESS)return opened==ERROR_FILE_NOT_FOUND?EndpointEffect::enabled:EndpointEffect::unknown;
     struct Close { HKEY h;~Close(){RegCloseKey(h);} } close{raw};
     DWORD disabled=0,bytes=sizeof(disabled);
     const auto flag=RegGetValueW(raw,nullptr,L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",RRF_RT_REG_DWORD,nullptr,&disabled,&bytes);
     if(flag==ERROR_SUCCESS&&disabled)return EndpointEffect::disabled;
-    bool pre=false,post=false,uncertain=flag!=ERROR_SUCCESS&&flag!=ERROR_FILE_NOT_FOUND;
-    for(const auto slot:ljeq::effects::slots){
-        const auto property=std::wstring(L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},")+std::to_wstring(slot.id);
-        // Bounded query; no driver property writes and no allocation based on a
-        // registry-supplied byte count. Malformed/unreadable slots stay unknown.
-        std::array<wchar_t,4096> values{};bytes=static_cast<DWORD>(sizeof(values));DWORD type=0;
-        const auto status=RegQueryValueExW(raw,property.c_str(),nullptr,&type,reinterpret_cast<BYTE*>(values.data()),&bytes);
-        if(status==ERROR_FILE_NOT_FOUND)continue;
-        if(status!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(values)||bytes%sizeof(wchar_t)){uncertain=true;continue;}
-        const auto valid=ljeq::effects::for_each(std::span(values).first(bytes/sizeof(wchar_t)),slot.composite,[&](std::wstring_view clsid){
-            const auto server=std::wstring(L"CLSID\\")+std::wstring(clsid)+L"\\InprocServer32";
-            wchar_t dll[2048]{};DWORD dll_bytes=sizeof(dll);
-            // Machine registration only; HKCR merges per-user registrations.
-            if(RegGetValueW(HKEY_LOCAL_MACHINE,(std::wstring(L"SOFTWARE\\Classes\\")+server).c_str(),nullptr,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|RRF_SUBKEY_WOW6464KEY,nullptr,dll,&dll_bytes)!=ERROR_SUCCESS){uncertain=true;return;}
-            auto name=std::filesystem::path(dll).filename().wstring();
-            for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
-            if(name!=L"equalizerapo.dll")return;
-            if(slot.post_mix)post=true;else pre=true;
-        });
-        if(!valid)uncertain=true;
-    }
-    return post?EndpointEffect::post_mix:pre?EndpointEffect::pre_mix:uncertain?EndpointEffect::unknown:EndpointEffect::absent;
+    // Any additional FX class blocks the isolated trial. native_presence()
+    // inspects the slot inventory without resolving or loading vendor DLLs.
+    return flag==ERROR_SUCCESS||flag==ERROR_FILE_NOT_FOUND?
+        EndpointEffect::enabled:EndpointEffect::unknown;
 }
-// Read separately from the external DLL discovery: native COM class
-// references can exist without an HKLM Classes registration. Never infer
+// Native COM class references can exist without an HKLM Classes registration. Never infer
 // absence from a failed DLL lookup or an unreadable FX property.
 inline ljeq::deployment::NativePresence native_presence(const std::string& guid,bool* isolated=nullptr){
     using namespace ljeq::deployment;
@@ -95,7 +76,7 @@ struct DefaultReading {
     bool native_trial_possible() const noexcept {
         return endpoint_ready&&!cable&&matches_render_guid()&&
             ljeq::deployment::output_format(rate,channels).supported()&&
-            native==ljeq::deployment::NativePresence::present&&isolated_native&&effect==EndpointEffect::absent;
+            native==ljeq::deployment::NativePresence::present&&isolated_native&&effect==EndpointEffect::enabled;
     }
 };
 // Bind asynchronous diagnostics to the observed output, including changes
@@ -285,7 +266,6 @@ class DefaultOutput {
     }
 public:
     ~DefaultOutput(){stop();}
-    bool cable_default(){std::lock_guard lock(mutex);return latest.cable;}
     bool start(){
         if(active.load(std::memory_order_acquire))return true;
         if(worker.joinable())worker.join();

@@ -17,9 +17,6 @@ echo Close any running LJ-EQ Studio before installing the new version.
 cmake -S native -B native-installer-build -A x64 ^
   -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON ^
   -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=ON ^
-  -DLJEQ_WINDOWS_INSTALLER_OFFER_VB_CABLE=ON ^
-  -DLJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO=ON ^
-  -DLJEQ_WINDOWS_AUTO_DEVICE_ENROLL=OFF ^
   -DBUILD_TESTING=ON ^
   -DLJEQ_WINDOWS_APO_COM_TRIAL=ON ^
   -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=OFF ^
@@ -63,16 +60,23 @@ echo Instalador generado en "%CD%\native-packages".
 echo Setup: "%LJEQ_SETUP%"
 echo Destino predeterminado: "%ProgramFiles%\LJ-EQ Studio".
 echo Incluye acceso desde Inicio, acceso directo opcional y desinstalador.
-echo Ofrece VB-CABLE para el motor de LJ-EQ y Equalizer APO como respaldo si faltan.
+echo Solo incluye LJ-EQ Studio y su DSP. No instala motores ni controladores de terceros.
 echo No registra el APO propio ni sustituye motores existentes automaticamente.
-echo El instalador no tiene firma digital. Verifica en Windows antes de distribuir.
-echo APO propio compilado y pruebas locales completadas en native-installer-build\Release.
+echo El instalador no tiene firma digital. Uso personal.
 echo El DLL experimental NO se instala ni registra en salidas fisicas.
 if defined LJEQ_BUILD_ONLY (
   echo Modo build-only: no se abre el instalador.
   exit /b 0
 )
 echo.
+echo Comprobando el APO de LJ-EQ en la salida actual, sin cambiar dispositivos.
+"native-installer-build\Release\ljeq_apo_preflight.exe" --lab-ready
+if not "%ERRORLEVEL%"=="0" (
+  echo Setup generado. No se abre automaticamente porque falta confirmar el APO propio.
+  echo Conserva tu instalacion actual. Para editar perfiles puedes usar el EXE del directorio Release.
+  exit /b 0
+)
+echo La salida admite una prueba aislada. La audicion real sigue pendiente de verificar.
 echo Abriendo el instalador recien generado. Acepta el aviso UAC y completa la instalacion.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "try { $p = Start-Process -FilePath $env:LJEQ_SETUP -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { Write-Error $_; exit 1 }"
 set "LJEQ_SETUP_EXIT=%ERRORLEVEL%"

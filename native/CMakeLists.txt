@@ -11,6 +11,7 @@ target_compile_definitions(ljeq_native PRIVATE LJEQ_BUILD_DLL)
 set_target_properties(ljeq_native PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 include(CTest)
 if(BUILD_TESTING)
+  add_test(NAME native_only_policy COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_only.cmake")
   add_executable(ljeq_session_mixer_test tests/session_mixer_test.cpp)
   target_link_libraries(ljeq_session_mixer_test PRIVATE ljeq_dsp)
   add_test(NAME native_session_mixer COMMAND ljeq_session_mixer_test)
@@ -316,13 +317,14 @@ if(LJEQ_WINDOWS_PROBE)
   target_link_libraries(ljeq_endpoint_probe PRIVATE ljeq_dsp ole32 uuid propsys)
 endif()
 
-option(LJEQ_WINDOWS_STREAM_TRIAL "Build experimental Windows shared-mode stream trial" OFF)
-if(LJEQ_WINDOWS_STREAM_TRIAL)
-  if(NOT WIN32 OR NOT MSVC)
-    message(FATAL_ERROR "Windows stream trial requires MSVC and the Windows SDK")
+option(LJEQ_WINDOWS_STREAM_TRIAL "Build the offline native PCM stream check" OFF)
+if(LJEQ_WINDOWS_STREAM_TRIAL OR BUILD_TESTING)
+  add_executable(ljeq_stream_trial windows/stream_trial.cpp src/api.cpp)
+  target_compile_definitions(ljeq_stream_trial PRIVATE LJEQ_STATIC_API)
+  target_link_libraries(ljeq_stream_trial PRIVATE ljeq_dsp)
+  if(BUILD_TESTING)
+    add_test(NAME native_stream_trial COMMAND ljeq_stream_trial)
   endif()
-  add_executable(ljeq_stream_trial windows/stream_trial.cpp)
-  target_link_libraries(ljeq_stream_trial PRIVATE ljeq_dsp ljeq_native ole32 uuid propsys)
 endif()
 
 option(LJEQ_WINDOWS_APO_ADAPTER "Compile-check experimental APO SDK adapter" OFF)
@@ -357,9 +359,6 @@ if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE AND NOT LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
 endif()
 option(LJEQ_WINDOWS_EDITOR_PREVIEW "Build the native Windows Studio" OFF)
 option(LJEQ_WINDOWS_INSTALLER_CANDIDATE "Build the unsigned Windows Studio setup (NSIS)" OFF)
-option(LJEQ_WINDOWS_INSTALLER_OFFER_VB_CABLE "Offer VB-CABLE Standard for the Studio DSP" OFF)
-option(LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO "Offer optional external APO installation during Studio setup" OFF)
-option(LJEQ_WINDOWS_AUTO_DEVICE_ENROLL "Experimental automatic third-party endpoint enrollment (lab only)" OFF)
 if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND (LJEQ_WINDOWS_APO_COM_TRIAL OR LJEQ_WINDOWS_EDITOR_PREVIEW))
   add_library(ljeq_native_preflight STATIC windows/apo_preflight.cpp)
   target_compile_options(ljeq_native_preflight PRIVATE /utf-8)
@@ -427,8 +426,6 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   if(NOT WIN32 OR NOT (MSVC OR MINGW))
     message(FATAL_ERROR "Windows Studio requires a Windows SDK toolchain")
   endif()
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1")
-  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" LJEQ_EXTERNAL_HELPER_SHA256)
   configure_file(windows/build_version.hpp.in generated/build_version.hpp @ONLY)
   find_package(Threads REQUIRED)
   enable_language(RC)
@@ -449,25 +446,6 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   add_executable(ljeq_editor_preview WIN32 windows/studio_resources.rc)
   target_link_libraries(ljeq_editor_preview PRIVATE ljeq_studio_window)
   set_target_properties(ljeq_editor_preview PROPERTIES LINKER_LANGUAGE CXX)
-  # Restricted per-output enrollment; no system APO installation by Studio.
-  if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-    add_executable(ljeq_apo_device_enroll WIN32 windows/apo_device_enroll.cpp)
-    target_compile_definitions(ljeq_apo_device_enroll PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-    target_link_libraries(ljeq_apo_device_enroll PRIVATE ljeq_dsp ole32 uuid shell32 advapi32 ktmw32)
-    set_property(TARGET ljeq_apo_device_enroll PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    # Keep the helper compile-tested, but do not ship or call it in the
-    # ordinary Studio path until physical registration/rollback is validated.
-    if(LJEQ_WINDOWS_AUTO_DEVICE_ENROLL)
-      target_compile_definitions(ljeq_studio_window PRIVATE LJEQ_AUTO_DEVICE_ENROLL)
-      if(LJEQ_WINDOWS_INSTALLER_CANDIDATE)
-        install(TARGETS ljeq_apo_device_enroll RUNTIME DESTINATION .)
-      endif()
-    endif()
-    if(BUILD_TESTING)
-      add_test(NAME windows_enroll_reject_invalid COMMAND ljeq_apo_device_enroll invalid)
-      set_tests_properties(windows_enroll_reject_invalid PROPERTIES WILL_FAIL TRUE TIMEOUT 10)
-    endif()
-  endif()
   if(MINGW)
     set_target_properties(ljeq_native PROPERTIES PREFIX "")
     target_link_options(ljeq_native PRIVATE -static $<$<CONFIG:Release>:-s>)
@@ -479,10 +457,9 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     set_property(TARGET ljeq_windows_band_edit_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_test(NAME windows_band_edit COMMAND ljeq_windows_band_edit_test)
     set_tests_properties(windows_band_edit PROPERTIES TIMEOUT 30)
-    add_executable(ljeq_route_dialog_test tests/windows_route_dialog_test.cpp windows/endpoint_keys.cpp windows/studio_resources.rc)
+    add_executable(ljeq_route_dialog_test tests/windows_route_dialog_test.cpp windows/endpoint_keys.cpp)
     target_compile_definitions(ljeq_route_dialog_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-    target_compile_options(ljeq_route_dialog_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
-    target_link_libraries(ljeq_route_dialog_test PRIVATE ljeq_dsp ljeq_native user32 gdi32 dwmapi comctl32 shell32 ole32 uuid propsys avrt Threads::Threads)
+    target_link_libraries(ljeq_route_dialog_test PRIVATE ljeq_dsp ljeq_native ole32 uuid propsys avrt Threads::Threads)
     add_test(NAME windows_route_dialog COMMAND ljeq_route_dialog_test)
     set_tests_properties(windows_route_dialog PROPERTIES TIMEOUT 30)
     add_executable(ljeq_profile_recovery_test tests/windows_profile_recovery_test.cpp)
@@ -490,11 +467,6 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     target_compile_options(ljeq_profile_recovery_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
     target_link_libraries(ljeq_profile_recovery_test PRIVATE ljeq_dsp ljeq_native shell32 ole32 uuid comdlg32)
     add_test(NAME windows_profile_recovery COMMAND ljeq_profile_recovery_test)
-    add_executable(ljeq_apo_link_test tests/windows_apo_link_test.cpp)
-    target_compile_definitions(ljeq_apo_link_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-    target_link_libraries(ljeq_apo_link_test PRIVATE ljeq_dsp shell32 ole32 uuid advapi32 Threads::Threads)
-    add_test(NAME windows_apo_link COMMAND ljeq_apo_link_test)
-    set_tests_properties(windows_apo_link PROPERTIES TIMEOUT 15)
   endif()
   # The C ABI owns its engine allocation/destruction inside ljeq_native.dll.
   # Static MSVC CRT for the portable preview and its DSP DLL; validate on a clean PC.
@@ -513,7 +485,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       message(FATAL_ERROR "The Studio installer candidate requires Windows x64")
     endif()
     # Explicit opt-in for QA; never change the default ZIP publication path.
-    # Only Studio files and the opt-in external-engine setup helper are installed.
+    # The personal package contains only Studio, the native DSP and local documentation.
     # Do not register experimental APO, remove third-party effects, or delete LocalAppData.
     set(CPACK_GENERATOR NSIS)
     # Show the notice from the same document that ships in both packages.
@@ -554,7 +526,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       StrCmp $0 "$INSTDIR" 0 ljeq_unknown_target
       IfFileExists "$INSTDIR\ljeq_editor_preview.exe" 0 ljeq_unknown_target
       IfFileExists "$INSTDIR\Uninstall.exe" 0 ljeq_unknown_target
-      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Reemplazar los archivos de Studio en $INSTDIR?$\r$\nLos perfiles se conservan en tu cuenta. Guarda antes una copia del paquete anterior y de tus perfiles." /SD IDNO IDYES ljeq_install_ready
+      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Reemplazar los archivos de Studio en $INSTDIR? Esta versión requiere el APO de LJ-EQ en la salida física para ecualizar Windows. Sin él, solo mide y edita perfiles.$\r$\nLos perfiles se conservan en tu cuenta. Guarda antes una copia del paquete anterior y de tus perfiles." /SD IDNO IDYES ljeq_install_ready
       Goto ljeq_abort_install
       ljeq_check_empty:
       FindFirst $0 $1 "$INSTDIR\*"
@@ -604,65 +576,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     ]=])
 
 
-    # Preserve the working audio route by default. Keep the helper available
-    # for explicit in-app setup; only an opt-in installer offers it at install.
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" DESTINATION .)
     set(CPACK_VERBATIM_VARIABLES ON)
-    if(LJEQ_WINDOWS_INSTALLER_OFFER_VB_CABLE)
-      install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-vb-cable.ps1" DESTINATION .)
-      string(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
-      IfSilent ljeq_cable_skip
-      SetRegView 64
-      ClearErrors
-      ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\VBAudioVACMME" "ImagePath"
-      IfErrors ljeq_cable_offer
-      StrCmp $0 "" ljeq_cable_offer ljeq_cable_done
-      ljeq_cable_offer:
-      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Instalar VB-CABLE para usar el motor propio de LJ-EQ? Se descargará y verificará el controlador de VB-Audio (1,3 MB). Requiere reiniciar después.$\r$\n$\r$\nVB-CABLE es donationware. Puedes apoyar al autor en www.vb-cable.com." IDNO ljeq_cable_done
-      DetailPrint "Descargando y verificando VB-CABLE de VB-Audio..."
-      ClearErrors
-      ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-vb-cable.ps1"' $0
-      IfErrors ljeq_cable_failed
-      StrCmp $0 "0" ljeq_cable_done
-      StrCmp $0 "3010" 0 ljeq_cable_failed
-      MessageBox MB_OK|MB_ICONINFORMATION "VB-CABLE instalado. Reinicia Windows cuando termines. En Studio abre Audio > Ruta de audio y elige CABLE Output y tus audífonos. Pulsa Iniciar con cable y selecciona CABLE Input como salida de Windows."
-      Goto ljeq_cable_done
-      ljeq_cable_failed:
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio se instaló, pero no se pudo confirmar VB-CABLE. Vuelve a ejecutar el instalador con conexión o revisa Audio > Ruta de audio. Conserva tu salida actual."
-      ljeq_cable_done:
-      SetRegView 32
-      ClearErrors
-      ljeq_cable_skip:
-      ]=])
-    endif()
-    if(LJEQ_WINDOWS_INSTALLER_OFFER_EXTERNAL_APO)
-      string(APPEND CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
-      IfSilent ljeq_apo_skip
-      SetRegView 64
-      ClearErrors
-      ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
-      IfErrors ljeq_apo_check_config
-      StrCmp $0 "" ljeq_apo_check_config ljeq_apo_done
-      ljeq_apo_check_config:
-      ClearErrors
-      ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "ConfigPath"
-      IfErrors ljeq_apo_check_default
-      StrCmp $0 "" ljeq_apo_check_default ljeq_apo_done
-      ljeq_apo_check_default:
-      IfFileExists "$PROGRAMFILES64\EqualizerAPO\*.*" ljeq_apo_done
-      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Instalar también Equalizer APO 1.4.2 como respaldo opcional? Su instalador oficial (12 MB) permite elegir los dispositivos. El motor de LJ-EQ con VB-CABLE funciona sin este respaldo." IDNO ljeq_apo_done
-      ClearErrors
-      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-external-apo.ps1"' $0
-      IfErrors ljeq_apo_failed
-      StrCmp $0 "0" ljeq_apo_done
-      ljeq_apo_failed:
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio se instaló, pero no se pudo confirmar Equalizer APO. Revisa Audio > Ruta de audio o consulta el proyecto oficial en SourceForge."
-      ljeq_apo_done:
-      SetRegView 32
-      ljeq_apo_skip:
-      ]=])
-    endif()
-
   endif()
   set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
   set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
@@ -691,5 +605,5 @@ if(BUILD_TESTING)
   get_property(ljeq_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
   list(FILTER ljeq_targets INCLUDE REGEX "^ljeq_.*_test$")
   add_custom_target(ljeq_regression_tests)
-  add_dependencies(ljeq_regression_tests ${ljeq_targets})
+  add_dependencies(ljeq_regression_tests ljeq_stream_trial ${ljeq_targets})
 endif()

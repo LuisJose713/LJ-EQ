@@ -8,7 +8,7 @@ El uso normal funciona sin Internet, pagos, claves, renovaciones, cuentas ni act
 
 El proyecto no acredita un nombre legal de titular en sus archivos de licencia. Este aviso conserva los derechos existentes. La redistribución a terceros de LJ-EQ Studio requiere autorización expresa del titular, sin perjuicio de los derechos ya aplicables.
 
-Las bibliotecas, herramientas y programas externos conservan sus condiciones propias. En particular, este aviso no concede derechos sobre [VB-CABLE](https://vb-audio.com/Services/licensing.htm) ni [Equalizer APO](https://sourceforge.net/projects/equalizerapo/). Son opciones de audio independientes y obtenerlas puede requerir conexión.
+Las herramientas de compilación y los componentes del sistema conservan sus condiciones propias. El paquete de Studio usa el motor de audio de LJ-EQ.
 
 ## Consecuencias prácticas
 

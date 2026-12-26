@@ -25,8 +25,8 @@ inline Recovery read_automatic_device_profile(const std::filesystem::path& sessi
     ljeq::AdvancedProfile candidate{};
     const auto result=recover_advanced_profile(path,rate,candidate);
     if(result!=Recovery::primary&&result!=Recovery::backup)return result;
-    // The external route cannot process dynamic EQ; split needs stereo.
-    if((candidate.domain&&channels!=2)||candidate.dynamic_enabled())return Recovery::incompatible;
+    // Native profiles carry the complete dynamic bank. Only split EQ needs stereo.
+    if(candidate.domain&&channels!=2)return Recovery::incompatible;
     output=candidate;
     return result;
 }

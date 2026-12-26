@@ -187,6 +187,14 @@ En la ventana completa, elige **Configuración → Congelar espectro**. Si hay s
 
 La opción de retener picos se inicia desactivada en cada sesión. **Congelar espectro** detiene las dos líneas. Al reanudar o cambiar de salida se empieza una medición nueva. Estos controles solo afectan al gráfico.
 
+## Protección de graves en el APO propio
+
+Al realzar varias bandas, el motor calcula la respuesta conjunta y ajusta el margen de reproducción sin cambiar el perfil guardado. Un refuerzo grande puede bajar el volumen general para dejar espacio a los graves.
+
+Si la señal aún supera el máximo, el limitador de muestras ajusta ambos canales a la vez. Cuando detecta picos consecutivos de nivel casi idéntico separados entre 2,5 y 25 ms, mantiene la reducción durante el intervalo medido. Así evita que la ganancia suba y baje dentro de una nota grave sostenida. Un pico mayor recibe protección inmediata. El proceso no añade retardo al audio.
+
+Esta protección actúa sobre las muestras digitales. Los picos entre muestras requieren el modo específico de sobremuestreo, que añade 31 muestras de retardo. El volumen máximo sin distorsión también depende de los audífonos y del amplificador.
+
 ## Audio y límites
 
 - WASAPI mide la mezcla compartida. Las aplicaciones que salen por modo exclusivo quedan fuera de esta prueba.

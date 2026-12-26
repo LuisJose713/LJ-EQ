@@ -225,6 +225,36 @@ void native_headroom(unsigned rate,const ljeq_settings_v1& flat){
     require(std::abs(change+4.074)<.06,"adaptive depth after automatic trim");
     std::cout<<rate<<" Hz: native +36 dB at 50 Hz, -37 dB trim, no clipped blocks\n";
 }
+// Exercise the native binding at zero delay with deliberately over-range
+// float PCM. Use irregular block boundaries and verify stereo-linked gain.
+void native_overload(unsigned rate,const ljeq_settings_v1& flat){
+    DirectEffect host;
+    constexpr unsigned frames=127;
+    std::array<float,2*frames> in{},out{};
+    require(host.lock(rate,2,frames,flat)==LJEQ_OK&&host.bind_native(0)==LJEQ_OK,"overload startup");
+    double reference=0,error=0;
+    for(unsigned pos=0;pos<rate/2;){
+        const auto n=std::min(frames,rate/2-pos);
+        for(unsigned i=0;i<n;++i){
+            in[2*i]=float(1.6*std::sin(2*std::numbers::pi*50*(pos+i)/rate+.123));
+            in[2*i+1]=-.25f*in[2*i];
+        }
+        require(host.process(in,out,n).status==LJEQ_OK,"native overload clipping");
+        for(unsigned i=0;i<n;++i){
+            require(std::abs(out[2*i])<=1.f&&out[2*i+1]==-.25f*out[2*i],"linked bass ceiling");
+            if(pos+i<rate/4)continue;
+            const double x=in[2*i]/1.6;
+            reference+=x*x;error+=(out[2*i]-x)*(out[2*i]-x);
+        }
+        pos+=n;
+    }
+    const double residual=std::sqrt(error/reference);
+    require(residual<.00001,"native sustained bass modulation");
+    require(host.reset()==LJEQ_OK,"reset after bass");
+    in[0]=.75f;in[1]=-.5f;
+    require(host.process(in,out,1).status==LJEQ_OK&&out[0]==in[0]&&out[1]==in[1],"hold leaked through reset");
+    std::cout<<rate<<" Hz: 50 Hz overload normalized RMS error "<<residual<<"\n";
+}
 void system_response(){
     constexpr unsigned rate=48000,frames=480;
     ljeq_settings_v1 left{},right{};
@@ -318,7 +348,7 @@ int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);
     system_response();
-    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})native_headroom(rate,flat);
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){native_headroom(rate,flat);native_overload(rate,flat);}
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);
         rapid_left_edits(rate,flat);

@@ -93,7 +93,9 @@ ljeq::deployment::Inventory inventory(std::wostream& out,std::wstring_view endpo
 // A non-persistent shared render client, initialized but NEVER started.
 // This is advisory: Windows may not expose effect discovery, or an exclusive
 // application may be using the endpoint. Do not retry in the audio callback.
-void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFORMATEX* format){
+void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFORMATEX* format,
+                            ljeq::windows::StreamEqInventory* eq){
+    if(eq)*eq={};
     const auto hr=client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_NOPERSIST,1000000,0,format,nullptr);
     if(hr!=S_OK){report(out,L"Shared stream effect discovery unavailable",ljeq::windows::require_complete(hr));return;}
     ComPtr<IAudioEffectsManager> manager;
@@ -105,7 +107,12 @@ void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFO
     if(status!=S_OK){report(out,L"Stream effect discovery",ljeq::windows::require_complete(status));return;}
     if(count>1024||(count&&!raw)){out<<L"Stream effect inventory invalid or exceeds bound.\n";return;}
     out<<L"Shared stream reported effect types: "<<count<<L"\n";
+    if(eq)eq->available=true;
     for(UINT32 i=0;i<count;++i){
+        if(eq&&raw[i].id==LJEQ_EQUALIZER_EFFECT){
+            ++eq->count;
+            if(raw[i].state==AUDIO_EFFECT_STATE_ON)++eq->active;
+        }
         std::array<wchar_t,40> id{};
         if(!StringFromGUID2(raw[i].id,id.data(),static_cast<int>(id.size()))){out<<L"  Unknown effect type\n";continue;}
         const auto state=raw[i].state==AUDIO_EFFECT_STATE_ON?L"on":raw[i].state==AUDIO_EFFECT_STATE_OFF?L"off":L"unknown";
@@ -113,7 +120,8 @@ void inspect_stream_effects(std::wostream& out,IAudioClient* client,const WAVEFO
     }
     out<<L"Effect type GUIDs are not APO CLSIDs. This session does not establish another app's effect chain, processing order, or audible EQ.\n";
 }
-bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported,ljeq::WaveFormat& format,bool discover=true){
+bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported,ljeq::WaveFormat& format,bool discover=true,
+                    ljeq::windows::StreamEqInventory* eq=nullptr){
     supported=false;format={};
     if(!endpoint)return false;
     ComPtr<IAudioClient> client;
@@ -127,7 +135,7 @@ bool inspect_format(std::wostream& out,IMMDevice* endpoint,bool& supported,ljeq:
     out<<L"Mix: "<<f.rate<<L" Hz, "<<f.channels<<L" channels, "<<f.container_bits<<L" bits\n";
     supported=f.type==ljeq::SampleType::ieee_float&&(f.channels==1||f.channels==2)&&f.rate>=44100&&f.rate<=192000;
     format=f;
-    if(supported&&discover)inspect_stream_effects(out,client.Get(),raw);
+    if(supported&&discover)inspect_stream_effects(out,client.Get(),raw,eq);
     return true;
 }
 // The PnP endpoint is a software device. Trace the actual parent chain
@@ -196,7 +204,8 @@ bool inspect_components(std::wostream& out,DEVINST parent,DEVINST endpoint){
 // present and enabled interface on the already identified MEDIA devnode.
 // DeviceTopology identifiers are opaque; never construct a link from a
 // friendly name, GUID suffix, or an arbitrary enabled interface.
-bool read_connected_interface(std::wostream& out,IMMDevice* endpoint,std::wstring media_id,std::wstring& verified){
+bool read_connected_interface(std::wostream& out,IMMDevice* endpoint,std::wstring media_id,std::wstring& verified,bool& usb_speaker){
+    usb_speaker=false;
     verified.clear();
     const auto fail=[&](const wchar_t* stage){
         out<<L"Connected MEDIA interface stage: "<<stage<<L"\n";return false;
@@ -286,6 +295,19 @@ bool read_connected_interface(std::wostream& out,IMMDevice* endpoint,std::wstrin
         if(type!=DEVPROP_TYPE_BOOLEAN||bytes!=sizeof(enabled))return fail(L"Enabled property type or size invalid");
         if(enabled!=DEVPROP_TRUE)return fail(L"interface not enabled");
         if(advisory_wrapper)out<<L"Wrapped candidate independently matched present/enabled MEDIA interface; undocumented mapping, review only.\n";
+        // Match the three selectors from USB-ApoExtension.inf.template.
+        // Read the reference as a PnP property. Never parse a symbolic link.
+        constexpr GUID audio={0x6994ad04,0x93ef,0x11d0,{0xa3,0xcc,0x00,0xa0,0xc9,0x22,0x31,0x96}};
+        constexpr GUID speaker={0xdff21ce1,0xf70f,0x11d0,{0xb9,0x17,0x00,0xa0,0xc9,0x22,0x31,0x96}};
+        wchar_t reference[64]{};bytes=sizeof(reference);type=0;
+        ComPtr<IConnector> other;ComPtr<IPart> part;GUID kind{};
+        usb_speaker=category==audio&&
+            CM_Get_Device_Interface_PropertyW(interface_path,&DEVPKEY_DeviceInterface_ReferenceString,
+                &type,reinterpret_cast<PBYTE>(reference),&bytes,0)==CR_SUCCESS&&
+            type==DEVPROP_TYPE_STRING&&bytes==sizeof(L"msft_topo")&&
+            CompareStringOrdinal(reference,-1,L"msft_topo",-1,TRUE)==CSTR_EQUAL&&
+            connector->GetConnectedTo(other.GetAddressOf())==S_OK&&other&&
+            other.As(&part)==S_OK&&part&&part->GetSubType(&kind)==S_OK&&kind==speaker;
         verified.assign(link);return true;
     }
     return fail(L"interface list changed repeatedly");
@@ -366,6 +388,17 @@ bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view e
     if(verified)*verified=std::move(current);
     return true;
 }
+HRESULT system_effects_enabled(std::wstring_view endpoint){
+    constexpr std::wstring_view prefix=L"{0.0.0.00000000}.";
+    if(!endpoint.starts_with(prefix)||!ljeq::effects::guid_text(endpoint.substr(prefix.size())))return E_INVALIDARG;
+    const auto key=std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\")+
+        std::wstring(endpoint.substr(prefix.size()))+L"\\FxProperties";
+    DWORD disabled=0,bytes=sizeof(disabled);
+    const auto status=RegGetValueW(HKEY_LOCAL_MACHINE,key.c_str(),
+        L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",RRF_RT_REG_DWORD|RRF_SUBKEY_WOW6464KEY,
+        nullptr,&disabled,&bytes);
+    return ljeq::windows::protected_audio_policy_result(status,bytes,disabled);
+}
 int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool check_edit_access){
     auto& endpoint_id=result.endpoint;
     auto& lab_candidate=result.lab_candidate;
@@ -393,7 +426,7 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
     }else properties.Reset();
     std::wstring media_id,connected_interface;
     const bool driver_known=inspect_driver(out,properties.Get(),id,media_id);
-    const bool interface_known=driver_known&&read_connected_interface(out,endpoint.Get(),media_id,connected_interface);
+    const bool interface_known=driver_known&&read_connected_interface(out,endpoint.Get(),media_id,connected_interface,result.usb_speaker);
     if(interface_known)out<<L"Connected MEDIA interface (present/enabled, exact match): "<<connected_interface<<L"\n";
     else out<<L"Connected MEDIA interface unresolved; do not infer endpoint topology or deployment scope.\n";
     out<<L"Connected interface evidence is advisory, not authorization to install an extension.\n";
@@ -401,9 +434,12 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
     const auto fx=inventory(out,id,nullptr,&fx_snapshot);
     result.native_seen=fx.native;
     result.external_seen=fx.external_eq_count!=0;
+    result.system_effects=system_effects_enabled(id);
+    report(out,L"System effects enabled check",result.system_effects);
+    out<<L"USB extension interface and speaker match: "<<(result.usb_speaker?L"yes":L"no")<<L"\n";
     out<<L"Legacy FX inventory complete: "<<(fx.complete?L"yes":L"no")<<L"; native: "<<(fx.native?L"yes":L"no")<<L"; other effects: "<<(fx.foreign?L"yes":L"no")<<L"\n";
     ljeq::WaveFormat mix{};
-    bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported,mix);
+    bool supported=false;const bool format_known=inspect_format(out,endpoint.Get(),supported,mix,true,&result.stream_eq);
     if(supported){result.rate=mix.rate;result.channels=mix.channels;}
     out<<L"Mix format supported: "<<(format_known?(supported?L"yes":L"no"):L"unknown")<<L"\n";
     // Apply the same final identity check to unsuccessful reviews. Otherwise
@@ -427,7 +463,8 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
         if(interface_known){
             std::wstring actual;
             std::wostringstream ignored;
-            if(!read_connected_interface(ignored,current.Get(),media_id,actual)||
+            bool speaker=false;
+            if(!read_connected_interface(ignored,current.Get(),media_id,actual,speaker)||speaker!=result.usb_speaker||
                 CompareStringOrdinal(actual.c_str(),-1,connected_interface.c_str(),-1,TRUE)!=CSTR_EQUAL||
                 !current_render_endpoint(enumerator.Get(),id)){
                 lab_candidate=false;out<<L"Connected MEDIA interface changed during review. Discard this report and retry.\n";return 5;
@@ -441,7 +478,7 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
         const auto final_inventory=inventory(ignored,id,nullptr,&final_fx);
         if(final_inventory.complete!=fx.complete||
             !ljeq::deployment::same_fx_snapshot(fx_snapshot,final_fx)||
-            protected_audio_policy()!=protection||
+            protected_audio_policy()!=protection||system_effects_enabled(id)!=result.system_effects||
             (lab_candidate&&ljeq::windows::verify_native_lab_endpoint(id)!=S_OK)||
             !current_render_endpoint(enumerator.Get(),id)){
             lab_candidate=false;out<<L"FX inventory, audio protection or endpoint changed during review. Discard this report and retry.\n";return 5;
@@ -543,15 +580,7 @@ HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
         (void)inventory(ignored,endpoint,&isolated);
         if(!isolated)
             return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-        const auto key=std::wstring(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\")+
-            std::wstring(endpoint.substr(endpoint.size()-38))+L"\\FxProperties";
-        DWORD disabled=0,bytes=sizeof(disabled);
-        const auto result=RegGetValueW(HKEY_LOCAL_MACHINE,key.c_str(),
-            L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",RRF_RT_REG_DWORD|RRF_SUBKEY_WOW6464KEY,
-            nullptr,&disabled,&bytes);
-        if(result!=ERROR_SUCCESS&&result!=ERROR_FILE_NOT_FOUND)return HRESULT_FROM_WIN32(result);
-        if(disabled)return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-        return S_OK;
+        return system_effects_enabled(endpoint);
     }catch(...){return E_FAIL;}
 }
 ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(bool check_edit_access){

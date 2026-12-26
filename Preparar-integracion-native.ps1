@@ -99,7 +99,7 @@ function Assert-StablePreflight($First,$Last) {
     if ($First.Endpoint -cne $Last.Endpoint -or $First.Code -ne $Last.Code) {
         throw 'Endpoint or preflight result changed.'
     }
-    $pattern = '^(Mix: |Mix format supported: |FX slot |Legacy FX inventory complete: |Connected MEDIA interface |Protected audio test override check|Driver INF: |Driver INF section: |Driver version: |Hardware ID: )'
+    $pattern = '^(Mix: |Mix format supported: |FX slot |Legacy FX inventory complete: |Connected MEDIA interface |USB extension interface and speaker match: |System effects enabled check: |Protected audio test override check|Driver INF: |Driver INF section: |Driver version: |Hardware ID: )'
     $before = @($First.Lines | Where-Object { $_ -cmatch $pattern })
     $after = @($Last.Lines | Where-Object { $_ -cmatch $pattern })
     if (-not $before.Count -or $before.Count -ne $after.Count) { throw 'Routing evidence changed.' }
@@ -324,6 +324,25 @@ if ($submissionPins) {
         $status += @("Unsigned CAB SHA256: $cabHash","Includes USB render extension: $PrepareUsbSubmission",
             'Retain these hashes independently before any authorized signing.',
             'No signed device-specific extension, Microsoft return, CAPX access or physical playback proven.')
+        if ($PrepareUsbSubmission) {
+            # Keep the independent, pre-signing values with the private review.
+            # Only the signer return supplies the three remaining fingerprints.
+            $planPath = Join-Path $root.FullName 'apo-usb.json'
+            $signedRoot = Join-Path $root.FullName 'Microsoft'
+            $planData = [ordered]@{
+                Schema='LJEQ-USB-1'; Endpoint=$first.Endpoint; HardwareId=$hardwareId
+                Baseline=$usbReview.Baseline; BaselineSha256=$usbReview.BaselineHash
+                BaseInfSha256=$reviewInfHashes[$media.Inf]
+                TestedUnsignedDll=(Join-Path $componentDir 'ljeq_apo_com_trial.dll')
+                UnsignedDllSha256=$submissionPins.Dll
+                ComponentInfSha256=$submissionPins.Inf; ExtensionInfSha256=$usbReview.Inf
+                ComponentDirectory=(Join-Path $signedRoot 'LJEQApoComponent')
+                ExtensionDirectory=(Join-Path $signedRoot 'LJEQUsbRenderExtension')
+                SignedDllSha256=''; ComponentCatalogSha256=''; ExtensionCatalogSha256=''
+            }
+            $planData | ConvertTo-Json | Set-Content -LiteralPath $planPath -Encoding UTF8
+            $status += "Incomplete local installation plan (awaiting signed return): $planPath"
+        }
         $submissionStatus = 'Unsigned submission CAB prepared; owner review and applicable Microsoft signing required.'
         $submissionReady = $true
     } catch {

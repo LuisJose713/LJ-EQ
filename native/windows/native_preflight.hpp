@@ -6,6 +6,11 @@
 #include <ljeq/spatial_room.hpp>
 #include <windows.h>
 namespace ljeq::windows {
+enum class UsbStage { blocked, unused, isolated };
+struct StreamEqInventory {
+    bool available=false;
+    unsigned count=0,active=0;
+};
 struct NativePreflightReport {
     int code=2;
     bool lab_candidate=false; // read-only readiness, never proof of playback
@@ -15,6 +20,9 @@ struct NativePreflightReport {
     bool native_seen=false,external_seen=false;
     // Separate stage results: E_PENDING means not evaluated, not failure.
     HRESULT protection=E_PENDING,activation=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING,edit=E_PENDING,preview=E_PENDING;
+    bool usb_speaker=false;
+    HRESULT system_effects=E_PENDING;
+    StreamEqInventory stream_eq{};
     RoomMix stored_room{};
     bool stored_bypass=false;
     bool eligible_for_edit_probe() const noexcept {
@@ -28,6 +36,23 @@ struct NativePreflightReport {
     bool permits_trial(std::wstring_view current,unsigned hz,unsigned count) const noexcept {
         return code==0&&lab_candidate&&eligible_for_edit_probe()&&edit==S_OK&&
             current==endpoint&&rate==hz&&channels==count;
+    }
+    // Registration, access and the shared stream report are independent.
+    // No stage here attests a signature or confirms processing of PCM.
+    UsbStage usb_stage() const noexcept {
+        if(!usb_speaker||endpoint.empty()||protection!=S_OK||system_effects!=S_OK||
+           !deployment::output_format(rate,channels).supported()||external_seen||!stream_eq.available)
+            return UsbStage::blocked;
+        if(permits_trial(endpoint,rate,channels)&&stream_eq.count==1&&stream_eq.active==1)
+            return UsbStage::isolated;
+        // Only a missing private context or a confirmed empty user store
+        // is suitable for a new binding. Access denied is never absence.
+        const auto missing=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        const bool clean=(code==3&&(activation==missing||(activation==S_OK&&capx==missing)))||
+            (code==0&&activation==S_OK&&capx==S_OK&&profile==S_FALSE);
+        if(clean&&!native_seen&&!stream_eq.count&&!stream_eq.active&&
+           decision==deployment::Decision::unprovisioned)return UsbStage::unused;
+        return UsbStage::blocked;
     }
 };
 // Report a specific next step without inferring that an effect is running.
@@ -88,7 +113,7 @@ inline std::wstring preflight_stage_summary(const NativePreflightReport& r,std::
     add(L"Escucha temporal",r.preview);
     return result;
 }
-// No changes. Only Studio and --lab-ready request an edit-capable handle
+// No changes. Studio, --lab-ready and --usb-state request an edit-capable handle
 // and immediately release it. Runs off the real-time and UI threads.
 // Code 0 only means the profile store was readable, not playback readiness.
 // Code 5 invalidates stale endpoint/format evidence, including failed CAPX reads.
@@ -96,11 +121,12 @@ NativePreflightReport inspect_native_audio(bool check_edit_access);
 // Separate inventory of active render endpoints. No stream initialization,
 // default-device change, CAPX write or admission to native processing.
 int inspect_render_candidates(std::wostream& out);
-enum class PreflightMode { inspect_default, lab_ready, list_render, list_topology, invalid };
+enum class PreflightMode { inspect_default, lab_ready, usb_state, list_render, list_topology, invalid };
 inline PreflightMode preflight_mode(int argc,std::string_view option={}) noexcept {
     if(argc==1)return PreflightMode::inspect_default;
     if(argc!=2)return PreflightMode::invalid;
     if(option=="--lab-ready")return PreflightMode::lab_ready;
+    if(option=="--usb-state")return PreflightMode::usb_state;
     if(option=="--list-render")return PreflightMode::list_render;
     if(option=="--list-topology")return PreflightMode::list_topology;
     return PreflightMode::invalid;

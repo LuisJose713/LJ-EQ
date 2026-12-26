@@ -157,6 +157,8 @@ int main(){
     // Pure command dispatch: listing can never be mistaken for lab admission.
     check(preflight_mode(1)==PreflightMode::inspect_default);
     check(preflight_mode(2,"--lab-ready")==PreflightMode::lab_ready);
+    check(preflight_mode(2,"--usb-state")==PreflightMode::usb_state);
+    check(preflight_mode(3,"--usb-state")==PreflightMode::invalid);
     check(preflight_mode(2,"--list-render")==PreflightMode::list_render);
     check(preflight_mode(2,"--list-topology")==PreflightMode::list_topology);
     check(preflight_mode(3,"--list-topology")==PreflightMode::invalid);
@@ -195,6 +197,29 @@ int main(){
         trial.edit=S_FALSE;check(!ready(trial));
         trial.edit=S_OK;
         check(ready(trial)); // First use, no stored profile yet.
+        {
+            auto usb=trial;
+            check(usb.usb_stage()==UsbStage::blocked);
+            usb.usb_speaker=true;usb.system_effects=S_OK;usb.stream_eq={true,1,1};
+            check(usb.usb_stage()==UsbStage::isolated);
+            usb.stream_eq.count=2;check(usb.usb_stage()==UsbStage::blocked);
+            usb.stream_eq={true,1,0};check(usb.usb_stage()==UsbStage::blocked);
+            usb.stream_eq={true,0,0};check(usb.usb_stage()==UsbStage::blocked);
+            usb.native_seen=false;usb.decision=Decision::unprovisioned;usb.lab_candidate=false;
+            check(usb.usb_stage()==UsbStage::unused);
+            usb.profile=S_OK;check(usb.usb_stage()==UsbStage::blocked);
+            usb.code=3;usb.profile=E_PENDING;usb.capx=E_PENDING;
+            usb.activation=E_ACCESSDENIED;check(usb.usb_stage()==UsbStage::blocked);
+            usb.activation=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);check(usb.usb_stage()==UsbStage::unused);
+            for(auto field:{&NativePreflightReport::protection,&NativePreflightReport::system_effects}){
+                auto test=usb;test.*field=E_FAIL;check(test.usb_stage()==UsbStage::blocked);
+            }
+            usb.external_seen=true;check(usb.usb_stage()==UsbStage::blocked);usb.external_seen=false;
+            usb.usb_speaker=false;check(usb.usb_stage()==UsbStage::blocked);usb.usb_speaker=true;
+            usb.stream_eq.available=false;check(usb.usb_stage()==UsbStage::blocked);
+            usb.stream_eq={true,1,1};check(usb.usb_stage()==UsbStage::blocked);
+            usb.stream_eq={true,0,0};usb.code=5;check(usb.usb_stage()==UsbStage::blocked);
+        }
         check(!trial.permits_trial(L"other",48000,2)&&!trial.permits_trial(L"",48000,2));
         check(!trial.permits_trial(L"fixture",96000,2)&&!trial.permits_trial(L"fixture",48000,1));
         check(reason(trial).starts_with(L"Salida apta")&&!reason(trial,false).starts_with(L"Salida apta"));

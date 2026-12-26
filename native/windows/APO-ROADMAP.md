@@ -1,7 +1,11 @@
 # Native APO development gates
 
-The current stable Studio path continues to use Equalizer APO or the explicit
-virtual cable. LJ-EQ Native Audio Engine is currently validated in a local COM host; its DLL is not installed or registered as a system effect.
+Current Studio uses the LJ-EQ DSP. Third-party audio routes described in
+older progress entries below have been retired. The ordinary editor installer
+does not register a system effect. The optional [signed USB procedure](../../README.md#primera-instalación-del-apo-propio-en-usb-audio-20)
+uses the independently returned component and extension, with device and
+driver-store checks. Its automated tests simulate PnP operations. A real
+signed return, recovery and measured playback still require physical validation.
 
 ## Live native profile in the lab
 

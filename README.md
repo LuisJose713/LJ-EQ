@@ -181,6 +181,66 @@ proyecto y exige la misma versión que el componente. Comprueba la firma y la
 pertenencia de cada archivo a su catálogo. No inspecciona el dispositivo en vivo,
 no demuestra PETrust y no autoriza la instalación.
 
+### Primera instalación del APO propio en USB Audio 2.0
+
+La opción `--apo-usb` del comando de compilación registra el par firmado mediante
+[PnPUtil](https://learn.microsoft.com/windows-hardware/drivers/devtest/pnputil-command-syntax)
+antes de abrir Setup. Es una vía experimental para Windows 11 x64 desde la compilación
+22621. El ejecutable de Setup por sí solo sigue instalando únicamente Studio y su DSP.
+El modo normal y `--build-only` mantienen los controladores actuales.
+
+Usa esta vía únicamente con los dos paquetes devueltos por Microsoft, tras revisar la
+aceptación de PETrust, el alcance del dispositivo y la recuperación del controlador.
+Una firma de desarrollo, un CAB o los archivos sin firmar no sirven para instalar.
+La verificación local de firmas y catálogos no acredita por sí sola PETrust.
+El INF de la extensión corresponde a una revisión e interfaz de hardware USB
+concretas. Windows puede aplicarlo también a futuras conexiones de ese modelo.
+Esta vía no cubre Bluetooth, Realtek ni otras interfaces USB.
+
+1. La revisión conjunta con `-PrepareUsbSubmission` deja un `apo-usb.json` privado junto
+   al informe. Guarda los originales y el estado inicial en sus rutas. Los identificadores de
+   dispositivo son privados. Mantén el mismo código y usa Windows PowerShell de 64 bits
+   tanto para la captura como para la comparación.
+2. Coloca las dos carpetas firmadas en las rutas `ComponentDirectory` y `ExtensionDirectory`
+   de la revisión, o ajusta esas rutas locales. Completa `SignedDllSha256`,
+   `ComponentCatalogSha256` y `ExtensionCatalogSha256` con las tres huellas verificadas
+   por separado. Copia ese JSON a `native-packages\apo-usb.json`. Las huellas de los
+   INF, el controlador base, la DLL original y la captura deben permanecer intactas.
+3. Con el mismo dispositivo USB como salida predeterminada, cierra Studio por completo y
+   deja en pausa el audio. La instalación puede interrumpir la reproducción. Para
+   comprobar el par sin modificar dispositivos, desde la raíz del proyecto ejecuta
+
+```powershell
+.\Crear-native-installer.cmd --build-only
+.\native\windows\install-apo-package.ps1 -Plan .\native-packages\apo-usb.json
+```
+
+4. Para instalar el par y después abrir Setup, ejecuta
+
+```powershell
+.\Crear-native-installer.cmd --apo-usb
+```
+
+El asistente comprueba la topología de altavoz, el controlador `usbaudio2.inf`,
+la identidad de la salida, el formato y la ausencia de conflictos. Solo PnPUtil y
+Setup solicitan elevación. Se prepara el componente antes de aplicar la extensión.
+Si Windows devuelve 3010, la instalación queda pendiente. Tras reiniciar, el
+mismo comando identifica el par exacto sin duplicarlo. Una extensión sin componente
+verificable o una versión distinta bloquean la operación.
+
+Si falla la comprobación del registro, se intenta retirar en orden inverso solo
+los paquetes nuevos identificados en esa ejecución. Si cambió la identidad o Windows
+deniega la operación, se informa de la reversión pendiente. No hay borrado forzado,
+reinicio automático, cambios de protección ni retirada de efectos ajenos.
+La comparación final comprueba la identidad y los valores FX capturados. No restaura
+una copia completa del sistema. El desinstalador del editor no retira los paquetes PnP.
+
+La comprobación final exige un único LJ-EQ en la cadena inspeccionada, acceso CAPX
+y un solo efecto de ecualización habilitado declarado en la sesión compartida.
+La detección del tipo EQ no identifica por sí sola al proveedor. Para enviar una
+curva hay que usar **Audio → Ruta de audio → Probar nativo**. La comprobación de una
+variación conocida en la señal de salida sigue siendo una prueba física independiente.
+
 `Preparar-actualizacion.ps1 -Novedades "Descripción"` prepara solo un candidato local y sus hashes; el canal público permanece reservado a la publicación verificada.
 
 ## Retención de picos en Windows

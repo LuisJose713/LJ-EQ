@@ -2,9 +2,16 @@
 setlocal DisableDelayedExpansion
 cd /d "%~dp0"
 set "LJEQ_BUILD_ONLY="
+set "LJEQ_APO_USB="
 if /i "%~1"=="--build-only" set "LJEQ_BUILD_ONLY=1"
-if not "%~1"=="" if not defined LJEQ_BUILD_ONLY (
-  echo Usage: Crear-native-installer.cmd [--build-only]
+if /i "%~1"=="--apo-usb" set "LJEQ_APO_USB=1"
+if defined LJEQ_APO_USB if not exist "native-packages\apo-usb.json" (
+  echo Falta native-packages\apo-usb.json con la revision USB y la devolucion firmada de Microsoft.
+  echo El CAB sin firmar y la firma de desarrollo no son instalables. No se hicieron cambios.
+  exit /b 1
+)
+if not "%~1"=="" if not defined LJEQ_BUILD_ONLY if not defined LJEQ_APO_USB (
+  echo Usage: Crear-native-installer.cmd [--build-only ^| --apo-usb]
   exit /b 1
 )
 if not "%~2"=="" exit /b 1
@@ -63,17 +70,28 @@ echo Incluye acceso desde Inicio, acceso directo opcional y desinstalador.
 echo Solo incluye LJ-EQ Studio y su DSP. No instala motores ni controladores de terceros.
 echo No registra el APO propio ni sustituye motores existentes automaticamente.
 echo El instalador no tiene firma digital. Uso personal.
-echo El DLL experimental NO se instala ni registra en salidas fisicas.
+echo Setup no contiene el controlador APO. La ruta USB firmada se ejecuta por separado.
 if defined LJEQ_BUILD_ONLY (
   echo Modo build-only: no se abre el instalador.
   exit /b 0
 )
+if not defined LJEQ_APO_USB goto :studio_check
+echo Comprobando firma, hardware y estado previo del par USB de LJ-EQ.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -File "%CD%\native\windows\install-apo-package.ps1" -Plan "%CD%\native-packages\apo-usb.json" -Apply
+set "LJEQ_USB_EXIT=%ERRORLEVEL%"
+if not "%LJEQ_USB_EXIT%"=="0" (
+  echo Instalacion de Studio detenida. Revisa el estado USB anterior. Codigo: %LJEQ_USB_EXIT%.
+  exit /b %LJEQ_USB_EXIT%
+)
+:studio_check
 echo.
 echo Comprobando el APO de LJ-EQ en la salida actual, sin cambiar dispositivos.
 "native-installer-build\Release\ljeq_apo_preflight.exe" --lab-ready
 if not "%ERRORLEVEL%"=="0" (
   echo Setup generado. No se abre automaticamente porque falta confirmar el APO propio.
   echo Conserva tu instalacion actual. Para editar perfiles puedes usar el EXE del directorio Release.
+  if defined LJEQ_APO_USB exit /b 1
+  echo Para la primera instalacion USB consulta README.md. Se necesita el par de paquetes firmado.
   exit /b 0
 )
 echo La salida admite una prueba aislada. La audicion real sigue pendiente de verificar.

@@ -97,7 +97,7 @@ inline void warning(HWND dlg,ljeq::ToneResult rc){
 inline void schedule(HWND dlg,State& s){
     if(s.dirty)return;
     s.dirty=true;
-    if(!SetTimer(dlg,1,24,nullptr)){s.dirty=false;SetDlgItemTextW(dlg,IDC_TONE_STATUS,L"Pulsa Aplicar para escuchar los cambios.");}
+    if(!SetTimer(dlg,1,24,nullptr)){s.dirty=false;SetDlgItemTextW(dlg,IDC_TONE_STATUS,L"Pulsa Aplicar para guardar los cambios.");}
 }
 inline void preview_tick(HWND dlg,State& s){
     // One calculation at a time. The worker only sees a private, immutable
@@ -115,8 +115,8 @@ inline void preview_tick(HWND dlg,State& s){
                 else if(!s.preview)SetDlgItemTextW(dlg,IDC_TONE_STATUS,L"Pulsa Aplicar para guardar los cambios en la curva.");
                 else if(!s.preview(ready.curve))SetDlgItemTextW(dlg,IDC_TONE_STATUS,L"Vista previa interrumpida. Comprueba la salida de audio.");
                 else SetDlgItemTextW(dlg,IDC_TONE_STATUS,s.original?
-                    L"Curva original sin efectos. Aplicar guarda los ajustes elegidos.":
-                    L"Escucha en vivo. Cancelar recupera el ajuste anterior.");
+                    L"Original solicitado por 5 s. Aplicar conserva los ajustes elegidos.":
+                    L"Vista previa solicitada por 5 s. Aplicar guarda los cambios.");
             }
         }
         if(!s.dirty){KillTimer(dlg,1);return;}
@@ -151,7 +151,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         show_curve(dlg,s,&s.draft.rendered);
         EnableWindow(GetDlgItem(dlg,IDC_TONE_COMPARE),bool(s.preview));
         SetDlgItemTextW(dlg,IDC_TONE_STATUS,s.preview?
-            L"Mueve los controles para escuchar. Original permite comparar.":
+            L"Mueve los controles para probar 5 s. Original permite comparar.":
             L"Pulsa Aplicar para guardar los cambios en la curva.");
         return TRUE;
     }

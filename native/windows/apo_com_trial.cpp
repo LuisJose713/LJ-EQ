@@ -346,7 +346,8 @@ public:
         *out=d;*count=1;return S_OK;
     }
     void STDMETHODCALLTYPE HandleNotification(APO_NOTIFICATION* notification) override {
-        if(!ljeq::windows::profile_notification(notification))return;
+        const bool preview=ljeq::windows::preview_notification(notification);
+        if(!preview&&!ljeq::windows::profile_notification(notification))return;
         std::lock_guard guard(control_gate);
         if(!system_host||!locked||!context.capx||context.discovery_only)return;
         const auto& p=notification->audioSystemEffectsPropertyChange;
@@ -366,6 +367,13 @@ public:
         if(!size||size>ljeq::wire::endpoint_limit)return;
         std::array<char16_t,ljeq::wire::endpoint_limit> id{};
         for(std::size_t i=0;i<size;++i)id[i]=static_cast<char16_t>(context.endpoint_id[i]);
+        if(preview){
+            ljeq::wire::NativeProfile temp{};
+            if(ljeq::windows::read_profile_property(p.propertyStore,{id.data(),size},temp,ljeq::windows::preview_key)==S_OK&&
+               !temp.domain&&!temp.dynamic&&temp.sequence==startup_sequence)
+                (void)adapter.preview_native(temp.first.bypass?nullptr:&temp.first,temp.sequence);
+            return;
+        }
         (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::NativeProfile& candidate){
             const auto& bands=candidate.dynamic?*candidate.dynamic:dynamic_bands;
             const auto rc=adapter.submit_native(candidate.domain,candidate.first,candidate.second,bands,candidate.sequence);

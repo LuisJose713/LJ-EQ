@@ -201,7 +201,8 @@ Esta protección actúa sobre las muestras digitales. Los picos entre muestras r
 - Hi-Fi permite editar perfiles de distribución de altavoces 2.0, 2.1, 2.2, 4.0, 4.1 y 4.2. La asignación a salidas físicas está pendiente.
 - El APO procesa la curva enlazada, los modos L/R y M/S estéreo y las 16 bandas dinámicas. La prueba interna utiliza PCM sintético sin reproducirlo.
 - APO propio: banco COM/CAPX probado en laboratorio. Sin paquete firmado, extensión OEM verificada ni aceptación física, no se activa ni sustituye el motor existente.
-- Las funciones Solo, Espacio para audífonos, mezcla 5.1 y escucha temporal de Bass Boost antes de aplicar quedan pendientes de integración. Los cambios de graves y fidelidad se conservan al pulsar Aplicar.
+- En la prueba nativa con EQ enlazado y acceso CAPX volátil, mover Bass Boost o Fidelidad solicita cinco segundos de escucha por ajuste. Original permite comparar. Cancelar pide volver al perfil anterior. El motor vuelve automáticamente al perfil guardado al vencer el tiempo de audio, con una transición suave. Aplicar guarda la curva. Si Windows no ofrece acceso temporal, se conserva la edición gráfica.
+- Solo, Espacio para audífonos y mezcla 5.1 quedan pendientes de integración.
 
 Consulta [guía portátil](native/windows/PORTABLE.txt), [hitos Windows](ROADMAP.md) y [puertas del APO](native/windows/APO-ROADMAP.md). No se publicará un instalador como versión comercial ni se ofrecerá soporte externo. macOS nativo queda fuera de esta etapa.
 

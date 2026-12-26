@@ -20,7 +20,7 @@ public:
         HRESULT status=E_PENDING;
         bool running=false;
         uint64_t advanced_requested=0,advanced_stored=0;
-        HRESULT advanced_status=E_PENDING;
+        HRESULT advanced_status=E_PENDING,preview_status=E_PENDING;
         // Session-local control telemetry, never a claim of audible latency.
         uint64_t confirmed_writes=0,superseded_edits=0;
         uint64_t last_submit_to_store_us=0,max_submit_to_store_us=0;
@@ -49,6 +49,7 @@ private:
     std::condition_variable wake;
     std::optional<Edit> mailbox;
     std::optional<AdvancedEdit> advanced_mailbox;
+    std::optional<wire::NativeProfile> preview_mailbox;
     Snapshot latest{};
     bool stopping=false;
     std::thread worker;
@@ -64,19 +65,21 @@ private:
                 for(;;){
                     std::optional<Edit> edit;
                     std::optional<AdvancedEdit> advanced;
+                    std::optional<wire::NativeProfile> preview_edit;
                     {
                         std::unique_lock lock(mutex);
                         if(queue.has_pending())wake.wait_for(lock,std::chrono::milliseconds(queue.wait_ms(GetTickCount64())),[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
-                        else wake.wait(lock,[&]{return stopping||mailbox.has_value()||advanced_mailbox.has_value();});
+                        else wake.wait(lock,[&]{return stopping||mailbox||advanced_mailbox||preview_mailbox;});
                         if(stopping)break;
                         edit=std::exchange(mailbox,std::nullopt);
                         advanced=std::exchange(advanced_mailbox,std::nullopt);
+                        if(!edit&&!advanced&&!queue.has_pending())preview_edit=std::exchange(preview_mailbox,std::nullopt);
                     }
                     if(edit){
                         if(!queue.enqueue(edit->rate,edit->channels,edit->domain,edit->first,edit->second,edit->dynamic)){terminal=E_INVALIDARG;break;}
                         active_ticket=edit->ticket;active_submitted=edit->submitted;
                     }
-                    if(!advanced&&!queue.due(GetTickCount64()))continue;
+                    if(!advanced&&!preview_edit&&!queue.due(GetTickCount64()))continue;
                     // Resolve fresh on every actual attempt; never use a stale
                     // default endpoint or carry a COM pointer from the GUI.
                     device.Reset();
@@ -92,13 +95,22 @@ private:
                     {
                         std::lock_guard lock(mutex);
                         if(stopping)break;
-                        if(!advanced&&resolved==S_OK&&device)newer=std::exchange(mailbox,std::nullopt);
+                        if(preview_edit){
+                            if(mailbox||advanced_mailbox)continue;
+                            if(preview_mailbox)preview_edit=std::exchange(preview_mailbox,std::nullopt);
+                        }else if(!advanced&&resolved==S_OK&&device)newer=std::exchange(mailbox,std::nullopt);
                     }
                     if(newer){
                         if(!queue.enqueue(newer->rate,newer->channels,newer->domain,newer->first,newer->second,newer->dynamic)){terminal=E_INVALIDARG;break;}
                         active_ticket=newer->ticket;active_submitted=newer->submitted;
                     }
                     const auto commit_start=Clock::now();
+                    if(preview_edit&&resolved==S_OK&&device){
+                        const auto status=queue.preview(device.Get(),*preview_edit);
+                        std::lock_guard lock(mutex);
+                        latest.preview_status=status;
+                        continue; // Optional volatile access never poisons saved edits.
+                    }
                     if(resolved==S_OK&&device)result=advanced?
                         queue.publish_advanced(device.Get(),advanced->rate,advanced->channels,advanced->value):
                         queue.pump(device.Get(),GetTickCount64());
@@ -156,7 +168,7 @@ public:
     bool start(Resolver resolver){
         if(!resolver||endpoint.empty()||endpoint.size()>wire::endpoint_limit||worker.joinable())return false;
         std::lock_guard lock(mutex);
-        stopping=false;latest={};latest.running=true;mailbox.reset();advanced_mailbox.reset();
+        stopping=false;latest={};latest.running=true;mailbox.reset();advanced_mailbox.reset();preview_mailbox.reset();
         try{worker=std::thread([this,r=std::move(resolver)]()mutable{run(std::move(r));});}
         catch(...){latest.running=false;latest.status=E_FAIL;stopping=true;return false;}
         return true;
@@ -168,7 +180,26 @@ public:
             std::lock_guard lock(mutex);
             if(stopping||!latest.running||latest.requested==std::numeric_limits<uint64_t>::max()||
                latest.advanced_requested!=latest.advanced_stored)return false;
+            preview_mailbox.reset();
             mailbox=Edit{++latest.requested,Clock::now(),rate,channels,domain,first,second,dynamic};latest.status=E_PENDING;
+        }
+        wake.notify_one();return true;
+    }
+    bool preview(uint64_t base,const ljeq_settings_v1* curve){
+        wire::NativeProfile temp{};
+        temp.sequence=base;
+        if(curve){
+            if(curve->bypass||!wire::valid(*curve))return false;
+            temp.first=*curve;
+        }else{
+            if(ljeq_defaults(&temp.first,sizeof(temp.first))!=LJEQ_OK)return false;
+            temp.first.bypass=1;
+        }
+        {
+            std::lock_guard lock(mutex);
+            if(stopping||!latest.running||!base||base!=latest.revision||latest.requested!=latest.stored||
+               latest.advanced_requested!=latest.advanced_stored)return false;
+            preview_mailbox=temp;latest.preview_status=E_PENDING;
         }
         wake.notify_one();return true;
     }

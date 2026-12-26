@@ -165,7 +165,10 @@ de sesiones de Windows.
 Escucha de graves y fidelidad
 En Audio > Bass Boost y fidelidad, ajusta los porcentajes sobre la curva
 estéreo enlazada. Aplicar guarda los cambios en un paso que puedes deshacer.
-Cancelar conserva la curva anterior. No hay escucha previa temporal.
+En la prueba nativa, si Windows permite editar el almacén CAPX volátil,
+cada cambio solicita cinco segundos de escucha. Original permite comparar.
+Cancelar pide restaurar la curva guardada. Si se pierde la comunicación,
+el motor vuelve a ella al terminar los cinco segundos de audio.
 
 Al reiniciar, Studio recupera los porcentajes desde los datos auxiliares
 .tone de la sesión si reproducen exactamente la curva guardada. Los perfiles

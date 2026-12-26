@@ -15,6 +15,7 @@
 namespace ljeq::windows {
 inline constexpr GUID profile_context={0x8d633d62,0x6d09,0x4f5e,{0x95,0x7a,0x5e,0x8c,0x4f,0xab,0x70,0x31}};
 inline constexpr PROPERTYKEY profile_key={profile_context,2};
+inline constexpr PROPERTYKEY preview_key={profile_context,4};
 inline constexpr std::size_t property_chars=2*wire::native_max;
 // COM success codes other than S_OK are not completion of a required operation.
 inline HRESULT require_complete(HRESULT hr) noexcept {return hr==S_OK?S_OK:FAILED(hr)?hr:E_UNEXPECTED;}
@@ -29,7 +30,7 @@ struct PropertyValue {
 // Missing provisioned context or access denied is a failure, never a reason
 // to write to private registry keys or to weaken the endpoint ACL.
 inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropertyStore** out,
-                                       HRESULT* activation=nullptr) noexcept {
+                                       HRESULT* activation=nullptr,bool temporary=false) noexcept {
     if(activation)*activation=E_PENDING;
     if(!out)return E_POINTER;*out=nullptr;
     if(!endpoint||(access!=STGM_READ&&access!=STGM_READWRITE))return E_INVALIDARG;
@@ -41,7 +42,8 @@ inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropert
     if(activation)*activation=hr;
     if(hr!=S_OK)return hr;
     Microsoft::WRL::ComPtr<IPropertyStore> user;
-    hr=store->OpenUserPropertyStore(access,user.GetAddressOf());
+    hr=temporary?store->OpenVolatilePropertyStore(access,user.GetAddressOf()):
+        store->OpenUserPropertyStore(access,user.GetAddressOf());
     if(hr!=S_OK||!user)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
     *out=user.Detach();return S_OK;
 }
@@ -54,7 +56,7 @@ inline HRESULT probe_profile_edit_access(IMMDevice* endpoint) noexcept {
 // A single bounded text property carries the whole versioned snapshot.
 // Endpoint identity and CRC are rechecked by the receiver. This is not
 // cryptographic authentication; trust comes from Windows' store permissions.
-inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::NativeProfile& m) noexcept {
+inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view endpoint,const wire::NativeProfile& m,REFPROPERTYKEY key=profile_key) noexcept {
     if(!store)return E_POINTER;
     wire::NativeBytes packet{};
     const auto size=wire::encode_native(endpoint,m,packet);
@@ -63,13 +65,13 @@ inline HRESULT write_profile_property(IPropertyStore* store,std::u16string_view 
     for(std::size_t i=0;i<size;++i){chars[2*i]=hex[packet[i]>>4];chars[2*i+1]=hex[packet[i]&15];}
     PropertyValue value;auto hr=InitPropVariantFromString(chars.data(),&value.value);
     if(hr!=S_OK)return require_complete(hr);
-    hr=store->SetValue(profile_key,value.value);
+    hr=store->SetValue(key,value.value);
     if(hr!=S_OK)return require_complete(hr);
     return require_complete(store->Commit());
 }
-inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::NativeProfile& out) noexcept {
+inline HRESULT read_profile_property(IPropertyStore* store,std::u16string_view endpoint,wire::NativeProfile& out,REFPROPERTYKEY key=profile_key) noexcept {
     if(!store)return E_POINTER;
-    PropertyValue value;auto hr=store->GetValue(profile_key,&value.value);if(hr!=S_OK)return require_complete(hr);
+    PropertyValue value;auto hr=store->GetValue(key,&value.value);if(hr!=S_OK)return require_complete(hr);
     if(value.value.vt==VT_EMPTY)return S_FALSE;
     if(value.value.vt!=VT_LPWSTR||!value.value.pwszVal)return E_INVALIDARG;
     const auto* chars=value.value.pwszVal;
@@ -320,6 +322,16 @@ template<class Submit> HRESULT refresh_profile(IPropertyStore* store,std::u16str
     if(rc==LJEQ_OK){accepted=candidate.sequence;return S_OK;}
     if(rc==LJEQ_BUSY)return HRESULT_FROM_WIN32(ERROR_BUSY);
     return rc==LJEQ_NO_MEMORY?E_OUTOFMEMORY:E_INVALIDARG;
+}
+// Volatile values are consumed only on notification, never on startup.
+// The sequence identifies an already accepted persistent snapshot. A bypass
+// bit in this separate property is a cancel request, never a bypass edit.
+inline bool preview_notification(const APO_NOTIFICATION* n) noexcept {
+    if(!n||n->type!=APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE)return false;
+    const auto& p=n->audioSystemEffectsPropertyChange;
+    return p.endpoint&&p.propertyStore&&p.propertyStoreContext==profile_context&&
+        p.propertyStoreType==AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_VOLATILE&&
+        p.propertyKey.fmtid==preview_key.fmtid&&p.propertyKey.pid==preview_key.pid;
 }
 inline bool profile_notification(const APO_NOTIFICATION* n) noexcept {
     if(!n||n->type!=APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE)return false;

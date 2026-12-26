@@ -59,6 +59,16 @@ struct PlaybackControl {
     LatestSnapshot<PlaybackPacket> mailbox;
     std::uint64_t submitted=0; // producer only
     PlaybackPacket incoming{}; // audio thread only
+#if defined(LJEQ_STATIC_API)
+    // Temporary linked EQ has its own mailbox. Never let an audition replace
+    // an unconsumed persistent edit. Restore from prepared filters on expiry.
+    struct Preview { Prepared filters{}; unsigned frames=0; };
+    LatestSnapshot<Preview> preview;
+    Preview audition{};
+    Prepared saved{};
+    unsigned remaining=0;
+    bool auditioning=false;
+#endif
     std::array<DynamicEq::PreparedBand,LJEQ_DYNAMIC_SLOTS> active{};
 };
 // Drain only a bounded number of queued updates at each block boundary.
@@ -105,6 +115,10 @@ public:
         // Quiescent lock/reset. A queued edit from the old stream must never
         // reappear after reset. Acknowledge only on the first real PCM block.
         state.mailbox.clear();
+#if defined(LJEQ_STATIC_API)
+        state.preview.clear();state.saved=initial.filters;
+        state.remaining=0;state.auditioning=false;
+#endif
         current_revision=initial.filters.revision;
         state.submitted=initial.filters.revision;
         state.active=initial.bands;
@@ -118,6 +132,9 @@ public:
             // Never acknowledge an edit while any part of it is still queued.
             auto& p=playback->incoming;
             if(!engine.transitioning()&&playback->mailbox.pop(p)){
+#if defined(LJEQ_STATIC_API)
+                playback->saved=p.filters;playback->remaining=0;playback->auditioning=false;
+#endif
                 static_assert(LJEQ_DYNAMIC_SLOTS<=32);
                 std::uint32_t changes=0;
                 for(std::size_t i=0;i<p.bands.size();++i)
@@ -130,6 +147,22 @@ public:
                     }
                 }
             }
+#if defined(LJEQ_STATIC_API)
+            else if(!engine.transitioning()){
+                auto& temp=playback->audition;
+                if(playback->preview.pop(temp)&&temp.filters.revision==playback->saved.revision){
+                    if(!temp.frames)playback->remaining=0;
+                    else if(begin_edit(temp.filters)){
+                        playback->remaining=temp.frames;
+                        playback->auditioning=true;
+                    }
+                }
+                if(playback->auditioning&&!playback->remaining&&begin_edit(playback->saved))
+                    playback->auditioning=false;
+            }
+            if(playback->remaining)
+                playback->remaining=frames>=playback->remaining?0:playback->remaining-static_cast<unsigned>(frames);
+#endif
         }else{
             DynamicEq::PreparedBand dynamic{};
             for(unsigned i=0;i<7&&dynamic_queue.pop(dynamic);++i)engine.offer_dynamic(dynamic);

@@ -13,7 +13,7 @@ struct NativePreflightReport {
     deployment::Decision decision=deployment::Decision::inspect_failed;
     bool native_seen=false,external_seen=false;
     // Separate stage results: E_PENDING means not evaluated, not failure.
-    HRESULT protection=E_PENDING,activation=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING,edit=E_PENDING;
+    HRESULT protection=E_PENDING,activation=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING,edit=E_PENDING,preview=E_PENDING;
     bool eligible_for_edit_probe() const noexcept {
         return decision==deployment::Decision::candidate_only&&native_seen&&!external_seen&&
             protection==S_OK&&activation==S_OK&&capx==S_OK&&guard==S_OK&&
@@ -82,6 +82,7 @@ inline std::wstring preflight_stage_summary(const NativePreflightReport& r,std::
     add(L"Perfil",r.profile);
     add(L"Validación aislada",r.guard);
     add(L"Acceso de edición",r.edit);
+    add(L"Escucha temporal",r.preview);
     return result;
 }
 // No changes. Only Studio and --lab-ready request an edit-capable handle

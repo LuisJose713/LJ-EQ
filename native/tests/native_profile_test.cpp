@@ -255,6 +255,32 @@ void native_overload(unsigned rate,const ljeq_settings_v1& flat){
     require(host.process(in,out,1).status==LJEQ_OK&&out[0]==in[0]&&out[1]==in[1],"hold leaked through reset");
     std::cout<<rate<<" Hz: 50 Hz overload normalized RMS error "<<residual<<"\n";
 }
+void tone_preview(const ljeq_settings_v1& flat){
+    DirectEffect host;
+    constexpr unsigned rate=48000,frames=480;
+    auto saved=flat,preview=flat;
+    saved.preamp_db=-6;preview.preamp_db=-12;
+    require(host.lock(rate,2,frames,saved)==LJEQ_OK&&host.bind_native(7)==LJEQ_OK,"preview lock");
+    std::array<float,frames*2> input{},output{};
+    input.fill(.5f);
+    auto verify=[&](unsigned blocks,double db,uint64_t revision){
+        for(unsigned i=0;i<blocks;++i)require(host.process(input,output,frames).status==LJEQ_OK,"preview process");
+        uint64_t done=0;
+        require(host.processed_revision(done)==LJEQ_OK&&done==revision&&
+                std::abs(output.back()-.5*std::pow(10.,db/20))<1e-6,"preview level or revision");
+    };
+    require(host.preview_native(&preview,6)==LJEQ_INVALID,"stale preview");
+    verify(3,-6,7);
+    require(host.preview_native(&preview,7)==LJEQ_OK,"preview");
+    verify(499,-12,7);verify(6,-6,7);
+    require(host.preview_native(&preview,7)==LJEQ_OK,"restart preview");verify(5,-12,7);
+    require(host.preview_native(nullptr,7)==LJEQ_OK,"cancel preview");verify(5,-6,7);
+    require(host.preview_native(&preview,7)==LJEQ_OK&&host.reset()==LJEQ_OK,"reset preview");verify(5,-6,7);
+    require(host.preview_native(&preview,7)==LJEQ_OK&&host.submit_native(0,flat,flat,{},8)==LJEQ_OK,"persistent priority");
+    verify(20,0,8);
+    preview.width=120;
+    require(host.preview_native(&preview,8)==LJEQ_INVALID,"routing changed");
+}
 void system_response(){
     constexpr unsigned rate=48000,frames=480;
     ljeq_settings_v1 left{},right{};
@@ -347,7 +373,7 @@ void audio(unsigned rate,const ljeq_settings_v1& flat){
 int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);
-    system_response();
+    tone_preview(flat);system_response();
     for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){native_headroom(rate,flat);native_overload(rate,flat);}
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);

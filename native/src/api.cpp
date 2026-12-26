@@ -183,6 +183,21 @@ int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_
     return LJEQ_OK;
 }
 #if defined(LJEQ_STATIC_API)
+// Producer only. A null curve cancels an audition. Never change submitted,
+// the dynamic bank, or the settings restored by a quiescent reset.
+int32_t ljeq_preview_native(ljeq_engine* e,const ljeq_settings_v1* curve,uint64_t base,double trim) noexcept {
+    if(!e||!e->playback||!base||base!=e->playback->submitted)return LJEQ_INVALID;
+    ljeq::PlaybackControl::Preview next{};
+    if(curve){
+        if(curve->bypass||!convert(curve,e->rate,next.filters)||!std::isfinite(trim)||
+           trim<0||trim>LJEQ_MAX_BANDS*LJEQ_MAX_BAND_GAIN_DB+2.)return LJEQ_INVALID;
+        next.filters.gain*=std::pow(10.,-trim/20.);
+        next.frames=5*e->rate;
+    }
+    next.filters.revision=base;
+    e->playback->preview.push(next);
+    return LJEQ_OK;
+}
 // Private system APO only. Bind the complete profile to the already locked
 // engine. Zero is reserved for a neutral startup without a CAPX revision.
 // Reset reuses those same pages and discards pending audio and control state.

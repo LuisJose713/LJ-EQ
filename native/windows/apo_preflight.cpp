@@ -519,6 +519,11 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
         report(out,L"LJ-EQ CAPX read/write open (no changes)",result.edit);
         if(result.edit==E_ACCESSDENIED)out<<L"Profile readable. Windows denied edit access to this process.\n";
         lab_candidate=result.edit==S_OK;
+        if(lab_candidate){
+            ComPtr<IPropertyStore> temp;
+            result.preview=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READWRITE,temp.GetAddressOf(),nullptr,true);
+            report(out,L"Optional CAPX volatile store open (no changes)",result.preview);
+        }
     }
     if(const auto code=finish(0);code!=0)return code;
     if(check_edit_access)out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (no changes; no proof of playback)":L"no (blocked)")<<L"\n";

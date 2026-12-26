@@ -4183,8 +4183,33 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                     current.mode==now.mode&&current.balance==now.balance&&current.width==now.width&&
                     output_id==a->output_id;
             };
+#ifdef LJEQ_NATIVE_PREFLIGHT
+            bool auditioned=false;std::uint64_t dialog_revision=0;
+            const auto route=a->native_route.get();
+            if(a->native_lab&&!a->native_lab_failed&&route&&!a->system_dirty&&a->native_report&&
+               a->native_report->endpoint==output_id&&a->native_report->preview==S_OK){
+                const auto state=route->snapshot();
+                dialog_revision=state.revision;
+                if(state.running&&dialog_revision&&state.requested==state.stored){
+                    dialog.preview=[&](const ljeq_settings_v1& curve){
+                        if(!IsWindow(hwnd)||!unchanged()||a->native_lab_failed||a->native_route.get()!=route)return false;
+                        const auto m=a->monitor.read();
+                        const bool accepted=m.native_trial_possible()&&
+                            route->preview(m.id,m.rate,m.channels,dialog_revision,&curve);
+                        auditioned|=accepted;
+                        return accepted;
+                    };
+                }
+            }
+#endif
             const auto outcome=dialog.background?DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TONE),
                 hwnd,studio_ui::tone_dialog::proc,reinterpret_cast<LPARAM>(&dialog)):-1;
+#ifdef LJEQ_NATIVE_PREFLIGHT
+            if(auditioned&&IsWindow(hwnd)&&a->native_route.get()==route&&!a->native_lab_failed){
+                const auto m=a->monitor.read();
+                if(m.native_trial_possible())route->preview(m.id,m.rate,m.channels,dialog_revision,nullptr);
+            }
+#endif
             const auto knobs=dialog.draft.knobs;
             if(outcome!=IDOK||knobs==original||!IsWindow(hwnd)){
                 if(outcome==-1&&IsWindow(hwnd))notify_editor(hwnd,*a,L"No se pudieron abrir los efectos",true);

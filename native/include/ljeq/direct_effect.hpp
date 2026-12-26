@@ -12,6 +12,7 @@ int32_t ljeq_reset_resident(ljeq_engine*,uint32_t,const ljeq_settings_v1*,const 
 #endif
 #if defined(LJEQ_STATIC_API)
 #include <ljeq/playback_headroom.hpp>
+int32_t ljeq_preview_native(ljeq_engine*,const ljeq_settings_v1*,uint64_t,double) noexcept;
 int32_t ljeq_bind_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,bool,double) noexcept;
 #endif
 
@@ -86,6 +87,12 @@ public:
 #endif
     }
 #if defined(LJEQ_STATIC_API)
+    int32_t preview_native(const ljeq_settings_v1* curve,uint64_t base) noexcept {
+        if(!native_mode||last_domain||last.bypass||last_revision!=base)return LJEQ_INVALID;
+        if(curve&&(curve->mode!=last.mode||curve->balance!=last.balance||curve->width!=last.width))
+            return LJEQ_INVALID;
+        return ljeq_preview_native(engine,curve,base,curve?playback_attenuation(*curve,nullptr,rate):0.);
+    }
     // System host only. Called after quiescent startup configuration.
     int32_t bind_native(uint64_t revision) noexcept {
         if(native_mode||latest_control||limiter_enabled||peak_enabled)return LJEQ_INVALID;

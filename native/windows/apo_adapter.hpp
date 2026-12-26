@@ -44,6 +44,7 @@ public:
     int32_t latency_frames(uint32_t& frames) const noexcept {return host.latency_frames(frames);}
     int32_t enable_latest_control() noexcept {return host.enable_latest_control();}
 #if defined(LJEQ_STATIC_API)
+    int32_t preview_native(const ljeq_settings_v1* curve,uint64_t base) noexcept {return host.preview_native(curve,base);}
     int32_t bind_native(uint64_t revision) noexcept {return host.bind_native(revision);}
     int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,
                           const std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>& bands,uint64_t revision) noexcept {

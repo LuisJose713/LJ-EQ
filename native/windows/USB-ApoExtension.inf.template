@@ -39,6 +39,7 @@ HKR,"FX\0",%PKEY_Composite_EFX%,%REG_MULTI_SZ%,%SystemCLSID%
 HKR,"FX\0",%PKEY_EFX_Streaming%,%REG_MULTI_SZ%,%DefaultMode%
 HKR,"FX\0\%ProfileContext%",%PKEY_FX_Association%,,%KSNODETYPE_SPEAKER%
 HKR,"FX\0\%ProfileContext%\User",,,
+HKR,"FX\0\%ProfileContext%\Volatile",,,
 
 [Strings]
 Provider="LJ-EQ"

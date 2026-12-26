@@ -200,6 +200,16 @@ bool worker_test(){
        state.confirmed_writes+state.superseded_edits!=500||
        state.last_submit_to_store_us>state.max_submit_to_store_us||
        state.last_commit_us>state.last_submit_to_store_us)return false;
+    // The mock denies volatile access. No fallback into the user store
+    // and no disruption of subsequent profile writes.
+    if(worker.preview(state.revision+1,&first)||!worker.preview(state.revision,&first))return false;
+    const auto preview_deadline=GetTickCount64()+5000;
+    auto audition=worker.snapshot();
+    while(audition.running&&audition.preview_status==E_PENDING&&GetTickCount64()<preview_deadline){
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));audition=worker.snapshot();
+    }
+    if(!audition.running||audition.preview_status!=E_ACCESSDENIED||audition.revision!=state.revision||
+       audition.confirmed_writes!=state.confirmed_writes)return false;
     advanced.peak_guard=true;
     advanced.bands[0]={sizeof(ljeq_dynamic_band_v1),1,1000.,1.,-40.,-9.,5.,100.};
     auto invalid=advanced;invalid.ceiling=1;
@@ -510,6 +520,21 @@ bool system_test(GetFactory get){
     m.sequence=2;m.domain=0;m.first.preamp_db=-9;
     ok=write_profile_property(store.Get(),primary_wire,m)==S_OK&&ok;
     notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+    {
+        ComPtr<IPropertyStore> temp;
+        if(PSCreateMemoryPropertyStore(IID_PPV_ARGS(temp.GetAddressOf()))!=S_OK)return false;
+        auto audition=m;
+        audition.first.preamp_db=-15;
+        p.propertyStore=temp.Get();p.propertyKey=preview_key;
+        if(write_profile_property(temp.Get(),primary_wire,audition,preview_key)!=S_OK)return false;
+        notify->HandleNotification(&n);ok=measure(-9,-9)&&ok; // wrong store type
+        p.propertyStoreType=AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_VOLATILE;
+        notify->HandleNotification(&n);ok=measure(-15,-15)&&ok;
+        audition.first.bypass=1;
+        if(write_profile_property(temp.Get(),primary_wire,audition,preview_key)!=S_OK)return false;
+        notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
+        p.propertyStore=store.Get();p.propertyKey=profile_key;p.propertyStoreType=original_type;
+    }
     // Changed content at the already accepted sequence must not alter
     // running audio. A malformed property must also leave it unchanged.
     m.first.preamp_db=-12;

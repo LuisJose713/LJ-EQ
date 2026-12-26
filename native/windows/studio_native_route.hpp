@@ -122,6 +122,9 @@ public:
         if(!observe(endpoint,hz,count))return false;
         return control.submit(rate,channels,profile.domain,profile.first,profile.second,profile.dynamic);
     }
+    bool preview(std::wstring_view endpoint,unsigned hz,unsigned count,uint64_t base,const ljeq_settings_v1* curve){
+        return observe(endpoint,hz,count)&&control.preview(base,curve);
+    }
     bool submit_advanced(std::wstring_view endpoint,unsigned hz,unsigned count,const AdvancedProfile& profile){
         if(!observe(endpoint,hz,count))return false;
         return control.submit_advanced(rate,channels,profile);

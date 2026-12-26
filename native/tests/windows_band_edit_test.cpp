@@ -318,6 +318,30 @@ void CALLBACK inspect_effects(HWND owner,UINT,UINT_PTR timer,DWORD){
 }
 void check_audio_commands(HWND owner){
     const auto audio=GetSubMenu(GetMenu(owner),1);
+    HMENU bass=nullptr;
+    for(int i=0;i<GetMenuItemCount(audio);++i){
+        const auto popup=GetSubMenu(audio,i);
+        if(popup&&GetMenuItemID(popup,0)==6370)bass=popup;
+    }
+    check(bass&&GetMenuItemCount(bass)==4,"adaptive bass choices under Audio");
+    const auto bass_selection=[&](unsigned level){
+        SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(bass),0);
+        for(unsigned i=0;i<4;++i){
+            const auto state=GetMenuState(bass,6370+i,MF_BYCOMMAND);
+            check(state!=UINT(-1)&&bool(state&MF_CHECKED)==(level==i),"one adaptive bass intensity checked");
+        }
+    };
+    const auto before_hz=value(GetDlgItem(owner,103)),before_db=value(GetDlgItem(owner,104));
+    const auto before_preamp=value(GetDlgItem(owner,108));
+    bass_selection(0);
+    SendMessageW(owner,WM_COMMAND,6372,0);bass_selection(2);
+    SendMessageW(owner,WM_COMMAND,6372,0); // A repeated selection is not another undo step.
+    SendMessageW(owner,WM_COMMAND,400,0);bass_selection(0);
+    SendMessageW(owner,WM_COMMAND,401,0);bass_selection(2);
+    SendMessageW(owner,WM_COMMAND,6373,0);bass_selection(3);
+    SendMessageW(owner,WM_COMMAND,6370,0);bass_selection(0);
+    check(value(GetDlgItem(owner,103))==before_hz&&value(GetDlgItem(owner,104))==before_db&&
+          value(GetDlgItem(owner,108))==before_preamp,"adaptive bass preserves the static EQ and preamp");
     UINT effects=0,space=0;
     for(int i=0;i<GetMenuItemCount(audio);++i){
         wchar_t text[128]{};

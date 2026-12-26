@@ -118,6 +118,21 @@ Ruta con VB-CABLE y el motor nativo de Studio
    directamente en Windows.
    En la ruta directa con Equalizer APO externo no se aplica la EQ dinámica.
 
+Graves adaptativos
+
+En Audio > Graves adaptativos elige Suave, Equilibrado o Firme. Empieza
+con Equilibrado. Los dos detectores enlazados en estéreo actúan a 42 y
+85 Hz cuando el grave se mantiene fuerte. Conservan la curva y el preamp.
+El ajuste inicial es Desactivado. Para quitarlo vuelve a elegir Desactivado.
+El bypass de los filtros estáticos deja la dinámica activa.
+
+En Windows, este ajuste necesita la ruta de LJ-EQ con VB-CABLE. Equalizer
+APO externo omite la dinámica aunque guardes el ajuste en el perfil.
+El modo usa las bandas dinámicas 11 y 12. Si tienes ajustes propios en
+ellas, se conservan. Si editas una de estas dos bandas manualmente, la
+pareja pasa a ser personalizada y se controla desde Configuración > EQ
+dinámica. Puedes deshacer el cambio con el historial.
+
 Motor propio (laboratorio)
 
 El diagnóstico nativo es de solo lectura. Guardar un borrador de efectos

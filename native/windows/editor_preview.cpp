@@ -52,6 +52,7 @@
 #include <ljeq/crossfeed_profile.hpp>
 #include <ljeq/listening_scene.hpp>
 #include <ljeq/night_mode.hpp>
+#include <ljeq/adaptive_bass.hpp>
 #include <ljeq/ab_profile_level.hpp>
 #include "stereo_dialog.hpp"
 #include "tone_dialog.hpp"
@@ -91,9 +92,10 @@ constexpr UINT mixer_cmd=6345,tone_cmd=6346;
 static_assert(studio_ui::exit_studio!=tone_cmd&&studio_ui::exit_studio!=mixer_cmd&&tone_cmd!=mixer_cmd);
 constexpr UINT scene_base=6350,scene_steps=static_cast<UINT>(ljeq::scene_levels.size());
 constexpr UINT scene_count=scene_steps*static_cast<UINT>(ljeq::listening_scenes.size());
-constexpr UINT room_cmd=6395,night_base=6396;
+constexpr UINT adaptive_bass_base=6370,room_cmd=6395,night_base=6396;
 static_assert(room_cmd!=studio_ui::exit_studio);
-static_assert(scene_base+scene_count<=room_cmd && night_base+ljeq::night_names.size()<=6400);
+static_assert(scene_base+scene_count<=adaptive_bass_base&&adaptive_bass_base+ljeq::adaptive_bass_names.size()<=room_cmd);
+static_assert(ljeq::adaptive_bass_start+2<=ljeq::night_start&&night_base+ljeq::night_names.size()<=6400);
 constexpr UINT undo_cmd=400,redo_cmd=401,compare_cmd=402,store_a_cmd=403;
 // Shortcuts are application-local, never global OS hooks.
 struct ShortcutAction {UINT command;const wchar_t* name;char initial;};
@@ -686,6 +688,11 @@ bool install_main_menu(HWND hwnd,App& a){
         (!a.advisor_visible||(separate(tools)&&item(tools,advisor_cmd,L"LJ Intelligence · Analizar perfil")&&item(tools,spectrum_advisor_cmd,L"LJ Intelligence · Analizar espectro")))&&
         item(help,help_cmd,L"Audio Windows / TIDAL")&&item(help,copy_diagnostics_cmd,L"Copiar diagnóstico del motor")&&item(help,update_id,L"Buscar actualizaciones");
     if(ok)ok=AppendMenuW(file,MF_SEPARATOR,0,nullptr)&&item(file,studio_ui::exit_studio,L"Salir de LJ-EQ");
+    if(ok){
+        auto bass=group(audio,L"Graves adaptativos");ok=bass!=nullptr;
+        for(unsigned i=0;ok&&i<ljeq::adaptive_bass_names.size();++i)
+            ok=item(bass,adaptive_bass_base+i,ljeq::adaptive_bass_names[i]);
+    }
     if(ok){
         auto night=group(audio,L"Modo nocturno");ok=night!=nullptr;
         for(unsigned i=0;ok&&i<ljeq::night_names.size();++i)
@@ -3861,6 +3868,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nExternal configuration present: ";report+=a.apo.installed()?L"yes":L"no";
         report+=L"\r\nStock external demo attenuation detected: ";report+=a.apo.factory_defaults()?L"yes":L"no (custom settings may still exist)";
         const auto diagnostic_eq=advanced(a);
+        report+=L"\r\nAdaptive bass profile (0-3): "+std::to_wstring(ljeq::adaptive_bass_level(diagnostic_eq.dynamic));
         report+=L"\r\nEQ mode: ";report+=diagnostic_eq.domain==LJEQ_EQ_MS?L"M/S":diagnostic_eq.domain==LJEQ_EQ_LR?L"L/R":L"Stereo linked";
         report+=L"\r\nEQ first preamp dB: "+std::to_wstring(diagnostic_eq.first.preamp_db);
         if(diagnostic_eq.domain)report+=L"\r\nEQ second preamp dB: "+std::to_wstring(diagnostic_eq.second.preamp_db);
@@ -4248,6 +4256,9 @@ void signal_tick(HWND hwnd,App& a){
                 if(profile.first.bypass)text+=!a.domain?L" · EQ omitido":a.domain==LJEQ_EQ_LR?L" · L omitido":L" · Mid omitido";
                 if(a.domain&&profile.second.bypass)text+=a.domain==LJEQ_EQ_LR?L" · R omitido":L" · Side omitido";
                 if(profile.dynamic_enabled())text+=L" · Dinámica";
+                if(const auto level=ljeq::adaptive_bass_level(profile.dynamic)){
+                    text+=L" · Graves adaptativos · ";text+=ljeq::adaptive_bass_names[level];
+                }
                 if(a.live.attenuation_db()>.05){
                     wchar_t margin[48]{};
                     swprintf_s(margin,L" · Margen −%.1f dB",a.live.attenuation_db());
@@ -4428,6 +4439,11 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             CheckMenuItem(menu,tone_cmd,MF_BYCOMMAND|(a->tone?MF_CHECKED:MF_UNCHECKED));
         }else if(!HIWORD(lp)&&menu){
             const auto first=GetMenuItemID(menu,0);
+            if(first==adaptive_bass_base){
+                const auto level=ljeq::adaptive_bass_level(a->dynamic);
+                for(unsigned i=0;i<ljeq::adaptive_bass_names.size();++i)
+                    CheckMenuItem(menu,first+i,MF_BYCOMMAND|(level==i?MF_CHECKED:MF_UNCHECKED));
+            }
             if(first==night_base){
                 const auto level=ljeq::night_level(a->dynamic);
                 for(unsigned i=0;i<ljeq::night_names.size();++i)
@@ -4772,6 +4788,34 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             SetWindowTextW(a->status,L"Atajos de teclado guardados");return 0;
         }
         if(id==mixer_cmd&&!lp){studio_ui::show_app_mixer(hwnd,a->background_services);return 0;}
+        if(id>=adaptive_bass_base&&id<adaptive_bass_base+ljeq::adaptive_bass_names.size()&&!lp){
+            const unsigned level=id-adaptive_bass_base;
+            if(a->dragging||a->solo||a->audio_probe){
+                notify_editor(hwnd,*a,L"Termina la edición o la prueba de audio",true);return 0;
+            }
+            if(level&&(a->model.draft().bypass||(a->domain&&a->other.bypass))){
+                notify_editor(hwnd,*a,L"Activa el EQ para usar graves adaptativos",true);return 0;
+            }
+            auto candidate=a->dynamic;
+            if(!ljeq::set_adaptive_bass(candidate,a->live_rate,level)){
+                notify_editor(hwnd,*a,L"Revisa las bandas dinámicas 11 y 12. Tus ajustes se conservaron.",true);return 0;
+            }
+            if(level!=ljeq::adaptive_bass_level(a->dynamic)){
+                a->history.record(snapshot(*a));a->dynamic=candidate;
+                a->active_preset=0;a->saved_name.clear();refresh(hwnd,*a);
+            }
+            const bool live=a->live.active();
+            if(live&&a->live.edit_rejected()){
+                notify_editor(hwnd,*a,L"El DSP rechazó el cambio de graves adaptativos",true);return 0;
+            }
+            std::wstring message=L"Graves adaptativos · ";
+            message+=ljeq::adaptive_bass_names[level];
+            if(level)message+=live?L" · Enviado al DSP":a->session.running()?L" · Prueba PCM":
+                a->native_lab?L" · Perfil de laboratorio":L" · Solo perfil, requiere VB-CABLE";
+            SetWindowTextW(a->status,message.c_str());
+            notify_editor(hwnd,*a,message.c_str(),level&&!live&&!a->session.running()&&!a->native_lab);
+            return 0;
+        }
         if(id>=night_base&&id<night_base+ljeq::night_names.size()&&!lp){
             const unsigned level=id-night_base;
             if(a->dragging||a->solo||a->audio_probe||a->session.running()){

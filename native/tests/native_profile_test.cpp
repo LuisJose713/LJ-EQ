@@ -1,4 +1,5 @@
 #include <ljeq/native_profile.hpp>
+#include "apo_response_fixture.hpp"
 #include <ljeq/adaptive_bass.hpp>
 #include <ljeq/effect_host.hpp>
 #include <cmath>
@@ -224,6 +225,42 @@ void native_headroom(unsigned rate,const ljeq_settings_v1& flat){
     require(std::abs(change+4.074)<.06,"adaptive depth after automatic trim");
     std::cout<<rate<<" Hz: native +36 dB at 50 Hz, -37 dB trim, no clipped blocks\n";
 }
+void system_response(){
+    constexpr unsigned rate=48000,frames=480;
+    ljeq_settings_v1 left{},right{};
+    require(test::apo_flat(left),"16 band defaults");
+    right=left;
+    DirectEffect host;
+    uint64_t revision=1;
+    const auto relock=[&]{
+        host.unlock();
+        return host.lock_split(rate,frames,LJEQ_EQ_LR,left,right)==LJEQ_OK&&host.bind_native(revision)==LJEQ_OK;
+    };
+    const auto publish=[&](const ljeq_settings_v1& a,const ljeq_settings_v1& b){
+        left=a;right=b;
+        return host.submit_native(LJEQ_EQ_LR,left,right,{},++revision)==LJEQ_OK;
+    };
+    const auto measure=[&](double hz,double expected_l,double expected_r,double amplitude){
+        std::array<float,frames*2> in{},out{};
+        double dry=0,l=0,r=0;
+        for(unsigned block=0;block<200;++block){
+            for(unsigned i=0;i<frames;++i)
+                in[2*i]=in[2*i+1]=float(amplitude*std::sin(2*std::numbers::pi*hz*(block*frames+i)/rate));
+            if(host.process(in,out,frames).status!=LJEQ_OK)return false;
+            if(block<100)continue;
+            for(unsigned i=0;i<frames;++i){
+                dry+=double(in[2*i])*in[2*i];
+                l+=double(out[2*i])*out[2*i];r+=double(out[2*i+1])*out[2*i+1];
+            }
+        }
+        uint64_t done=0;
+        return host.processed_revision(done)==LJEQ_OK&&done==revision&&
+            std::abs(10*std::log10(l/dry)-expected_l)<.08&&std::abs(10*std::log10(r/dry)-expected_r)<.08;
+    };
+    const auto flat=left;
+    require(relock()&&test::check_apo_bands(flat,publish,measure,[&]{return host.reset()==LJEQ_OK;},relock),
+            "native 16-band response and shared trim");
+}
 void audio(unsigned rate,const ljeq_settings_v1& flat){
     DirectEffect host;
     const unsigned frames=rate/100;
@@ -280,6 +317,7 @@ void audio(unsigned rate,const ljeq_settings_v1& flat){
 int main(){
     ljeq_settings_v1 flat{};require(ljeq_defaults(&flat,sizeof(flat))==LJEQ_OK,"defaults");
     codec(flat);
+    system_response();
     for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u})native_headroom(rate,flat);
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         audio(rate,flat);

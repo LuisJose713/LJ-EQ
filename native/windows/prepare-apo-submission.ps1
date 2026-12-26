@@ -30,8 +30,8 @@ function Copy-PinnedMember([string]$Source,[string]$Destination,[string]$Expecte
 # submission format requires each driver under its own non-root directory.
 # This narrow check accepts only a single unchained CAB, not arbitrary input.
 function Assert-CabMemberPaths([string]$Path,[string[]]$Names,[string[]]$UsbNames=@()) {
-    $allowed = @($Names | ForEach-Object { 'LJEQ-ApoComponent\' + $_ })
-    $allowed += @($UsbNames | ForEach-Object { 'LJEQ-UsbRenderExtension\' + $_ })
+    $allowed = @($Names | ForEach-Object { 'LJEQApoComponent\' + $_ })
+    $allowed += @($UsbNames | ForEach-Object { 'LJEQUsbRenderExtension\' + $_ })
     $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try {
         $reader = [IO.BinaryReader]::new($stream)
@@ -103,7 +103,9 @@ if ($usbNames.Count) {
 }
 $makecab = Join-Path $env:windir 'System32\makecab.exe'
 $expand = Join-Path $env:windir 'System32\expand.exe'
-# Relative fixed ASCII paths avoid quoting user paths in the directive file.
+# Keep attestation folder names alphanumeric and under 40 characters.
+# Only the CAB's internal directories change. INF/CAT filenames stay pinned.
+# https://learn.microsoft.com/windows-hardware/drivers/dashboard/driver-signing-offerings
 $directives = @(
     '.OPTION EXPLICIT',
     '.Set CabinetNameTemplate=LJEQ-APO-submission.cab',
@@ -117,13 +119,13 @@ $directives = @(
     '.Set Compress=on',
     '.Set CompressionType=MSZIP',
     '.Set MaxDiskSize=0',
-    '.Set DestinationDir=LJEQ-ApoComponent'
+    '.Set DestinationDir=LJEQApoComponent'
 )
 foreach ($name in @($names + 'ljeq_apo_com_trial.pdb')) {
     $directives += ('source\' + $name)
 }
 if ($usbNames.Count) {
-    $directives += '.Set DestinationDir=LJEQ-UsbRenderExtension'
+    $directives += '.Set DestinationDir=LJEQUsbRenderExtension'
     foreach ($name in $usbNames) { $directives += ('source\' + $name) }
 }
 $ddf = Join-Path $root.FullName 'submission.ddf'

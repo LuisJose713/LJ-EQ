@@ -131,6 +131,27 @@ no modifica la configuración de audio y no envía archivos. La comparación
 del estado inicial deja constancia de los ajustes observados. La restauración
 real y la escucha en el dispositivo siguen pendientes.
 
+### Firma del CAB para pruebas privadas
+
+La preparación deja los archivos del componente y la extensión en dos carpetas
+internas del CAB, `LJEQApoComponent` y `LJEQUsbRenderExtension`. Conserva el
+CAB original, los archivos probados y sus hashes antes de firmar una copia.
+El paquete necesita una cuenta autorizada del programa de hardware y un
+certificado EV vigente asociado para la
+[atestación de pruebas de Microsoft](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings).
+La [política de firma](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-reqs)
+permite utilizar para el envío un certificado Authenticode registrado en esa cuenta.
+
+El script `Firmar-envio-APO.ps1` admite el parámetro opcional `-TimestampUrl`
+con la dirección HTTP o HTTPS del servicio RFC 3161 elegido por el titular.
+Sin él, el script conserva la firma local sin solicitar sello de tiempo.
+Al indicarlo, SignTool solicita el sello SHA-256 al proveedor y comprueba su
+presencia. Un error o una advertencia de verificación detiene la preparación.
+El informe registra la huella del certificado de la autoridad de tiempo.
+El script acepta `-WhatIf` para revisar la operación sin firmar ni solicitar
+el sello. La carga a Partner Center es independiente. La firma del CAB por sí
+sola deja pendiente la aceptación de PETrust y la prueba en el dispositivo.
+
 ### Verificar el componente y la extensión USB firmados
 
 Cuando recibas ambos paquetes firmados, `native/windows/verify-apo-package.ps1`

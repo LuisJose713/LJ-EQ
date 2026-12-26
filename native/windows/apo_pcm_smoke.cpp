@@ -8,6 +8,7 @@
 #include <audiomediatype.h>
 #include <wrl/client.h>
 #include "apo_trial_id.hpp"
+#include "../tests/apo_response_fixture.hpp"
 #include "apo_trial_control.hpp"
 #include "apo_property_store.hpp"
 #include "apo_advanced_property.hpp"
@@ -826,15 +827,7 @@ bool system_test(GetFactory get){
     advanced={};
     if(!store_advanced(primary_wire,false))return false;
     ljeq_settings_v1 flat{};
-    if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK)return false;
-    flat.count=16;flat.preamp_db=0;
-    constexpr std::array<double,16> centres{20,30,50,80,125,200,315,500,
-        800,1250,2000,3150,5000,8000,12500,20000};
-    for(unsigned i=0;i<centres.size();++i){
-        auto& band=flat.bands[i];
-        band.hz=centres[i];band.gain_db=0;band.q=1;band.slope=.85;
-        band.kind=LJEQ_BELL;band.enabled=1;
-    }
+    if(!ljeq::test::apo_flat(flat))return false;
     ApoEditQueue sixteen(primary_id);
     uint64_t tick=5000;
     const auto publish_live=[&](const ljeq_settings_v1& left,const ljeq_settings_v1& right,
@@ -851,12 +844,12 @@ bool system_test(GetFactory get){
     if(!publish_live(flat,flat)||cfg->LockForProcess(1,ins,1,outs)!=S_OK)return false;
     // Continuous phase across host buffers, with a settling interval and a
     // measurement window containing whole cycles of each integer-Hz tone.
-    const auto measure_band=[&](double hz,double expected_l,double expected_r){
+    const auto measure_band=[&](double hz,double expected_l,double expected_r,double amplitude=.05){
         constexpr unsigned settle=100,measured=100,frames=480;
         double input_energy=0,left_energy=0,right_energy=0;
         for(unsigned block=0;block<settle+measured;++block){
             for(unsigned i=0;i<frames;++i){
-                const auto v=static_cast<float>(.05*std::sin(2*std::numbers::pi*hz*(block*frames+i)/48000.));
+                const auto v=static_cast<float>(amplitude*std::sin(2*std::numbers::pi*hz*(block*frames+i)/48000.));
                 x[2*i]=x[2*i+1]=v;
             }
             in.u32BufferFlags=BUFFER_VALID;in.u32ValidFrameCount=frames;
@@ -878,14 +871,9 @@ bool system_test(GetFactory get){
         }
         return true;
     };
-    for(unsigned i=0;i<centres.size();++i){
-        if(!publish_live(flat,flat)||!measure_band(centres[i],0,0))return false;
-        for(double gain:{6.,-6.}){
-            auto left=flat,right=flat;
-            left.bands[i].gain_db=gain;right.bands[i].gain_db=-gain;
-            if(!publish_live(left,right)||!measure_band(centres[i],gain,-gain))return false;
-        }
-    }
+    if(!ljeq::test::check_apo_bands(flat,publish_live,measure_band,
+            [&]{return apo->Reset()==S_OK;},
+            [&]{return cfg->UnlockForProcess()==S_OK&&cfg->LockForProcess(1,ins,1,outs)==S_OK;}))return false;
     // Change static and dynamic gain in one live notification. A rejected
     // slot must leave both channels untouched, including after Reset/relock.
     ljeq::wire::NativeBands bank{};
@@ -900,7 +888,7 @@ bool system_test(GetFactory get){
        apo->GetLatency(&latency)!=S_OK||latency||cfg->UnlockForProcess()!=S_OK)return false;
     std::cout<<"OK: live CAPX static + dynamic -12/-9 dB, reset, relock and clear without added delay\n";
     sixteen.release_writer();
-    std::cout<<"OK: 16 CAPX system APO bands, flat and live +/-6 dB per channel, no external EQ\n";
+    std::cout<<"OK: 16 CAPX bands, +/-6 dB edits with shared margin, stacked bass after reset and relock\n";
     primary->provision(nullptr);
     publisher.release_writer();
     ok=worker_test()&&ok;

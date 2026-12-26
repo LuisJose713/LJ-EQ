@@ -7,10 +7,32 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedCertificateSha256,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$SignTool
+    [string]$SignTool,
+    # Optional RFC 3161 service selected by the certificate owner.
+    [ValidateNotNullOrEmpty()][string]$TimestampUrl
 )
 $ErrorActionPreference='Stop'
 if ($env:GITHUB_ACTIONS -eq 'true' -or $env:CI -eq 'true') { throw 'Signing is not permitted in CI.' }
+function Get-ApoCabSigningPlan([string]$Thumbprint,[string]$Timestamp) {
+    $signArgs = @('sign','/s','My','/sha1',$Thumbprint,'/fd','SHA256')
+    $verifyArgs = @('verify','/pa','/v')
+    $service = ''
+    if ($Timestamp.Length) {
+        $uri = $null
+        if ($Timestamp -match '[\s"\\]' -or
+            -not [Uri]::TryCreate($Timestamp,[UriKind]::Absolute,[ref]$uri) -or
+            $uri.Scheme -notin @('http','https') -or -not $uri.Host -or
+            $uri.UserInfo -or $uri.Fragment -or $uri.Query) {
+            throw 'Invalid timestamp service URL.'
+        }
+        $service = $uri.AbsoluteUri
+        $signArgs += @('/tr',$service,'/td','SHA256')
+        # /tw makes a missing timestamp a warning (nonzero exit).
+        $verifyArgs += '/tw'
+    }
+    return [pscustomobject]@{Sign=$signArgs; Verify=$verifyArgs; Service=$service}
+}
+$plan=Get-ApoCabSigningPlan $CertificateThumbprint $TimestampUrl
 . (Join-Path $PSScriptRoot 'native\windows\ensure-wdk-tools.ps1')
 if (-not $SignTool) { $SignTool=Find-LjeqKitTool 'signtool.exe' }
 if (-not $SignTool) { throw 'Microsoft SignTool unavailable.' }
@@ -35,26 +57,36 @@ if (-not $cert.HasPrivateKey -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAft
 # These local checks do not prove EV status or Partner Center eligibility.
 # Confirm both independently before authorizing the signature.
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Output must be a new directory.' }
-if (-not $PSCmdlet.ShouldProcess($cab.FullName,'Sign a separate CAB copy with the explicitly selected certificate')) { return }
+$action='Sign a separate CAB copy with the explicitly selected certificate'
+if ($plan.Service) { $action+=" and request an RFC 3161 timestamp from $($plan.Service)" }
+if (-not $PSCmdlet.ShouldProcess($cab.FullName,$action)) { return }
 $root=New-Item -ItemType Directory -Path $OutputDirectory
 $copy=Join-Path $root.FullName $cab.Name
 Copy-Item -LiteralPath $cab.FullName -Destination $copy
 if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ine $ExpectedCabSha256) { throw 'CAB copy differs from review.' }
 $existing=Get-AuthenticodeSignature -LiteralPath $copy
 if ($existing.Status -ne 'NotSigned') { throw 'Expected a previously unsigned CAB.' }
-& $tool.FullName sign /s My /sha1 $CertificateThumbprint /fd SHA256 $copy
+$signArgs=$plan.Sign
+$verifyArgs=$plan.Verify
+& $tool.FullName @signArgs $copy
 if ($LASTEXITCODE -ne 0) { throw "CAB signing failed: $LASTEXITCODE" }
-& $tool.FullName verify /pa /v $copy
+& $tool.FullName @verifyArgs $copy
 if ($LASTEXITCODE -ne 0) { throw "Signed CAB verification failed: $LASTEXITCODE" }
 $signature=Get-AuthenticodeSignature -LiteralPath $copy
 if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
     (Get-CertHash $signature.SignerCertificate) -ine $ExpectedCertificateSha256) { throw 'Unexpected CAB signature.' }
+$stampEvidence='RFC 3161 timestamp not requested.'
+if ($plan.Service) {
+    if (-not $signature.TimeStamperCertificate) { throw 'Requested timestamp certificate was not returned.' }
+    $stampEvidence="Timestamp certificate SHA256: $(Get-CertHash $signature.TimeStamperCertificate)"
+}
 if ((Get-FileHash -LiteralPath $cab.FullName -Algorithm SHA256).Hash -ine $ExpectedCabSha256) { throw 'Original CAB changed.' }
 $signedHash=(Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
 @('SIGNED SUBMISSION CANDIDATE - NOT INSTALLABLE',
   "Original unsigned CAB SHA256: $ExpectedCabSha256",
   "Signed CAB SHA256: $signedHash",
   "Certificate SHA256: $ExpectedCertificateSha256",
+  $stampEvidence,
   'EV eligibility and account authorization must be confirmed independently.',
   'No Microsoft upload, returned signature, PETrust approval or installation.') |
     Set-Content -LiteralPath (Join-Path $root.FullName 'STATUS.txt') -Encoding UTF8

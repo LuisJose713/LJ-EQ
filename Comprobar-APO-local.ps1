@@ -69,7 +69,7 @@ try {
         Write-Warning 'APO nativo no listo para prueba directa. No se altero el audio ni se instalo ningun controlador.'
         exit $code
     }
-    Write-Output 'Candidato aislado detectado. Aun falta validar permisos de escritura, procesamiento real y audicion.'
+    Write-Output 'Se pudo abrir el perfil para editarlo sin guardar cambios. Falta verificar la persistencia y el procesamiento de audio real.'
     exit 0
 } catch {
     Write-Error $_ -ErrorAction Continue

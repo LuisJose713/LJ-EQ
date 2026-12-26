@@ -531,7 +531,33 @@ bool system_test(GetFactory get){
     auto* user_store=new(std::nothrow) UserStore(store.Get());
     simulated_store.Attach(user_store);
     if(!simulated_store)return false;
-    primary->provision(simulated_store.Get());
+    // Keep context activation separate from opening the user store. A
+    // successful read cannot authorize the publisher. Probing must not
+    // create or overwrite a profile, even when the handle allows changes.
+    {
+        ComPtr<IPropertyStore> probe;
+        HRESULT activation=S_OK;
+        if(open_user_profile_store(device.Get(),STGM_READ,probe.GetAddressOf(),&activation)!=E_ACCESSDENIED||
+           activation!=E_ACCESSDENIED||probe)return false;
+        primary->provision(simulated_store.Get());
+        user_store->open_result=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        if(open_user_profile_store(device.Get(),STGM_READ,probe.GetAddressOf(),&activation)!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND)||
+           activation!=S_OK||probe)return false;
+        user_store->open_result=S_OK;
+        if(open_user_profile_store(device.Get(),STGM_READ,probe.GetAddressOf(),&activation)!=S_OK||
+           activation!=S_OK||!probe)return false;
+        probe.Reset();
+        if(probe_profile_edit_access(device.Get())!=E_ACCESSDENIED)return false;
+        user_store->writable=true;
+        user_store->open_result=S_FALSE;
+        if(probe_profile_edit_access(device.Get())!=E_UNEXPECTED)return false;
+        user_store->open_result=S_OK;
+        if(probe_profile_edit_access(device.Get())!=S_OK)return false;
+        user_store->writable=false;
+        ljeq::wire::NativeProfile unchanged{};
+        if(read_profile_property(store.Get(),primary_wire,unchanged)!=S_OK||
+           unchanged.sequence!=m.sequence||unchanged.first.preamp_db!=m.first.preamp_db)return false;
+    }
     // Exercise the endpoint-bound editor client through the same CAPX
     // activation as a future authorized route, not a direct store injection.
     EndpointProfilePublisher publisher(primary_id);

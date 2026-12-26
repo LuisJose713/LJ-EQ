@@ -73,6 +73,8 @@ La firma privada sirve para comprobar el paquete en desarrollo. Windows puede re
 
 En Windows x64 con el APO de LJ-EQ ya integrado, abre **Audio → Ruta de audio**. Studio habilita **Probar nativo** únicamente en una salida compatible y aislada. La opción `--native-apo-lab` requiere la misma verificación. El programa revalida la salida, los efectos y el formato antes de escribir el perfil CAPX. Un perfil guardado no confirma que el audio haya pasado por el efecto.
 
+El diagnóstico general solo solicita lectura. Studio y `ljeq_apo_preflight.exe --lab-ready` comprueban además si Windows permite abrir el almacén de LJ-EQ para editarlo. Solo lo hacen tras validar la salida aislada y cierran el almacén sin guardar cambios. Si Windows permite leer y deniega editar, Studio mantiene deshabilitada la prueba y el instalador generado no se abre automáticamente. La comprobación solo vale para el proceso que la ejecuta. No confirma que la curva se haya guardado ni que el APO esté procesando audio.
+
 Usa Studio y el APO de la misma compilación para probar la curva y las 16
 bandas dinámicas en una sola actualización. Al volver a un perfil sin
 dinámica, Studio limpia las bandas anteriores. La protección de picos se

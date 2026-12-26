@@ -3160,7 +3160,7 @@ void native_scan_tick(App& a,const studio_ui::DefaultReading& reading,bool refre
         if(!refresh&&a.native_requested.matches(reading)&&
            (a.native_report&&a.native_report->endpoint==current||now<a.native_retry))return;
         a.native_requested=studio_ui::NativeScanBinding(reading);a.native_report.reset();a.native_retry=now+10000;
-        std::packaged_task<ljeq::windows::NativePreflightReport()> task([]{return ljeq::windows::inspect_native_audio();});
+        std::packaged_task<ljeq::windows::NativePreflightReport()> task([]{return ljeq::windows::inspect_native_audio(true);});
         auto future=task.get_future();
         std::thread worker(std::move(task));worker.detach();
         a.native_scan=std::move(future);

@@ -28,18 +28,28 @@ struct PropertyValue {
 // OS mediates permissions to the user FX store identified by this context.
 // Missing provisioned context or access denied is a failure, never a reason
 // to write to private registry keys or to weaken the endpoint ACL.
-inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropertyStore** out) noexcept {
+inline HRESULT open_user_profile_store(IMMDevice* endpoint,DWORD access,IPropertyStore** out,
+                                       HRESULT* activation=nullptr) noexcept {
+    if(activation)*activation=E_PENDING;
     if(!out)return E_POINTER;*out=nullptr;
     if(!endpoint||(access!=STGM_READ&&access!=STGM_READWRITE))return E_INVALIDARG;
     PropertyValue param;
     auto hr=InitPropVariantFromCLSID(profile_context,&param.value);if(hr!=S_OK)return require_complete(hr);
     Microsoft::WRL::ComPtr<IAudioSystemEffectsPropertyStore> store;
     hr=endpoint->Activate(__uuidof(IAudioSystemEffectsPropertyStore),CLSCTX_INPROC_SERVER,&param.value,reinterpret_cast<void**>(store.GetAddressOf()));
-    if(hr!=S_OK||!store)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
+    hr=hr==S_OK&&!store?E_UNEXPECTED:require_complete(hr);
+    if(activation)*activation=hr;
+    if(hr!=S_OK)return hr;
     Microsoft::WRL::ComPtr<IPropertyStore> user;
     hr=store->OpenUserPropertyStore(access,user.GetAddressOf());
     if(hr!=S_OK||!user)return hr==S_OK?E_UNEXPECTED:require_complete(hr);
     *out=user.Detach();return S_OK;
+}
+// Check the same access mode as the publisher without exposing the handle,
+// taking the writer lease, creating a profile, calling SetValue or committing.
+inline HRESULT probe_profile_edit_access(IMMDevice* endpoint) noexcept {
+    Microsoft::WRL::ComPtr<IPropertyStore> probe;
+    return open_user_profile_store(endpoint,STGM_READWRITE,probe.GetAddressOf());
 }
 // A single bounded text property carries the whole versioned snapshot.
 // Endpoint identity and CRC are rechecked by the receiver. This is not

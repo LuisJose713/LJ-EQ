@@ -366,7 +366,7 @@ bool current_render_endpoint(IMMDeviceEnumerator* enumerator,std::wstring_view e
     if(verified)*verified=std::move(current);
     return true;
 }
-int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
+int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool check_edit_access){
     auto& endpoint_id=result.endpoint;
     auto& lab_candidate=result.lab_candidate;
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(hr)){report(out,L"COM",hr);return 2;}
@@ -451,9 +451,12 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
         return code;
     };
     ComPtr<IPropertyStore> store;
-    hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf());
-    result.capx=hr==S_OK&&!store?E_UNEXPECTED:hr;
-    report(out,L"LJ-EQ CAPX user store read",result.capx);
+    hr=ljeq::windows::open_user_profile_store(endpoint.Get(),STGM_READ,store.GetAddressOf(),&result.activation);
+    report(out,L"LJ-EQ CAPX context activation",result.activation);
+    if(result.activation==S_OK){
+        result.capx=hr;
+        report(out,L"LJ-EQ CAPX user store read",hr);
+    }
     using ljeq::deployment::Decision;
     const auto decision=driver_known?fx.assess(format_known,supported,hr==S_OK&&bool(store)):Decision::inspect_failed;
     result.decision=decision;
@@ -506,10 +509,20 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result){
     const auto guard=ljeq::windows::verify_native_lab_endpoint(id);
     result.guard=guard;
     report(out,L"Isolated native lab endpoint guard",guard);
-    lab_candidate=decision==Decision::candidate_only&&protection==S_OK&&guard==S_OK;
+    store.Reset();
+    if(check_edit_access&&result.eligible_for_edit_probe()){
+        if(!current_render_endpoint(enumerator.Get(),id)){
+            out<<L"Default output changed before the access check. Discard this report.\n";
+            return 5;
+        }
+        result.edit=ljeq::windows::probe_profile_edit_access(endpoint.Get());
+        report(out,L"LJ-EQ CAPX read/write open (no changes)",result.edit);
+        if(result.edit==E_ACCESSDENIED)out<<L"Profile readable. Windows denied edit access to this process.\n";
+        lab_candidate=result.edit==S_OK;
+    }
     if(const auto code=finish(0);code!=0)return code;
-    out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (read-only; no proof of playback)":L"no (blocked)")<<L"\n";
-    out<<L"Store readable only. This does not prove native APO registration, write access or audible processing.\n";return 0;
+    if(check_edit_access)out<<L"Isolated lab candidate: "<<(lab_candidate?L"yes (no changes; no proof of playback)":L"no (blocked)")<<L"\n";
+    out<<L"No profile was written. Registration, persistence and audible processing remain unverified.\n";return 0;
 }
 }
 HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
@@ -532,10 +545,10 @@ HRESULT ljeq::windows::verify_native_lab_endpoint(std::wstring_view endpoint){
         return S_OK;
     }catch(...){return E_FAIL;}
 }
-ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(){
+ljeq::windows::NativePreflightReport ljeq::windows::inspect_native_audio(bool check_edit_access){
     NativePreflightReport result;
     std::wostringstream out;
-    try{result.code=inspect(out,result);}
+    try{result.code=inspect(out,result,check_edit_access);}
     catch(...){result.code=2;out<<L"Preflight aborted. No changes made.\n";}
     result.detail=out.str();return result;
 }
@@ -583,8 +596,10 @@ int ljeq::windows::inspect_render_candidates(std::wostream& out){
         WaveFormat mix{};bool supported=false;
         const bool format_known=inspect_format(detail,device.Get(),supported,mix,false);
         ComPtr<IPropertyStore> capx;
-        const auto capx_status=open_user_profile_store(device.Get(),STGM_READ,capx.GetAddressOf());
-        report(detail,L"LJ-EQ CAPX user store read",capx_status);
+        HRESULT activation=E_PENDING;
+        const auto capx_status=open_user_profile_store(device.Get(),STGM_READ,capx.GetAddressOf(),&activation);
+        report(detail,L"LJ-EQ CAPX context activation",activation);
+        if(activation==S_OK)report(detail,L"LJ-EQ CAPX user store read",capx_status);
         std::wostringstream ignored;
         WaveFormat final_mix{};bool final_supported=false;
         const bool final_known=inspect_format(ignored,device.Get(),final_supported,final_mix,false);

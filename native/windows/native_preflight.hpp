@@ -13,14 +13,18 @@ struct NativePreflightReport {
     deployment::Decision decision=deployment::Decision::inspect_failed;
     bool native_seen=false,external_seen=false;
     // Separate stage results: E_PENDING means not evaluated, not failure.
-    HRESULT protection=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING;
+    HRESULT protection=E_PENDING,activation=E_PENDING,capx=E_PENDING,profile=E_PENDING,guard=E_PENDING,edit=E_PENDING;
+    bool eligible_for_edit_probe() const noexcept {
+        return decision==deployment::Decision::candidate_only&&native_seen&&!external_seen&&
+            protection==S_OK&&activation==S_OK&&capx==S_OK&&guard==S_OK&&
+            (profile==S_OK||profile==S_FALSE)&&!endpoint.empty()&&
+            deployment::output_format(rate,channels).supported();
+    }
     // The monitor and the asynchronous COM probe sample the default device
     // independently. Even matching endpoint IDs can refer to different mixes.
     bool permits_trial(std::wstring_view current,unsigned hz,unsigned count) const noexcept {
-        return code==0&&lab_candidate&&decision==deployment::Decision::candidate_only&&
-            native_seen&&!external_seen&&protection==S_OK&&capx==S_OK&&guard==S_OK&&
-            (profile==S_OK||profile==S_FALSE)&&!current.empty()&&current==endpoint&&
-            deployment::output_format(rate,channels).supported()&&rate==hz&&channels==count;
+        return code==0&&lab_candidate&&eligible_for_edit_probe()&&edit==S_OK&&
+            current==endpoint&&rate==hz&&channels==count;
     }
 };
 // Report a specific next step without inferring that an effect is running.
@@ -40,10 +44,18 @@ inline const wchar_t* trial_status(const NativePreflightReport& r,std::wstring_v
         L"LJ-EQ no figura en los efectos revisados. Se necesita el paquete nativo firmado para esta salida.";
     if(r.decision==Decision::existing_effects||r.external_seen)
         return L"Hay otros efectos junto a LJ-EQ. La prueba aislada queda bloqueada para evitar doble procesamiento.";
-    if(r.capx==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return L"Falta el contexto CAPX de LJ-EQ. Revisa la extensión del dispositivo.";
+    if(r.activation==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return L"Falta el contexto CAPX de LJ-EQ. Revisa la extensión del dispositivo.";
+    if(r.activation==E_ACCESSDENIED)return L"Windows denegó la activación del contexto CAPX de LJ-EQ.";
+    if(r.activation!=S_OK)return L"No se pudo activar el contexto CAPX de LJ-EQ para esta salida.";
+    if(r.capx==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return L"El contexto CAPX se activó, pero falta el almacén de usuario de LJ-EQ.";
     if(r.capx==E_ACCESSDENIED)return L"Windows denegó la lectura del perfil CAPX de esta salida.";
     if(r.capx!=S_OK)return L"No se pudo consultar el almacén CAPX de esta salida.";
+    if(r.code==4&&r.profile==E_ACCESSDENIED)return L"Windows denegó la lectura de la curva guardada en CAPX.";
     if(r.code==4)return L"El perfil CAPX es ilegible o incompatible con la salida actual.";
+    if(r.eligible_for_edit_probe()&&r.edit==E_ACCESSDENIED)
+        return L"Windows permite leer el perfil de LJ-EQ, pero deniega el permiso para editarlo. No se aplicaron cambios.";
+    if(r.eligible_for_edit_probe()&&r.edit!=S_OK)
+        return L"No se pudo confirmar el acceso de edición al perfil de LJ-EQ.";
     if(!r.permits_trial(current,hz,count)||!monitor_eligible)
         return L"No se ha confirmado una salida física con LJ-EQ como único efecto habilitado.";
     return L"Salida apta para una prueba aislada. El procesamiento de audio sigue sin verificar.";
@@ -65,15 +77,18 @@ inline std::wstring preflight_stage_summary(const NativePreflightReport& r,std::
         for(int shift=28;shift>=0;shift-=4)result+=hex[(bits>>shift)&15];
     };
     add(L"Protección de audio",r.protection);
-    add(L"CAPX",r.capx);
+    add(L"Contexto CAPX",r.activation);
+    add(L"Lectura CAPX",r.capx);
     add(L"Perfil",r.profile);
     add(L"Validación aislada",r.guard);
+    add(L"Acceso de edición",r.edit);
     return result;
 }
-// Read-only, off the real-time and UI threads. Own COM apartment.
+// No changes. Only Studio and --lab-ready request an edit-capable handle
+// and immediately release it. Runs off the real-time and UI threads.
 // Code 0 only means the profile store was readable, not playback readiness.
 // Code 5 invalidates stale endpoint/format evidence, including failed CAPX reads.
-NativePreflightReport inspect_native_audio();
+NativePreflightReport inspect_native_audio(bool check_edit_access);
 // Separate inventory of active render endpoints. No stream initialization,
 // default-device change, CAPX write or admission to native processing.
 int inspect_render_candidates(std::wostream& out);

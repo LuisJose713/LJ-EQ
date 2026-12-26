@@ -168,13 +168,14 @@ int main(){
     review.endpoint=L"fixture";
     check(preflight_stage_summary(review,L"fixture").empty());
     review.protection=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    review.capx=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    review.activation=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     auto summary=preflight_stage_summary(review,L"fixture");
     check(summary.find(L"0x80070032")!=std::wstring::npos&&summary.find(L"0x80070490")!=std::wstring::npos);
     check(summary.find(L"Perfil")==std::wstring::npos&&summary.find(L"fixture")==std::wstring::npos);
+    check(summary.find(L"Contexto CAPX")!=std::wstring::npos&&summary.find(L"Lectura CAPX")==std::wstring::npos);
     check(preflight_stage_summary(review,L"other").empty());
     review.code=5;check(preflight_stage_summary(review,L"fixture").empty());
-    review.code=0;review.protection=S_OK;review.capx=S_OK;review.profile=S_FALSE;
+    review.code=0;review.protection=S_OK;review.activation=S_OK;review.capx=S_OK;review.profile=S_FALSE;
     check(preflight_stage_summary(review,L"fixture").find(L"sin perfil")!=std::wstring::npos);
     // A scan and the render monitor can sample different shared formats
     // without an endpoint change. Both launch paths use this same decision.
@@ -187,6 +188,12 @@ int main(){
         const auto reason=[](const NativePreflightReport& r,bool eligible=true){
             return std::wstring_view(trial_status(r,L"fixture",48000,2,eligible));
         };
+        check(trial.eligible_for_edit_probe()&&!ready(trial));
+        trial.edit=E_ACCESSDENIED;
+        check(!ready(trial)&&reason(trial).find(L"editarlo")!=std::wstring_view::npos);
+        check(preflight_stage_summary(trial,L"fixture").find(L"0x80070005")!=std::wstring::npos);
+        trial.edit=S_FALSE;check(!ready(trial));
+        trial.edit=S_OK;
         check(ready(trial)); // First use, no stored profile yet.
         check(!trial.permits_trial(L"other",48000,2)&&!trial.permits_trial(L"",48000,2));
         check(!trial.permits_trial(L"fixture",96000,2)&&!trial.permits_trial(L"fixture",48000,1));
@@ -196,10 +203,10 @@ int main(){
             auto blocked=trial;blocked.code=code;check(!ready(blocked));
             check(!reason(blocked).starts_with(L"Salida apta"));
         }
-        for(auto field:{&NativePreflightReport::protection,&NativePreflightReport::capx,
+        for(auto field:{&NativePreflightReport::protection,&NativePreflightReport::activation,&NativePreflightReport::capx,
                         &NativePreflightReport::profile,&NativePreflightReport::guard}){
-            auto blocked=trial;blocked.*field=E_PENDING;check(!ready(blocked));
-            blocked.*field=E_ACCESSDENIED;check(!ready(blocked));
+            auto blocked=trial;blocked.*field=E_PENDING;check(!ready(blocked)&&!blocked.eligible_for_edit_probe());
+            blocked.*field=E_ACCESSDENIED;check(!ready(blocked)&&!blocked.eligible_for_edit_probe());
         }
         auto blocked=trial;blocked.lab_candidate=false;check(!ready(blocked));
         blocked=trial;blocked.rate=8000;check(!blocked.permits_trial(L"fixture",8000,2));
@@ -209,9 +216,16 @@ int main(){
         blocked.native_seen=true;
         check(reason(blocked).find(L"doble procesamiento")!=std::wstring_view::npos);
         blocked=trial;blocked.code=3;blocked.decision=Decision::unprovisioned;
-        blocked.capx=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        check(!blocked.eligible_for_edit_probe());
+        blocked.activation=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);blocked.capx=E_PENDING;
         check(reason(blocked).find(L"Falta el contexto")!=std::wstring_view::npos);
+        blocked.activation=E_ACCESSDENIED;
+        check(reason(blocked).find(L"activación")!=std::wstring_view::npos);
+        blocked.activation=S_OK;blocked.capx=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        check(reason(blocked).find(L"almacén de usuario")!=std::wstring_view::npos);
         blocked.capx=E_ACCESSDENIED;check(reason(blocked).find(L"denegó")!=std::wstring_view::npos);
+        blocked=trial;blocked.code=4;blocked.profile=E_ACCESSDENIED;
+        check(!ready(blocked)&&reason(blocked).find(L"curva guardada")!=std::wstring_view::npos);
         blocked.code=5;check(reason(blocked).find(L"CAPX")==std::wstring_view::npos);
     }
     // Pure policy fixtures: no registry reads or changes in CI.

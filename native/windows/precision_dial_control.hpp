@@ -56,14 +56,14 @@ inline bool install_dial_drag(HWND h) noexcept {
 }
 // Draw the same logical arc geometry as the native fallback, but in
 // floating-point DIPs with antialiased curves, round strokes and DirectWrite.
-inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink) {
+inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink,bool bipolar) {
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const unsigned dpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;
     const int pw=r.right-r.left,ph=r.bottom-r.top;
     if(pw<=0||ph<=0)return false;
     const float w=pw*96.f/dpi,height=ph*96.f/dpi;
     const float cx=w*.5f,cy=height*.5f;
-    const float radius=std::min(w*.5f-5.f,cy-5.f);
+    const float radius=std::min(w*.5f-7.f,cy-7.f);
     if(radius<6.f)return false;
     static thread_local Canvas canvas;
     static thread_local BackBuffer buffer;
@@ -80,38 +80,32 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
         return D2D1::Point2F(cx+rad*static_cast<float>(std::cos(a)),cy+rad*static_cast<float>(std::sin(a)));
     };
     canvas.clear(background);
-    const auto arc=[&](double end,COLORREF color,float stroke){
-        if(end<=0.)return;
-        std::array<D2D1_POINT_2F,97> points{};
-        const auto segments=std::max(2u,static_cast<unsigned>(std::ceil(end*96.)));
-        for(unsigned i=0;i<=segments;++i)points[i]=at(end*i/segments,radius);
+    const auto arc=[&](double start,double end,COLORREF color,float stroke){
+        if(end==start)return;
+        std::array<D2D1_POINT_2F,65> points{};
+        const auto segments=std::max(2u,static_cast<unsigned>(std::ceil(std::abs(end-start)*64.)));
+        for(unsigned i=0;i<=segments;++i)points[i]=at(std::lerp(start,end,double(i)/segments),radius);
         canvas.menu_path(std::span<const D2D1_POINT_2F>(points.data(),segments+1),color,stroke);
     };
-    for(unsigned j=0;j<=8;++j){
-        const auto a=at(j/8.,radius+2.f),b=at(j/8.,radius+4.f);
-        canvas.line(a.x,a.y,b.x,b.y,j==4?palette::muted:palette::steel);
+    for(unsigned j=0;j<=20;++j){
+        const auto from=at(j/20.,radius+3.f),to=at(j/20.,radius+(j%5?4.2f:6.f));
+        canvas.line(from.x,from.y,to.x,to.y,j==10?palette::silver:j%5?palette::outline:palette::muted,1.f);
     }
-    arc(1.,palette::outline,2.6f);arc(u,accent,3.f);
-    const float inner=radius-5.f;
-    canvas.circle(cx,cy,inner,body,edge,.9f);
-    if(inner>3.f){
-        canvas.circle(cx,cy,inner-2.f,palette::inset,body,.8f);
-        if(enabled)canvas.dial_face(cx,cy,inner-3.f,palette::raised);
-    }
-    const std::array<D2D1_POINT_2F,2> pointer{{at(u,inner*.38f),at(u,std::max(1.f,inner-3.f))}};
-    canvas.menu_path(pointer,enabled?palette::silver:palette::disabled,2.1f);
-    if(enabled&&inner>12.f){
-        const auto tip=at(u,radius);
-        canvas.circle(tip.x,tip.y,2.35f,accent,palette::inset,1.f);
-    }
+    arc(0.,1.,palette::outline,1.5f);arc(bipolar?.5:0.,u,accent,2.3f);
+    const float inner=radius-4.5f;
+    canvas.circle(cx,cy,inner+1.f,palette::inset,edge,1.f);
+    if(enabled)canvas.dial_face(cx,cy,inner-1.f,body);
+    const auto tail=at(u,inner*.45f),tip=at(u,inner-2.f);
+    canvas.line(tail.x,tail.y,tip.x,tip.y,enabled?palette::silver:palette::disabled,2.f);
+    canvas.circle(cx,cy,1.5f,palette::inset,palette::outline,.7f);
 
     if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
     if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
     return true;
 }
-inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink=palette::aqua) noexcept {
+inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink=palette::aqua,bool bipolar=false) noexcept {
     if(d.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
-    try{if(paint_precision_dial_vector(d,background,ink))return CDRF_SKIPDEFAULT;}catch(...){}
+    try{if(paint_precision_dial_vector(d,background,ink,bipolar))return CDRF_SKIPDEFAULT;}catch(...){}
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const auto dpi=GetDpiForWindow(h);const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
     const bool enabled=IsWindowEnabled(h)!=FALSE;
@@ -122,12 +116,12 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COL
     if(radius<px(6))return CDRF_SKIPDEFAULT;
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,int rad){const double a=(135.+270.*t)*std::numbers::pi/180.;return POINT{cx+LONG(std::lround(rad*std::cos(a))),cy+LONG(std::lround(rad*std::sin(a)))};};
-    const auto arc=[&](double end,COLORREF color){
-        std::array<POINT,49> points{};for(unsigned i=0;i<points.size();++i)points[i]=at(end*i/(points.size()-1),radius);
+    const auto arc=[&](double start,double end,COLORREF color){
+        std::array<POINT,49> points{};for(unsigned i=0;i<points.size();++i)points[i]=at(std::lerp(start,end,double(i)/(points.size()-1)),radius);
         auto pen=CreatePen(PS_SOLID,px(2),color);if(!pen)return;
         auto old=SelectObject(d.hdc,pen);Polyline(d.hdc,points.data(),static_cast<int>(points.size()));SelectObject(d.hdc,old);DeleteObject(pen);
     };
-    arc(1,palette::outline);if(u>0)arc(u,accent);
+    arc(0.,1.,palette::outline);arc(bipolar?.5:0.,u,accent);
     const int inner=radius-px(5);
     auto pen=CreatePen(PS_SOLID,px(1),edge);auto body=CreateSolidBrush(enabled?hover_color(h,palette::raised,palette::hover):palette::raised);
     if(pen&&body){

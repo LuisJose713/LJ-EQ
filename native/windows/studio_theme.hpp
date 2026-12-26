@@ -4,12 +4,12 @@
 namespace studio_ui::palette {
 // Signal, selection and clipping use distinct colors across all windows.
 inline constexpr COLORREF
-    canvas=RGB(20,21,24), panel=RGB(30,31,35), inset=RGB(13,14,17),
-    rail=RGB(17,18,21), raised=RGB(45,47,53), rule=RGB(56,58,64),
-    outline=RGB(78,81,89), steel=RGB(111,115,126), silver=RGB(247,246,241),
-    reference=RGB(235,235,246), muted=RGB(181,184,192), disabled=RGB(142,145,154),
-    aqua=RGB(255,197,92), light=RGB(255,228,170), pressed=RGB(221,154,54),
-    active=RGB(67,52,32), hover=RGB(61,63,71), selection=RGB(96,226,208),
-    selected=RGB(28,63,62), pressed_surface=RGB(44,43,40), spectrum=RGB(145,158,244),
-    warning=RGB(255,156,99), overload=RGB(255,103,120), level=RGB(111,225,151);
+    canvas=RGB(17,21,26), panel=RGB(26,31,38), inset=RGB(13,17,22),
+    rail=RGB(20,24,30), raised=RGB(37,44,53), rule=RGB(48,56,67),
+    outline=RGB(67,79,92), steel=RGB(103,119,137), silver=RGB(232,238,244),
+    reference=RGB(222,226,236), muted=RGB(155,170,187), disabled=RGB(123,138,153),
+    aqua=RGB(88,224,203), light=RGB(177,246,231), pressed=RGB(57,181,166),
+    active=RGB(26,58,59), hover=RGB(47,57,68), selection=RGB(255,189,109),
+    selected=RGB(65,49,33), pressed_surface=RGB(24,33,41), spectrum=RGB(121,155,197),
+    phase=RGB(188,169,237), warning=RGB(255,182,96), overload=RGB(255,103,112), level=RGB(91,212,184);
 }

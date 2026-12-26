@@ -1,10 +1,12 @@
+#include <source_location>
+#include <string>
 #include <ljeq/studio_layout.hpp>
 #include <ljeq/menu_layout.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <stdexcept>
 #include <iostream>
 using namespace ljeq;
-void check(bool b){if(!b)throw std::runtime_error("layout regression");}
+void check(bool b,std::source_location loc=std::source_location::current()){if(!b)throw std::runtime_error("layout regression at line "+std::to_string(loc.line()));}
 bool intersects(StudioRect a,StudioRect b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
 unsigned validate(int w,int h){
     unsigned cases=0;
@@ -13,13 +15,14 @@ unsigned validate(int w,int h){
         const auto c=l.console();const auto plot=l.graph();
         check(c.enabled()&&g.w>=600&&g.h>=442&&!intersects(g,p)&&plot.valid());
         check(plot.top>=g.y+55&&plot.bottom-plot.top>=130&&plot.bottom+45<c.bank().y);
-        check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w==w);
+        check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w+c.meter_width()==w);
         const auto title=l.graph_title();
         check(title.x>=c.view(1).x+c.view(1).w&&title.x+title.w<=c.history(0).x);
         if(meters)for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
-            check(m.w>=90&&m.x>=g.x&&m.x+m.w<=g.x+g.w&&m.y>=c.bank().y+c.bank().h);
-            check(m.y+m.h<=c.footer().y);
+            const auto t=c.telemetry();
+            check(m.w>=(c.meter_column()?70:90)&&m.x>=t.x&&m.x+m.w<=t.x+t.w);
+            check(m.y>=c.bank().y+c.bank().h&&m.y+m.h<=c.footer().y+(c.meter_column()?70:0));
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         check(c.lane(count-1,count).x+c.lane(count-1,count).w<=g.x+g.w);
@@ -42,7 +45,7 @@ void same_panel(){
     for(double hz:{20.,100.,1000.,20000.})check(std::abs(hidden.graph().hz(hidden.graph().x(hz))-hz)<1.e-7);
     const auto panel=full.graph_panel();
     const StudioLayout compact{panel.w,full.console().bank().y-panel.y};
-    check(compact.compact()&&compact.width==1104&&compact.height==489);
+    check(compact.compact()&&compact.width==1134&&compact.height==547);
     auto same=[&](auto big,auto small){
         check(big.x-panel.x==small.x&&big.y-panel.y==small.y&&big.w==small.w&&big.h==small.h);
     };
@@ -81,7 +84,25 @@ void check_compact(const StudioLayout& l){
     check(l.summary_width()>=215&&l.summary_width()<=260);
 }
 int main(){
+    wchar_t text[32]{};
+    const auto caption=[&](double hz,int width){
+        band_frequency_text(text,hz,width);return std::wstring(text);
+    };
+    check(caption(31.5,36)==L"31.5"&&caption(62.5,90)==L"62.5");
+    check(caption(850.25,72)==L"850.25"&&caption(850,72)==L"850");
+    check(caption(1000,36)==L"1k"&&caption(16000,70)==L"16k");
+    check(caption(1250,56)==L"1.25k"&&caption(12420,76)==L"12.42k");
     same_panel();
+    const std::array<double,5> peak{0.,2.,6.,2.,0.},cut{0.,-2.,-6.,-2.,0.};
+    for(const auto span:{filter_span(peak,6),filter_span(cut,-6)}){
+        check(span.valid()&&span.left==.3125&&span.right==.6875);
+    }
+    const auto low=filter_span(std::array<double,3>{6,3,0},6);
+    const auto high=filter_span(std::array<double,3>{0,-3,-6},-6);
+    check(low.left==0&&low.right==.5&&high.left==.5&&high.right==1);
+    check(!filter_span(peak,0).valid()&&!filter_span(peak,-6).valid()&&!filter_span({},6).valid());
+    check(!filter_span(std::array<double,3>{0,NAN,0},5).valid());
+    check(!filter_span(std::array<double,3>{5,0,5},5).valid());
     const std::array<double,4> response{{-3.,4.,2.,-8.}};
     check(plotted_gain(response,20)==-3.&&plotted_gain(response,20000)==-8.);
     check(std::abs(*plotted_gain(response,200)-4.)<1.e-9);

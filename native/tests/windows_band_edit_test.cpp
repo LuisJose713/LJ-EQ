@@ -472,7 +472,9 @@ void check_rail(HWND window,unsigned index,bool active,bool wide=false){
     const auto child=GetDlgItem(window,6400+index);
     check(child!=nullptr,"navigation control exists");
     const ljeq::DpiGeometry scale{GetDpiForWindow(child)};
-    const int width=scale.px(wide?146:68),height=scale.px(wide?48:58);
+    const auto item=(wide?ljeq::ConsoleLayout{1440,876}:ljeq::ConsoleLayout{900,610}).navigation_item(index);
+    const int width=scale.px(item.w),height=scale.px(item.h);
+    const int icon_x=(item.w-20)/2,icon_y=(item.h-42)/2;
     const auto screen=GetDC(window);
     const auto memory=screen?CreateCompatibleDC(screen):nullptr;
     const auto bitmap=memory?CreateCompatibleBitmap(screen,width,height):nullptr;
@@ -484,21 +486,21 @@ void check_rail(HWND window,unsigned index,bool active,bool wide=false){
     sample.itemAction=ODA_DRAWENTIRE;sample.hDC=memory;sample.rcItem={0,0,width,height};
     const auto painted=SendMessageW(window,WM_DRAWITEM,sample.CtlID,reinterpret_cast<LPARAM>(&sample));
     unsigned visible=0;
-    for(int y=scale.px(wide?13:7);y<scale.px(wide?35:29);++y)
-        for(int x=scale.px(wide?13:23);x<scale.px(wide?35:45);++x){
+    for(int y=scale.px(icon_y);y<scale.px(icon_y+21);++y)
+        for(int x=scale.px(icon_x);x<scale.px(icon_x+21);++x){
             const auto pixel=GetPixel(memory,x,y);
             if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++visible;
         }
     unsigned letters=0;
-    if(wide)for(int y=scale.px(12);y<scale.px(36);++y)
-        for(int x=scale.px(44);x<width-scale.px(5);++x){
+    for(int y=scale.px(icon_y+23);y<scale.px(icon_y+42);++y)
+        for(int x=scale.px(6);x<width-scale.px(6);++x){
             const auto pixel=GetPixel(memory,x,y);
             if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++letters;
         }
     const auto marker=GetPixel(memory,scale.px(3),height/2);
     SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
     check(painted==TRUE&&visible>=10,"sidebar icon visible in both layouts");
-    if(wide)check(letters>=10,"wide navigation text visible beside the icon");
+    check(letters>=10,"navigation text visible below each icon in both layouts");
     check(marker!=CLR_INVALID&&(GetGValue(marker)>150)==active,"sidebar active indicator");
 }
 LRESULT CALLBACK count_position_reads(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){

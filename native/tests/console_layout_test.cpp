@@ -1,3 +1,5 @@
+#include <source_location>
+#include <string>
 #include <ljeq/console_layout.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/system_usage.hpp>
@@ -8,7 +10,7 @@
 using namespace ljeq;
 namespace {
 unsigned checks=0;
-void check(bool ok){if(!ok)throw std::runtime_error("console geometry");++checks;}
+void check(bool ok,std::source_location loc=std::source_location::current()){if(!ok)throw std::runtime_error("console geometry at line "+std::to_string(loc.line()));++checks;}
 bool contains(ConsoleRect a,ConsoleRect b){
     return b.w>0&&b.h>0&&b.x>=a.x&&b.y>=a.y&&b.x+b.w<=a.x+a.w&&b.y+b.h<=a.y+a.h;
 }
@@ -53,7 +55,17 @@ void verify(ConsoleLayout c){
     std::vector<ConsoleRect> foot{c.route(),c.test(),c.output(),c.gain(),c.gain_title(),c.preamp(),c.feedback(),c.margin_readout()};
     check(c.output().w>=250&&c.output().x==c.route().x&&c.test().x+c.test().w==c.output().x+c.output().w);
     check(c.route().w>=117&&c.test().w>=120);
-    if(c.meters()){foot.push_back(c.meter());check(c.meter().w>=240);}
+    check(c.meter_column()==(c.show_meters&&c.width>=1200));
+    if(c.meter_column()){
+        const auto meter=c.meter();
+        group(client,{n,c.header(),p,i,meter,f});
+        check(meter.x==i.x+i.w&&meter.x+meter.w==c.width&&meter.w>=80);
+        check(meter.y==p.y&&meter.h==p.h);
+        check(c.metric_height()==0&&c.telemetry().w>=6*70);
+        foot.push_back(c.telemetry());
+    }else if(c.meters()){
+        foot.push_back(c.meter());check(c.meter().w>=240&&contains(p,c.telemetry()));
+    }else check(!c.telemetry().w&&!c.meter().w);
     const auto usage=c.system_usage();
     check(usage.w==310&&usage.y==c.height-25);
     foot.push_back(usage);
@@ -61,10 +73,6 @@ void verify(ConsoleLayout c){
     check(c.gain().w>=130&&c.status().w>=570);
     std::vector<ConsoleRect> nav;
     for(unsigned k=0;k<ConsoleLayout::navigation_count;++k)nav.push_back(c.navigation_item(k));
-    for(unsigned group=0;group<3;++group){
-        const auto heading=c.navigation_heading(group);
-        if(c.expanded_nav())nav.push_back(heading);else check(!heading.w);
-    }
     group(n,nav);
     check(c.navigation_item(8).y<c.navigation_item(2).y);
     check(c.navigation_item(9).y<c.navigation_item(4).y);
@@ -88,7 +96,7 @@ void verify(ConsoleLayout c){
     }
     for(unsigned k=0;k<6;++k)controls.push_back(c.command(k));
     if(c.band_detail().w)controls.push_back(c.band_detail());
-    if(c.tips().w)controls.push_back(c.tips());
+    check(c.dial(0).x>c.field(0).x+c.field(0).w);
     for(unsigned k=0;k<3;++k)if(c.parameter_range(k).w)controls.push_back(c.parameter_range(k));
     group(i,controls);
     check(!c.lane(0,0).w&&!c.lane(16,16).w&&!c.lane(4,4).w&&!c.field(3).w&&!c.command(6).w);
@@ -128,15 +136,13 @@ int main(){
                 const auto scale=c.parameter_range(k);
                 if(scale.w)check(contains(c.parameter(k),scale)&&!overlaps(scale,c.field(k)));
             }
-            if(c.dial_row()){
-                check(c.dial(0).y==c.dial(2).y&&c.field(0).y==c.field(2).y);
-                check(c.dial(1).y+c.dial(1).h<c.field(1).y-23);
-                const auto detail=c.band_detail();
-                if(detail.w)check(contains(c.inspector(),detail)&&detail.y>c.command(5).y+31&&
-                    (!c.tips().w||detail.y+detail.h<c.tips().y));
+            const auto detail=c.band_detail();
+            if(detail.w)check(contains(c.inspector(),detail)&&detail.y>=c.filter().y+c.filter().h&&
+                detail.y+detail.h<c.parameter(0).y);
+            for(unsigned i=0;i<3;++i){
+                check(c.dial(i).w==c.dial(i).h&&c.dial(i).w>=62);
+                check(c.field(i).x+c.field(i).w<c.dial(i).x&&c.field(i).w>=96);
             }
-            if(c.tips().w)check(contains(c.inspector(),c.tips())&&c.tips().y>=c.command(5).y+c.command(5).h);
-
             const int gap=c.command(0).y-last.y-last.h;
             check(gap>=6&&gap<=64);
             for(unsigned k=0;k<6;++k){
@@ -148,13 +154,13 @@ int main(){
     for(int w=900;w<2500;++w){
         const ConsoleLayout c{w,610},next{w+1,610};
         check(next.rail()>=c.rail()&&next.rail()-c.rail()<=1);
-        check(c.expanded_nav()==(c.navigation_item(0).w>=ConsoleLayout::horizontal_nav_width));
-        check(c.navigation_item(0).w>=66&&c.gain().w>=130&&c.meter().w>=240);
+        check(c.rail()<=88&&c.rail()>=78&&c.navigation_item(0).w==c.rail()-12);
+        check(c.navigation_item(0).w>=66&&c.gain().w>=130&&c.meter().w>=(c.meter_column()?80:240));
         check(c.feedback().w>=290);
-        if(w>=1200)check(c.expanded_nav());
+        if(w>=1200)check(c.meter_column()&&c.panel().w>=730);
         check(c.panel().w>=600&&c.profile().w>=155);
     }
-    // Both the narrow icon rail and the wide labeled one give their
+    // The tool strip and the independent inspector both give their
     // entire width back to the editor, without displacing the switch.
     for(int w=900;w<=2560;++w)for(int h:{610,720,1080})for(bool graphic:{false,true}){
         const ConsoleLayout open{w,h,true,graphic};
@@ -162,17 +168,16 @@ int main(){
         const auto toggle=hidden.sidebar_toggle();
         check(contains(open.navigation(),open.sidebar_toggle())&&contains(hidden.header(),toggle));
         check(toggle.x==open.sidebar_toggle().x&&toggle.y==open.sidebar_toggle().y);
-        check(!hidden.rail()&&!hidden.navigation().w&&!hidden.expanded_nav());
+        check(!hidden.rail()&&!hidden.navigation().w);
         check(hidden.panel().w==open.panel().w+open.rail()&&hidden.inspector().x==open.inspector().x);
         check(hidden.footer().x==0&&hidden.footer().w==w);
         check(hidden.header_origin()>=toggle.x+toggle.w&&hidden.profile().x>=hidden.header_origin()+197);
         for(unsigned k=0;k<ConsoleLayout::navigation_count;++k)check(!hidden.navigation_item(k).w);
-        for(unsigned k=0;k<3;++k)check(!hidden.navigation_heading(k).w);
         for(bool sidebar:{false,true}){
             auto wide=open;wide.sidebar=sidebar;wide.band_panel=false;
             check(!wide.inspector_visible()&&!wide.inspector().w&&!wide.strip());
             check(!wide.band_heading().w&&!wide.filter().w&&!wide.command(0).w&&!wide.dial(1).w&&!wide.field(2).w);
-            check(!wide.band_detail().w&&!wide.tips().w);
+            check(!wide.band_detail().w&&!wide.meter_column()&&wide.meter().w>=240);
             check(wide.panel().w==open.panel().w+open.strip()+(sidebar?0:open.rail()));
             check(wide.inspector_toggle().x==open.inspector_toggle().x);
             check(contains(wide.header(),wide.inspector_toggle())&&!overlaps(wide.bypass(),wide.inspector_toggle()));

@@ -98,7 +98,13 @@ inline void draw(HWND h,const State& state) noexcept {
     }
     IntersectClipRect(dc,g.caption.left,g.caption.top,g.caption.right,g.caption.bottom);
     fill(dc,g.caption,canvas);
-    RECT title=g.caption;title.left+=px(h,14);
+    const int center=(g.caption.top+g.caption.bottom)/2;
+    constexpr int bars[]={3,6,9,4,7};
+    for(int i=0;i<5;++i){
+        const int x=g.caption.left+px(h,12+i*4),dy=px(h,bars[i]);
+        fill(dc,RECT{x,center-dy,x+px(h,2),center+dy},GetActiveWindow()==h?palette::aqua:palette::steel);
+    }
+    RECT title=g.caption;title.left+=px(h,40);
     for(const auto& b:g.buttons)if(b.right>b.left)title.right=std::min(title.right,b.left);
     title.right-=px(h,10);
     wchar_t text[256]{};GetWindowTextW(h,text,256);
@@ -271,14 +277,11 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
         const auto accent=caution?palette::warning:palette::aqua;
         chrome::fill(dc,r,palette::panel);
         chrome::fill(dc,{0,r.bottom-1,r.right,r.bottom},palette::rule);
-        // Same three faders as the editor, drawn in the dialog's DPI.
-        for(int i=0;i<3;++i){
-            const int x=pad+chrome::px(h,10*i);
-            const int cy=r.bottom/2+chrome::px(h,i==1?-7:i==0?2:7);
-            chrome::fill(dc,{x+chrome::px(h,3),r.bottom/2-chrome::px(h,13),
-                x+chrome::px(h,5),r.bottom/2+chrome::px(h,13)},palette::steel);
-            chrome::fill(dc,{x,cy-chrome::px(h,3),x+chrome::px(h,8),cy+chrome::px(h,3)},
-                i==1&&!caution?palette::selection:accent);
+        // Carry the editor mark into secondary windows.
+        constexpr int bars[]={4,8,13,6,10};
+        for(int i=0;i<5;++i){
+            const int x=pad+chrome::px(h,5*i),dy=chrome::px(h,bars[i]);
+            chrome::fill(dc,{x,r.bottom/2-dy,x+chrome::px(h,3),r.bottom/2+dy},accent);
         }
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=CreateFontW(-chrome::px(h,21),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,
@@ -397,10 +400,10 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
                     pressed?palette::pressed_surface:hover_color(d.hwndItem,chosen?palette::active:palette::raised,palette::hover);
     const bool focused=(d.itemState&ODS_FOCUS)!=0;
     const auto edge=disabled?palette::rule:pressed?palette::pressed:focused?palette::light:
-        primary||chosen?accent:hot?palette::pressed:palette::outline;
+        primary||chosen?accent:hot?palette::pressed:palette::rule;
     const auto ink=disabled?palette::disabled:primary?palette::inset:chosen?accent:palette::silver;
     chrome::fill(dc,r,backdrop);
-    const int radius=chrome::px(d.hwndItem,7);
+    const int radius=chrome::px(d.hwndItem,5);
     const auto brush=CreateSolidBrush(face);const auto pen=CreatePen(PS_SOLID,1,edge);
     if(brush&&pen){
         const auto oldBrush=SelectObject(dc,brush),oldPen=SelectObject(dc,pen);
@@ -435,7 +438,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
         const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
         const bool opened=combo&&SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
         const auto border=enabled&&(focus||opened)?palette::aqua:palette::outline;
-        chrome::fill(dc,r,combo?(opened&&enabled?palette::active:chrome::line):chrome::canvas);
+        chrome::fill(dc,r,combo?(opened&&enabled?palette::active:palette::inset):chrome::canvas);
         wchar_t label[1024]{};
         RECT text=r;
         if(combo){

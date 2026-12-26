@@ -97,13 +97,15 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                     canvas.line(xx-outer,yy0,xx-7,yy0,tick,1.f);
                     canvas.line(xx+7,yy0,xx+outer,yy0,tick,1.f);
                 }
-                canvas.menu_fill(xx-3,t-1,6,b-t+2,track,3);
-                canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.5f);
-                const auto face=!enabled?palette::rule:selected?accent:palette::silver;
-                const auto rim=!enabled?palette::outline:face_key.highlight?accent:selected?palette::selection:palette::muted;
-                canvas.menu_fill(xx-13,yy-3,26,13,palette::inset,4);
-                canvas.surface(xx-13,yy-6,26,12,face,rim,4);
-                canvas.line(xx-8,yy,xx+8,yy,palette::inset,1.4f);
+                canvas.menu_fill(xx-2,t-1,4,b-t+2,track,1);
+                canvas.menu_fill(xx-1,std::min(yy,zz),2.f,std::abs(yy-zz),accent,0);
+                const auto face=!enabled?palette::rule:face_key.highlight?palette::hover:palette::raised;
+                const auto rim=selected||face_key.highlight?accent:palette::steel;
+                const float grip=std::min(xx-1,13.f);
+                canvas.surface(xx-grip,yy-8,2*grip,16,face,rim,2);
+                canvas.line(xx-grip+3,yy-4,xx+grip-3,yy-4,palette::outline,.8f);
+                canvas.line(xx-grip+3,yy+4,xx+grip-3,yy+4,palette::outline,.8f);
+                canvas.line(xx-grip+1,yy,xx+grip-1,yy,enabled?accent:rim,2.f);
                 tile.valid=canvas.end();
                 if(tile.valid){
                     tile.face=face_key;
@@ -151,7 +153,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
         }
         master.menu_fill(l-3.f,yy-3.f,r-l+6.f,6.f,track,3.f);
         master.menu_fill(l-1.5f,yy-1.5f,xx-l+3.f,3.f,accent,1.5f);
-        master.surface(xx-5.5f,yy-9.f,11,18,face,focused?accent:palette::muted,3);
+        master.surface(xx-5.5f,yy-9.f,11,18,face,focused?accent:palette::muted,1.5f);
         master.line(xx,yy-4,xx,yy+4,palette::inset,1.5f);
         painted=master.end()&&BitBlt(d.hdc,0,0,w,height,mem,0,0,SRCCOPY);
     }

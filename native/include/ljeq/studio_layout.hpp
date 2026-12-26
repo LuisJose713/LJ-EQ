@@ -3,6 +3,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <cwchar>
 #include <ljeq/console_layout.hpp>
 #include <ljeq/graph_geometry.hpp>
 namespace ljeq {
@@ -14,6 +15,23 @@ inline constexpr unsigned frequency_zone(double hz) noexcept {
     for(unsigned i=1;i<zone_names.size();++i)if(hz<zone_edges[i])return i-1;
     return unsigned(zone_names.size()-1);
 }
+// Format the frequency button within its actual lane. Preserve fractional
+// bass centres such as 31.5 and 62.5 Hz, trimming only redundant decimals.
+inline void band_frequency_text(wchar_t (&out)[32],double hz,int width) noexcept {
+    const bool kilo=hz>=999.5;
+    const double value=kilo?hz/1000.:hz;
+    const int places=kilo?(width<50?1:width<64?2:3):
+        (width>=64?2:width>=44||hz<100.?1:0);
+    const int n=std::swprintf(out,32,L"%.*f",places,value);
+    if(n<=0){out[0]=0;return;}
+    int end=n;
+    if(places){
+        while(end>n-places&&out[end-1]==L'0')--end;
+        if(end==n-places)--end;
+    }
+    if(kilo)out[end++]=L'k';
+    out[end]=0;
+}
 // Read only the plotted response. Its samples are uniformly spaced in log Hz.
 // Band gain alone does not include the other filters or the preamp.
 inline std::optional<double> plotted_gain(std::span<const double> curve,double hz) noexcept {
@@ -22,6 +40,34 @@ inline std::optional<double> plotted_gain(std::span<const double> curve,double h
     const auto i=std::min(static_cast<std::size_t>(at),curve.size()-2);
     if(!std::isfinite(curve[i])||!std::isfinite(curve[i+1]))return {};
     return std::lerp(curve[i],curve[i+1],at-i);
+}
+// Half of the selected filter's nominal dB gain, measured on the displayed
+// response. Positions are fractions of the log axis. Clip shelves at the
+// visible endpoints and never invent a width for flat or under-resolved EQ.
+struct FilterSpan {
+    double left{},right{};
+    bool valid() const noexcept {return right>left;}
+};
+inline FilterSpan filter_span(std::span<const double> curve,double gain) noexcept {
+    if(curve.size()<2||!std::isfinite(gain)||std::abs(gain)<.05)return {};
+    const auto signed_distance=[&](double db){return (gain>0?db:-db)-.5*std::abs(gain);};
+    if(!std::isfinite(curve[0]))return {};
+    double previous=signed_distance(curve[0]),left=0,right=0;
+    bool entered=previous>=0,exited=false;
+    for(std::size_t i=1;i<curve.size();++i){
+        if(!std::isfinite(curve[i]))return {};
+        const double d=signed_distance(curve[i]);
+        if((d>=0)!=(previous>=0)){
+            const double at=(double(i-1)+previous/(previous-d))/double(curve.size()-1);
+            if(d>=0){
+                if(exited)return {};
+                left=at;entered=true;
+            }else {right=at;exited=true;}
+        }
+        previous=d;
+    }
+    if(!entered)return {};
+    return {left,exited?right:1.};
 }
 struct StudioRect {int x,y,w,h;};
 struct CurveProbe {
@@ -109,8 +155,8 @@ struct StudioLayout {
         return {p.x+202,p.y+12,p.w-390,30};
     }
     StudioRect metric(unsigned i)const noexcept{
-        const auto p=graph_panel();const int x=p.x+p.w*int(i)/6;
-        return {x,console().footer().y-50,p.x+p.w*int(i+1)/6-x,46};
+        const auto p=console().telemetry();const int x=p.x+p.w*int(i)/6;
+        return {x,p.y,p.x+p.w*int(i+1)/6-x,p.h};
     }
     bool sparse_graph_labels()const noexcept{return graph_panel().w<720||graph().bottom-graph().top<222;}
     StudioRect inspector()const noexcept{

@@ -8,13 +8,15 @@ enum class PeakGrid { dense, interactive };
 // sampled local maxima; it is an estimate, not a certified global bound.
 template<class Evaluate>
 bool refined_response_peak(double nyquist,Evaluate evaluate,double& out,
-                           PeakGrid grid=PeakGrid::dense,std::span<const double> centres={}) noexcept {
+                           PeakGrid grid=PeakGrid::dense,std::span<const double> centres={},
+                           double* peak_hz=nullptr) noexcept {
     if(!std::isfinite(nyquist)||nyquist<22050||nyquist>96000)return false;
-    double peak=0;
+    double peak=0,frequency=0;
     auto sample=[&](double hz,double& db){
         db=evaluate(hz);
         if(!std::isfinite(db))return false;
-        peak=std::max(peak,db);return true;
+        if(db>peak){peak=db;frequency=hz;}
+        return true;
     };
     auto refine=[&](double lo,double hi){
         constexpr double ratio=.6180339887498948482;
@@ -57,6 +59,8 @@ bool refined_response_peak(double nyquist,Evaluate evaluate,double& out,
             if(!advance(20*std::pow(nyquist/20.,double(i)/4096)))return false;
     }
     double endpoint=0;if(!sample(nyquist,endpoint))return false;
-    out=peak;return true;
+    out=peak;
+    if(peak_hz)*peak_hz=frequency;
+    return true;
 }
 }

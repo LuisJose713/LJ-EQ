@@ -154,6 +154,20 @@ ganancia conjunta del EQ y el preamplificador debajo de la gráfica. Esta
 lectura muestra la respuesta de los filtros. El nivel de la música aparece
 en los medidores. La vista de solo curva y puntos conserva su diseño limpio.
 
+Si al realzar una banda baja el volumen general, abre Herramientas >
+LJ Intelligence · Analizar perfil. El informe muestra qué bandas aportan
+más al realce combinado en su frecuencia máxima y cuánta atenuación añade
+la protección. El preamp efectivo incluye esa atenuación. La curva mantiene
+los ajustes del editor. En la ruta por cable, «Auto» indica el descuento en
+dB una vez que el motor ha procesado el cambio.
+
+Guarda la referencia A, edita B y abre Herramientas > A/B · Estimar
+compensación de nivel. El informe compara las dos curvas con y sin la
+protección automática de la ruta por cable o del perfil APO externo.
+Estima la energía con ruido rosa entre 20 Hz y 20 kHz. La diferencia real
+depende de la música. Solo sugiere bajar el perfil de mayor nivel cuando
+el preamp lo permite. La comparación no cambia los ajustes.
+
 Al arrastrar un punto verás su frecuencia y ganancia junto al cursor.
 En todas las vistas, arrastra hacia arriba o abajo para cambiar la ganancia.
 El movimiento lateral se ignora. Para afinar la frecuencia sin cambiar la

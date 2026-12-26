@@ -11,7 +11,8 @@ struct Headroom { double peak_db=0,preamp_db=0; bool limited=false; };
 // Control thread. Ignore preamp, keep only non-identity stages. With at
 // most 31 filters of +/-24 dB the product of power ratios fits in double.
 // One logarithm per frequency, even for a full bank.
-inline bool eq_peak_db(const ljeq_settings_v1& settings,unsigned rate,PeakGrid grid,double& peak) noexcept {
+inline bool eq_peak_db(const ljeq_settings_v1& settings,unsigned rate,PeakGrid grid,double& peak,
+                       double* peak_hz=nullptr) noexcept {
     Prepared p{};
     if(settings.bypass||!EditorModel::coefficients(settings,rate,p))return false;
     std::array<double,LJEQ_MAX_BANDS> centres{};
@@ -21,7 +22,7 @@ inline bool eq_peak_db(const ljeq_settings_v1& settings,unsigned rate,PeakGrid g
         centres[count]=settings.bands[i].hz;
         p.stages[count++]=p.stages[i];
     }
-    if(!count){peak=0;return true;}
+    if(!count){peak=0;if(peak_hz)*peak_hz=0;return true;}
     std::sort(centres.begin(),centres.begin()+count);
     const auto sample=[&](double hz){
         const auto point=ResponsePoint::at(2*std::numbers::pi*hz/rate);
@@ -37,7 +38,7 @@ inline bool eq_peak_db(const ljeq_settings_v1& settings,unsigned rate,PeakGrid g
         }
         return power>0?10*std::log10(power):std::numeric_limits<double>::quiet_NaN();
     };
-    return refined_response_peak(rate*.5,sample,peak,grid,{centres.data(),count});
+    return refined_response_peak(rate*.5,sample,peak,grid,{centres.data(),count},peak_hz);
 }
 
 inline bool estimate_headroom(const ljeq_settings_v1& settings,unsigned rate,Headroom& out,

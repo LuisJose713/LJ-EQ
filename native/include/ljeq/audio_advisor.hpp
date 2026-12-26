@@ -1,9 +1,36 @@
 #pragma once
-#include <ljeq/api.h>
+#include <ljeq/headroom.hpp>
 #include <algorithm>
 #include <cmath>
 #include <span>
 namespace ljeq {
+// Rank the three largest positive contributions at the combined peak.
+// Evaluate every original slot at that same frequency, including cuts.
+// Run only on explicit analysis, never on paint or in the audio callback.
+struct PeakContributions {
+    struct Band {unsigned index=0;double db=0;};
+    std::array<Band,3> strongest{};
+    double hz=0,peak_db=0,other_db=0;
+};
+inline bool peak_contributions(const ljeq_settings_v1& s,unsigned rate,PeakContributions& out) noexcept {
+    PeakContributions next{};
+    if(!eq_peak_db(s,rate,PeakGrid::interactive,next.peak_db,&next.hz))return false;
+    if(next.peak_db<.05){out=next;return true;}
+    Prepared p{};
+    if(!EditorModel::coefficients(s,rate,p))return false;
+    const auto point=ResponsePoint::at(2*std::numbers::pi*next.hz/rate);
+    for(unsigned i=0;i<p.count;++i){
+        if(p.stages[i]==Coeff{})continue;
+        ResponseValue v{};
+        if(!evaluate_biquad(p.stages[i],point,false,v))return false;
+        if(v.db<.05)continue;
+        PeakContributions::Band item{i,v.db};
+        for(auto& slot:next.strongest)if(item.db>slot.db)std::swap(item,slot);
+    }
+    next.other_db=next.peak_db;
+    for(const auto& slot:next.strongest)next.other_db-=slot.db;
+    out=next;return true;
+}
 // UI-only deterministic advisor. Input peak is the existing static EQ estimate
 // without preamp; never interpret it as measured output or true peak.
 struct AdvisorBand { double hz=0, gain_db=0; bool enabled=false; };

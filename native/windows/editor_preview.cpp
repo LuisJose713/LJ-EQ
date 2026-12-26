@@ -1845,6 +1845,13 @@ COLORREF response_summary(const App& a,wchar_t (&label)[96]){
     const auto& r=a.curve_readout;
     if(a.model.draft().bypass){wcscpy_s(label,L"BYPASS · EQ omitido");return muted;}
     if(!a.curve_valid||!r.valid){wcscpy_s(label,L"Curva no disponible");return muted;}
+    // Only show a live trim once this revision has processed audio.
+    // External configuration writes alone cannot confirm playback.
+    if(a.live.active()&&!a.live.edit_rejected()&&a.live.attenuation_db()>=.05&&
+       a.live.requested()!=0&&a.live.processed()==a.live.requested()){
+        swprintf_s(label,L"EQ %+.1f dB · Auto −%.1f dB",r.peak_db,a.live.attenuation_db());
+        return r.limited?palette::warning:accent;
+    }
     if(r.limited)swprintf_s(label,L"Máx. EQ %+.1f dB · Reduce realces",r.peak_db);
     else if(r.hz>0){
         wchar_t hz[32]{};frequency_label(hz,r.hz);
@@ -3972,13 +3979,37 @@ void show_audio_advice(HWND hwnd,const App& a){
         studio_ui::message(hwnd,L"LJ Intelligence",L"No hay datos válidos para recomendar ajustes.");return;
     }
     wchar_t line[256]{};
-    swprintf_s(line,L"Pico teórico del EQ: %+.1f dB\nPreamp actual: %+.1f dB\nPreamp sugerido: %+.1f dB\n",report.eq_peak_db,report.current_preamp_db,report.recommended_preamp_db);
-    std::wstring body=line;
-    if(report.strongest_boost_db>0){
-        swprintf_s(line,L"\nMayor realce configurado: %.0f Hz (%+.1f dB).\n",report.strongest_boost_hz,report.strongest_boost_db);body+=line;
+    ljeq::PeakContributions peak{};
+    if(!ljeq::peak_contributions(settings,a.live_rate,peak)){
+        studio_ui::message(hwnd,L"LJ Intelligence",L"No se pudo calcular el aporte de las bandas.");return;
     }
-    if(report.margin_limited)body+=L"\nMargen estimado insuficiente incluso a -24 dB; reduce los realces.";
-    body+=L"\n\nAnálisis estático del perfil, no de la canción ni del pico real. No incluye dinámica, acústica ni nivel de salida. No se aplicó ningún cambio.";
+    const auto trim=ljeq::playback_attenuation(advanced(a),a.live_rate);
+    swprintf_s(line,L"Preamp actual %+.1f dB   ·   Sugerido %+.1f dB\r\n",
+               report.current_preamp_db,report.recommended_preamp_db);
+    std::wstring body=line;
+    if(peak.peak_db>=.05){
+        swprintf_s(line,L"Realce combinado %+.1f dB a %.1f Hz (%u Hz de muestreo)\r\n",
+                   peak.peak_db,peak.hz,a.live_rate);
+        body+=line;
+        if(peak.strongest[0].db>0)body+=L"Mayores aportes en esa frecuencia\r\n";
+        for(const auto& band:peak.strongest){
+            if(band.db<=0)break;
+            swprintf_s(line,L"  Banda %02u   ·   %.1f Hz   ·   %+.1f dB\r\n",
+                       band.index+1,settings.bands[band.index].hz,band.db);
+            body+=line;
+        }
+        if(std::abs(peak.other_db)>=.05){
+            swprintf_s(line,L"  Resto de las bandas   ·   %+.1f dB\r\n",peak.other_db);body+=line;
+        }
+        if(peak.strongest[1].db>0&&trim>=1.)
+            body+=L"Para recuperar nivel, prueba a reducir uno de esos realces y compara A/B.\r\n";
+    }else body+=L"Sin realces combinados apreciables.\r\n";
+    swprintf_s(line,L"\r\nCon protección automática del cable o perfil APO externo\r\n"
+                   L"Atenuación adicional %.1f dB   ·   Preamp efectivo %+.1f dB\r\n",
+                   trim,settings.preamp_db-trim);
+    body+=line;
+    if(report.margin_limited)body+=L"El preamp manual por sí solo no cubre el realce.\r\n";
+    body+=L"El preamp sugerido contempla varias tasas de muestreo. Estimación estática, sin medir la música ni cambiar el perfil.";
     studio_ui::message(hwnd,L"LJ Intelligence",body.c_str());
 }
 void audio_diagnostic(HWND hwnd,App& a){
@@ -4873,14 +4904,24 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             reference.second=saved.active?saved.settings:saved.other;
             reference.dynamic=saved.dynamic;
             ljeq::ABLevel report{};
-            if(!ljeq::estimate_ab_profiles(reference,advanced(*a),a->live_rate,report)){
+            if(!ljeq::estimate_ab_profiles(reference,advanced(*a),a->live_rate,report,a->editing_a)){
                 studio_ui::message(hwnd,L"A/B · Nivel estimado",L"Requiere dos perfiles estéreo enlazados, EQ activo, controles estéreo neutros y sin dinámica activa. No se cambió ningún ajuste.");return 0;
             }
             wchar_t line[320]{};
-            swprintf_s(line,L"Diferencia B - A: %+.2f dB\nPreamp sugerido A: %+.2f dB\nPreamp sugerido B: %+.2f dB\n",report.b_db-report.a_db,report.a_preamp,report.b_preamp);
+            const double delta=report.b_db-report.a_db;
+            swprintf_s(line,L"Diferencia B − A con protección   %+.2f dB\r\n"
+                           L"Sin protección   %+.2f dB\r\n"
+                           L"Atenuación automática   A %.2f dB   ·   B %.2f dB\r\n\r\n",
+                       delta,delta+report.b_trim-report.a_trim,report.a_trim,report.b_trim);
             std::wstring body=line;
-            if(!report.feasible)body+=L"\nFuera del rango de preamp: no aplicar estos valores.";
-            body+=L"\nEstimación de energía con ruido rosa (20 Hz–20 kHz), no medición LUFS. No cambia el volumen ni las referencias.";
+            if(std::abs(delta)<.01)body+=L"Los niveles estimados ya coinciden.";
+            else if(report.feasible){
+                swprintf_s(line,L"Para igualar con protección, baja el preamp de %ls a %.2f dB.",
+                           delta>0?L"B":L"A",delta>0?report.b_preamp:report.a_preamp);
+                body+=line;
+            }else body+=L"El rango del preamp no permite igualar bajando solo el perfil más fuerte.";
+            body+=L"\r\n\r\nModelo de ruido rosa de 20 Hz a 20 kHz para cable o perfil APO externo. "
+                  L"El cálculo excluye el limitador y la sonoridad de la canción. No se cambió ningún perfil.";
             studio_ui::message(hwnd,L"A/B · Nivel estimado",body.c_str());return 0;
         }
         if(id==advisor_visibility_cmd&&lp==0){

@@ -1036,6 +1036,21 @@ bool test(GetFactory get){
     APO_CONNECTION_PROPERTY* inputs[]={&in};APO_CONNECTION_PROPERTY* outputs[]={&out};
     rt->APOProcess(1,inputs,1,outputs);
     ok=ok&&out.u32ValidFrameCount==480&&out.u32BufferFlags==BUFFER_VALID&&x==y;
+    // Exercise the SDK V2 layout on the actual COM callback, including
+    // independent versions on each side. A stale result cannot pass.
+    for(unsigned mask:{1u,2u,3u}){
+        APO_CONNECTION_PROPERTY_V2 vi{},vo{};
+        vi.property=in;vo.property=out;
+        vi.property.u32Signature=vo.property.u32Signature=APO_CONNECTION_PROPERTY_V2_SIGNATURE;
+        vi.u64QPCTime=123456789;vo.u64QPCTime=987654321;
+        auto* src=(mask&1)?&vi.property:&in;
+        auto* dst=(mask&2)?&vo.property:&out;
+        dst->u32BufferFlags=BUFFER_INVALID;dst->u32ValidFrameCount=0;
+        y.fill(1.f);
+        rt->APOProcess(1,&src,1,&dst);
+        ok=ok&&dst->u32ValidFrameCount==480&&dst->u32BufferFlags==BUFFER_VALID&&x==y&&
+            vi.u64QPCTime==123456789&&vo.u64QPCTime==987654321;
+    }
     in.u32BufferFlags=BUFFER_SILENT;in.pBuffer=0;
     rt->APOProcess(1,inputs,1,outputs);
     ok=ok&&out.u32BufferFlags==BUFFER_SILENT&&out.u32ValidFrameCount==480;

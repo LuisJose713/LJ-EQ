@@ -374,7 +374,7 @@ public:
         });
     }
     void STDMETHODCALLTYPE APOProcess(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) override {
-        // Adapter returns invalid/zero output for an unlocked host with valid v1 descriptors.
+        // Adapter returns invalid/zero output for an unlocked host with recognized connection properties.
         const ScopedRealtimeFloatMode float_mode;
         adapter.process(ni,in,no,out);
     }

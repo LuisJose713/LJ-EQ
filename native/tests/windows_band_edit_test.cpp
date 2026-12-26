@@ -342,16 +342,33 @@ void check_audio_commands(HWND owner){
     SendMessageW(owner,WM_COMMAND,6370,0);bass_selection(0);
     check(value(GetDlgItem(owner,103))==before_hz&&value(GetDlgItem(owner,104))==before_db&&
           value(GetDlgItem(owner,108))==before_preamp,"adaptive bass preserves the static EQ and preamp");
-    UINT effects=0,space=0;
+    UINT effects=0,fx_bypass=0;
+    HMENU space=nullptr;
     for(int i=0;i<GetMenuItemCount(audio);++i){
         wchar_t text[128]{};
         GetMenuStringW(audio,i,text,128,MF_BYPOSITION);
-        if(std::wstring_view(text).starts_with(L"Espacio para"))space=GetMenuItemID(audio,i);
+        if(std::wstring_view(text).starts_with(L"Espacio para"))space=GetSubMenu(audio,i);
+        if(std::wstring_view(text).starts_with(L"Bypass de efectos"))fx_bypass=GetMenuItemID(audio,i);
         if(std::wstring_view(text).starts_with(L"Bass Boost"))effects=GetMenuItemID(audio,i);
     }
-    check(space&&space!=UINT(-1)&&space!=effects&&space!=studio_ui::exit_studio,"separate room menu command");
-    SendMessageW(owner,WM_COMMAND,space,0);
-    check(IsWindow(owner)&&IsWindowEnabled(owner),"room without active cable preserves editor");
+    check(space&&GetMenuItemCount(space)==4,"four headphone space choices under Audio");
+    check(fx_bypass==6347&&fx_bypass!=effects&&fx_bypass!=studio_ui::exit_studio,"effects bypass has a distinct command");
+    SendMessageW(owner,WM_COMMAND,fx_bypass,0);
+    SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(audio),0);
+    check(!(GetMenuState(audio,fx_bypass,MF_BYCOMMAND)&MF_CHECKED),"no effects bypass without native control");
+    for(unsigned i=0;i<4;++i){
+        const auto command=GetMenuItemID(space,i);
+        check(command==6392+i&&command!=effects&&command!=studio_ui::exit_studio,"distinct headphone mix commands");
+        SendMessageW(owner,WM_COMMAND,command,0);
+        SendMessageW(owner,WM_INITMENUPOPUP,reinterpret_cast<WPARAM>(space),0);
+        for(unsigned j=0;j<4;++j){
+            const auto state=GetMenuState(space,6392+j,MF_BYCOMMAND);
+            check(state!=UINT(-1)&&bool(state&MF_CHECKED)==(j==0),"offline room stays off");
+        }
+        check(IsWindow(owner)&&IsWindowEnabled(owner)&&value(GetDlgItem(owner,103))==before_hz&&
+              value(GetDlgItem(owner,104))==before_db&&value(GetDlgItem(owner,108))==before_preamp,
+              "unavailable native commands preserve the editor and curve");
+    }
     check(effects&&effects!=UINT(-1)&&effects!=studio_ui::exit_studio,"effects cannot exit Studio");
     for(bool sidebar:{false,true}){
         effect_opened=false;

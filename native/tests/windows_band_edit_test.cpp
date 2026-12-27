@@ -224,9 +224,11 @@ void check_resize_background(HWND window,std::initializer_list<int> ids={6490,64
         check(covered,"trackbar repaints the white surface during live resize");
     }
 }
-// Start with a white off-screen target, including the last physical row
-// and column. Reuse the same painting path that draws the inspector on screen.
-void check_resize_fields(HWND window){
+enum class FieldUpdate { full, clean, partial };
+// The print target is independent of the window's pending screen repaint.
+// Compare the actual regions, including when a wide layout clips a child.
+void check_resize_fields(HWND window,FieldUpdate update){
+    bool saw_pending=false;
     for(int id:{100,102,113,103,104,105,106,108}){
         auto h=GetDlgItem(window,id);
         check(h!=nullptr,"resize field exists");
@@ -244,19 +246,46 @@ void check_resize_fields(HWND window){
         const auto handled=SendMessageW(h,WM_ERASEBKGND,reinterpret_cast<WPARAM>(dc),0);
         const auto retained=GetPixel(dc,1,1)==RGB(0,0,0);
         PatBlt(dc,0,0,r.right,r.bottom,WHITENESS);
-        SetTextColor(dc,RGB(1,2,3));SetBkColor(dc,RGB(4,5,6));
-        InvalidateRect(h,nullptr,FALSE);
+        const bool colors_set=SetTextColor(dc,RGB(1,2,3))!=CLR_INVALID&&SetBkColor(dc,RGB(4,5,6))!=CLR_INVALID;
+        const auto text_color=GetTextColor(dc),background=GetBkColor(dc);
+        const RECT strip{0,0,2,r.bottom};
+        const bool prepared=update==FieldUpdate::clean?ValidateRect(h,nullptr):
+            InvalidateRect(h,update==FieldUpdate::partial?&strip:nullptr,FALSE);
+        auto pending=CreateRectRgn(0,0,0,0),remaining=CreateRectRgn(0,0,0,0);
+        const int initial=pending?GetUpdateRgn(h,pending,FALSE):ERROR;
         SendMessageW(h,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
-        const bool preserved=GetTextColor(dc)==RGB(1,2,3)&&GetBkColor(dc)==RGB(4,5,6)&&GetUpdateRect(h,nullptr,FALSE);
+        const int final_region=remaining?GetUpdateRgn(h,remaining,FALSE):ERROR;
+        const bool same_region=initial!=ERROR&&final_region!=ERROR&&EqualRgn(pending,remaining);
+        const bool same_text_color=GetTextColor(dc)==text_color;
+        const bool same_background=GetBkColor(dc)==background;
+        if(pending)DeleteObject(pending);
+        if(remaining)DeleteObject(remaining);
+        if(initial==SIMPLEREGION||initial==COMPLEXREGION)saw_pending=true;
         bool covered=true;
         for(LONG y:{0L,r.bottom/2,r.bottom-1})for(LONG x:{0L,r.right/2,r.right-1}){
             const auto pixel=GetPixel(dc,x,y);
             if(pixel==CLR_INVALID||pixel==RGB(255,255,255))covered=false;
         }
         SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);ReleaseDC(h,screen);
-        check(handled&&retained&&covered,"inspector field keeps the old frame and fully paints the next one");
-        check(preserved&&before==value(h),"printing preserves DC, update region and editable text");
+        const auto check_field=[&](bool ok,const char* reason){
+            if(ok)return;
+            RECT client{};GetClientRect(window,&client);
+            std::cerr<<"[editor] WM_PRINTCLIENT control="<<id<<" dpi="<<GetDpiForWindow(h)
+                     <<" editor="<<client.right<<"x"<<client.bottom<<" field="<<r.right<<"x"<<r.bottom
+                     <<" update="<<(update==FieldUpdate::full?"full":update==FieldUpdate::partial?"partial":"clean")
+                     <<" region="<<initial<<" -> "<<final_region<<'\n';
+            throw std::runtime_error(reason);
+        };
+        check_field(colors_set&&text_color!=CLR_INVALID&&background!=CLR_INVALID,"prepare field paint colors");
+        check_field(prepared&&initial!=ERROR&&final_region!=ERROR,"prepare and read field update regions");
+        if(update==FieldUpdate::clean)check_field(initial==NULLREGION,"start with a clean field");
+        check_field(handled&&retained&&covered,"inspector field keeps the old frame and fully paints the next one");
+        check_field(same_text_color,"printing changed the caller's text color");
+        check_field(same_background,"printing changed the caller's background color");
+        check_field(same_region,"printing changed the pending repaint region");
+        check_field(before==value(h),"printing changed the editable field text");
     }
+    if(update==FieldUpdate::partial)check(saw_pending,"exercise printing with a pending repaint");
 }
 void check_panel_bounds(HWND panel){
     RECT client{};
@@ -1074,13 +1103,16 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
             resized=resized&&SetWindowPos(window,nullptr,0,0,wide_bounds.right-wide_bounds.left+dpi.px(offset),
                 wide_bounds.bottom-wide_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
             check_resize_background(window);
-            if(!high_contrast)check_resize_fields(window);
+            if(!high_contrast)check_resize_fields(window,FieldUpdate::full);
         }
         SendMessageW(window,WM_EXITSIZEMOVE,0,0);
         check(GetFocus()==hz&&SendMessageW(hz,EM_GETSEL,0,0)==selection&&value(hz)==prior_hz,
               "wide resize preserves native selection and field text");
         SetFocus(window);
-        if(!high_contrast)check_resize_fields(window);
+        if(!high_contrast){
+            check_resize_fields(window,FieldUpdate::clean);
+            check_resize_fields(window,FieldUpdate::partial);
+        }
         RemoveWindowSubclass(window,allow_console_size,1);
         RECT wide_client{};
         check(resized&&GetClientRect(window,&wide_client),"redimensionar consola");

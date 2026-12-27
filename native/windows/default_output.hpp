@@ -1,5 +1,5 @@
 #pragma once
-#include "live_route.hpp"
+#include "render_outputs.hpp"
 #include <ljeq/system_profile.hpp>
 #include <filesystem>
 #include <ljeq/effect_registry.hpp>
@@ -56,6 +56,7 @@ struct DefaultReading {
     unsigned rate=0,channels=0;
     HRESULT status=E_PENDING;
     bool cable=false,endpoint_ready=false;
+    bool alternate=false; // A per-app output is eligible for metering only.
     EndpointEffect effect=EndpointEffect::unknown;
     ljeq::deployment::NativePresence native=ljeq::deployment::NativePresence::unknown;
     bool isolated_native=false;
@@ -74,7 +75,7 @@ struct DefaultReading {
     }
     // Optional loopback status is deliberately independent of playback.
     bool native_trial_possible() const noexcept {
-        return endpoint_ready&&!cable&&matches_render_guid()&&
+        return endpoint_ready&&!alternate&&!cable&&matches_render_guid()&&
             ljeq::deployment::output_format(rate,channels).supported()&&
             native==ljeq::deployment::NativePresence::present&&isolated_native&&effect==EndpointEffect::enabled;
     }
@@ -90,23 +91,13 @@ struct NativeScanBinding {
     bool ready=false,cable=false,isolated=false;
     NativeScanBinding()=default;
     explicit NativeScanBinding(const DefaultReading& m):
-        id(m.id),guid(m.guid),rate(m.rate),channels(m.channels),effect(m.effect),native(m.native),
+        id(m.alternate?L"":m.id),guid(m.guid),rate(m.rate),channels(m.channels),effect(m.effect),native(m.native),
         ready(m.endpoint_ready),cable(m.cable),isolated(m.isolated_native){}
     bool matches(const DefaultReading& m) const noexcept {
-        return !id.empty()&&id==m.id&&guid==m.guid&&rate==m.rate&&channels==m.channels&&
+        return !m.alternate&&!id.empty()&&id==m.id&&guid==m.guid&&rate==m.rate&&channels==m.channels&&
             effect==m.effect&&native==m.native&&ready==m.endpoint_ready&&cable==m.cable&&isolated==m.isolated_native;
     }
 };
-inline HRESULT default_render_id(IMMDeviceEnumerator* enumerator,std::wstring& id){
-    live_detail::ComPtr<IMMDevice> endpoint;
-    auto hr=enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,endpoint.GetAddressOf());
-    if(hr!=S_OK||!endpoint)hr=enumerator->GetDefaultAudioEndpoint(eRender,eConsole,endpoint.ReleaseAndGetAddressOf());
-    if(hr!=S_OK||!endpoint)return FAILED(hr)?hr:E_UNEXPECTED;
-    LPWSTR raw=nullptr;hr=endpoint->GetId(&raw);
-    std::unique_ptr<wchar_t,live_detail::TaskFree> value(raw);
-    if(hr!=S_OK||!raw||!*raw)return FAILED(hr)?hr:E_UNEXPECTED;
-    id=raw;return S_OK;
-}
 inline std::string playback_guid(IMMDevice* device){
     live_detail::ComPtr<IPropertyStore> properties;
     if(FAILED(device->OpenPropertyStore(STGM_READ,properties.GetAddressOf())))return {};
@@ -125,12 +116,51 @@ class DefaultOutput {
     std::mutex mutex;
     DefaultReading latest;
     std::jthread worker;
-    std::atomic<bool> active{false},analysis_enabled{true};
+    std::atomic<bool> active{false},analysis_enabled{true},default_only{false};
+    using Inventory=ljeq::outputs::Inventory;
+    std::atomic<std::shared_ptr<const Inventory>> available;
+    // Separate from both the WASAPI packet loop and the UI dispatcher.
+    // Publish only immutable changes. No COM object crosses apartments.
+    void discover(std::stop_token token){
+        live_detail::Apartment apartment;
+        live_detail::StopSignal stop(token);
+        if(FAILED(apartment.hr)||!stop.get())return;
+        render_outputs::Scanner scanner(true);
+        ljeq::outputs::FollowPlayback follow;
+        std::shared_ptr<const Inventory> previous;
+        while(!token.stop_requested()){
+            const auto now=GetTickCount64();
+            auto list=scanner.read(now);
+            follow.update(list,now);
+            if(!previous||*previous!=list){
+                previous=std::make_shared<const Inventory>(std::move(list));
+                available.store(previous);
+            }
+            if(WaitForSingleObject(stop.get(),analysis_enabled.load()?200:500)!=WAIT_TIMEOUT)break;
+        }
+    }
+    HRESULT target(IMMDeviceEnumerator* enumerator,std::wstring& id,bool& alternate) const {
+        alternate=false;
+        const auto hr=render_outputs::default_id(enumerator,id);
+        if(default_only.load())return hr;
+        const auto list=available.load();
+        // Never use an inventory gathered for a different default device.
+        if(list&&!list->partial&&list->primary==id&&!list->selected.empty()&&list->selected!=id&&
+           (hr==S_OK||hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))&&list->find(list->selected)){
+            id=list->selected;alternate=true;return S_OK;
+        }
+        return hr;
+    }
+    bool still_current(IMMDeviceEnumerator* enumerator,const DefaultReading& info) const {
+        std::wstring id;bool alternate=false;
+        return target(enumerator,id,alternate)==S_OK&&id==info.id&&alternate==info.alternate;
+    }
     void publish(const DefaultReading& value){std::lock_guard lock(mutex);latest=value;}
     HRESULT capture(IMMDeviceEnumerator* enumerator,DefaultReading& info,std::stop_token token){
         using namespace live_detail;
         Stream stream;
         auto hr=inspect(enumerator,info.id.c_str(),eRender,stream);
+        if(!still_current(enumerator,info))return S_FALSE;
         info.name=stream.info.name;
         if(!stream.device)return hr;
         info.guid=playback_guid(stream.device.Get());
@@ -162,8 +192,7 @@ class DefaultOutput {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 const auto now=GetTickCount64();
                 if(now-last_device>=500){
-                    std::wstring current;
-                    if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
+                    if(!still_current(enumerator,info))return S_FALSE;
                     last_device=now;
                 }
                 if(now-last_effect>=3000){
@@ -198,8 +227,7 @@ class DefaultOutput {
             if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
             const auto now=GetTickCount64();
             if(now-last_check>=400){
-                std::wstring current;
-                if(FAILED(default_render_id(enumerator,current))||current!=info.id)return S_FALSE;
+                if(!still_current(enumerator,info))return S_FALSE;
                 last_check=now;
             }
             if(now-last_effect>=3000){info.refresh_effects();last_effect=now;}
@@ -239,19 +267,22 @@ class DefaultOutput {
         DefaultReading setup;
         setup.status=FAILED(apartment.hr)?apartment.hr:CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(enumerator.GetAddressOf()));
         if(setup.status!=S_OK||!enumerator){if(SUCCEEDED(setup.status))setup.status=E_UNEXPECTED;publish(setup);return;}
+        std::jthread inventory;
+        try{
+            inventory=std::jthread([this](std::stop_token stop){
+                try{discover(stop);}catch(...){available.store(nullptr);}
+            });
+        }catch(const std::system_error&){/* The normal Windows default remains usable. */}
         ljeq::MonitorRetry retry;
         while(!token.stop_requested()){
             const auto started=GetTickCount64();
             DefaultReading current;
-            auto hr=default_render_id(enumerator.Get(),current.id);
+            auto hr=target(enumerator.Get(),current.id,current.alternate);
             if(SUCCEEDED(hr))hr=capture(enumerator.Get(),current,token);
             if(token.stop_requested())break;
             // A failed capture may still describe a usable endpoint, but
             // never publish its inventory after the default device changed.
-            if(hr!=S_FALSE&&!current.id.empty()){
-                std::wstring actual;
-                if(default_render_id(enumerator.Get(),actual)!=S_OK||actual!=current.id)hr=S_FALSE;
-            }
+            if(hr!=S_FALSE&&!current.id.empty()&&!still_current(enumerator.Get(),current))hr=S_FALSE;
             if(hr==S_FALSE)current={};
             current.audio={};current.status=hr==S_FALSE?E_PENDING:hr;
             publish(current);
@@ -269,12 +300,15 @@ public:
     bool start(){
         if(active.load(std::memory_order_acquire))return true;
         if(worker.joinable())worker.join();
+        available.store(nullptr);
         active.store(true,std::memory_order_release);
         try{worker=std::jthread([this](std::stop_token t){try{run(t);}catch(...){DefaultReading failed;failed.status=E_FAIL;publish(failed);}active.store(false,std::memory_order_release);});}
         catch(const std::system_error&){active.store(false,std::memory_order_release);return false;}
         return true;
     }
-    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}publish({});}
+    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}available.store(nullptr);publish({});}
+    void pin_default(bool pinned) noexcept {default_only.store(pinned);}
+    std::shared_ptr<const Inventory> outputs()const noexcept{return available.load();}
     void set_analysis_enabled(bool enabled)noexcept{analysis_enabled.store(enabled,std::memory_order_release);}
     bool running()const noexcept{return active.load(std::memory_order_acquire);}
     DefaultReading read(){std::lock_guard lock(mutex);return latest;}

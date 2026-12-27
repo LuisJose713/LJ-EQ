@@ -35,6 +35,12 @@ El script compila Studio, ejecuta las pruebas y genera el instalador personal si
 
 ## Audio de Windows con LJ-EQ Native
 
+**Detección automática de salidas.** Al abrirse en cada PC, Studio consulta las salidas de reproducción disponibles. Actualiza la lista al conectar, desconectar o cambiar un dispositivo. La barra inferior muestra la salida que mide Studio. En **Audio → Ruta de audio** puedes ver todas las salidas, cuál es la predeterminada de Windows y cuáles tienen señal. El resumen de la comprobación previa del instalador también muestra la lista.
+
+Si una aplicación reproduce en otra salida, el monitor sigue la señal estable. Si varias tienen señal, da prioridad a la predeterminada cuando está entre ellas. Tras una pausa prolongada vuelve a la predeterminada. Si Windows no proporciona un medidor, **Sesión activa** indica que una aplicación abrió una sesión de reproducción. Una sesión puede estar en silencio. El tipo de conector depende de los datos del controlador, especialmente cuando el equipo comparte un conector entre altavoces y audífonos.
+
+La detección respeta el volumen y las rutas de Windows. El control del APO sigue ligado a la salida predeterminada verificada. Durante la prueba nativa, el monitor permanece en esa salida y la lista sigue mostrando la actividad de las demás.
+
 Studio y Setup ya no instalan, enlazan ni controlan VB-CABLE o Equalizer APO. Tampoco eliminan controladores o perfiles compartidos de una instalación anterior. Si Windows sigue enviando música a CABLE Input, selecciona tus audífonos o altavoces a volumen bajo antes de cerrar la versión anterior. Verifica también la salida que usa cada aplicación.
 
 **La instalación del editor por sí sola no ecualiza Windows.** Se necesita el APO propio firmado y registrado en la salida física. Abre **Audio → Ruta de audio**. Si el APO no está disponible, Studio permite editar perfiles, medir la mezcla y probar el DSP en memoria. Conserva la versión anterior hasta verificar la reproducción.

@@ -567,6 +567,7 @@ struct App {
     ULONGLONG next_update_check=0,next_monitor_retry=0;
     unsigned live_rate=48000;
     std::wstring display_output;
+    bool output_signal=false,output_phones=false;
     unsigned display_rate=0;
     ljeq::StudioSession::Reading reading{};
     std::array<float,test_frames*2> signal_in{},signal_out{};
@@ -2067,11 +2068,17 @@ void paint_console(const App& a,const ljeq::StudioLayout& layout,Box box,Label l
         }
     }
     const auto pre=c.preamp(),output=c.output(),route=c.route();
-    const auto indicator=muted;
-    // A speaker silhouette identifies the output independently of the device name.
-    box(route.x+1,f.y+16,4,6,indicator);
-    for(int i=0;i<5;++i)box(route.x+5+i,f.y+16-i,1,6+2*i,indicator);
-    box(route.x+12,f.y+16,2,6,indicator);
+    const auto indicator=a.output_signal&&!a.session.running()?accent:muted;
+    if(a.output_phones&&!a.session.running()){
+        box(route.x+4,f.y+12,8,2,indicator);
+        for(int x:{route.x+2,route.x+12}){
+            box(x,f.y+14,2,6,indicator);box(x-1,f.y+18,4,7,indicator);
+        }
+    }else{
+        box(route.x+1,f.y+16,4,6,indicator);
+        for(int i=0;i<5;++i)box(route.x+5+i,f.y+16-i,1,6+2*i,indicator);
+        box(route.x+12,f.y+16,2,6,indicator);
+    }
     label(output_label(a),output.x+22,output.y,output.w-26,output.h,
           fg,output.w>=348?F::body:F::caption,false);
 
@@ -3186,7 +3193,9 @@ void device_profile_command(HWND hwnd,App& a,bool save){
 void start_default(App& a){
     if(!a.background_services||a.session.running()||GetTickCount64()<a.startup_deadline)return;
     a.monitor.set_analysis_enabled(!a.minimized);
+    a.monitor.pin_default(a.native_lab);
     if(a.monitor.running())return;
+    a.output_signal=a.output_phones=false;
     a.output_native=ljeq::deployment::NativePresence::unknown;
     a.output_id.clear();a.output_guid.clear();a.output_channels=0;a.system_dirty=true;
     a.monitor_label=L"Buscando salida";a.display_output.clear();a.display_rate=0;
@@ -3199,6 +3208,10 @@ bool pause_default(HWND hwnd,App& a){
     }
     cancel_audio_probe(a);cancel_solo(a);
     clear_spectrum_hold(hwnd,a);a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
+}
+std::wstring output_summary(const App& a,std::wstring_view monitored){
+    const auto list=a.monitor.outputs();
+    return list?ljeq::outputs::summary(*list,monitored):L"Buscando salidas de Windows…";
 }
 #ifdef LJEQ_NATIVE_PREFLIGHT
 // One bounded outstanding scan, with no HWND or App pointer in the worker.
@@ -3217,7 +3230,7 @@ void native_scan_tick(App& a,const studio_ui::DefaultReading& reading,bool refre
             if(!a.native_requested.matches(reading)||scan.code==5||scan.endpoint!=current||
                (scan.rate&&(scan.rate!=reading.rate||scan.channels!=reading.channels)))a.native_report.reset();
         }
-        if(current.empty())return;
+        if(current.empty()||reading.alternate)return;
         const auto now=GetTickCount64();
         if(!refresh&&a.native_requested.matches(reading)&&
            (a.native_report&&a.native_report->endpoint==current||now<a.native_retry))return;
@@ -3242,10 +3255,19 @@ void native_status_dialog(HWND hwnd,App& a){
     const auto shown=a.monitor.read();
     const auto& current=shown.id;
     native_scan_tick(a,shown);
+    const auto outputs=output_summary(a,current);
+    if(shown.alternate){
+        const auto text=outputs+L"\n\nStudio sigue esta salida para medir la señal. El control del APO solo se verifica en la salida predeterminada de Windows.";
+        studio_ui::message(hwnd,L"Ruta de audio",text.c_str(),L"Cerrar");return;
+    }
     if(a.native_report&&a.native_report->code!=5&&a.native_report->endpoint==current&&!current.empty()){
         const bool candidate=native_trial_ready(a,shown);
-        auto detail=std::wstring(native_trial_status(a,shown));
-        detail+=L"\r\nEl instalador estándar no registra el APO propio. Este diagnóstico no modifica controladores.\r\n\r\n";
+        auto detail=outputs+L"\r\n\r\n";
+        const auto guidance=ljeq::windows::setup_guidance(*a.native_report);
+        detail+=guidance.empty()?native_trial_status(a,shown):guidance;
+        detail+=L"\r\n";
+        if(!candidate)detail+=L"Puedes medir la señal y editar la curva. Studio no está enviando el perfil a esta salida.\r\n";
+        detail+=L"\r\n";
         const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,current);
         if(!stages.empty())detail+=L"Última comprobación: "+stages+L"\r\n\r\n";
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
@@ -3280,6 +3302,7 @@ void native_status_dialog(HWND hwnd,App& a){
                     studio_ui::message(hwnd,L"Motor nativo",L"No se pudo iniciar el trabajador CAPX. No se modificaron controladores.",L"Entendido");
                     a.system_dirty=true;return;
                 }
+                a.monitor.pin_default(true);
                 a.native_route=std::move(route);a.native_lab=true;a.native_lab_failed=false;
                 a.system_dirty=true;
                 set_text_if_changed(a.status,L"APO propio · prueba aislada · verificando perfil CAPX");
@@ -3293,7 +3316,7 @@ void native_status_dialog(HWND hwnd,App& a){
         const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
         if(choice==IDYES)native_scan_tick(a,a.monitor.read(),true);
     }else studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",
-        L"Analizando la salida de Windows en segundo plano. Vuelve a abrir este diagnóstico cuando esté disponible. No se han modificado los controladores.",L"Entendido");
+        (outputs+L"\n\nStudio comprueba automáticamente los cambios de salida en segundo plano.").c_str(),L"Entendido");
 }
 #endif
 void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,ULONGLONG now){
@@ -3346,6 +3369,7 @@ void monitor_tick(HWND hwnd,App& a){
         // Drop stale meter and spectrum readings during a monitor retry, even without a GUID.
         if(a.reading.running||a.spectrum_display||a.frozen_spectrum||a.display_rate||!a.display_output.empty()){
             clear_spectrum_hold(hwnd,a);a.reading={};a.display_rate=0;a.display_output.clear();
+            a.output_signal=a.output_phones=false;
             a.monitor_label=L"Sin señal";InvalidateRect(hwnd,nullptr,FALSE);
         }
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -3381,13 +3405,16 @@ void monitor_tick(HWND hwnd,App& a){
     const unsigned rate=format.graph_rate,channels=format.channels;
     const auto guid=identified&&!m.cable&&ljeq::endpoint_guid(m.guid)?m.guid:std::string{};
     const bool visual_active=a.reading.running||m.audio.running||a.spectrum_display.has_value();
-    bool visual_changed=a.display_output!=(identified?m.name:std::wstring{})||
+    const auto outputs=a.monitor.outputs();
+    const auto* device=outputs?outputs->find(m.id):nullptr;
+    const auto display=identified?(device?ljeq::outputs::compact_name(*device):m.name):std::wstring{};
+    const bool signal=device&&device->activity==ljeq::outputs::Activity::signal;
+    const bool phones=device&&(device->kind==ljeq::outputs::Kind::phones||device->kind==ljeq::outputs::Kind::headset);
+    bool visual_changed=a.display_output!=display||a.output_signal!=signal||a.output_phones!=phones||
         a.display_rate!=(identified?m.rate:0u);
     const auto previous_monitor_label=a.monitor_label;
-    // Cache only the display name and observed rate from this monitor tick.
-    // A fallback graph rate is never evidence of a connected output.
-    if(identified){if(a.display_output!=m.name)a.display_output=m.name;}
-    else a.display_output.clear();
+    a.output_signal=signal;a.output_phones=phones;
+    if(a.display_output!=display)a.display_output=display;
     a.display_rate=identified?m.rate:0;
     if(!identified)a.monitor_label=L"Sin salida identificada";
     else if(!format_known)a.monitor_label=L"EQ suspendido · formato";
@@ -3396,7 +3423,7 @@ void monitor_tick(HWND hwnd,App& a){
     else if(a.native_lab)a.monitor_label=a.native_lab_failed?L"APO propio · detenido":
         a.native_route?L"APO propio · prueba":L"APO propio · pendiente";
 #endif
-    else if(m.cable)a.monitor_label=L"Selecciona una salida física";
+    else if(m.cable)a.monitor_label=L"Salida virtual · Sin EQ";
     else if(m.native==ljeq::deployment::NativePresence::present)a.monitor_label=L"APO detectado · Sin control";
     else a.monitor_label=L"Solo medición · Sin EQ";
     visual_changed|=std::wcscmp(previous_monitor_label,a.monitor_label)!=0;
@@ -3407,7 +3434,7 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.dragging){a.dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
         cancel_audio_probe(a);cancel_solo(a);
         clear_spectrum_hold(hwnd,a);
-        if(m.id!=a.output_id&&!m.id.empty())notify_editor(hwnd,a,L"Salida de Windows detectada");
+        if(m.id!=a.output_id&&identified)notify_editor(hwnd,a,a.display_output.c_str());
         a.room_mix.reset();a.effects_bypass.reset();
         a.output_id=m.id;a.output_guid=guid;a.live_rate=rate;a.output_channels=channels;
         auto settings=a.model.draft();a.model.bind(rate,settings);a.curve_valid=false;
@@ -3472,9 +3499,11 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
     std::wstring status=L"LJ-EQ Native · Solo medición";
-    if(!m.name.empty())status+=L" · "+m.name;
+    if(device){status+=L" · ";status+=ljeq::outputs::activity_name(device->activity);}
+    if(!m.name.empty())status+=L" · "+a.display_output;
     if(!identified)status+=L" · Esperando salida de Windows";
-    else if(m.cable)status+=L" · Selecciona tus audífonos o altavoces en Windows";
+    else if(m.alternate)status+=L" · Otra salida de reproducción · Monitor sin control del APO";
+    else if(m.cable)status+=L" · Salida virtual de Windows";
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO detectado. Comprueba la salida en Audio";
     else status+=L" · APO propio sin confirmar. No se está enviando la curva";
     if(identified&&guid.empty())status+=L" · Falta el identificador del dispositivo";
@@ -3574,7 +3603,14 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         report+=L"\r\nEffects bypass requested: ";report+=a.effects_bypass.value_or(false)?L"yes":L"no";
         report+=L"\r\nEditor bypass: ";report+=a.model.draft().bypass?L"yes":L"no";
         report+=L"\r\nAutomatic device profiles: ";report+=a.auto_device_profiles?L"enabled":L"disabled";
-        report+=L"\r\nAutomatic device selection: ";report+=a.auto_device_result;
+        report+=L"\r\nAutomatic profile selection: ";report+=a.auto_device_result;
+        if(const auto list=a.monitor.outputs()){
+            report+=L"\r\nAvailable render outputs: "+std::to_wstring(list->devices.size());
+            if(const auto* d=list->find(m.id)){
+                report+=L"\r\nMonitored output: "+ljeq::outputs::category(*d)+L" | "+ljeq::outputs::activity_name(d->activity);
+                report+=m.alternate?L" | alternate":L" | default";
+            }
+        }
         report+=L"\r\nNative lab: ";report+=a.native_lab?L"yes":L"no";
         report+=L"\r\nVisual analysis: ";report+=a.minimized?L"suspended":L"visible";
         // On-demand process-only resource evidence. No sampler, timers,
@@ -3702,7 +3738,8 @@ void audio_diagnostic(HWND hwnd,App& a){
     if(a.session.running()){notify_editor(hwnd,a,L"Detén la prueba PCM para revisar la salida",true);return;}
     native_status_dialog(hwnd,a);
 #else
-    studio_ui::message(hwnd,L"LJ-EQ Native",L"Esta compilación permite editar perfiles y medir el audio. El control del APO requiere la compilación de Windows x64 con el SDK de Microsoft.",L"Entendido");
+    const auto text=output_summary(a,a.output_id)+L"\n\nEsta compilación permite editar perfiles y medir el audio. El control del APO requiere la compilación de Windows x64 con el SDK de Microsoft.";
+    studio_ui::message(hwnd,L"LJ-EQ Native",text.c_str(),L"Entendido");
 #endif
 }
 void signal_tick(HWND hwnd,App& a){
@@ -4428,7 +4465,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
         if(id==status_details_cmd&&lp==0){
             wchar_t status[1024]{},hint[256]{};
             GetWindowTextW(a->status,status,1024);GetWindowTextW(a->edit_hint,hint,256);
-            std::wstring details=output_label(*a);
+            std::wstring details=a->session.running()?output_label(*a):output_summary(*a,a->output_id);
             details+=L"\n\n";details+=status;
             if(*hint){details+=L"\n\nEdición: ";details+=hint;}
             if(a->curve_valid&&a->curve_readout.valid&&a->curve_readout.peak_db>0.5)

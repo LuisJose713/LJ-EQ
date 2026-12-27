@@ -157,6 +157,9 @@ int main(){
     // Pure command dispatch: listing can never be mistaken for lab admission.
     check(preflight_mode(1)==PreflightMode::inspect_default);
     check(preflight_mode(2,"--lab-ready")==PreflightMode::lab_ready);
+    check(preflight_mode(3,"--lab-ready","--summary")==PreflightMode::setup_summary);
+    check(preflight_mode(3,"--lab-ready","--unknown")==PreflightMode::invalid);
+    check(preflight_mode(3,"--usb-state","--summary")==PreflightMode::invalid);
     check(preflight_mode(2,"--usb-state")==PreflightMode::usb_state);
     check(preflight_mode(3,"--usb-state")==PreflightMode::invalid);
     check(preflight_mode(2,"--list-render")==PreflightMode::list_render);

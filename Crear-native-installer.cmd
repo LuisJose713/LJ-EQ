@@ -85,7 +85,7 @@ if not "%LJEQ_USB_EXIT%"=="0" (
 :studio_check
 echo.
 echo Comprobando el APO de LJ-EQ en la salida actual, sin cambiar dispositivos.
-"native-installer-build\Release\ljeq_apo_preflight.exe" --lab-ready
+"native-installer-build\Release\ljeq_apo_preflight.exe" --lab-ready --summary
 if not "%ERRORLEVEL%"=="0" (
   echo Setup generado. No se abre automaticamente porque falta confirmar el APO propio.
   echo Conserva tu instalacion actual. Para editar perfiles puedes usar el EXE del directorio Release.

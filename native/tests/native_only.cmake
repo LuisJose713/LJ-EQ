@@ -10,7 +10,7 @@ foreach(path IN ITEMS "../Crear-native-installer.cmd" CMakeLists.txt windows/edi
   endif()
 endforeach()
 file(READ "${root}/../Crear-native-installer.cmd" setup)
-string(FIND "${setup}" "ljeq_apo_preflight.exe\" --lab-ready" probe)
+string(FIND "${setup}" "ljeq_apo_preflight.exe\" --lab-ready --summary" probe)
 string(FIND "${setup}" "Start-Process -FilePath" launch)
 if(probe LESS 0 OR NOT launch GREATER probe)
   message(FATAL_ERROR "Expected native preflight before automatic elevation")

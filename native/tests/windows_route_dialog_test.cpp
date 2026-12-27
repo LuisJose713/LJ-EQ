@@ -19,6 +19,45 @@ int main(){
         current.status=E_FAIL; // A loopback error alone doesn't change playback.
         check(binding.matches(current)&&current.native_trial_possible(),"meter error preserves native session");
         auto changed=current;
+        changed.alternate=true;
+        check(!binding.matches(changed)&&!changed.native_trial_possible(),"an application output cannot inherit default CAPX permission");
+        check(!studio_ui::NativeScanBinding(changed).matches(current),"an alternate scan cannot become default permission");
+        changed=current;
+        using studio_ui::render_outputs::form_factor;
+        using ljeq::outputs::Kind;
+        check(form_factor(Speakers)==Kind::speakers&&form_factor(Headphones)==Kind::phones&&
+              form_factor(Headset)==Kind::headset&&form_factor(DigitalAudioDisplayDevice)==Kind::display&&
+              form_factor(SPDIF)==Kind::digital&&form_factor(UnknownFormFactor)==Kind::unknown,
+              "Windows output form factors");
+        Microsoft::WRL::ComPtr<studio_ui::render_outputs::Changes> events;
+        events.Attach(new studio_ui::render_outputs::Changes);
+        check(events->dirty.exchange(false),"initial render scan");
+        events->OnDefaultDeviceChanged(eCapture,eMultimedia,L"mic");
+        check(!events->dirty.load(),"capture default does not switch render monitor");
+        events->OnDefaultDeviceChanged(eRender,eMultimedia,nullptr);
+        check(events->dirty.exchange(false),"no default event triggers discovery");
+        events->OnDeviceAdded(L"headset");
+        check(events->dirty.exchange(false),"connected output");
+        events->OnDeviceStateChanged(L"headset",DEVICE_STATE_UNPLUGGED);
+        check(events->dirty.exchange(false),"unplugged output");
+        events->OnDeviceRemoved(L"headset");
+        check(events->dirty.exchange(false),"removed output");
+        events->OnPropertyValueChanged(L"headset",PKEY_AudioEndpoint_FormFactor);
+        check(events->dirty.exchange(false),"driver changed device type");
+        {
+            // Smoke-test the real read-only collection and subscription
+            // lifecycle. Hosted Windows runners can have no audio service.
+            studio_ui::live_detail::Apartment apartment;
+            check(SUCCEEDED(apartment.hr),"initialize discovery apartment");
+            studio_ui::render_outputs::Scanner scanner(true);
+            auto list=scanner.read(GetTickCount64());
+            ljeq::outputs::FollowPlayback follow;
+            follow.update(list,GetTickCount64());
+            for(const auto& device:list.devices)
+                check(!device.id.empty()&&list.find(device.id)==&device,"unique render endpoint identity");
+            check(list.selected.empty()||list.find(list.selected),"monitor must belong to the current inventory");
+            check(list.partial||list.primary.empty()||list.find(list.primary),"default must belong to a complete inventory");
+        }
         changed.rate=96000;check(!binding.matches(changed),"expire old format on same endpoint");
         changed=current;changed.channels=1;check(!binding.matches(changed),"expire channel change");
         changed=current;changed.guid.clear();check(!binding.matches(changed)&&!changed.native_trial_possible(),"missing endpoint GUID");

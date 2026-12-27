@@ -35,9 +35,10 @@ def plan(raw, hardware_id):
             sections[active] = []
         elif active is not None:
             sections[active].append(line)
-    models = [m for name, lines in sections.items() if name.startswith('deviceextensions.ntamd64.')
-              for line in lines if '=' in line for m in [line.split('=', 1)[1].strip().split(',')]
-              if len(m) == 2 and m[1].strip().lower() == hardware_id.lower()]
+    all_models = [line.split('=', 1)[1].strip().split(',')
+                  for name, lines in sections.items() if name.startswith('deviceextensions.ntamd64.')
+                  for line in lines if '=' in line]
+    models = [m for m in all_models if len(m) == 2 and m[1].strip().lower() == hardware_id.lower()]
     require(len(models) == 1, 'exactly one matching model required')
     install = models[0][0].strip().lower()
     require(install in ('deviceextension_install', 'deviceextension_wohsa_install'), 'unreviewed install section')
@@ -89,15 +90,24 @@ def plan(raw, hardware_id):
             'render_addreg_section': 'IntcAzAudModelAddReg',
             'render_group': group, 'render_topologies': render_topologies,
             'shared_render_group': len(render_topologies) > 1,
+            'model_count': len(all_models),
+            'requires_scoped_review': len(render_topologies) > 1 or len(all_models) > 1,
             'original_efx_chain': chain, 'proposed_efx_chain': chain + [NATIVE],
             'replace_render_line': {'before': chains[0], 'after': chains[0] + ',' + NATIVE},
             'add_render_context_line': prefix + '\\' + CONTEXT + ',%PKEY_FX_Association%,,%KSNODETYPE_ANY%',
             'add_render_user_store_line': prefix + '\\' + CONTEXT + r'\User,,,',
+            'add_render_volatile_store_line': prefix + '\\' + CONTEXT + r'\Volatile,,,',
             'add_component_section': component,
             'add_component_line': 'AddComponent = LJEQAPO,,LJEQAPO_Install',
             'component_registration': ['[LJEQAPO_Install]', 'ComponentIDs = VEN_LJEQ&CID_LAB_APO', 'Description = "LJ-EQ Native Audio Engine"'],
             'blockers': ['Verify actual endpoint topology and full current FX chain, including SFX/MFX/offload. A shared render group may affect other outputs.', 'Confirm OEM approval, CAPX user context provisioning and access.', 'Produce separate supported extension and signed component packages; validate WDK and rollback.', 'Run physical 16-band playback acceptance. Do not install this review plan.']}
-    review['review_patch'] = extension_review_patch(text, review)
+    # A broad EFX edit would change all models or sibling topologies at once.
+    # A shared source needs a bound live comparison before drafting any diff.
+    if review['requires_scoped_review']:
+        review['review_patch'] = None
+        review['blockers'].append('Shared source. Match one render reference and model before proposing changes.')
+    else:
+        review['review_patch'] = extension_review_patch(text, review)
     return review
 
 

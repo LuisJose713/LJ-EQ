@@ -7,7 +7,8 @@ import json
 import re
 import zipfile
 from pathlib import Path
-from plan_oem_apo import EXTERNAL, plan
+from plan_oem_apo import EXTERNAL, NATIVE, plan
+from oem_review_patch import scoped_render_review
 
 GUID = re.compile(r'\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}', re.I)
 KEYS = {13: 'streameffectclsid', 14: 'modeeffectclsid', 15: 'endpointeffectclsid'}
@@ -113,11 +114,28 @@ def compare(raw, report, group, expected_sha256, expected_endpoint, hardware_id)
         blockers.append('live composite chain differs from OEM declaration')
     if legacy:
         blockers.append('legacy FX overlap; preserve current route')
-    if len(topologies) > 1:
-        blockers.append('shared render group; scope exceeds selected endpoint')
+    scoped_patch = None
+    if candidate['requires_scoped_review']:
+        blockers.append('shared OEM section; validate a dedicated render mapping with the manufacturer')
+        # Use the exact MEDIA interface recorded by preflight, never just
+        # its last path segment. This binds a review, not a Windows device.
+        interface = (r'\\\\\?\\' + re.escape(hardware_id.replace('\\', '#')) +
+                     r'(?:&REV_[0-9a-f]{4})?#[^#\\]+#\{6994ad04-93ef-11d0-a3cc-00a0c9223196\}\\' +
+                     re.escape(topology))
+        if not rechecked or not re.fullmatch(interface, links[0], re.I):
+            blockers.append('missing FX recheck or unbound MEDIA interface')
+        elif NATIVE in {value for ids in live.values() for value in ids} or any(
+                EXTERNAL.intersection(ids) for ids in declared.values()):
+            blockers.append('native or competing effect in the proposed path')
+        elif all(matches.values()):
+            require(strings.get('pkey_fx_association', '').casefold() ==
+                    '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},0' and
+                    strings.get('ksnodetype_any') == '{00000000-0000-0000-0000-000000000000}',
+                    'unverified CAPX association')
+            scoped_patch = scoped_render_review(text, sections, candidate, topology)
     return {'status': 'REVIEW_ONLY_NOT_INSTALLABLE', 'topology': topology,
             'declared_topology_count': len(topologies), 'ordered_slot_matches': matches,
-            'legacy_slots_present': legacy,
+            'scoped_review_patch': scoped_patch, 'legacy_slots_present': legacy,
             'equalizer_apo_slots': sorted(slot for slot, ids in live.items() if EXTERNAL.intersection(ids)),
             'blockers': blockers, 'installation_authorized': False}
 

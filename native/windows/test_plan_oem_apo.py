@@ -84,7 +84,7 @@ class BackupReview(unittest.TestCase):
         self.assertEqual(candidate['render_topologies'], ['PrimaryLineOutTopo', 'FrontPanelHeadphoneTopo'])
         self.assertTrue(candidate['shared_render_group'])
         self.assertEqual(candidate['status'], 'REVIEW_ONLY_NOT_INSTALLABLE')
-        self.assertNotIn('+' + capture, candidate['review_patch'])
+        self.assertIsNone(candidate['review_patch'])
         self.assertIn(r'SysCustomizedFx_4\FX\0', candidate['add_render_context_line'])
         with self.assertRaises(ValueError):
             plan(BASE.replace('SysCustomizedFx', 'SysCustomizedFx_4').encode(), HARDWARE)
@@ -151,6 +151,83 @@ class BackupReview(unittest.TestCase):
 
 
 class LiveReview(unittest.TestCase):
+    def shared_model(self):
+        group = 'SysCustomizedFx_4'
+        model = BASE.replace('SysCustomizedFx', group).replace(
+            '[DeviceExtension_Install]', '%Other%=DeviceExtension_Install,' +
+            HARDWARE.replace('DEV_1234', 'DEV_9876') + '\n[DeviceExtension_Install]')
+        model = model.replace('[IntcAzAudModelAddReg]', '\n'.join((
+            '[DeviceExtension_Install.HW]', 'AddReg = FriendlyName_AddReg',
+            '[IntcAzAudModelAddReg]',
+            f'HKR,InterfaceSetting,SpeakerTopo,0x10008,"{group}"',
+            f'HKR,InterfaceSetting,SpeakerTopo2,0x10008,"{group}"',
+            r'HKR,InterfaceSetting\SysRecCustomizedFx_4\FX\0,Record,,Original',
+            rf'HKR,InterfaceSetting\{group}\FX\0,Offload,,Keep',
+            rf'HKR,InterfaceSetting\{group}\FX\0,%PKEY_CompositeFX_StreamEffectClsid%,%REG_MULTI_SZ%,%OEM_EFX%',
+            rf'HKR,InterfaceSetting\{group}\FX\0,%PKEY_CompositeFX_ModeEffectClsid%,%REG_MULTI_SZ%,%OEM_EFX%')))
+        raw = (model + '\n' + '\n'.join((
+            'PKEY_CompositeFX_StreamEffectClsid="{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13"',
+            'PKEY_CompositeFX_ModeEffectClsid="{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},14"',
+            'PKEY_FX_Association="{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},0"',
+            'KSNODETYPE_ANY="{00000000-0000-0000-0000-000000000000}"'))).encode()
+        ep = '{0.0.0.00000000}.{11111111-1111-1111-1111-111111111111}'
+        link = ('\\\\?\\' + HARDWARE.replace('\\', '#') +
+                r'&REV_1234#unit#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\speakertopo')
+        report = '\n'.join([f'Endpoint: {ep}', f'Hardware ID: {HARDWARE}',
+                            'Connected MEDIA interface (present/enabled, exact match): ' + link,
+                            'FX slot 5: {EACD2258-FCAC-4FF4-B36D-419E924A6D79}',
+                            *[f'FX slot {slot}: {{22222222-2222-2222-2222-222222222222}}'
+                              for slot in (13, 14, 15)],
+                            'Legacy FX inventory complete: yes; native: no; other effects: yes',
+                            'FX slot evidence and audio protection rechecked (read-only).',
+                            'Default active render endpoint revalidated after inspection.'])
+        def inspect(data=raw, evidence=report):
+            return compare(data, evidence, group, hashlib.sha256(data).hexdigest(), ep, HARDWARE)
+        return raw, report, inspect
+
+    def test_scope_preserves_sibling_models_and_effects(self):
+        raw, _, inspect = self.shared_model()
+        candidate = plan(raw, HARDWARE)
+        self.assertEqual(candidate['model_count'], 2)
+        self.assertIsNone(candidate['review_patch'])
+        result = inspect()
+        self.assertFalse(result['installation_authorized'])
+        self.assertEqual(result['equalizer_apo_slots'], [5])
+        diff = result['scoped_review_patch']
+        self.assertEqual([row for row in diff.splitlines() if row.startswith('-') and not row.startswith('---')],
+                         ['-%Device%=DeviceExtension_Install,' + HARDWARE])
+        self.assertIn('+%Device%=LJEQ_Render_Install,' + HARDWARE, diff)
+        self.assertIn('+[LJEQ_Render_Install.HW]\n+AddReg = FriendlyName_AddReg', diff)
+        self.assertIn('+AddComponent = RealtekAPO,,RealtekAPO_Install\n+AddComponent = LJEQAPO', diff)
+        self.assertIn('+HKR,InterfaceSetting,SpeakerTopo,0x10008,"LJEQ_Render_FX"', diff)
+        self.assertIn('+HKR,InterfaceSetting,SpeakerTopo2,0x10008,"SysCustomizedFx_4"', diff)
+        self.assertEqual(diff.count(r'+HKR,InterfaceSetting\SysRecCustomizedFx_4\FX\0,Record,,Original'), 1)
+        self.assertIn(r'+HKR,InterfaceSetting\LJEQ_Render_FX\FX\0,Offload,,Keep', diff)
+        self.assertIn('+' + candidate['replace_render_line']['before'] + '\n', diff)
+        self.assertIn('+' + candidate['replace_render_line']['after'].replace(
+            'SysCustomizedFx_4', 'LJEQ_Render_FX'), diff)
+        self.assertEqual(diff.count(candidate['proposed_efx_chain'][-1]), 1)
+        for name in ('context', 'user_store', 'volatile_store'):
+            line = candidate['add_render_' + name + '_line']
+            self.assertIn('+' + line.replace('SysCustomizedFx_4', 'LJEQ_Render_FX'), diff)
+            self.assertNotIn('+' + line, diff)
+
+    def test_no_scope_from_stale_chain_or_unbound_link(self):
+        _, report, inspect = self.shared_model()
+        for bad in (report.replace('FX slot evidence', 'Missing evidence'),
+                    report.replace('DEV_1234&SUBSYS_12345678&REV_', 'DEV_2222&SUBSYS_12345678&REV_'),
+                    report.replace('6994ad04', '6994ad05'),
+                    report.replace('FX slot 14: {2222', 'FX slot 14: {3333')):
+            with self.subTest(bad=bad):
+                self.assertIsNone(inspect(evidence=bad)['scoped_review_patch'])
+
+    def test_no_ambiguous_or_incomplete_scoped_install(self):
+        raw, _, inspect = self.shared_model()
+        for extra in (b'HKR,InterfaceSetting,SpeakerTopo,0x10008,"Other"',
+                      b'[DeviceExtension_Install.Services]', b'[LJEQ_Render_AddReg]'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                inspect(raw.replace(b'[Strings]', extra + b'\n[Strings]'))
+
     def test_binding_and_stale_reports(self):
         group = 'SysCustomizedFx_4'
         endpoint = '{0.0.0.00000000}.{11111111-1111-1111-1111-111111111111}'

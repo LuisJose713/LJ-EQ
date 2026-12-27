@@ -17,7 +17,8 @@ Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
 El acceso directo al escritorio es opcional. El Setup local no está firmado.
 Setup incluye solo Studio, el DSP de LJ-EQ y la documentación.
 Sin un APO propio configurado en la salida, Studio solo edita y mide.
-El script comprueba esa condición antes de abrir Setup automáticamente.
+El modo normal abre Setup aunque falte el APO o esté desconectada la salida.
+La comprobación de audio es informativa. Studio detecta las salidas al abrirse.
 Studio no registra su APO propio ni reemplaza motores existentes automáticamente.
 
 Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja

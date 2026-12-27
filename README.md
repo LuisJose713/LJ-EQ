@@ -31,7 +31,9 @@ Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script
 .\Crear-native-installer.cmd
 ```
 
-El script compila Studio, ejecuta las pruebas y genera el instalador personal sin firma en `native-packages`. Antes de abrirlo con UAC, ejecuta una comprobación de solo lectura de la salida actual. Si esa salida no admite la prueba del APO propio, deja el instalador cerrado para conservar la versión instalada. Con `.\Crear-native-installer.cmd --build-only` solo se genera el instalador.
+El script compila Studio, ejecuta las pruebas y genera el instalador personal sin firma en `native-packages`. El modo normal comprueba la salida sin cambiarla y abre el asistente de instalación con UAC, incluso si falta el APO o no hay dispositivos conectados. Studio vuelve a detectar las salidas al arrancar. La sustitución de una instalación anterior requiere confirmación. Si usas una versión que controla otro motor, conserva su instalador y tus perfiles para poder volver a ella.
+
+Con `.\Crear-native-installer.cmd --build-only` solo se genera el instalador. El modo especial `--apo-usb` exige verificar el registro del par firmado y la salida antes de abrir el asistente.
 
 ## Audio de Windows con LJ-EQ Native
 
@@ -79,7 +81,7 @@ La firma privada sirve para comprobar el paquete en desarrollo. Windows puede re
 
 En Windows x64 con el APO de LJ-EQ ya integrado, abre **Audio → Ruta de audio**. Studio habilita **Probar nativo** únicamente en una salida compatible y aislada. La opción `--native-apo-lab` requiere la misma verificación. El programa revalida la salida, los efectos y el formato antes de escribir el perfil CAPX. Un perfil guardado no confirma que el audio haya pasado por el efecto.
 
-El diagnóstico general solo solicita lectura. Studio y `ljeq_apo_preflight.exe --lab-ready` comprueban además si Windows permite abrir el almacén de LJ-EQ para editarlo. Solo lo hacen tras validar la salida aislada y cierran el almacén sin guardar cambios. Si Windows permite leer y deniega editar, Studio mantiene deshabilitada la prueba y el instalador generado no se abre automáticamente. La comprobación solo vale para el proceso que la ejecuta. No confirma que la curva se haya guardado ni que el APO esté procesando audio.
+El diagnóstico general solo solicita lectura. Studio y `ljeq_apo_preflight.exe --lab-ready` comprueban además si Windows permite abrir el almacén de LJ-EQ para editarlo. Solo lo hacen tras validar la salida aislada y cierran el almacén sin guardar cambios. Si Windows permite leer y deniega editar, Studio mantiene deshabilitada la prueba. Puedes instalar el editor igualmente. La comprobación solo vale para el proceso que la ejecuta. No confirma que la curva se haya guardado ni que el APO esté procesando audio.
 
 Usa Studio y el APO de la misma compilación para probar la curva y las 16
 bandas dinámicas en una sola actualización. Al volver a un perfil sin

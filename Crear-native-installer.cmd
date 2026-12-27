@@ -86,13 +86,18 @@ if not "%LJEQ_USB_EXIT%"=="0" (
 echo.
 echo Comprobando el APO de LJ-EQ en la salida actual, sin cambiar dispositivos.
 "native-installer-build\Release\ljeq_apo_preflight.exe" --lab-ready --summary
-if not "%ERRORLEVEL%"=="0" (
-  echo Setup generado. No se abre automaticamente porque falta confirmar el APO propio.
-  echo Conserva tu instalacion actual. Para editar perfiles puedes usar el EXE del directorio Release.
-  if defined LJEQ_APO_USB exit /b 1
-  exit /b 0
+set "LJEQ_AUDIO_CHECK=%ERRORLEVEL%"
+if "%LJEQ_AUDIO_CHECK%"=="0" (
+  echo La salida admite una prueba aislada. La audicion real sigue pendiente de verificar.
+) else (
+  if defined LJEQ_APO_USB (
+    echo No se confirmo la salida USB despues del registro. Se detiene la instalacion de Studio.
+    exit /b 1
+  )
+  echo Studio se puede instalar para editar perfiles y medir audio.
+  echo No se ha confirmado la ecualizacion de Windows con LJ-EQ en esta salida.
+  echo Si tu version actual controla otro motor, conserva una copia antes de reemplazarla.
 )
-echo La salida admite una prueba aislada. La audicion real sigue pendiente de verificar.
 echo Abriendo el instalador recien generado. Acepta el aviso UAC y completa la instalacion.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "try { $p = Start-Process -FilePath $env:LJEQ_SETUP -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { Write-Error $_; exit 1 }"
 set "LJEQ_SETUP_EXIT=%ERRORLEVEL%"

@@ -1,7 +1,10 @@
 #pragma once
 #include <windows.h>
+#include "design_fonts.hpp"
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwrite_1.h>
+#include <initializer_list>
 #include <wrl/client.h>
 #include <array>
 #include <algorithm>
@@ -82,16 +85,18 @@ class Canvas {
         }else{cached->SetStartPoint(start);cached->SetEndPoint(end);}
         return cached.Get();
     }
-    std::array<ComPtr<IDWriteTextFormat>,4> formats;
-    std::array<ComPtr<IDWriteInlineObject>,4> ellipses;
+    std::array<ComPtr<IDWriteTextFormat>,8> formats;
+    std::array<ComPtr<IDWriteInlineObject>,8> ellipses;
     ComPtr<IDWriteTextFormat> menu_format;
     ComPtr<IDWriteTypography> numeric_typography;
     ComPtr<ID2D1StrokeStyle> menu_stroke;
     bool active=false;
+    unsigned theme_seen=0;
     bool initialize_menu_format(){
         if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
         if(!menu_format){
-            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13.5f,L"es-CO",menu_format.ReleaseAndGetAddressOf())))return false;
+            const auto set=fonts::collection(writer.Get());
+            if(FAILED(writer->CreateTextFormat(set?fonts::regular:L"Segoe UI",set,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,13.5f,L"es-CO",menu_format.ReleaseAndGetAddressOf())))return false;
             menu_format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         }
         return true;
@@ -102,10 +107,15 @@ class Canvas {
     bool initialize(){
         if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.ReleaseAndGetAddressOf())))return false;
         if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
-        constexpr float sizes[]={12.f,14.f,19.f,26.f};
+        constexpr float sizes[]={12.f,14.f,19.f,26.f,13.f,11.f,44.f,11.f};
+        // Readouts use a fixed pitch so digits never move while levels change.
+        const auto set=fonts::collection(writer.Get());
+        const wchar_t* const sans=set?fonts::regular:L"Segoe UI";
+        const wchar_t* const fixed=set?fonts::mono:L"Consolas";
+        const wchar_t* const families[]={sans,sans,sans,sans,fixed,fixed,sans,sans};
         for(unsigned i=0;i<formats.size();++i){
             if(formats[i])continue;
-            if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,i>=2?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[i],L"es-CO",formats[i].ReleaseAndGetAddressOf())))return false;
+            if(FAILED(writer->CreateTextFormat(families[i],set,i==value||i==title||i==section?DWRITE_FONT_WEIGHT_SEMI_BOLD:i==numeral?DWRITE_FONT_WEIGHT_LIGHT:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[i],L"es-CO",formats[i].ReleaseAndGetAddressOf())))return false;
             formats[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             // Narrow cards and translated labels remain legible instead of
             // cutting a glyph in half. The native control retains its full name.
@@ -123,7 +133,7 @@ class Canvas {
     ID2D1SolidColorBrush* color(COLORREF c,float a=1.f){brush->SetColor(rgba(c,a));return brush.Get();}
     static D2D1_RECT_F rect(float x,float y,float w,float h){return D2D1::RectF(x,y,x+w,y+h);}
 public:
-    enum Text { caption, body, value, title };
+    enum Text { caption, body, value, title, mono, mono_small, numeral, section };
     // UI thread only; release the size-dependent Direct2D surface and
     // dependent brush when the window is hidden. Keep font/layout metadata.
     // Never destroy an active drawing session. begin() recreates lazily.
@@ -131,7 +141,10 @@ public:
         if(active)return;
         spectrum_brush.Reset();dial_brush.Reset();brush.Reset();target.Reset();
     }
+    // Gradient brushes keep their colors. Rebuild them after a theme change.
+    void reset_gradients() noexcept {if(!active){spectrum_brush.Reset();dial_brush.Reset();}}
     bool begin(HDC dc,const RECT& pixels,unsigned dpi){
+        if(!active&&theme_seen!=theme_revision){reset_gradients();theme_seen=theme_revision;}
         if(active||pixels.right<=pixels.left||pixels.bottom<=pixels.top||!initialize())return false;
         if(FAILED(target->BindDC(dc,&pixels)))return false;
         const float d=static_cast<float>(dpi?dpi:96);target->SetDpi(d,d);target->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -177,13 +190,6 @@ public:
     void circle(float x,float y,float radius,COLORREF fill,COLORREF edge,float width){
         const auto e=D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius);target->FillEllipse(e,color(fill));target->DrawEllipse(e,color(edge),width);
     }
-    void dial_face(float x,float y,float radius,COLORREF fallback){
-        if(radius<=0)return;
-        const auto e=D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius);
-        auto metal=vertical(dial_brush,y-radius,y+radius,rgba(RGB(68,84,109)),rgba(RGB(23,32,50)));
-        if(metal)target->FillEllipse(e,metal);
-        else target->FillEllipse(e,color(fallback));
-    }
     void label(const wchar_t* str,float x,float y,float w,float h,COLORREF c,Text font=body,bool center=false){
         if(w<=0||h<=0)return;
         auto* f=formats[font].Get();f->SetTextAlignment(center?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -219,6 +225,97 @@ public:
             }
         }
         if(fill)target->FillGeometry(shape.Get(),color(c,alpha));else target->DrawGeometry(shape.Get(),color(c,alpha),width);
+    }
+    void round(float x,float y,float w,float h,COLORREF c,float radius,float alpha=1.f){
+        if(active&&w>0&&h>0)target->FillRoundedRectangle(D2D1::RoundedRect(rect(x,y,w,h),radius,radius),color(c,alpha));
+    }
+    void outline(float x,float y,float w,float h,COLORREF c,float radius,float width=1.f,float alpha=1.f){
+        if(active&&w>1&&h>1)target->DrawRoundedRectangle(D2D1::RoundedRect(rect(x+.5f,y+.5f,w-1,h-1),radius,radius),color(c,alpha),width);
+    }
+    void ellipse(float x,float y,float rx,float ry,COLORREF c,float alpha=1.f){
+        if(active&&rx>0&&ry>0)target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x,y),rx,ry),color(c,alpha));
+    }
+    void ring(float x,float y,float radius,COLORREF c,float width=1.f,float alpha=1.f){
+        if(active&&radius>0)target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius),color(c,alpha),width);
+    }
+    struct Stop {float at;COLORREF color;float alpha=1.f;};
+    ComPtr<ID2D1GradientStopCollection> stops(std::initializer_list<Stop> list){
+        std::array<D2D1_GRADIENT_STOP,8> raw{};UINT32 n=0;
+        for(const auto& s:list)if(n<raw.size())raw[n++]={s.at,rgba(s.color,s.alpha)};
+        ComPtr<ID2D1GradientStopCollection> result;
+        if(!n||FAILED(target->CreateGradientStopCollection(raw.data(),n,result.GetAddressOf())))result.Reset();
+        return result;
+    }
+    ComPtr<ID2D1LinearGradientBrush> linear(float x0,float y0,float x1,float y1,std::initializer_list<Stop> list){
+        ComPtr<ID2D1LinearGradientBrush> result;
+        const auto colors=stops(list);
+        if(colors&&FAILED(target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0,y0),D2D1::Point2F(x1,y1)),colors.Get(),result.GetAddressOf())))result.Reset();
+        return result;
+    }
+    // Vertical fill from the top color to the bottom color.
+    void gradient(float x,float y,float w,float h,std::initializer_list<Stop> list,float radius=0.f){
+        if(!active||w<=0||h<=0)return;
+        if(const auto fill=linear(x,y,x,y+h,list))target->FillRoundedRectangle(D2D1::RoundedRect(rect(x,y,w,h),radius,radius),fill.Get());
+    }
+    void diagonal(float x,float y,float w,float h,std::initializer_list<Stop> list,float radius){
+        if(!active||w<=0||h<=0)return;
+        if(const auto fill=linear(x,y,x+w,y+h,list))target->FillRoundedRectangle(D2D1::RoundedRect(rect(x,y,w,h),radius,radius),fill.Get());
+    }
+    // Radial light centred at (x+dx, y+dy) inside the ellipse (rx, ry).
+    void radial(float x,float y,float rx,float ry,std::initializer_list<Stop> list,float dx=0.f,float dy=0.f){
+        if(!active||rx<=0||ry<=0)return;
+        const auto colors=stops(list);ComPtr<ID2D1RadialGradientBrush> fill;
+        if(colors&&SUCCEEDED(target->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(D2D1::Point2F(x,y),D2D1::Point2F(dx,dy),rx,ry),colors.Get(),fill.GetAddressOf())))
+            target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x,y),rx,ry),fill.Get());
+        else ellipse(x,y,rx,ry,list.begin()->color,list.begin()->alpha);
+    }
+    ComPtr<ID2D1PathGeometry> geometry(std::span<const D2D1_POINT_2F> points,bool closed){
+        ComPtr<ID2D1PathGeometry> shape;ComPtr<ID2D1GeometrySink> sink;
+        if(points.size()<2||FAILED(factory->CreatePathGeometry(shape.GetAddressOf()))||FAILED(shape->Open(sink.GetAddressOf())))return nullptr;
+        sink->BeginFigure(points.front(),closed?D2D1_FIGURE_BEGIN_FILLED:D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLines(points.data()+1,static_cast<UINT32>(points.size()-1));
+        sink->EndFigure(closed?D2D1_FIGURE_END_CLOSED:D2D1_FIGURE_END_OPEN);
+        if(FAILED(sink->Close()))return nullptr;
+        return shape;
+    }
+    // Stroke a polyline with a horizontal gradient: the color follows frequency.
+    void gradient_path(std::span<const D2D1_POINT_2F> points,float x0,float x1,std::initializer_list<Stop> list,float width){
+        if(!active)return;
+        const auto shape=geometry(points,false);const auto fill=linear(x0,0,x1,0,list);
+        if(!shape||!fill)return;
+        ensure_round_stroke();
+        target->DrawGeometry(shape.Get(),fill.Get(),width,menu_stroke.Get());
+    }
+    // Translucency comes from the brush so the color stops stay opaque.
+    void gradient_area(std::span<const D2D1_POINT_2F> points,float x0,float x1,std::initializer_list<Stop> list,float opacity){
+        if(!active)return;
+        const auto shape=geometry(points,true);const auto fill=linear(x0,0,x1,0,list);
+        if(shape&&fill){fill->SetOpacity(opacity);target->FillGeometry(shape.Get(),fill.Get());}
+    }
+    // Spaced capitals for section titles.
+    void tracked(const wchar_t* str,float x,float y,float w,float h,COLORREF c,float spacing=1.8f,bool center=false){
+        if(!active||w<=0||h<=0)return;
+        const auto count=static_cast<UINT32>(std::wcslen(str));
+        ComPtr<IDWriteTextLayout> layout;
+        if(!count||FAILED(writer->CreateTextLayout(str,count,formats[section].Get(),w,h,layout.GetAddressOf())))return;
+        layout->SetTextAlignment(center?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_LEADING);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ComPtr<IDWriteTextLayout1> spaced;
+        if(SUCCEEDED(layout.As(&spaced)))spaced->SetCharacterSpacing(0.f,spacing,0.f,DWRITE_TEXT_RANGE{0,count});
+        target->DrawTextLayout(D2D1::Point2F(x,y),layout.Get(),color(c),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+    // Opaque 32-bit BGRA pixels stretched into the destination.
+    void image(const unsigned* pixels,unsigned pw,unsigned ph,float x,float y,float w,float h){
+        if(!active||!pixels||!pw||!ph||w<=0||h<=0)return;
+        ComPtr<ID2D1Bitmap> bitmap;
+        const auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
+        if(SUCCEEDED(target->CreateBitmap(D2D1::SizeU(pw,ph),pixels,pw*4u,props,bitmap.GetAddressOf())))
+            target->DrawBitmap(bitmap.Get(),rect(x,y,w,h),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+    void ensure_round_stroke(){
+        if(menu_stroke)return;
+        const auto props=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND,2.f,D2D1_DASH_STYLE_SOLID,0.f);
+        if(FAILED(factory->CreateStrokeStyle(&props,nullptr,0,menu_stroke.ReleaseAndGetAddressOf())))menu_stroke.Reset();
     }
     // Menu glyphs use rounded caps and joins to stay clean at small DPI sizes.
     void menu_path(std::span<const D2D1_POINT_2F> points,COLORREF c,float width){

@@ -39,8 +39,8 @@ inline void show_curve(HWND dlg,State& s,const ljeq_settings_v1* curve){
     InvalidateRect(GetDlgItem(dlg,IDC_TONE_PLOT),nullptr,FALSE);
 }
 inline void paint_plot(const DRAWITEMSTRUCT& d,const State& s){
-    const unsigned dpi=GetDpiForWindow(d.hwndItem);
-    const float scale=96.f/(dpi?dpi:96);
+    const unsigned dpi=chrome::view_dpi(d.hwndItem);
+    const float scale=96.f/dpi;
     const float w=(d.rcItem.right-d.rcItem.left)*scale,h=(d.rcItem.bottom-d.rcItem.top)*scale;
     static thread_local Canvas c;
     if(!c.begin(d.hDC,d.rcItem,dpi)){

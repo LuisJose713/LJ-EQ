@@ -13,29 +13,27 @@ unsigned validate(int w,int h){
     for(unsigned count=5;count<=16;++count)for(bool graphic:{false,true})for(bool meters:{false,true}){
         StudioLayout l{w,h,meters,graphic};const auto g=l.graph_panel(),p=l.inspector();
         const auto c=l.console();const auto plot=l.graph();
-        check(c.enabled()&&g.w>=600&&g.h>=442&&!intersects(g,p)&&plot.valid());
-        check(plot.top>=g.y+55&&plot.bottom-plot.top>=130&&plot.bottom+45<c.bank().y);
-        check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w==w&&g.x+g.w+1+c.meter_width()==p.x);
-        const auto title=l.graph_title();
-        check(title.x>=c.view(1).x+c.view(1).w&&title.x+title.w<=c.history(0).x);
+        check(c.enabled()&&g.w>=600&&!intersects(g,p)&&plot.valid());
+        check(plot.top>=g.y+40&&plot.bottom-plot.top>=(graphic?70:130)&&plot.bottom<c.bank().y);
+        check(plot.left>g.x&&plot.right<g.x+g.w&&g.x+g.w<c.side().x);
+        // The deck names the selected band, so the plot has no second title.
+        check(!l.graph_title().w&&!l.zone_cell(0).w);
         if(meters)for(unsigned i=0;i<6;++i){
             const auto m=l.metric(i);
+            if(i>=c.readout_rows()){check(!m.w);continue;}
             const auto t=c.telemetry();
-            check(m.w>=(c.meter_column()?70:90)&&m.x>=t.x&&m.x+m.w<=t.x+t.w);
-            check(m.y>=c.bank().y+c.bank().h&&m.y+m.h<=c.footer().y+(c.meter_column()?70:0));
+            check(m.w>=120&&m.x>=t.x&&m.x+m.w<=t.x+t.w&&m.y>=t.y&&m.y+m.h<=t.y+t.h);
             if(i)check(!intersects(m,l.metric(i-1)));
         }
         check(c.lane(count-1,count).x+c.lane(count-1,count).w<=g.x+g.w);
-        check(StudioLayout{w,h,false,graphic}.graph().bottom>=plot.bottom);
-        check(StudioLayout{w,h,meters,false}.graph().bottom>=plot.bottom);
         ++cases;
     }
     return cases;
 }
-// The compact window is the center panel of the full console, down to the
-// header controls, graph margins, grid and footer. Only the origin changes.
+// Without the deck the graph keeps its width and gains the height, and the
+// waterfall only takes room that the window can spare.
 void same_panel(){
-    const StudioLayout full{1600,785};
+    const StudioLayout full{1600,900};
     {
         ljeq_settings_v1 bank{};
         bank.count=5;
@@ -52,27 +50,13 @@ void same_panel(){
         for(bool label:mini.numbered_handles(bank,0))check(!label);
     }
     auto hidden=full;hidden.sidebar=false;
-    check(hidden.graph().left==full.graph().left-full.console().rail());
-    check(hidden.graph().right==full.graph().right);
-    hidden.band_panel=false;
-    check(hidden.graph().right==full.graph().right+full.console().strip());
-    check(!hidden.inspector().w&&hidden.graph_panel().w==hidden.width-2);
+    check(hidden.graph().left<full.graph().left&&hidden.graph().right==full.graph().right);
+    auto open=full;open.band_panel=false;
+    check(!open.inspector().w&&open.graph().right==full.graph().right&&open.graph().bottom>full.graph().bottom);
+    auto fall=full;fall.waterfall=true;
+    check(fall.graph().bottom<full.graph().bottom&&fall.graph().bottom<fall.console().fall().y);
+    check(!StudioLayout{1600,700}.console().fall().w);
     for(double hz:{20.,100.,1000.,20000.})check(std::abs(hidden.graph().hz(hidden.graph().x(hz))-hz)<1.e-7);
-    const auto panel=full.graph_panel();
-    const StudioLayout compact{panel.w,full.console().bank().y-panel.y};
-    check(compact.compact()&&compact.width==1050&&compact.height==547);
-    auto same=[&](auto big,auto small){
-        check(big.x-panel.x==small.x&&big.y-panel.y==small.y&&big.w==small.w&&big.h==small.h);
-    };
-    same(full.graph_title(),compact.graph_title());
-    for(unsigned i=0;i<2;++i){
-        same(full.console().view(i),compact.console().view(i));
-        same(full.console().history(i),compact.console().history(i));
-    }
-    const auto a=full.graph(),b=compact.graph();
-    check(a.left-panel.x==b.left&&a.top-panel.y==b.top);
-    check(a.right-panel.x==b.right&&a.bottom-panel.y==b.bottom);
-    same(full.band_readout(90,3.8),compact.band_readout(90,3.8));
 }
 void check_compact(const StudioLayout& l){
     const auto c=l.console();
@@ -139,9 +123,11 @@ int main(){
         if(l.minimal()||!plot.valid())check(!probe&&!caption.w);
         else{
             check(probe&&std::abs(probe->hz-200)<1.e-8&&std::abs(probe->db-4)<1.e-8);
-            check(caption.x>=plot.left&&caption.w>=104&&caption.y>plot.bottom+20);
+            check(caption.x>=plot.left&&caption.w>=104);
+            // Below the plot in the small window, inside it on the console.
+            check(l.compact()?caption.y>plot.bottom+20:caption.y>=plot.top&&caption.y<plot.top+20);
             check(caption.x+caption.w+6<=plot.right-l.summary_width());
-            check(caption.y+caption.h<(l.compact()?l.height:l.console().bank().y));
+            check(caption.y+caption.h<(l.compact()?l.height:plot.bottom));
             check(l.probe(response,plot.left,plot.y(-3)).value().db==-3.);
             check(l.probe(response,plot.right,plot.y(-8)).value().db==-8.);
             check(!l.probe(response,plot.left-1,plot.y(-3))&&!l.probe(response,plot.right+1,plot.y(-8)));
@@ -177,9 +163,9 @@ int main(){
             }else{
                 const auto c=l.console();
                 const auto u=c.system_usage(),info=c.feedback(),margin=c.margin_readout();
-                check(!l.minimal()&&info.w>=290&&d.px(u.x+u.w)<d.px(info.x));
-                check(d.px(info.x+info.w)<d.px(margin.x)&&margin.x+margin.w<=w);
-                check(margin.y+margin.h<=h&&margin.y>=c.footer().y+72);
+                check(!l.minimal()&&info.w>=290&&d.px(info.x+info.w)<d.px(u.x));
+                check(d.px(u.x+u.w)<=d.px(w)&&info.y>=c.footer().y);
+                check(margin.y+margin.h<c.footer().y&&margin.x>=c.side().x&&margin.x+margin.w<=c.side().x+c.side().w);
             }
         }
     }

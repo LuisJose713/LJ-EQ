@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include "studio_render.hpp"
+#include "studio_chrome.hpp"
 
 namespace studio_ui {
 // Keep the native trackbar's keyboard, mouse, focus and accessibility behavior.
@@ -50,7 +51,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
     SendMessageW(h,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
     SendMessageW(h,TBM_GETCHANNELRECT,0,reinterpret_cast<LPARAM>(&channel));
     const UINT dpi=GetDpiForWindow(h);
-    const auto px=[&](int v){return std::max(1,MulDiv(v,dpi?dpi:96,96));};
+    const auto px=[&](int v){return std::max(1,chrome::px(h,v));};
     const auto fill=[&](RECT r,COLORREF color){
         if(r.right<=r.left||r.bottom<=r.top)return;
         if(auto brush=CreateSolidBrush(color)){FillRect(d.hdc,&r,brush);DeleteObject(brush);}

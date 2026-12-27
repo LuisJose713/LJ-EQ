@@ -21,7 +21,7 @@ class HiFiWorkspaceWindow {
     bool uniform_bands=true;
     std::filesystem::path directory;
     std::wstring status=L"Selecciona una banda para editar la curva de esta salida.";
-    static constexpr COLORREF bg=palette::canvas,panel=palette::panel,fg=palette::ink,muted=palette::muted,accent=palette::primary;
+    static inline const COLORREF &bg=palette::canvas,&panel=palette::panel,&fg=palette::ink,&muted=palette::muted,&accent=palette::primary;
     static constexpr std::array<COLORREF,16> colors={RGB(242,151,112),RGB(235,184,104),RGB(190,209,112),RGB(111,209,155),RGB(68,222,194),RGB(83,196,230),RGB(110,162,247),RGB(157,145,248),RGB(204,145,240),RGB(241,144,191),RGB(239,139,143),RGB(219,192,131),RGB(255,127,181),RGB(139,218,243),RGB(160,225,113),RGB(184,163,255)};
     static constexpr const wchar_t* modes[]={L"2.0",L"2.1",L"2.2",L"4.0",L"4.1",L"4.2"};
     static constexpr const wchar_t* roles[]={L"Frontal L",L"Frontal R",L"Trasero L",L"Trasero R",L"Sub 1",L"Sub 2",L"Master"};
@@ -31,10 +31,13 @@ class HiFiWorkspaceWindow {
     int scale=96;
     int px(int n)const noexcept{return MulDiv(n,scale,96);}
     static int fit(HWND owner,int dpi)noexcept{
+        RECT base{};
+        const double design=GetClientRect(owner,&base)?std::min(base.right/1440.,base.bottom/900.):0.;
+        const int wanted=std::max(dpi,std::min(static_cast<int>(design*96+.5),dpi*5/2));
         MONITORINFO mi{};mi.cbSize=sizeof(mi);
         if(!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))return dpi;
         const int w=mi.rcWork.right-mi.rcWork.left,h=mi.rcWork.bottom-mi.rcWork.top;
-        return std::max(48,std::min({dpi,(w-24)*96/design_w,(h-MulDiv(56,dpi,96))*96/design_h}));
+        return std::max(48,std::min({wanted,(w-24)*96/design_w,(h-MulDiv(56,dpi,96))*96/design_h}));
     }
     void button(unsigned id,const wchar_t* label,int x,int y,int w,int h){
         if(auto existing=GetDlgItem(window,id)){
@@ -93,7 +96,7 @@ class HiFiWorkspaceWindow {
         if(gain_slider)place_child_pixels(gain_slider,px(264),px(492),px(680)-px(264),px(521)-px(492));
         if(gain_caption){
             place_child_pixels(gain_caption,px(686),px(492),px(860)-px(686),px(521)-px(492));
-            const auto font=CreateFontW(-px(14),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+            const auto font=fonts::ui_font(px(14),FW_SEMIBOLD);
             if(font){
                 SendMessageW(gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
                 if(caption_font)DeleteObject(caption_font);
@@ -226,7 +229,7 @@ class HiFiWorkspaceWindow {
         const auto dc=buffer?buffer:screen;
         fill(dc,r,bg);
         SetBkMode(dc,TRANSPARENT);
-        auto f=CreateFontW(-px(23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+        auto f=fonts::ui_font(px(23),FW_SEMIBOLD);
         auto old=SelectObject(dc,f);
         const auto label=[&](const wchar_t* text,int x,int y,int w,int h,COLORREF ink,UINT align=DT_LEFT){
             RECT area{px(x),px(y),px(x+w),px(y+h)};SetTextColor(dc,ink);
@@ -238,7 +241,7 @@ class HiFiWorkspaceWindow {
         fill(dc,{px(18),px(65),px(228),px(66)},scope::outline);
         label(L"Hi-Fi multicanal",18,15,216,36,scope::ink);
         SelectObject(dc,old);DeleteObject(f);
-        f=CreateFontW(-px(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+        f=fonts::ui_font(px(13));
         old=SelectObject(dc,f);
         label(L"Editor de perfiles · sin salida física",256,17,301,34,palette::warning,DT_RIGHT);
         label(L"DISTRIBUCIÓN",18,77,211,22,scope::muted);
@@ -277,10 +280,16 @@ class HiFiWorkspaceWindow {
         const auto face=channel?(disabled?palette::rail:active?accent:hot?scope::active:scope::hover):
             disabled?panel:primary?(hot?palette::strong:accent):hot?palette::hover:
             active?(band?palette::selected:palette::active):palette::inset;
-        fill(d.hDC,d.rcItem,face);SetBkMode(d.hDC,TRANSPARENT);
+        RECT spot{};GetWindowRect(d.hwndItem,&spot);
+        MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&spot),2);
+        const COLORREF backdrop=spot.left<px(246)&&spot.top<px(532)?palette::rail:spot.top<px(66)?panel:bg;
+        const bool ring=(d.itemState&ODS_FOCUS)&&!(d.itemState&ODS_NOFOCUSRECT);
+        const COLORREF edge=ring?palette::strong:active?(band?palette::selection:accent):channel?face:palette::rule;
+        rounded_face(d,backdrop,face,edge,8.f,ring?1.8f:1.f);
+        SetBkMode(d.hDC,TRANSPARENT);
         SetTextColor(d.hDC,disabled?(channel?scope::disabled:palette::disabled):
-            primary||channel?scope::ink:active?palette::strong:fg);
-        auto f=CreateFontW(-px(13),0,0,0,active?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+            primary||(channel&&active)?palette::on_primary:channel?scope::ink:active?palette::strong:fg);
+        auto f=fonts::ui_font(px(13),active?FW_SEMIBOLD:FW_NORMAL);
         auto old=SelectObject(d.hDC,f);RECT r=d.rcItem;
         if(id>=band_base&&id<band_base+16){
             const unsigned i=id-band_base;const auto s=model.inspect();const auto& b=s.bands[i];
@@ -307,8 +316,6 @@ class HiFiWorkspaceWindow {
             wchar_t label[96]{};GetWindowTextW(d.hwndItem,label,96);
             DrawTextW(d.hDC,label,-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
         }
-        if(active)fill(d.hDC,{r.left,r.bottom-px(2),r.right,r.bottom},band?palette::selection:channel?scope::signal:accent);
-        if(d.itemState&ODS_FOCUS){InflateRect(&r,-px(3),-px(3));DrawFocusRect(d.hDC,&r);}
         SelectObject(d.hDC,old);DeleteObject(f);return true;
     }
     static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
@@ -317,7 +324,7 @@ class HiFiWorkspaceWindow {
         if(!self)return DefWindowProcW(h,msg,wp,lp);
         switch(msg){
         case WM_CREATE:{
-            BOOL dark=FALSE;DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
+            BOOL dark=TRUE;DwmSetWindowAttribute(h,20,&dark,sizeof(dark));
             // Windows 11 DWM caption uses the exact workspace canvas color.
             // Keep native dragging, system menu, close and accessibility.
             const COLORREF caption=bg,caption_text=fg,border=0xFFFFFFFEu;
@@ -383,6 +390,15 @@ class HiFiWorkspaceWindow {
         return DefWindowProcW(h,msg,wp,lp);
     }
 public:
+    void theme_changed() noexcept {
+        if(!window)return;
+        BOOL dark=TRUE;DwmSetWindowAttribute(window,20,&dark,sizeof(dark));
+        const COLORREF caption=bg,caption_text=fg;
+        DwmSetWindowAttribute(window,35,&caption,sizeof(caption));
+        DwmSetWindowAttribute(window,36,&caption_text,sizeof(caption_text));
+        background_buffer.release();
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
     void set_uniform_bands(bool uniform) noexcept {
         if(uniform_bands==uniform)return;
         uniform_bands=uniform;
@@ -407,7 +423,9 @@ public:
         constexpr DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
         AdjustWindowRectExForDpi(&r,style,FALSE,WS_EX_CONTROLPARENT,dpi?dpi:96);
         auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi multicanal",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
-        if(!h)return false;install_studio_chrome(h);ShowWindow(h,SW_SHOW);return true;
+        if(!h)return false;
+        if(dpi&&scale>static_cast<int>(dpi))SetPropW(h,chrome::zoom_property,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(MulDiv(scale,100,dpi))));
+        install_studio_chrome(h);ShowWindow(h,SW_SHOW);return true;
     }
 };
 }

@@ -428,6 +428,14 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     return FALSE;
 }
 }
+void mixer_theme_changed(){
+    if(!mixer_window)return;
+    if(auto* s=reinterpret_cast<Mixer*>(GetWindowLongPtrW(mixer_window,DWLP_USER))){
+        if(const auto next=CreateSolidBrush(palette::canvas)){if(s->background)DeleteObject(s->background);s->background=next;}
+    }
+    BOOL dark=TRUE;DwmSetWindowAttribute(mixer_window,20,&dark,sizeof(dark));
+    RedrawWindow(mixer_window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+}
 bool mixer_message(MSG& msg){
     return mixer_window&&(msg.hwnd==mixer_window||IsChild(mixer_window,msg.hwnd))&&
         IsDialogMessageW(mixer_window,&msg);

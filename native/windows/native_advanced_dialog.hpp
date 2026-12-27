@@ -19,7 +19,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         auto* s=reinterpret_cast<State*>(lp);if(!s)return FALSE;
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
-        BOOL dark=FALSE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
         studio_heading(dlg,IDC_STUDIO_HEADING);
         for(int id:{IDC_NATIVE_CEILING,IDC_NATIVE_RELEASE}){

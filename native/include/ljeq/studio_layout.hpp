@@ -81,10 +81,10 @@ struct StudioLayout {
     // Test the space the full console would have with its menu attached.
     // The compact EQ panel gets the entire client area.
     int hidden_menu_height=0;
-    bool curve_only=false,sidebar=true,band_panel=true;
+    bool curve_only=false,sidebar=true,band_panel=true,waterfall=false;
     bool minimal()const noexcept{return curve_only&&compact()&&!graphic;}
     bool compact() const noexcept{return !console().enabled();}
-    ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic,hidden_menu_height,sidebar,band_panel};}
+    ConsoleLayout console() const noexcept{return {width,height,show_meters,graphic,hidden_menu_height,sidebar,band_panel,waterfall};}
     StudioRect graph_panel()const noexcept{
         const auto p=console().panel();return {p.x,p.y,p.w,p.h};
     }
@@ -93,7 +93,8 @@ struct StudioLayout {
     // 322 DIPs for the three keys. Move the keys together on small screens.
     bool stacked_legend()const noexcept{return compact()&&width<390+322;}
     bool zone_ruler()const noexcept{
-        if(minimal()||!curve_visible()||stacked_legend())return false;
+        // The console deck already names the zone of the selected band.
+        if(minimal()||!curve_visible()||stacked_legend()||!compact())return false;
         const auto p=graph_panel();
         const int end=compact()?p.y+p.h:console().bank().y;
         return p.w>=600&&end-p.y>=345;
@@ -102,7 +103,11 @@ struct StudioLayout {
         if(!curve_visible())return {};
         if(minimal())return {16.,12.,double(width-16),double(height-12)};
         const auto p=graph_panel();
-        const int end=compact()?p.y+p.h:console().bank().y;
+        if(!compact()){
+            const auto c=console();const int end=c.fall().h?c.fall().y-4:c.bank().y-4;
+            return {double(p.x+40),double(p.y+44),double(p.x+p.w-34),double(end-24)};
+        }
+        const int end=p.y+p.h;
         return {double(p.x+46),double(p.y+(stacked_legend()||zone_ruler()?84:62)),double(p.x+p.w-45),double(end-47)};
     }
     // User profiles need not be frequency-sorted. Compare projected centers
@@ -150,6 +155,8 @@ struct StudioLayout {
         const auto g=graph();
         if(minimal()||!g.valid())return {};
         const int available=int(g.right-g.left)-summary_width()-6;
+        // The console keeps readouts inside the plot, above the response.
+        if(!compact())return {int(g.left)+8,int(g.top)+6,std::clamp(available-16,0,348),21};
         return {int(g.left),int(g.bottom)+21,std::clamp(available,0,348),21};
     }
     // Lectura temporal en coordenadas lógicas. Dejar el nodo y el cursor libres
@@ -168,12 +175,17 @@ struct StudioLayout {
     StudioRect graph_title()const noexcept{
         if(!curve_visible()||minimal())return {};
         const auto p=graph_panel();
+        if(!compact()){
+            const auto g=graph();
+            return console().inspector_visible()?StudioRect{}:StudioRect{int(g.left)+8,int(g.top)+6,260,20};
+        }
         if(stacked_legend())return {p.x,p.y+45,p.w,24};
         return {p.x+202,p.y+12,p.w-390,30};
     }
     StudioRect metric(unsigned i)const noexcept{
-        const auto p=console().telemetry();const int x=p.x+p.w*int(i)/6;
-        return {x,p.y,p.x+p.w*int(i+1)/6-x,p.h};
+        const auto p=console().telemetry();
+        if(!p.w||i>=console().readout_rows())return {};
+        return {p.x,p.y+int(i)*17,p.w,17};
     }
     bool sparse_graph_labels()const noexcept{return graph_panel().w<720||graph().bottom-graph().top<222;}
     StudioRect inspector()const noexcept{

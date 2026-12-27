@@ -54,17 +54,18 @@ inline bool install_dial_drag(HWND h) noexcept {
     install_hover_control(h);
     return true;
 }
-// Draw the same logical arc geometry as the native fallback, but in
-// floating-point DIPs with antialiased curves, round strokes and DirectWrite.
+// The knob of both themes: tick ring, recessed track, value arc, metal rim,
+// domed cap and pointer, drawn in a 76 x 71 design frame with the centre at
+// (38,38). Only the arc and pointer colors change with the theme.
 inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink,bool bipolar) {
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
     const unsigned dpi=GetDpiForWindow(h)?GetDpiForWindow(h):96;
     const int pw=r.right-r.left,ph=r.bottom-r.top;
     if(pw<=0||ph<=0)return false;
     const float w=pw*96.f/dpi,height=ph*96.f/dpi;
-    const float cx=w*.5f,cy=height*.5f;
-    const float radius=std::min(w*.5f-7.f,cy-7.f);
-    if(radius<6.f)return false;
+    const float k=std::min(w/76.f,height/71.f);
+    if(k<.5f)return false;
+    const float cx=w*.5f,cy=(height-71.f*k)*.5f+38.f*k;
     static thread_local Canvas canvas;
     static thread_local BackBuffer buffer;
     // This surface is shared by the three small dials. At fractional DPI
@@ -72,37 +73,41 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
     auto dc=buffer.acquire_at_least(d.hdc,pw,ph);
     if(!dc||!canvas.begin(dc,r,dpi))return false;
     const bool enabled=IsWindowEnabled(h)!=FALSE;
+    const bool hot=enabled&&hovered(h),focus=enabled&&GetFocus()==h;
     const COLORREF accent=enabled?ink:palette::disabled;
-    const COLORREF edge=enabled&&GetFocus()==h?accent:palette::outline,body=enabled?hover_color(h,palette::raised,palette::hover):palette::raised;
     const double u=1.-std::clamp(double(SendMessageW(h,TBM_GETPOS,0,0))/ljeq::dial_ticks,0.,1.);
     const auto at=[&](double t,float rad){
         const double a=(135.+270.*t)*std::numbers::pi/180.;
-        return D2D1::Point2F(cx+rad*static_cast<float>(std::cos(a)),cy+rad*static_cast<float>(std::sin(a)));
+        return D2D1::Point2F(cx+rad*k*static_cast<float>(std::cos(a)),cy+rad*k*static_cast<float>(std::sin(a)));
     };
     canvas.clear(background);
-    const auto arc=[&](double start,double end,COLORREF color,float stroke){
-        if(end==start)return;
+    const auto arc=[&](double start,double end,COLORREF color,float radius,float stroke){
+        if(std::abs(end-start)<.001)return;
+        if(end<start)std::swap(start,end);
         std::array<D2D1_POINT_2F,65> points{};
-        const auto segments=std::max(2u,static_cast<unsigned>(std::ceil(std::abs(end-start)*64.)));
+        const auto segments=std::max(2u,static_cast<unsigned>(std::ceil((end-start)*64.)));
         for(unsigned i=0;i<=segments;++i)points[i]=at(std::lerp(start,end,double(i)/segments),radius);
-        canvas.menu_path(std::span<const D2D1_POINT_2F>(points.data(),segments+1),color,stroke);
+        canvas.menu_path(std::span<const D2D1_POINT_2F>(points.data(),segments+1),color,stroke*k);
     };
-    for(unsigned j=0;j<=12;++j){
-        const auto from=at(j/12.,radius+3.f),to=at(j/12.,radius+(j%3?4.6f:6.f));
-        canvas.line(from.x,from.y,to.x,to.y,j==6?palette::ink:j%3?palette::steel:palette::muted,1.f);
+    const COLORREF tick=blend(background,palette::ink,.24);
+    for(unsigned j=0;j<=10;++j){
+        const auto from=at(j/10.,29.5f),to=at(j/10.,33.f);
+        canvas.line(from.x,from.y,to.x,to.y,tick,std::max(1.f,.7f*k));
     }
-    arc(0.,1.,palette::outline,2.f);arc(bipolar?.5:0.,u,accent,3.3f);
-    const float inner=radius-5.f;
-    canvas.circle(cx,cy+1,inner+1.f,palette::raised,edge,1.f);
-    canvas.circle(cx,cy,inner,body,enabled?palette::ink:palette::steel,1.f);
-    if(enabled)canvas.dial_face(cx,cy,inner-.5f,body);
-    const auto tail=at(u,inner*.33f),tip=at(u,inner-2.f);
-    canvas.line(tail.x,tail.y,tip.x,tip.y,enabled?scope::ink:palette::disabled,2.5f);
-    const auto end=at(u,radius);
-    canvas.circle(end.x,end.y,2.2f,accent,accent,.5f);
-
+    arc(0.,1.,RGB(6,8,11),26.f,3.2f);
+    const double zero=bipolar?.5:0.;
+    arc(zero,u,accent,28.f,2.2f);
+    // Drop shadow, metal rim and domed cap.
+    canvas.ellipse(cx,cy+4.f*k,21.f*k,20.f*k,RGB(0,0,0),.45f);
+    canvas.gradient(cx-22.f*k,cy-22.f*k,44.f*k,44.f*k,
+        {{0.f,hot?RGB(146,155,170):RGB(121,129,143)},{.5f,RGB(38,43,53)},{1.f,RGB(10,12,16)}},22.f*k);
+    canvas.radial(cx,cy,19.f*k,19.f*k,
+        {{0.f,enabled?RGB(90,98,114):RGB(62,68,78)},{.55f,RGB(42,48,59)},{1.f,RGB(21,25,32)}},-4.6f*k,-8.4f*k);
+    if(focus)canvas.ring(cx,cy,22.f*k,accent,1.4f,.9f);
+    const auto tail=at(u,8.f),tip=at(u,18.f);
+    const std::array<D2D1_POINT_2F,2> needle{tail,tip};
+    canvas.menu_path(needle,enabled?theme_colors.art.needle:palette::disabled,2.2f*k);
     if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
-    if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
     return true;
 }
 inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink=palette::primary,bool bipolar=false) noexcept {

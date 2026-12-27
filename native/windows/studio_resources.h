@@ -110,3 +110,11 @@
 #define IDC_ROOM_SOURCE 790
 #define IDC_ROOM_DESCRIPTION 791
 #define IDC_ROOM_PAIR 792
+
+// Design fonts embedded in the executable.
+#define IDR_FONT_MANROPE_200 800
+#define IDR_FONT_MANROPE_400 801
+#define IDR_FONT_MANROPE_600 802
+#define IDR_FONT_MANROPE_700 803
+#define IDR_FONT_PLEX_400 804
+#define IDR_FONT_PLEX_500 805

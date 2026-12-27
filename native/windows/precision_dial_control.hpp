@@ -87,23 +87,25 @@ inline bool paint_precision_dial_vector(const NMCUSTOMDRAW& d,COLORREF backgroun
         for(unsigned i=0;i<=segments;++i)points[i]=at(std::lerp(start,end,double(i)/segments),radius);
         canvas.menu_path(std::span<const D2D1_POINT_2F>(points.data(),segments+1),color,stroke);
     };
-    for(unsigned j=0;j<=20;++j){
-        const auto from=at(j/20.,radius+3.f),to=at(j/20.,radius+(j%5?4.2f:6.f));
-        canvas.line(from.x,from.y,to.x,to.y,j==10?palette::silver:j%5?palette::outline:palette::muted,1.f);
+    for(unsigned j=0;j<=12;++j){
+        const auto from=at(j/12.,radius+3.f),to=at(j/12.,radius+(j%3?4.6f:6.f));
+        canvas.line(from.x,from.y,to.x,to.y,j==6?palette::ink:j%3?palette::steel:palette::muted,1.f);
     }
-    arc(0.,1.,palette::outline,1.5f);arc(bipolar?.5:0.,u,accent,2.3f);
-    const float inner=radius-4.5f;
-    canvas.circle(cx,cy,inner+1.f,palette::inset,edge,1.f);
-    if(enabled)canvas.dial_face(cx,cy,inner-1.f,body);
-    const auto tail=at(u,inner*.45f),tip=at(u,inner-2.f);
-    canvas.line(tail.x,tail.y,tip.x,tip.y,enabled?palette::silver:palette::disabled,2.f);
-    canvas.circle(cx,cy,1.5f,palette::inset,palette::outline,.7f);
+    arc(0.,1.,palette::outline,2.f);arc(bipolar?.5:0.,u,accent,3.3f);
+    const float inner=radius-5.f;
+    canvas.circle(cx,cy+1,inner+1.f,palette::raised,edge,1.f);
+    canvas.circle(cx,cy,inner,body,enabled?palette::ink:palette::steel,1.f);
+    if(enabled)canvas.dial_face(cx,cy,inner-.5f,body);
+    const auto tail=at(u,inner*.33f),tip=at(u,inner-2.f);
+    canvas.line(tail.x,tail.y,tip.x,tip.y,enabled?scope::ink:palette::disabled,2.5f);
+    const auto end=at(u,radius);
+    canvas.circle(end.x,end.y,2.2f,accent,accent,.5f);
 
     if(!canvas.end()||!BitBlt(d.hdc,0,0,pw,ph,dc,0,0,SRCCOPY))return false;
     if(GetFocus()==h){InflateRect(&r,-1,-1);DrawFocusRect(d.hdc,&r);}
     return true;
 }
-inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink=palette::aqua,bool bipolar=false) noexcept {
+inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COLORREF ink=palette::primary,bool bipolar=false) noexcept {
     if(d.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
     try{if(paint_precision_dial_vector(d,background,ink,bipolar))return CDRF_SKIPDEFAULT;}catch(...){}
     const auto h=d.hdr.hwndFrom;RECT r{};GetClientRect(h,&r);
@@ -130,7 +132,7 @@ inline LRESULT draw_precision_dial(const NMCUSTOMDRAW& d,COLORREF background,COL
         SelectObject(d.hdc,oldbrush);SelectObject(d.hdc,oldpen);
     }
     if(pen)DeleteObject(pen);if(body)DeleteObject(body);
-    auto pointer=CreatePen(PS_SOLID,px(2),enabled?palette::silver:palette::disabled);
+    auto pointer=CreatePen(PS_SOLID,px(2),enabled?palette::ink:palette::disabled);
     if(pointer){auto old=SelectObject(d.hdc,pointer);auto a=at(u,inner/3),b=at(u,std::max(1,inner-px(3)));MoveToEx(d.hdc,a.x,a.y,nullptr);LineTo(d.hdc,b.x,b.y);SelectObject(d.hdc,old);DeleteObject(pointer);}
     if(GetFocus()==h){InflateRect(&r,-px(1),-px(1));DrawFocusRect(d.hdc,&r);}
     return CDRF_SKIPDEFAULT;

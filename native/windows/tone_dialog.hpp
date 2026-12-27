@@ -48,7 +48,7 @@ inline void paint_plot(const DRAWITEMSTRUCT& d,const State& s){
         stereo_detail::text(d.hDC,d.rcItem,L"Gráfica no disponible",palette::muted,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
         return;
     }
-    c.clear(palette::inset);
+    c.clear(scope::inset);
     const float x0=38,x1=w-19,y0=12,y1=h-25;
     double limit=12;
     for(auto v:s.reference)limit=std::max(limit,std::abs(v));
@@ -58,14 +58,14 @@ inline void paint_plot(const DRAWITEMSTRUCT& d,const State& s){
     for(int i=-1;i<=1;++i){
         const auto yy=y(i*limit);
         wchar_t label[24]{};swprintf_s(label,L"%.0f",i*limit);
-        c.line(x0,yy,x1,yy,i?palette::rule:palette::steel);
-        c.label(label,2,yy-9,32,18,palette::muted,Canvas::caption,true);
+        c.line(x0,yy,x1,yy,i?scope::rule:scope::steel);
+        c.label(label,2,yy-9,32,18,scope::muted,Canvas::caption,true);
     }
     for(int hz:{20,100,500,1000,5000,20000}){
         const float x=x0+(x1-x0)*float(std::log10(hz/20.)/3.);
-        c.line(x,y0,x,y1,palette::rule);
+        c.line(x,y0,x,y1,scope::rule);
         wchar_t label[20]{};swprintf_s(label,hz<1000?L"%d":L"%dk",hz<1000?hz:hz/1000);
-        c.label(label,x-18,y1+3,36,18,palette::muted,Canvas::caption,true);
+        c.label(label,x-18,y1+3,36,18,scope::muted,Canvas::caption,true);
     }
     const auto draw=[&](const Trace& data,COLORREF color,float weight){
         std::array<D2D1_POINT_2F,241> path{};
@@ -73,8 +73,8 @@ inline void paint_plot(const DRAWITEMSTRUCT& d,const State& s){
             path[i]={x0+(x1-x0)*i/(path.size()-1),y(data[i])};
         c.menu_path(path,color,weight);
     };
-    if(s.have_reference)draw(s.reference,palette::muted,1.5f);
-    if(s.have_edit)draw(s.edited,palette::aqua,2.5f);
+    if(s.have_reference)draw(s.reference,scope::muted,1.5f);
+    if(s.have_edit)draw(s.edited,scope::signal,2.5f);
     c.end();
 }
 inline void read_controls(HWND dlg,State& s){
@@ -162,8 +162,8 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:{
         const int id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));const auto dc=reinterpret_cast<HDC>(wp);
         SetBkColor(dc,palette::canvas);
-        SetTextColor(dc,id==IDC_BASS_AMOUNT?palette::selection:id==IDC_DETAIL_AMOUNT||id==IDC_TONE_PREAMP?palette::aqua:
-            id==IDC_SECTION_HEADING||id==IDC_SECTION_SECOND?palette::silver:palette::muted);
+        SetTextColor(dc,id==IDC_BASS_AMOUNT?palette::selection:id==IDC_DETAIL_AMOUNT||id==IDC_TONE_PREAMP?palette::primary:
+            id==IDC_SECTION_HEADING||id==IDC_SECTION_SECOND?palette::ink:palette::muted);
         return reinterpret_cast<INT_PTR>(s->background);
     }
     case WM_DRAWITEM:if(lp){

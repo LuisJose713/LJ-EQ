@@ -105,6 +105,23 @@ struct StudioLayout {
         const int end=compact()?p.y+p.h:console().bank().y;
         return {double(p.x+46),double(p.y+(stacked_legend()||zone_ruler()?84:62)),double(p.x+p.w-45),double(end-47)};
     }
+    // User profiles need not be frequency-sorted. Compare projected centers
+    // once per frame so a numbered handle cannot cover a neighboring point.
+    std::array<bool,LJEQ_MAX_BANDS> numbered_handles(const ljeq_settings_v1& s,unsigned selected)const noexcept{
+        std::array<bool,LJEQ_MAX_BANDS> visible{};
+        const auto g=graph();
+        if(minimal()||!g.valid()||s.count>LJEQ_MAX_BANDS)return visible;
+        std::array<double,LJEQ_MAX_BANDS> centers{};
+        for(unsigned i=0;i<s.count;++i)centers[i]=g.x(s.bands[i].hz);
+        for(unsigned i=0;i<s.count;++i){
+            const double gap=i==selected?21.:28.;
+            visible[i]=true;
+            for(unsigned j=0;j<s.count;++j)if(i!=j&&std::abs(centers[i]-centers[j])<gap){
+                visible[i]=false;break;
+            }
+        }
+        return visible;
+    }
     StudioRect zone_cell(unsigned i)const noexcept{
         if(!zone_ruler()||i>=zone_names.size())return {};
         const auto g=graph();

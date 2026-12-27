@@ -15,8 +15,11 @@ struct ConsoleLayout {
     static constexpr int min_width=900,min_height=610;
     constexpr bool enabled()const noexcept{return width>=min_width&&height-hidden_menu_height>=min_height;}
     constexpr bool bank_visible()const noexcept{return enabled()||graphic;}
-    // A narrow tool strip leaves the plot at full width even on large displays.
-    constexpr int rail()const noexcept{return sidebar?std::clamp(78+std::max(0,width-1020)/32,78,88):0;}
+    // The tool column expands only when the analyzer has room. Switching
+    // the labels to the right of the icons does not move the toggle.
+    constexpr int rail()const noexcept{return sidebar?std::clamp(78+(width-1116)/2,78,166):0;}
+    static constexpr int inline_tools=120;
+    constexpr bool expanded_rail()const noexcept{return rail()-12>=inline_tools;}
     constexpr ConsoleRect sidebar_toggle()const noexcept{
         return enabled()?ConsoleRect{19,16,40,36}:ConsoleRect{};
     }
@@ -26,11 +29,11 @@ struct ConsoleLayout {
     constexpr bool inspector_visible()const noexcept{return enabled()&&band_panel;}
     constexpr int header_origin()const noexcept{return sidebar?rail():sidebar_toggle().x+sidebar_toggle().w;}
     static constexpr unsigned navigation_count=10;
-    constexpr int navigation_pitch()const noexcept{return std::min(68,(height-content_top()-34)/10);}
+    constexpr int navigation_pitch()const noexcept{return expanded_rail()?std::min(56,(height-content_top()-80)/10):std::min(68,(height-content_top()-34)/10);}
     constexpr bool meter_column()const noexcept{return inspector_visible()&&show_meters&&width>=1200;}
-    constexpr int meter_width()const noexcept{return meter_column()?86:0;}
+    constexpr int meter_width()const noexcept{return meter_column()?82:0;}
     constexpr int strip()const noexcept{
-        return band_panel?std::clamp(218+(width-900)/4,218,290)+meter_width():0;
+        return band_panel?std::clamp(218+(width-900)*3/20,218,300)+meter_width():0;
     }
     constexpr int content_top()const noexcept{return studio_workspace_top;}
     constexpr int panel_height()const noexcept{return height-studio_footer_height-content_top();}
@@ -41,26 +44,28 @@ struct ConsoleLayout {
         constexpr int order[navigation_count]={0,6,2,3,8,7,5,9,1,4};
         const int slot=order[index],pitch=navigation_pitch();
         const int group=slot<4?0:slot<7?1:2;
-        return {6,content_top()+6+group*12+slot*pitch,rail()-12,pitch-4};
+        const int offset=expanded_rail()?24*(group+1):6+group*12;
+        return {6,content_top()+offset+slot*pitch,rail()-12,pitch-4};
     }
     constexpr ConsoleRect header()const noexcept{return {rail(),0,width-rail(),content_top()};}
     constexpr ConsoleRect panel()const noexcept{
         if(!enabled())return {0,0,width,height};
         return {rail()+1,content_top(),width-rail()-strip()-2,panel_height()};
     }
-    constexpr ConsoleRect inspector()const noexcept{return inspector_visible()?ConsoleRect{width-strip(),content_top(),strip()-meter_width(),panel_height()}:ConsoleRect{};}
+    constexpr ConsoleRect inspector()const noexcept{return inspector_visible()?ConsoleRect{width-strip()+meter_width(),content_top(),strip()-meter_width(),panel_height()}:ConsoleRect{};}
     constexpr ConsoleRect footer()const noexcept{return {rail(),height-studio_footer_height,width-rail(),studio_footer_height};}
-    constexpr ConsoleRect bypass()const noexcept{return {width-160,17,100,34};}
-    constexpr ConsoleRect stereo()const noexcept{return {width-248,17,80,34};}
-    // Keep profile actions together, then the band count and stereo controls.
-    constexpr ConsoleRect count()const noexcept{return {stereo().x-124,17,114,34};}
-    constexpr ConsoleRect save()const noexcept{return {count().x-(width<1000?88:188),17,80,34};}
+    // Presets, channel setup and transport stay aligned along one baseline.
+    constexpr ConsoleRect bypass()const noexcept{return {width-164,23,104,32};}
+    constexpr ConsoleRect stereo()const noexcept{return {width-252,23,80,32};}
+    constexpr ConsoleRect count()const noexcept{return {stereo().x-124,23,116,32};}
     constexpr ConsoleRect profile()const noexcept{
-        const int x=std::max(header_origin()+197,save().x-330);
-        return {x,17,save().x-10-x,34};
+        const int x=header_origin()+16;
+        const int free=count().x-x-(width<1000?104:204);
+        return {x,23,std::min(free,342),32};
     }
+    constexpr ConsoleRect save()const noexcept{return {profile().x+profile().w+8,23,80,32};}
     constexpr ConsoleRect history(unsigned i)const noexcept{
-        if(i==3&&enabled()&&width>=1000)return {save().x+88,17,92,34};
+        if(i==3&&enabled()&&width>=1000)return {save().x+88,23,92,32};
         if(i>1)return {};
         const auto p=panel();
         return {p.x+p.w-179+int(i)*84,p.y+12,80,30};
@@ -125,37 +130,36 @@ struct ConsoleLayout {
         if(!inspector_visible())return {};
         const auto r=band_heading();return {r.x+16,r.y+r.h,r.w-32,32};
     }
-    // Each parameter keeps the value on the left and the rotary scale on
-    // the right. The preview uses only space left after reserving all controls.
+    // The dial, editor and scale share a row. The response preview sits
+    // below the three parameters so extra height never moves the first dial.
     constexpr int action_gap()const noexcept{return std::clamp((panel_height()-442)/23,0,10);}
     constexpr int actions_top()const noexcept{
         const auto r=inspector();
         return std::min(r.y+r.h-118-action_gap()*2,filter().y+40+180+3*108+24);
     }
+    constexpr int parameters_top()const noexcept{return filter().y+40;}
     constexpr ConsoleRect band_detail()const noexcept{
         if(!inspector_visible())return {};
         const auto r=inspector();
-        const int top=filter().y+44,available=actions_top()-top-3*80-18;
-        return available>=96?ConsoleRect{r.x+16,top,r.w-32,std::min(available,168)}:ConsoleRect{};
-    }
-    constexpr int parameters_top()const noexcept{
-        const auto d=band_detail();
-        return d.w?d.y+d.h+8:filter().y+40;
+        const int available=actions_top()-parameters_top()-3*78-18;
+        const int h=std::min(available,158);
+        return h>=96?ConsoleRect{r.x+16,actions_top()-h-9,r.w-32,h}:ConsoleRect{};
     }
     constexpr ConsoleRect parameter(unsigned i)const noexcept{
         if(!inspector_visible()||i>2)return {};
-        const auto r=inspector();const int start=parameters_top();
-        const int h=std::min(108,(actions_top()-8-start)/3);
+        const auto r=inspector(),d=band_detail();const int start=parameters_top();
+        const int h=std::min(126,((d.w?d.y:actions_top())-8-start)/3);
         return {r.x+16,start+int(i)*h,r.w-32,h};
     }
     constexpr ConsoleRect dial(unsigned i)const noexcept{
         const auto p=parameter(i);
-        const int d=std::min({p.h-6,78,p.w-110});
-        return p.w?ConsoleRect{p.x+p.w-d,p.y+(p.h-d)/2,d,d}:ConsoleRect{};
+        const int d=std::min({p.h-6,82,p.w-110});
+        return p.w?ConsoleRect{p.x,p.y+(p.h-d)/2,d,d}:ConsoleRect{};
     }
     constexpr ConsoleRect field(unsigned i)const noexcept{
         const auto p=parameter(i);
-        return p.w?ConsoleRect{p.x,p.y+(p.h>=94?(p.h-26)/2:p.h/2-3),p.w-dial(i).w-14,26}:ConsoleRect{};
+        const int start=dial(i).w+14;
+        return p.w?ConsoleRect{p.x+start,p.y+(p.h>=94?(p.h-26)/2:p.h/2-3),p.w-start,26}:ConsoleRect{};
     }
     constexpr ConsoleRect parameter_range(unsigned i)const noexcept{
         const auto r=field(i);
@@ -182,13 +186,13 @@ struct ConsoleLayout {
     }
     constexpr bool meters()const noexcept{return enabled()&&show_meters;}
     constexpr ConsoleRect meter()const noexcept{
-        if(meter_column())return {width-meter_width(),content_top(),meter_width(),panel_height()};
+        if(meter_column())return {width-strip(),content_top(),meter_width(),panel_height()};
         const int x=output().x+output_width()+22;
         return meters()?ConsoleRect{x,footer().y+6,width-x-std::clamp(width/4,276,430),60}:ConsoleRect{};
     }
     constexpr ConsoleRect preamp()const noexcept{return {width-105,footer().y+33,68,26};}
     constexpr ConsoleRect gain()const noexcept{
-        const int x=meter_column()?width-strip()+18:meters()?meter().x+meter().w+22:output().x+output_width()+24;
+        const int x=meter_column()?inspector().x+14:meters()?meter().x+meter().w+22:output().x+output_width()+24;
         return {x,footer().y+32,preamp().x-x-12,28};
     }
     constexpr ConsoleRect gain_title()const noexcept{

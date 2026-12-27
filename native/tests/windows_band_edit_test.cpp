@@ -503,7 +503,7 @@ void check_rail(HWND window,unsigned index,bool active,bool wide=false){
     const ljeq::DpiGeometry scale{GetDpiForWindow(child)};
     const auto item=(wide?ljeq::ConsoleLayout{1440,876}:ljeq::ConsoleLayout{900,610}).navigation_item(index);
     const int width=scale.px(item.w),height=scale.px(item.h);
-    const int icon_x=(item.w-20)/2,icon_y=(item.h-42)/2;
+    const int icon_x=wide?12:(item.w-20)/2,icon_y=wide?(item.h-20)/2:(item.h-42)/2;
     const auto screen=GetDC(window);
     const auto memory=screen?CreateCompatibleDC(screen):nullptr;
     const auto bitmap=memory?CreateCompatibleBitmap(screen,width,height):nullptr;
@@ -521,15 +521,15 @@ void check_rail(HWND window,unsigned index,bool active,bool wide=false){
             if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++visible;
         }
     unsigned letters=0;
-    for(int y=scale.px(icon_y+23);y<scale.px(icon_y+42);++y)
-        for(int x=scale.px(6);x<width-scale.px(6);++x){
+    for(int y=scale.px(wide?icon_y:icon_y+23);y<scale.px(icon_y+(wide?20:42));++y)
+        for(int x=scale.px(wide?40:6);x<width-scale.px(6);++x){
             const auto pixel=GetPixel(memory,x,y);
             if(pixel!=CLR_INVALID&&GetGValue(pixel)>110)++letters;
         }
     const auto marker=GetPixel(memory,scale.px(3),height/2);
     SelectObject(memory,previous);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,screen);
     check(painted==TRUE&&visible>=10,"sidebar icon visible in both layouts");
-    check(letters>=10,"navigation text visible below each icon in both layouts");
+    check(letters>=10,"navigation text visible next to or below each icon");
     check(marker!=CLR_INVALID&&(GetGValue(marker)>150)==active,"sidebar active indicator");
 }
 LRESULT CALLBACK count_position_reads(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){

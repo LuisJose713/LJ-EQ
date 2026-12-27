@@ -102,7 +102,7 @@ class Canvas {
     bool initialize(){
         if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.ReleaseAndGetAddressOf())))return false;
         if(!writer&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),reinterpret_cast<IUnknown**>(writer.ReleaseAndGetAddressOf()))))return false;
-        constexpr float sizes[]={12.f,14.f,19.f,25.f};
+        constexpr float sizes[]={12.f,14.f,19.f,26.f};
         for(unsigned i=0;i<formats.size();++i){
             if(formats[i])continue;
             if(FAILED(writer->CreateTextFormat(L"Segoe UI",nullptr,i>=2?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,sizes[i],L"es-CO",formats[i].ReleaseAndGetAddressOf())))return false;
@@ -180,7 +180,7 @@ public:
     void dial_face(float x,float y,float radius,COLORREF fallback){
         if(radius<=0)return;
         const auto e=D2D1::Ellipse(D2D1::Point2F(x,y),radius,radius);
-        auto metal=vertical(dial_brush,y-radius,y+radius,rgba(RGB(54,64,76)),rgba(RGB(31,37,45)));
+        auto metal=vertical(dial_brush,y-radius,y+radius,rgba(RGB(68,84,109)),rgba(RGB(23,32,50)));
         if(metal)target->FillEllipse(e,metal);
         else target->FillEllipse(e,color(fallback));
     }

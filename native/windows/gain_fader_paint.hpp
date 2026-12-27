@@ -42,7 +42,7 @@ inline LRESULT CALLBACK fader_hit(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR i
     return DefSubclassProc(h,msg,wp,lp);
 }
 inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
-                               COLORREF ink=palette::aqua,bool selected=false) noexcept {
+                               COLORREF ink=palette::primary,bool selected=false) noexcept {
     if(d.dwDrawStage!=CDDS_PREPAINT)return CDRF_DODEFAULT;
     const auto h=d.hdr.hwndFrom;
     RECT client{},thumb{},channel{};
@@ -58,7 +58,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
     const bool enabled=IsWindowEnabled(h)!=FALSE;
     DWORD_PTR hover_state=0;
     const bool hot=enabled&&GetWindowSubclass(h,fader_hit,1,&hover_state)&&hover_state;
-    const COLORREF track=palette::inset,accent=enabled?ink:palette::disabled;
+    const COLORREF track=palette::outline,accent=enabled?ink:palette::disabled;
     const int cy=(thumb.top+thumb.bottom)/2;
     const int cx=(thumb.left+thumb.right)/2;
     if(GetWindowLongPtrW(h,GWL_STYLE)&TBS_VERT){
@@ -97,15 +97,12 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                     canvas.line(xx-outer,yy0,xx-7,yy0,tick,1.f);
                     canvas.line(xx+7,yy0,xx+outer,yy0,tick,1.f);
                 }
-                canvas.menu_fill(xx-2,t-1,4,b-t+2,track,1);
-                canvas.menu_fill(xx-1,std::min(yy,zz),2.f,std::abs(yy-zz),accent,0);
-                const auto face=!enabled?palette::rule:face_key.highlight?palette::hover:palette::raised;
-                const auto rim=selected||face_key.highlight?accent:palette::steel;
-                const float grip=std::min(xx-1,13.f);
-                canvas.surface(xx-grip,yy-8,2*grip,16,face,rim,2);
-                canvas.line(xx-grip+3,yy-4,xx+grip-3,yy-4,palette::outline,.8f);
-                canvas.line(xx-grip+3,yy+4,xx+grip-3,yy+4,palette::outline,.8f);
-                canvas.line(xx-grip+1,yy,xx+grip-1,yy,enabled?accent:rim,2.f);
+                canvas.menu_fill(xx-2.5f,t-1,5,b-t+2,track,2);
+                canvas.menu_fill(xx-1.5f,std::min(yy,zz),3.f,std::abs(yy-zz),accent,1.f);
+                const auto face=!enabled?palette::outline:selected||face_key.highlight?accent:palette::ink;
+                const float grip=std::min(xx-1,14.f);
+                canvas.surface(xx-grip,yy-7,2*grip,14,face,face,3);
+                canvas.line(xx-grip+3,yy,xx+grip-3,yy,scope::ink,1.8f);
                 tile.valid=canvas.end();
                 if(tile.valid){
                     tile.face=face_key;
@@ -117,7 +114,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
                 fill(RECT{x-px(2),top,x+px(2),bottom},track);
                 fill(RECT{x-px(2),std::min(y,zero),x+px(2),std::max(y,zero)},accent);
                 fill(RECT{x-px(15),y-px(7),x+px(15),y+px(7)},!enabled?palette::rule:selected?accent:hot?palette::muted:palette::steel);
-                fill(RECT{x-px(12),y,x+px(12),y+px(1)},selected?track:palette::silver);
+                fill(RECT{x-px(12),y,x+px(12),y+px(1)},selected?track:palette::ink);
             }
         }else fill(client,background);
         if(GetFocus()==h){RECT focus=client;InflateRect(&focus,-px(1),-px(1));DrawFocusRect(d.hdc,&focus);}
@@ -136,7 +133,7 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
     }
     const int x=std::clamp(cx,left,right);
     const bool focused=GetFocus()==h;
-    const auto face=enabled?palette::silver:palette::steel;
+    const auto face=enabled?palette::ink:palette::steel;
     static thread_local Canvas master;
     static thread_local BackBuffer master_buffer;
     auto mem=master_buffer.acquire_at_least(d.hdc,w,height);
@@ -151,10 +148,10 @@ inline LRESULT draw_gain_fader(const NMCUSTOMDRAW& d,COLORREF background,
             const bool major=i%6==0;
             master.line(mark,yy-5.f,mark,yy-(major?10.f:7.f),major?palette::muted:palette::steel);
         }
-        master.menu_fill(l-3.f,yy-3.f,r-l+6.f,6.f,track,3.f);
-        master.menu_fill(l-1.5f,yy-1.5f,xx-l+3.f,3.f,accent,1.5f);
-        master.surface(xx-5.5f,yy-9.f,11,18,face,focused?accent:palette::muted,1.5f);
-        master.line(xx,yy-4,xx,yy+4,palette::inset,1.5f);
+        master.menu_fill(l-2.f,yy-2.f,r-l+4.f,4.f,track,2.f);
+        master.menu_fill(l-2.f,yy-2.f,xx-l+4.f,4.f,accent,2.f);
+        master.circle(xx,yy,7.5f,palette::inset,focused?accent:face,2.f);
+        master.circle(xx,yy,3.5f,accent,accent,1.f);
         painted=master.end()&&BitBlt(d.hdc,0,0,w,height,mem,0,0,SRCCOPY);
     }
     if(!painted){

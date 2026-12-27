@@ -381,7 +381,7 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             const int lit=s->displayed[id-IDC_MIX_METER];
             const RECT r=d.rcItem;
             const auto brush=static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-            const auto previous=SetDCBrushColor(d.hDC,palette::canvas);
+            const auto previous=SetDCBrushColor(d.hDC,scope::canvas);
             FillRect(d.hDC,&r,brush);
             const auto width=r.right-r.left;
             if(lit<0){
@@ -389,12 +389,12 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
                 // the full, unlit segmented scale instead.
                 const LONG x=r.left+width/2,y=(r.top+r.bottom)/2;
                 const RECT dash{x-width/20,y,x+width/20,y+1};
-                SetDCBrushColor(d.hDC,palette::muted);
+                SetDCBrushColor(d.hDC,scope::muted);
                 FillRect(d.hDC,&dash,brush);
             }else for(int k=0;k<40;++k){
                 const RECT segment{r.left+width*k/40,r.top+1,r.left+width*(k+1)/40-1,r.bottom-1};
-                const auto color=k>=38?palette::overload:k>=34?palette::warning:palette::level;
-                SetDCBrushColor(d.hDC,k<lit?color:palette::rule);
+                const auto color=k>=38?scope::overload:k>=34?scope::warning:scope::level;
+                SetDCBrushColor(d.hDC,k<lit?color:scope::rule);
                 FillRect(d.hDC,&segment,brush);
             }
             SetDCBrushColor(d.hDC,previous);
@@ -405,15 +405,16 @@ INT_PTR CALLBACK mixer_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             const auto index=s->page*MIX_ROWS+(id-IDC_MIX_MUTE);
             chosen=index<s->visible.rows.size()&&s->visible.rows[index].muted;
         }
-        return dialog_action(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),wp==IDCANCEL,chosen);
+        return dialog_action(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),wp==IDCANCEL,chosen,
+                             chosen?palette::warning:palette::primary);
     }break;
     case WM_ERASEBKGND:{RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
     case WM_CTLCOLORDLG:return reinterpret_cast<INT_PTR>(s->background);
     case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:{
         const auto id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));const auto dc=reinterpret_cast<HDC>(wp);
         SetBkColor(dc,palette::canvas);
-        SetTextColor(dc,id>=IDC_MIX_PERCENT&&id<IDC_MIX_PERCENT+MIX_ROWS?palette::aqua:
-            id>=IDC_MIX_NAME&&id<IDC_MIX_NAME+MIX_ROWS?palette::silver:palette::muted);
+        SetTextColor(dc,id>=IDC_MIX_PERCENT&&id<IDC_MIX_PERCENT+MIX_ROWS?palette::primary:
+            id>=IDC_MIX_NAME&&id<IDC_MIX_NAME+MIX_ROWS?palette::ink:palette::muted);
         return reinterpret_cast<INT_PTR>(s->background);
     }
     case WM_CLOSE:DestroyWindow(dlg);return TRUE;

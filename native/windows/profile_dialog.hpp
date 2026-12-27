@@ -133,16 +133,16 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(msg==WM_DRAWITEM&&lp){
             const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);RECT r=d.rcItem;
-            if(d.CtlType==ODT_BUTTON)return dialog_action(d,d.CtlID==IDOK,false,palette::aqua,chrome::canvas)?TRUE:FALSE;
+            if(d.CtlType==ODT_BUTTON)return dialog_action(d,d.CtlID==IDOK,false,palette::primary,chrome::canvas)?TRUE:FALSE;
             if(d.CtlType!=ODT_LISTBOX)return FALSE;
             const bool selected=(d.itemState&ODS_SELECTED)!=0;
-            chrome::fill(d.hDC,r,selected?palette::active:chrome::line);
+            chrome::fill(d.hDC,r,selected?palette::active:(d.itemID%2?chrome::line:chrome::canvas));
             if(d.itemID==UINT(-1)||d.itemData>=s->entries.size())return TRUE;
             const auto& entry=s->entries[d.itemData];
-            if(selected)chrome::fill(d.hDC,{r.left,r.top,r.left+chrome::px(dlg,3),r.bottom},palette::aqua);
+            if(selected)chrome::fill(d.hDC,{r.left,r.top,r.left+chrome::px(dlg,3),r.bottom},palette::primary);
             const auto px=[&](int n){return chrome::px(dlg,n);};
             const int x=r.left+px(12),cy=(r.top+r.bottom)/2;
-            const auto ink=selected?palette::light:palette::aqua;
+            const auto ink=selected?palette::strong:palette::primary;
             if(entry.folder){
                 chrome::fill(d.hDC,{x,cy-px(6),x+px(6),cy-px(3)},ink);
                 chrome::fill(d.hDC,{x,cy-px(4),x+px(14),cy+px(5)},ink);
@@ -157,8 +157,10 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             const auto flags=DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS;
             if(r.right-r.left>=px(210)){
                 RECT type=r;type.left=type.right-px(72);
-                SetTextColor(d.hDC,selected?palette::light:chrome::muted);
-                DrawTextW(d.hDC,entry.folder?L"Carpeta":L"Perfil",-1,&type,flags|DT_RIGHT);
+                type.top+=px(5);type.bottom-=px(5);
+                chrome::fill(d.hDC,type,entry.folder?palette::raised:palette::active);
+                SetTextColor(d.hDC,entry.folder?chrome::ink:palette::strong);
+                DrawTextW(d.hDC,entry.folder?L"Carpeta":L"Perfil",-1,&type,flags|DT_CENTER);
                 r.right=type.left-px(8);
             }
             SetTextColor(d.hDC,chrome::ink);

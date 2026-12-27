@@ -59,7 +59,7 @@ void verify(ConsoleLayout c){
     if(c.meter_column()){
         const auto meter=c.meter();
         group(client,{n,c.header(),p,i,meter,f});
-        check(meter.x==i.x+i.w&&meter.x+meter.w==c.width&&meter.w>=80);
+        check(meter.x==p.x+p.w+1&&meter.x+meter.w==i.x&&i.x+i.w==c.width&&meter.w>=80);
         check(meter.y==p.y&&meter.h==p.h);
         check(c.metric_height()==0&&c.telemetry().w>=6*70);
         foot.push_back(c.telemetry());
@@ -76,6 +76,14 @@ void verify(ConsoleLayout c){
     group(n,nav);
     check(c.navigation_item(8).y<c.navigation_item(2).y);
     check(c.navigation_item(9).y<c.navigation_item(4).y);
+    if(c.expanded_rail()){
+        for(auto first:{0u,9u,5u}){
+            const auto r=c.navigation_item(first);
+            check(r.w>=ConsoleLayout::inline_tools&&r.y>=c.content_top()+24);
+            const ConsoleRect heading{r.x,r.y-23,r.w,22};
+            for(const auto button:nav)check(!overlaps(heading,button));
+        }
+    }
     std::vector<ConsoleRect> head{c.profile(),c.save(),c.count(),c.stereo(),c.bypass(),c.inspector_toggle()};
     if(c.history(3).w)head.push_back(c.history(3));
     group(c.header(),head);check(c.profile().w>=155);
@@ -96,7 +104,7 @@ void verify(ConsoleLayout c){
     }
     for(unsigned k=0;k<6;++k)controls.push_back(c.command(k));
     if(c.band_detail().w)controls.push_back(c.band_detail());
-    check(c.dial(0).x>c.field(0).x+c.field(0).w);
+    check(c.dial(0).x+c.dial(0).w<c.field(0).x);
     for(unsigned k=0;k<3;++k)if(c.parameter_range(k).w)controls.push_back(c.parameter_range(k));
     group(i,controls);
     check(!c.lane(0,0).w&&!c.lane(16,16).w&&!c.lane(4,4).w&&!c.field(3).w&&!c.command(6).w);
@@ -131,19 +139,19 @@ int main(){
             const ConsoleLayout c{w,h};
             const auto last=c.parameter(2);
             const auto end=c.navigation_item(7);
-            check(contains(c.navigation(),end)&&end.h>=45);
+            check(contains(c.navigation(),end)&&end.h>=(c.expanded_rail()?42:45));
             for(unsigned k=0;k<3;++k){
                 const auto scale=c.parameter_range(k);
                 if(scale.w)check(contains(c.parameter(k),scale)&&!overlaps(scale,c.field(k)));
             }
             const auto detail=c.band_detail();
             if(detail.w)check(contains(c.inspector(),detail)&&detail.y>=c.filter().y+c.filter().h&&
-                detail.y+detail.h<c.parameter(0).y);
+                detail.y>=last.y+last.h+6&&detail.y+detail.h<c.actions_top());
             for(unsigned i=0;i<3;++i){
                 check(c.dial(i).w==c.dial(i).h&&c.dial(i).w>=62);
-                check(c.field(i).x+c.field(i).w<c.dial(i).x&&c.field(i).w>=96);
+                check(c.dial(i).x+c.dial(i).w<c.field(i).x&&c.field(i).w>=96);
             }
-            const int gap=c.command(0).y-last.y-last.h;
+            const int gap=c.command(0).y-(detail.w?detail.y+detail.h:last.y+last.h);
             check(gap>=6&&gap<=64);
             for(unsigned k=0;k<6;++k){
                 const auto action=c.command(k);
@@ -154,7 +162,7 @@ int main(){
     for(int w=900;w<2500;++w){
         const ConsoleLayout c{w,610},next{w+1,610};
         check(next.rail()>=c.rail()&&next.rail()-c.rail()<=1);
-        check(c.rail()<=88&&c.rail()>=78&&c.navigation_item(0).w==c.rail()-12);
+        check(c.rail()<=166&&c.rail()>=78&&c.navigation_item(0).w==c.rail()-12);
         check(c.navigation_item(0).w>=66&&c.gain().w>=130&&c.meter().w>=(c.meter_column()?80:240));
         check(c.feedback().w>=290);
         if(w>=1200)check(c.meter_column()&&c.panel().w>=730);
@@ -171,7 +179,7 @@ int main(){
         check(!hidden.rail()&&!hidden.navigation().w);
         check(hidden.panel().w==open.panel().w+open.rail()&&hidden.inspector().x==open.inspector().x);
         check(hidden.footer().x==0&&hidden.footer().w==w);
-        check(hidden.header_origin()>=toggle.x+toggle.w&&hidden.profile().x>=hidden.header_origin()+197);
+        check(hidden.header_origin()>=toggle.x+toggle.w&&hidden.profile().x>=hidden.header_origin()+16);
         for(unsigned k=0;k<ConsoleLayout::navigation_count;++k)check(!hidden.navigation_item(k).w);
         for(bool sidebar:{false,true}){
             auto wide=open;wide.sidebar=sidebar;wide.band_panel=false;

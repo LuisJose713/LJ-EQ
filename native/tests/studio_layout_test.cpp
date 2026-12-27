@@ -15,7 +15,7 @@ unsigned validate(int w,int h){
         const auto c=l.console();const auto plot=l.graph();
         check(c.enabled()&&g.w>=600&&g.h>=442&&!intersects(g,p)&&plot.valid());
         check(plot.top>=g.y+55&&plot.bottom-plot.top>=130&&plot.bottom+45<c.bank().y);
-        check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w+c.meter_width()==w);
+        check(plot.left>g.x&&plot.right<g.x+g.w&&p.x+p.w==w&&g.x+g.w+1+c.meter_width()==p.x);
         const auto title=l.graph_title();
         check(title.x>=c.view(1).x+c.view(1).w&&title.x+title.w<=c.history(0).x);
         if(meters)for(unsigned i=0;i<6;++i){
@@ -36,6 +36,21 @@ unsigned validate(int w,int h){
 // header controls, graph margins, grid and footer. Only the origin changes.
 void same_panel(){
     const StudioLayout full{1600,785};
+    {
+        ljeq_settings_v1 bank{};
+        bank.count=5;
+        bank.bands[0].hz=60;bank.bands[1].hz=1000;bank.bands[2].hz=8000;
+        bank.bands[3].hz=1001;bank.bands[4].hz=200;
+        auto marks=full.numbered_handles(bank,1);
+        check(marks[0]&&!marks[1]&&marks[2]&&!marks[3]&&marks[4]);
+        bank.bands[3].hz=2000;
+        marks=full.numbered_handles(bank,1);
+        check(marks[1]&&marks[3]);
+        StudioLayout mini{480,300};mini.curve_only=true;
+        for(bool label:mini.numbered_handles(bank,0))check(!label);
+        mini.curve_only=false;mini.graphic=true;
+        for(bool label:mini.numbered_handles(bank,0))check(!label);
+    }
     auto hidden=full;hidden.sidebar=false;
     check(hidden.graph().left==full.graph().left-full.console().rail());
     check(hidden.graph().right==full.graph().right);
@@ -45,7 +60,7 @@ void same_panel(){
     for(double hz:{20.,100.,1000.,20000.})check(std::abs(hidden.graph().hz(hidden.graph().x(hz))-hz)<1.e-7);
     const auto panel=full.graph_panel();
     const StudioLayout compact{panel.w,full.console().bank().y-panel.y};
-    check(compact.compact()&&compact.width==1134&&compact.height==547);
+    check(compact.compact()&&compact.width==1050&&compact.height==547);
     auto same=[&](auto big,auto small){
         check(big.x-panel.x==small.x&&big.y-panel.y==small.y&&big.w==small.w&&big.h==small.h);
     };

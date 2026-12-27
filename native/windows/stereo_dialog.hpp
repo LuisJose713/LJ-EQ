@@ -11,7 +11,7 @@
 
 namespace studio_ui {
 namespace stereo_detail {
-inline constexpr COLORREF bg=palette::canvas,panel=palette::panel,edge=palette::rule,fg=palette::silver,muted=palette::muted,accent=palette::aqua;
+inline constexpr COLORREF bg=palette::canvas,panel=palette::panel,edge=palette::rule,fg=palette::ink,muted=palette::muted,accent=palette::primary;
 inline constexpr const wchar_t* channel_names[]={L"Estéreo",L"Mono (L+R)",L"Solo izquierda",L"Solo derecha",L"Intercambiar L/R"};
 struct State {
     ljeq_settings_v1* output;
@@ -73,9 +73,10 @@ inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d){
     SendMessageW(h,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
     const auto dc=d.hdc;fill(dc,all,bg);
     const int cy=(thumb.top+thumb.bottom)/2;
-    const int x1=track.left,x2=track.right;
+    const int inset=std::max(0,int(thumb.right-thumb.left)/2);
+    const int x1=track.left+inset,x2=std::max(x1,int(track.right)-inset);
     const int point=(thumb.left+thumb.right)/2;
-    const int half=std::max(2,px(h,3));
+    const int half=std::max(2,px(h,2));
     RECT rail{x1,cy-half,x2,cy+half};
     rounded(dc,rail,edge,edge,2*half);
     const int neutral=tone?x1:id==IDC_BALANCE?(x1+x2)/2:x1+(x2-x1)*2/3;
@@ -90,16 +91,18 @@ inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d){
         fill(dc,{x,cy+half+mark,x+mark,cy+half+px(h,i%2?3:5)},i%2?edge:muted);
     }
     RECT reference{neutral-mark,cy-px(h,7),neutral+mark,cy+px(h,7)};fill(dc,reference,muted);
-    const int radius=std::max(4,px(h,6));
+    const int radius=std::max(4,px(h,7));
     RECT knob{point-radius,cy-radius,point+radius+1,cy+radius+1};
-    rounded(dc,knob,accent,fg,2*radius);
+    rounded(dc,knob,palette::inset,fg,2*radius);
+    const int center=std::max(2,px(h,3));
+    rounded(dc,{point-center,cy-center,point+center+1,cy+center+1},accent,accent,center*2);
     if(GetFocus()==h){RECT f=all;InflateRect(&f,-1,-1);DrawFocusRect(dc,&f);}
     SetWindowLongPtrW(dlg,DWLP_MSGRESULT,CDRF_SKIPDEFAULT);return true;
 }
 inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
-        BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        BOOL dark=FALSE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
         studio_heading(dlg,IDC_STEREO_TITLE);
         s->title=CreateFontW(-px(dlg,23),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");

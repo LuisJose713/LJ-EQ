@@ -5,7 +5,7 @@
 #include "studio_resources.h"
 namespace studio_ui {
 namespace message_detail {
-inline constexpr COLORREF bg=palette::canvas,panel=palette::panel,edge=palette::rule,fg=palette::silver,muted=palette::muted,accent=palette::aqua,warning=palette::warning;
+inline constexpr COLORREF bg=palette::canvas,panel=palette::panel,edge=palette::rule,fg=palette::ink,muted=palette::muted,accent=palette::primary,warning=palette::warning;
 struct State{
     const wchar_t* title;const wchar_t* body;const wchar_t* primary;const wchar_t* secondary;bool cautious;
     HBRUSH background=CreateSolidBrush(bg);HFONT heading=nullptr;
@@ -14,7 +14,7 @@ struct State{
 inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_INITDIALOG){
         auto* s=reinterpret_cast<State*>(lp);SetWindowLongPtrW(dlg,DWLP_USER,lp);
-        BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        BOOL dark=FALSE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
         studio_ui::install_studio_chrome(dlg);
         studio_heading(dlg,IDC_MESSAGE_TITLE,s->cautious);
         install_studio_scroll(GetDlgItem(dlg,IDC_MESSAGE_BODY));
@@ -22,6 +22,8 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         s->heading=CreateFontW(-MulDiv(22,dpi?dpi:96,96),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         if(s->heading)SendDlgItemMessageW(dlg,IDC_MESSAGE_TITLE,WM_SETFONT,reinterpret_cast<WPARAM>(s->heading),TRUE);
         SetDlgItemTextW(dlg,IDC_MESSAGE_TITLE,s->title);SetDlgItemTextW(dlg,IDC_MESSAGE_BODY,s->body);
+        const int inset=chrome::px(dlg,10);
+        SendDlgItemMessageW(dlg,IDC_MESSAGE_BODY,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(inset,inset));
         SetDlgItemTextW(dlg,IDOK,s->primary);
         if(s->secondary)SetDlgItemTextW(dlg,IDCANCEL,s->secondary);
         else ShowWindow(GetDlgItem(dlg,IDCANCEL),SW_HIDE);
@@ -33,7 +35,7 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
     if(msg==WM_CTLCOLORDLG)return reinterpret_cast<INT_PTR>(s->background);
     if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORBTN){
-        auto dc=reinterpret_cast<HDC>(wp);SetBkColor(dc,bg);SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_MESSAGE_TITLE?(s->cautious?warning:fg):muted);
+        auto dc=reinterpret_cast<HDC>(wp);SetBkColor(dc,bg);SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_MESSAGE_TITLE?(s->cautious?warning:fg):fg);
         return reinterpret_cast<INT_PTR>(s->background);
     }
     if(msg==WM_DRAWITEM&&lp){

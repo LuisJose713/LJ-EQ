@@ -47,15 +47,20 @@ struct Layout {
         constexpr double x[menu_count]={128.8,194.1,258.4,300.3,356,455},w[menu_count]={55.3,54.3,31.9,45.8,89,48.3};
         return {x[i],16,w[i],28};
     }
-    constexpr Rect preset_pill()const noexcept{return bare()?Rect{}:Rect{547.1+extra()/2,11,246,38};}
+    constexpr Rect listening_picker()const noexcept{
+        return bare()?Rect{}:Rect{513.9+std::max(0.,extra()-36.)/2,12,95,36};
+    }
+    constexpr Rect preset_pill()const noexcept{
+        return bare()?Rect{}:Rect{listening_picker().right()+8,11,210+std::min(36.,extra()),38};
+    }
     constexpr Rect undo()const noexcept{
         if(compact&&!curve_only)return {W-80,8,34,34};
         const auto p=preset_pill();return p.empty()?Rect{}:Rect{p.x+1,13,34,34};
     }
-    constexpr Rect preset_name()const noexcept{const auto p=preset_pill();return p.empty()?Rect{}:Rect{p.x+35,13,176,34};}
+    constexpr Rect preset_name()const noexcept{const auto p=preset_pill();return p.empty()?Rect{}:Rect{p.x+35,13,p.w-70,34};}
     constexpr Rect redo()const noexcept{
         if(compact&&!curve_only)return {W-44,8,34,34};
-        const auto p=preset_pill();return p.empty()?Rect{}:Rect{p.x+211,13,34,34};
+        const auto p=preset_pill();return p.empty()?Rect{}:Rect{p.right()-35,13,34,34};
     }
     constexpr Rect header_right(double x,double w,double y=12,double h=36)const noexcept{
         return bare()?Rect{}:Rect{x+extra(),y,w,h};

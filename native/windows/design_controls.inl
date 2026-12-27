@@ -314,6 +314,7 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     const auto& draft=a.model.draft();
 
     for(unsigned i=0;i<a.menu_buttons.size();++i)put(a.menu_buttons[i],L.menu(i));
+    put(a.listening_picker,L.listening_picker());
     put(a.history_buttons[0],L.undo());put(a.history_buttons[1],L.redo());
     hide(a.history_buttons[2]);hide(a.history_buttons[3]);
     // The preset list keeps the standard combo box for keyboard and narrators.
@@ -424,6 +425,18 @@ studio_ui::popup::Item entry(const wchar_t* label,UINT command,bool checked=fals
     item.enabled=enabled;item.shortcut=shortcut;return item;
 }
 studio_ui::popup::Item divider_entry(){studio_ui::popup::Item item;item.separator=true;return item;}
+std::vector<studio_ui::popup::Item> listening_items(const App& a){
+    std::vector<studio_ui::popup::Item> items;
+    for(unsigned i=0;i<ljeq::listening_modes.size();++i){
+        const auto& mode=ljeq::listening_modes[i];
+        items.push_back(entry(mode.name,listening_base+i,i==a.listening_mode,true,mode.hint));
+    }
+    if(a.listening_mode){
+        items.push_back(divider_entry());
+        items.push_back(entry(L"Restaurar curva del modo",reset_listening_cmd));
+    }
+    return items;
+}
 std::wstring shortcut_text(const App& a,UINT command){
     for(unsigned i=0;i<a.shortcuts.size();++i)
         if(shortcut_actions[i].command==command&&a.shortcuts[i]!='-')return std::wstring(L"Ctrl+")+static_cast<wchar_t>(a.shortcuts[i]);
@@ -490,6 +503,9 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         break;
     }
     case 3:
+        items.push_back(entry(L"Modo de escucha",0));
+        items.back().children=listening_items(a);
+        items.push_back(divider_entry());
         with(entry(L"Se\u00F1al de prueba",test_id,a.session.running()),L"Espacio");
         with(entry(L"Bypass",bypass_id,s.bypass!=0),shortcut_text(a,bypass_id).empty()?std::wstring(L"B"):shortcut_text(a,bypass_id));
         with(entry(L"Delta (pr\u00F3ximamente)",delta_cmd,false,false),L"D");

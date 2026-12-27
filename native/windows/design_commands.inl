@@ -160,6 +160,18 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
     const auto relayout=[&]{layout(hwnd,a);InvalidateRect(hwnd,nullptr,FALSE);};
     const auto say=[&](const wchar_t* text){notify_editor(hwnd,a,text);};
     const bool on_a=a.editing_a||!a.compare_slot;
+    if(id==listening_picker_cmd){
+        RECT r{};GetWindowRect(a.listening_picker,&r);
+        studio_ui::popup::Style style;style.scale=popup_scale(hwnd,a);style.width=264;style.title=L"MODO DE ESCUCHA";
+        const auto choice=studio_ui::popup::track(hwnd,listening_items(a),style,{r.left,r.bottom+LONG(6*style.scale)});
+        if(choice)SendMessageW(hwnd,WM_COMMAND,choice,0);
+        return true;
+    }
+    if(!lp&&((id>=listening_base&&id<listening_base+ljeq::listening_modes.size())||id==reset_listening_cmd)){
+        const bool reset=id==reset_listening_cmd;
+        choose_listening_mode(hwnd,a,reset?a.listening_mode:id-listening_base,reset);
+        return true;
+    }
     if(id==ab_a_cmd||id==ab_b_cmd){
         if(a.dragging)return true;
         const bool wants_a=id==ab_a_cmd;

@@ -4,6 +4,10 @@
 
 Ecualizador paramétrico nativo C++20 para Windows x64. De 12 a 31 bandas en el editor principal, DSP de doble precisión y perfiles locales.
 
+Elige un **modo de escucha** en la barra superior o en **Audio → Modo de escucha**. **Música** es el principal y conserva tu sesión anterior. **Juego** atenúa los graves profundos y realza el detalle. **Películas** refuerza graves y diálogos. **Voz** destaca el habla en pódcast y llamadas.
+
+Cada modo guarda su curva, sus bandas y su preamp. Studio abre el último modo usado. Durante la sesión, cada modo conserva también su propio historial y su comparación A/B. En Juego, Películas y Voz puedes elegir **Restaurar curva del modo** y deshacer el cambio con **Ctrl+Z**.
+
 **Antes de escuchar**, baja el volumen. Los presets nuevos calculan el preamplificador con la respuesta conjunta de los filtros. Algunas curvas de 31 bandas pueden sonar bastante más fuertes. Abrir un perfil guardado conserva sus valores.
 
 Puedes usar el mismo paquete en tus PC propios, sin activación. Cada equipo guarda sus ajustes en `%LOCALAPPDATA%\LJ-EQ`. En instalaciones nuevas, las consultas de actualización son manuales. Si quieres que Studio se abra al iniciar sesión, activa **Configuración → Iniciar con Windows · minimizado**.

@@ -49,6 +49,7 @@
 #include <ljeq/vocal_presets.hpp>
 #include <ljeq/crossfeed_profile.hpp>
 #include <ljeq/listening_scene.hpp>
+#include <ljeq/listening_mode.hpp>
 #include <ljeq/night_mode.hpp>
 #include <ljeq/adaptive_bass.hpp>
 #include <ljeq/ab_profile_level.hpp>
@@ -112,6 +113,8 @@ constexpr UINT theme_porcelana_cmd=6652,theme_ultra_cmd=6653,ab_a_cmd=6670,ab_b_
     latency_cmd=6686,clip_reset_cmd=6687,export_cmd=6688,revert_cmd=6689,zero_band_cmd=6690,fix_all_cmd=6691,shortcut_help_cmd=6692,
     fix_one_base=6693,panel_close_cmd=6696,unit_q_cmd=6697,band_count_base=6700;
 constexpr unsigned header_count=6;
+constexpr UINT listening_picker_cmd=6750,listening_base=6751,reset_listening_cmd=6755;
+static_assert(listening_base+ljeq::listening_modes.size()<=reset_listening_cmd);
 // Filter buttons read Bell, low shelf, high shelf.
 constexpr unsigned kind_order[]={LJEQ_BELL,LJEQ_LOW,LJEQ_HIGH};
 constexpr UINT console_nav_base=6400,console_band_base=6420,console_dial_base=6490,console_select_base=6500,view_curve=6470,view_graphic=6471,sidebar_cmd=6472,inspector_cmd=6473;
@@ -565,16 +568,25 @@ std::optional<LRESULT> menu_mnemonic(HMENU menu,wchar_t key,const MenuPaintItems
     }
     return {};
 }
-struct App {
+// These edits belong to one listening mode. Keep suspended histories off
+// the Windows message stack and allocate them only for modes actually used.
+struct ModeEdits {
+    ljeq::EditHistory<EditSnapshot> history;
+    std::optional<EditSnapshot> compare_slot;
+    bool editing_a=false;
+    std::wstring saved_name;
+    unsigned active_preset=0,last_preset=0;
+};
+struct App : ModeEdits {
+    unsigned listening_mode=0;
+    std::array<std::unique_ptr<ModeEdits>,ljeq::listening_modes.size()> suspended;
+    HWND listening_picker{};
     ljeq::EditorModel model;
     studio_ui::HiFiWorkspaceWindow hifi_workspace;
     ljeq_settings_v1 other{};
     unsigned other_selected=0,domain=0,active=0;
     ljeq::DynamicBands dynamic{};
-    ljeq::EditHistory<EditSnapshot> history;
-    std::optional<EditSnapshot> compare_slot;
     std::shared_ptr<const ljeq::ToneLayer> tone;
-    bool editing_a=false;
     HWND invalid_field=nullptr;
     const wchar_t* allowed_range=nullptr;
     unsigned reference_rate=0;
@@ -667,9 +679,7 @@ struct App {
     int band_tracking=-1,bank_width=0,bank_height=0;
     unsigned bank_count=0,bank_selection=LJEQ_MAX_BANDS;
     bool bank_uniform=true,bank_meters=true,bank_frequencies=true;
-    std::wstring saved_name,custom_label=L"Personalizado";
-    unsigned active_preset=0;
-    unsigned last_preset=0;      // last named preset chosen, for "volver al original"
+    std::wstring custom_label=L"Personalizado";
     bool preset_open=false;
     std::array<HWND,6> labels{};
     std::array<HWND,4> history_buttons{};
@@ -1048,6 +1058,7 @@ void install_tooltips(HWND hwnd,App& a){
     static_assert(std::size(navigation_help)==console_commands.size());
     for(unsigned i=0;i<console_commands.size();++i)add(a.console_nav[i],navigation_help[i]);
     add(a.theme_buttons[0],L"Tema Aurora.");
+    add(a.listening_picker,L"Modo de escucha. Cada modo guarda sus propios ajustes.");
     add(a.theme_buttons[1],L"Paleta Porcelana.");
     add(a.theme_buttons[2],L"Paleta Ultravioleta.");
     add(a.theme_buttons[3],L"Tema Consola de precisión.");
@@ -1269,14 +1280,40 @@ ljeq::AdvancedProfile advanced(const App& a){
     p.first_selected=a.active?a.other_selected:a.selected;p.second_selected=a.active?a.selected:a.other_selected;p.dynamic=a.dynamic;
     return p;
 }
+void restore_fields(App& a,const EditSnapshot& s){
+    a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;a.dynamic=s.dynamic;a.tone=s.tone;
+}
 bool restore(App& a,const EditSnapshot& s){
     if(!a.model.edit(s.settings))return false;
-    a.selected=s.selected;a.other=s.other;a.other_selected=s.other_selected;a.domain=s.domain;a.active=s.active;a.dynamic=s.dynamic;a.tone=s.tone;return true;
+    restore_fields(a,s);return true;
 }
 bool edit_recorded(App& a,const ljeq_settings_v1& settings){
     const auto before=snapshot(a);
     if(!a.model.edit(settings))return false;
     a.history.record(before);return true;
+}
+// The original session path remains the music profile and the base for
+// global settings (theme, shortcuts, devices) regardless of listening mode.
+std::filesystem::path mode_path(const App& a,unsigned mode){
+    auto path=a.session_path;
+    if(mode&&!path.empty()){path+=L".";path+=ljeq::listening_modes[mode].key;}
+    return path;
+}
+std::filesystem::path mode_preference(const App& a){
+    auto path=a.session_path;
+    if(!path.empty())path+=L".listening-mode";
+    return path;
+}
+unsigned saved_listening_mode(const App& a){
+    std::string key;
+    if(studio_ui::read_profile_bytes(mode_preference(a),key))
+        for(unsigned i=1;i<ljeq::listening_modes.size();++i)
+            if(key==ljeq::listening_modes[i].key)return i;
+    return 0;
+}
+EditSnapshot profile_snapshot(const ljeq::AdvancedProfile& p){
+    return {p.active?p.second:p.first,p.active?p.second_selected:p.first_selected,
+        p.active?p.first:p.second,p.active?p.first_selected:p.second_selected,p.domain,p.active,p.dynamic};
 }
 std::filesystem::path tone_path(std::filesystem::path session){
     session+=L".tone";
@@ -1286,14 +1323,14 @@ void restore_tone(App& a,const ljeq::AdvancedProfile& profile) noexcept {
     try{
         std::string data;
         ljeq::ToneLayer layer{};
-        if(studio_ui::read_profile_bytes(tone_path(a.session_path),data)&&
+        if(studio_ui::read_profile_bytes(tone_path(mode_path(a,a.listening_mode)),data)&&
            ljeq::ToneSession::decode(data,profile,layer))a.tone=std::make_shared<const ljeq::ToneLayer>(layer);
     }catch(...){a.tone.reset();}
 }
 void save_tone(const App& a) noexcept {
     // A metadata failure must never prevent closing or restoring the audio.
     try{
-        const auto path=tone_path(a.session_path);
+        const auto path=tone_path(mode_path(a,a.listening_mode));
         if(a.tone&&!a.domain&&ljeq::same_curve(a.tone->rendered,a.model.draft()))
             studio_ui::save_profile(path,ljeq::ToneSession::encode(*a.tone,a.live_rate));
         else if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)
@@ -1304,7 +1341,7 @@ bool save_session(App& a){
     if(!a.session_dirty)return true;
     if(a.session_path.empty())return false;
     try{
-        if(!studio_ui::save_profile_protected(a.session_path,ljeq::AdvancedProfileCodec::encode_for_storage(advanced(a),a.live_rate),a.live_rate,true))return false;
+        if(!studio_ui::save_profile_protected(mode_path(a,a.listening_mode),ljeq::AdvancedProfileCodec::encode_for_storage(advanced(a),a.live_rate),a.live_rate,true))return false;
         save_tone(a);a.session_dirty=false;return true;
     }catch(...){return false;}
 }
@@ -1453,6 +1490,7 @@ void sync_band_count(HWND combo,unsigned count){
 }
 void refresh(HWND hwnd,App& a,HWND typing=nullptr){
     publish_editor_change(a,typing);
+    set_text_if_changed(a.listening_picker,ljeq::listening_modes[a.listening_mode].name);
     set_text_if_changed(a.dynamic_button,advanced(a).dynamic_enabled()?L"Dinámica activa":L"EQ dinámica");
     set_text_if_changed(a.domain_button,a.domain==LJEQ_EQ_LR?L"EQ L/R":a.domain==LJEQ_EQ_MS?L"EQ M/S":L"EQ estéreo");
     set_text_if_changed(a.channel_button,a.domain==LJEQ_EQ_MS?(a.active?L"Side":L"Mid"):a.domain==LJEQ_EQ_LR?(a.active?L"Derecha":L"Izquierda"):L"Enlazados");
@@ -1479,11 +1517,14 @@ bool create(HWND hwnd,App& a){
     try{
         if(!a.session_path.empty()){
             ljeq::AdvancedProfile restored{};
-            a.session_recovery=studio_ui::recover_advanced_profile(a.session_path,48000,restored);
+            a.listening_mode=saved_listening_mode(a);
+            a.session_recovery=studio_ui::recover_advanced_profile(mode_path(a,a.listening_mode),48000,restored);
+            if(a.listening_mode&&a.session_recovery!=studio_ui::Recovery::primary&&a.session_recovery!=studio_ui::Recovery::backup){
+                a.listening_mode=0;
+                a.session_recovery=studio_ui::recover_advanced_profile(a.session_path,48000,restored);
+            }
             if(a.session_recovery==studio_ui::Recovery::primary||a.session_recovery==studio_ui::Recovery::backup){
-                EditSnapshot next{restored.active?restored.second:restored.first,restored.active?restored.second_selected:restored.first_selected,
-                    restored.active?restored.first:restored.second,restored.active?restored.first_selected:restored.second_selected,restored.domain,restored.active,restored.dynamic};
-                if(!restore(a,next)){a.session_recovery=studio_ui::Recovery::unavailable;a.session_path.clear();}
+                if(!restore(a,profile_snapshot(restored))){a.session_recovery=studio_ui::Recovery::unavailable;a.session_path.clear();}
                 else if(a.session_recovery==studio_ui::Recovery::primary)restore_tone(a,restored);
             }else if(a.session_recovery==studio_ui::Recovery::unavailable)a.session_path.clear();
         }
@@ -1559,6 +1600,7 @@ bool create(HWND hwnd,App& a){
     a.theme_buttons={button(L"Paleta Aurora",theme_aurora_cmd),button(L"Paleta Porcelana",theme_porcelana_cmd),
         button(L"Paleta Ultravioleta",theme_ultra_cmd),button(L"Tema Consola de precisión",theme_consola_cmd)};
     for(unsigned i=0;i<a.menu_buttons.size();++i)if(!(a.menu_buttons[i]=button(menus[i],menu_base+i)))return false;
+    if(!(a.listening_picker=button(L"Música",listening_picker_cmd)))return false;
     a.ab_buttons={button(L"Curva A",ab_a_cmd),button(L"Curva B",ab_b_cmd),button(L"Copiar a la otra curva",ab_copy_cmd)};
     a.level_button=button(L"Igualar nivel A/B",level_cmd);a.delta_button=button(L"Delta",delta_cmd);
     a.band_curves_button=button(L"Curvas por banda",band_curves_cmd);a.target_button=button(L"Curva objetivo",target_cmd);
@@ -1927,6 +1969,72 @@ void paint(HWND hwnd,App& a){
     a.painting=false;
     if(a.paint_again){a.paint_again=false;InvalidateRect(hwnd,nullptr,FALSE);}
 }
+void choose_listening_mode(HWND hwnd,App& a,unsigned mode,bool reset){
+    if(mode>=ljeq::listening_modes.size())return;
+    if(reset&&(!mode||mode!=a.listening_mode))return;
+    if(!reset&&mode==a.listening_mode)return;
+    const auto reject=[&](const wchar_t* reason){notify_editor(hwnd,a,reason,true);};
+    if(a.dragging||a.solo||a.audio_probe||a.session.running()){
+        reject(L"Finaliza la edición, Solo o la prueba de audio antes de cambiar de modo");return;
+    }
+    if(!a.session_ready||a.session_path.empty()){
+        reject(L"No hay una sesión disponible para guardar los modos");return;
+    }
+    try{
+        using studio_ui::Recovery;
+        const auto path=mode_path(a,mode);
+        ljeq::AdvancedProfile next{};
+        const auto recovery=reset?Recovery::missing:studio_ui::recover_advanced_profile(path,a.live_rate,next);
+        if(recovery==Recovery::missing){
+            if(!ljeq::initial_listening_mode(mode,a.live_rate,a.model.draft().count,next)){
+                reject(L"No se pudo preparar la curva del modo");return;
+            }
+        }else if(recovery!=Recovery::primary&&recovery!=Recovery::backup){
+            reject(L"No se pudo leer el modo ni su copia. Se conservan los ajustes");return;
+        }
+        if(next.domain&&a.monitor.running()&&a.output_channels!=2){
+            reject(L"El modo guardado requiere una salida estéreo");return;
+        }
+        const auto target=profile_snapshot(next);
+        if(reset){
+            const auto before=snapshot(a);
+            if(!restore(a,target)){reject(L"Curva incompatible con la salida");return;}
+            a.history.record(before);
+            a.active_preset=a.last_preset=0;a.saved_name.clear();
+        }else{
+            // Save even a pristine first session and the current band selection.
+            // Never replace an unreadable destination with the factory curve.
+            a.session_dirty=true;
+            if(!save_session(a)){reject(L"No se pudo guardar el modo actual");return;}
+            if(recovery==Recovery::missing&&!studio_ui::save_profile_protected(path,
+                    ljeq::AdvancedProfileCodec::encode_for_storage(next,a.live_rate),a.live_rate)){
+                reject(L"No se pudo guardar el nuevo modo");return;
+            }
+            auto candidate=a.model;
+            if(!candidate.edit(target.settings)){reject(L"Modo incompatible con la salida");return;}
+            auto& outgoing=a.suspended[a.listening_mode];
+            auto& incoming=a.suspended[mode];
+            if(!outgoing)outgoing=std::make_unique<ModeEdits>();
+            if(!incoming||recovery!=Recovery::primary)incoming=std::make_unique<ModeEdits>();
+            // Commit the preference only once the model and both histories
+            // are ready. No file or allocation failures may split the switch.
+            if(!studio_ui::save_profile(mode_preference(a),ljeq::listening_modes[mode].key)){
+                reject(L"No se pudo guardar la selección del modo");return;
+            }
+            ModeEdits& edits=a;
+            *outgoing=std::move(edits);edits=std::move(*incoming);
+            a.reference_rate=0;a.reference_valid=false;
+            a.listening_mode=mode;
+            a.model=candidate;restore_fields(a,target);
+            if(recovery==Recovery::primary)restore_tone(a,next);
+        }
+        refresh(hwnd,a);
+        wchar_t message[128]{};
+        swprintf_s(message,L"%ls · %ls · Preamp %+.1f dB",ljeq::listening_modes[mode].name,
+            reset?L"Curva restaurada":recovery==Recovery::backup?L"Copia recuperada":L"Modo activo",target.settings.preamp_db);
+        SetWindowTextW(a.status,message);notify_editor(hwnd,a,message);
+    }catch(...){reject(L"No se pudo cambiar el modo de escucha");}
+}
 void choose_listening_scene(HWND hwnd,App& a,unsigned offset){
     const auto reject=[&](const wchar_t* reason){
         set_combo_if_changed(a.preset,a.active_preset);
@@ -1950,9 +2058,7 @@ void choose_listening_scene(HWND hwnd,App& a,unsigned offset){
         reject(L"Usa EQ enlazado o M/S con balance centrado y amplitud al 100 %");return;
     }
     const auto before=snapshot(a);
-    const EditSnapshot target{next.active?next.second:next.first,next.active?next.second_selected:next.first_selected,
-        next.active?next.first:next.second,next.active?next.first_selected:next.second_selected,next.domain,next.active,next.dynamic};
-    if(!restore(a,target)){reject(L"Escena incompatible con el formato actual");return;}
+    if(!restore(a,profile_snapshot(next))){reject(L"Escena incompatible con el formato actual");return;}
     a.history.record(before);a.active_preset=first_scene+offset;a.saved_name.clear();
     refresh(hwnd,a);
     wchar_t message[128]{};

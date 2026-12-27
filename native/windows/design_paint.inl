@@ -235,6 +235,13 @@ struct Scene {
             states(r,7,a.menu_buttons[i]);
             g.text(names[i],r,sans(12),a.menu_open==int(i)?t.text:t.menu_mut,gfx::Align::center);
         }
+        const auto mode=L.listening_picker();
+        g.fill_round(mode,18,t.acc.alpha(.09f));
+        g.border(mode,18,t.acc.alpha(.45f));
+        states(mode,18,a.listening_picker);
+        g.text(ljeq::listening_modes[a.listening_mode].name,{mode.x+4,mode.y,mode.w-21,mode.h},
+               semi(13),t.acc,gfx::Align::center);
+        chevron_down(mode.right()-15,mode.cy()+.5,t.acc);
         preset();
         compare();
         const bool level=a.compare_slot.has_value();

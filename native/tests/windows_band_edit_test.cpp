@@ -588,6 +588,54 @@ void check_fader_tracking(HWND window,HWND gain,HWND hz){
     SendMessageW(window,WM_COMMAND,400,0);
     check(value(gain)==original_gain&&value(hz)==original_hz,"one undo restores the entire fader gesture");
 }
+std::filesystem::path test_session;
+void check_listening_modes(HWND window){
+    const auto command=[&](UINT id){SendMessageW(window,WM_COMMAND,id,0);};
+    const auto picker=GetDlgItem(window,6750),hz=GetDlgItem(window,103),gain=GetDlgItem(window,104);
+    const auto preset=GetDlgItem(window,113),preamp=GetDlgItem(window,108);
+    const auto original_hz=value(hz),original_gain=value(gain),trim=value(preamp);
+    check(IsWindowVisible(picker)&&value(picker)==L"Música","music owns the original Studio session");
+    const auto damaged=test_session.wstring()+L".voice";
+    check(studio_ui::save_profile(damaged,"unknown version"),"seed unreadable mode");
+    command(6754);
+    std::string raw;
+    check(value(picker)==L"Música"&&studio_ui::read_profile_bytes(damaged,raw)&&raw=="unknown version",
+          "invalid destination preserved");
+    check(DeleteFileW(damaged.c_str())!=FALSE,"clear isolated fixture");
+    command(6752);
+    check(value(picker)==L"Juego"&&value(hz)==L"3000"&&value(gain)==L"2","editable game curve");
+    check(!IsWindowEnabled(GetDlgItem(window,400)),"no undo from music into game");
+    command(403); // Store A, then change the game curve.
+    SetFocus(gain);SetWindowTextW(gain,L"-3");SetFocus(hz);
+    command(6752);
+    check(value(gain)==L"-3","reselect keeps edits");
+    command(6753);
+    check(value(picker)==L"Películas"&&value(gain)==L"1.8"&&!IsWindowEnabled(GetDlgItem(window,402)),
+          "cinema has its own curve and no game reference");
+    command(6355); // Cinema scene with independent Mid/Side curves.
+    check(value(GetDlgItem(window,122))==L"EQ M/S","advanced scene inside a mode");
+    command(6754);
+    check(value(picker)==L"Voz"&&value(gain)==L"2.5"&&value(GetDlgItem(window,122))==L"EQ estéreo",
+          "voice does not inherit the scene");
+    command(6753);
+    check(value(GetDlgItem(window,122))==L"EQ M/S","split channels survive switching");
+    command(6752);
+    check(value(gain)==L"-3"&&IsWindowEnabled(GetDlgItem(window,402)),"game edit and A/B restored");
+    command(402);check(value(gain)==L"2","game reference restored");
+    command(402);check(value(gain)==L"-3","game B restored");
+    command(6755);check(value(gain)==L"2","reset just the current listening mode");
+    command(400);check(value(gain)==L"-3","mode reset can be undone");
+    command(6751);
+    check(value(picker)==L"Música"&&value(hz)==original_hz&&value(gain)==original_gain&&value(preamp)==trim&&
+          SendMessageW(preset,CB_GETCURSEL,0,0)==2&&!IsWindowEnabled(GetDlgItem(window,402)),
+          "original music curve, preset and history restored");
+    command(6755);check(value(preamp)==trim,"mode reset never overwrites music");
+    check(studio_ui::save_profile(damaged,"truncated"),"damage the voice profile in the temporary session");
+    command(6754);
+    check(value(picker)==L"Voz"&&value(gain)==L"2.5","recover the mode backup");
+    command(6751);
+    check(value(picker)==L"Música"&&value(hz)==original_hz&&value(gain)==original_gain,"restore after recovery");
+}
 void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
     KillTimer(nullptr,timer);
     HWND window=nullptr;
@@ -704,6 +752,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
                   "scene undo restores linked stereo and preamp");
         }
         select(window,113,2); // Rock
+        check_listening_modes(window);
         for(unsigned i=0;i<16;++i)check(!GetDlgItem(window,200+i),"no duplicate band cards");
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103);
         const ljeq::DpiGeometry dpi{GetDpiForWindow(window)};
@@ -1289,6 +1338,12 @@ int main(){
         ~Cleanup(){
             DeleteFileW(file);
             DeleteFileW(studio_ui::profile_backup(file).c_str());
+            for(const auto* key:{L".game",L".movies",L".voice"}){
+                auto mode=std::filesystem::path(file);mode+=key;
+                DeleteFileW(mode.c_str());DeleteFileW(studio_ui::profile_backup(mode).c_str());
+                mode+=L".tone";DeleteFileW(mode.c_str());
+            }
+            DeleteFileW((std::wstring(file)+L".listening-mode").c_str());
             for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view",L".workspace-custom",L".tone",L".theme",L".advisor-visibility"}){
                 auto path=std::filesystem::path(file);
                 path+=suffix;
@@ -1296,6 +1351,7 @@ int main(){
             }
         }
     } cleanup{file};
+    test_session=file;
 #ifdef LJEQ_NATIVE_PREFLIGHT
     check_native_draft(file);
 #endif
@@ -1323,5 +1379,12 @@ int main(){
     expected.bands[3].q=1.75;
     check(std::abs(result.bands[3].hz-dragged_hz)<.01&&std::abs(result.bands[3].gain_db-dragged_gain)<.0001,"persist graph coordinates");
     check(ljeq::ProfileCodec::encode(expected,selected,48000)==ljeq::ProfileCodec::encode(result,selected,48000),"preserve the other bands and global settings");
+    ljeq::AdvancedProfile saved{};
+    std::string mode;
+    check(studio_ui::read_profile_bytes(std::wstring(file)+L".listening-mode",mode)&&mode=="music","remember selected mode");
+    check(studio_ui::load_advanced_profile(std::wstring(file)+L".game",48000,saved)&&
+          saved.first.bands[saved.first_selected].gain_db==-3,"game edits persisted independently");
+    check(studio_ui::load_advanced_profile(std::wstring(file)+L".movies",48000,saved)&&
+          saved.domain==LJEQ_EQ_MS,"movie channel split persisted independently");
     std::cout<<"OK: real Windows edit notifications, filter type, mid-drag updates, grouped undo, and full saved curve\n";
 }

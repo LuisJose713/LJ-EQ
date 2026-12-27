@@ -35,7 +35,11 @@ El script compila Studio, ejecuta las pruebas y genera el instalador personal si
 
 Con `.\Crear-native-installer.cmd --build-only` solo se genera el instalador. El modo especial `--apo-usb` exige verificar el registro del par firmado y la salida antes de abrir el asistente.
 
-## Audio de Windows con LJ-EQ Native
+## Audio de Windows con LJ-EQ Native y Equalizer APO
+
+**Audio → Ruta de audio** muestra el estado de los dos motores para la salida actual. Studio envía la curva a uno solo. En una salida con LJ-EQ Native integrado y aislado puedes elegir **Probar nativo**. El instalador normal incluye el DSP de LJ-EQ y conserva los efectos instalados en Windows. El registro del APO propio se realiza por separado.
+
+Si la prueba nativa se interrumpe, Studio espera a que termine la escritura del perfil nativo. Comprueba dos veces que la salida predeterminada, el formato y la etapa de Equalizer APO coincidan y que el APO propio esté ausente. Entonces vuelve al modo normal y retoma el vínculo existente, incluso con la ventana minimizada. Si quitaste el vínculo, solo puedes recuperarlo con **Vincular**. Una detección incompleta o la presencia simultánea de los dos efectos bloquea el envío.
 
 **Detección automática de salidas.** Al abrirse en cada PC, Studio consulta las salidas de reproducción disponibles. Actualiza la lista al conectar, desconectar o cambiar un dispositivo. La barra inferior muestra la salida que mide Studio. En **Audio → Ruta de audio** puedes ver todas las salidas, cuál es la predeterminada de Windows y cuáles tienen señal. El resumen de la comprobación previa del instalador también muestra la lista.
 
@@ -95,8 +99,7 @@ el balance, la anchura y el espacio de ambos canales. Conserva la protección
 de picos y su latencia. El perfil CAPX guarda tanto la curva como el estado de
 bypass. Desmarca la opción en la prueba nativa para recuperar los efectos.
 El botón Bypass del canal conserva su función independiente. Un cambio de dispositivo, formato o efecto termina
-la autorización de esa sesión. Si no hay candidato, solo se ofrece actualizar
-el diagnóstico. Faltan la integración firmada para la salida y la prueba de reproducción en el equipo.
+la autorización de esa sesión. Para iniciar otra prueba usa **Probar nativo** cuando la salida vuelva a ser compatible. Faltan la integración firmada para la salida y la prueba de reproducción en el equipo.
 
 ## Diagnóstico del controlador físico
 

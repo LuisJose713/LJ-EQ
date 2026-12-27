@@ -551,6 +551,7 @@ struct App {
     studio_ui::NativeScanBinding native_requested;
     ULONGLONG native_retry=0;
     std::unique_ptr<ljeq::windows::StudioNativeRoute> native_route;
+    studio_ui::NativeFallback native_fallback;
     bool native_lab_failed=false;
 #endif
     std::optional<ljeq::RoomMix> room_mix;
@@ -3232,6 +3233,40 @@ std::wstring output_summary(const App& a,std::wstring_view monitored){
     const auto list=a.monitor.outputs();
     return list?ljeq::outputs::summary(*list,monitored):L"Buscando salidas de Windows…";
 }
+// Use the same two route labels in the output dialog and the copied report.
+// Only a successful store can be reported here, never audible processing.
+std::wstring engine_summary(App& a,const studio_ui::DefaultReading& m){
+    using ljeq::deployment::NativePresence;
+    std::wstring text=L"LJ-EQ Native · ";
+    if(m.alternate||m.id.empty())text+=L"Sin control en esta salida";
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    else if(a.native_lab&&a.native_lab_failed)text+=L"Prueba detenida";
+    else if(a.native_lab&&a.native_route&&m.native_trial_possible()&&
+            m.id==a.output_id&&m.rate==a.live_rate&&m.channels==a.output_channels){
+        const auto state=a.native_route->snapshot();
+        if(!state.running)text+=L"Prueba detenida";
+        else if(!a.system_dirty&&state.stored&&state.stored==state.requested)
+            text+=a.effects_bypass.value_or(false)?L"Bypass guardado":L"Perfil CAPX guardado";
+        else text+=L"Prueba en curso · Perfil pendiente";
+    }
+#endif
+    else if(m.native==NativePresence::unknown)text+=L"Detección pendiente";
+    else if(m.native==NativePresence::absent_in_inspected_slots)text+=L"No detectado en esta salida";
+    else text+=L"Detectado · Sin control confirmado";
+    text+=L"\r\nEqualizer APO · ";
+    if(a.native_lab){
+#ifdef LJEQ_NATIVE_PREFLIGHT
+        if(a.native_lab_failed&&a.native_route&&m.linked_output())return text+L"Verificando respaldo";
+#endif
+        return text+L"Respaldo en pausa";
+    }
+    if(!m.linked_output())text+=L"Respaldo no disponible en esta salida";
+    else{
+        text+=a.linked.status(m,a.system_dirty);
+        text+=m.external==studio_ui::LinkedStage::post_mix?L" · Mezcla final":L" · Antes de mezclar";
+    }
+    return text;
+}
 #ifdef LJEQ_NATIVE_PREFLIGHT
 // One bounded outstanding scan, with no HWND or App pointer in the worker.
 // The future from packaged_task never blocks the GUI on destruction.
@@ -3270,11 +3305,21 @@ const wchar_t* native_trial_status(const App& a,const studio_ui::DefaultReading&
     if(!a.native_report||!a.native_requested.matches(m))return L"Comprobando la salida de Windows";
     return ljeq::windows::trial_status(*a.native_report,m.id,m.rate,m.channels,m.native_trial_possible());
 }
+// A stopped trial can be retried with fresh confirmation. A change back
+// to the old endpoint alone must never restart its native writer.
+bool can_request_trial(const App& a){
+    return !a.native_lab||(a.native_lab_failed&&(!a.native_route||!a.native_route->snapshot().running));
+}
 void native_status_dialog(HWND hwnd,App& a){
     const auto shown=a.monitor.read();
     const auto& current=shown.id;
     native_scan_tick(a,shown);
-    const auto outputs=output_summary(a,current);
+    const auto outputs=engine_summary(a,shown)+L"\r\n\r\n"+output_summary(a,current);
+    if(a.native_lab_failed&&a.native_route&&shown.linked_output()){
+        const auto text=outputs+L"\r\n\r\nStudio espera a que termine el envío nativo y vuelve a comprobar "
+            L"la salida antes de usar el respaldo. Si falta el vínculo, abre de nuevo Ruta de audio y elige Vincular.";
+        studio_ui::message(hwnd,L"Ruta de audio",text.c_str(),L"Cerrar");return;
+    }
     if(shown.alternate){
         const auto text=outputs+L"\n\nStudio sigue esta salida para medir la señal. El control del APO solo se verifica en la salida predeterminada de Windows.";
         studio_ui::message(hwnd,L"Ruta de audio",text.c_str(),L"Cerrar");return;
@@ -3290,19 +3335,19 @@ void native_status_dialog(HWND hwnd,App& a){
         const auto stages=ljeq::windows::preflight_stage_summary(*a.native_report,current);
         if(!stages.empty())detail+=L"Última comprobación: "+stages+L"\r\n\r\n";
         for(wchar_t c:a.native_report->detail){if(c==L'\n')detail+=L'\r';detail+=c;}
-        if(candidate&&!a.native_lab){
+        if(candidate&&can_request_trial(a)){
             detail+=L"\r\n\r\nSalida candidata para prueba aislada CAPX. No demuestra firma, instalación correcta ni audición. La prueba no instala el APO.";
-            const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Probar nativo",L"Cerrar");
+            const auto choice=studio_ui::message(hwnd,L"Ruta de audio",detail.c_str(),L"Probar nativo",L"Cerrar");
             if(choice!=IDYES)return;
             if(studio_ui::message(hwnd,L"Prueba aislada del APO propio",
                 L"Se guardarán la curva y la EQ dinámica en el perfil CAPX de la salida actual si sigue siendo compatible y no tiene otros APO detectados. "
                 L"Los cambios pueden persistir después de cerrar. Usa volumen bajo. Antes de terminar, activa Audio → Bypass de efectos y comprueba que se guardó. "
-                L"Si cambia la salida o falla el control, se detendrá el envío. No se instalan controladores.",
+                L"Si cambia la salida o falla el control, la prueba terminará. Studio podrá retomar Equalizer APO "
+                L"si ya está vinculado y la salida es compatible. No se instalan controladores.",
                 L"Probar",L"Cancelar",true)!=IDYES)return;
             const auto m=a.monitor.read();
-            if(a.native_lab||a.session.running()||
-               !studio_ui::NativeScanBinding(shown).matches(m)||!native_trial_ready(a,m)
-               ){
+            if(!can_request_trial(a)||a.session.running()||
+               !studio_ui::NativeScanBinding(shown).matches(m)||!native_trial_ready(a,m)){
                 studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió o hay otra operación de audio activa. No se inició la prueba.",L"Entendido");
                 return;
             }
@@ -3325,9 +3370,10 @@ void native_status_dialog(HWND hwnd,App& a){
                     studio_ui::message(hwnd,L"Motor nativo",L"No se pudo iniciar el trabajador CAPX. No se modificaron controladores.",L"Entendido");
                     a.system_dirty=true;return;
                 }
-                a.monitor.pin_default(true);
+                a.monitor.pin_default(true);a.native_fallback={};
                 a.native_route=std::move(route);a.native_lab=true;a.native_lab_failed=false;
-                a.system_dirty=true;
+                a.auto_device_gate.reset();a.system_dirty=true;
+                a.menu_dpi_dirty=!install_main_menu(hwnd,a);
                 set_text_if_changed(a.status,L"APO propio · prueba aislada · verificando perfil CAPX");
                 InvalidateRect(hwnd,nullptr,FALSE);
             }catch(...){
@@ -3336,9 +3382,9 @@ void native_status_dialog(HWND hwnd,App& a){
             }
             return;
         }
-        const auto choice=studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",detail.c_str(),L"Actualizar",L"Cerrar");
+        const auto choice=studio_ui::message(hwnd,L"Ruta de audio",detail.c_str(),L"Actualizar",L"Cerrar");
         if(choice==IDYES)native_scan_tick(a,a.monitor.read(),true);
-    }else studio_ui::message(hwnd,L"Motor nativo | Compatibilidad",
+    }else studio_ui::message(hwnd,L"Ruta de audio",
         (outputs+L"\n\nStudio comprueba automáticamente los cambios de salida en segundo plano.").c_str(),L"Entendido");
 }
 #endif
@@ -3397,6 +3443,7 @@ void monitor_tick(HWND hwnd,App& a){
             a.monitor_label=L"Sin señal";InvalidateRect(hwnd,nullptr,FALSE);
         }
 #ifdef LJEQ_NATIVE_PREFLIGHT
+        a.native_fallback={};
         if(a.native_lab&&a.native_route){a.native_route->stop();a.native_lab_failed=true;}
         if(IsWindowEnabled(a.solo_button))EnableWindow(a.solo_button,FALSE);
 #endif
@@ -3410,6 +3457,19 @@ void monitor_tick(HWND hwnd,App& a){
         if(!a.monitor.running()){set_text_if_changed(a.status,L"No se pudo iniciar el monitor de Windows; reintentando");return;}
     }
     const auto m=a.monitor.read();
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    // request_stop() is asynchronous. The worker clears running only after
+    // releasing its CAPX writer and COM apartment. Never join an active writer.
+    if(a.native_route&&a.native_lab_failed&&
+       a.native_fallback.observe(m,a.native_lab,a.native_lab_failed,!a.native_route->snapshot().running)){
+        cancel_audio_probe(a);cancel_solo(a);
+        a.native_route.reset();a.native_lab=false;a.native_lab_failed=false;
+        a.room_mix.reset();a.effects_bypass.reset();
+        a.monitor.pin_default(false);a.auto_device_gate.suspend();a.system_dirty=true;
+        if(a.menu_loop_active)a.menu_dpi_dirty=true;
+        else a.menu_dpi_dirty=!install_main_menu(hwnd,a);
+    }
+#endif
     // Update admission before any profile submission, including cancellation of
     // temporary audition on a changed endpoint. A stale device must not authorize writes.
     if(!a.native_lab&&a.linked.observe(m,now))a.system_dirty=true;
@@ -3508,8 +3568,10 @@ void monitor_tick(HWND hwnd,App& a){
         if(a.native_route){
             const auto state=a.native_route->snapshot();
             if(a.native_lab_failed||!state.running){
-                status+=L" · Control detenido. Revisa la salida y vuelve a abrir Studio.";
-                status+=L" · HRESULT "+std::to_wstring(static_cast<unsigned long>(state.status));
+                status+=m.linked_output()?L" · Prueba detenida · Verificando Equalizer APO":
+                    L" · Prueba detenida · Revisa Audio → Ruta de audio";
+                if(FAILED(state.status)&&state.status!=E_PENDING)
+                    status+=L" · HRESULT "+std::to_wstring(static_cast<unsigned long>(state.status));
             }else if(a.domain&&channels!=2)status+=L" · EQ de dos canales suspendido. Selecciona estéreo enlazado.";
             else if(!a.system_dirty&&state.stored&&state.stored==state.requested)
                 status+=a.effects_bypass.value_or(false)?L" · Bypass de efectos guardado · Protección de picos independiente":
@@ -3627,6 +3689,7 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         const auto m=a.monitor.read();
         const auto presence=m.native==ljeq::deployment::NativePresence::present?L"present":m.native==ljeq::deployment::NativePresence::absent_in_inspected_slots?L"absent in inspected slots":L"unknown";
         std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";
+        report+=engine_summary(a,m)+L"\r\n";
         report+=L"Native APO: ";report+=presence;
         report+=L"\r\nExisting Equalizer APO: ";
         report+=m.external==studio_ui::LinkedStage::post_mix?L"post-mix":
@@ -3779,10 +3842,9 @@ void audio_diagnostic(HWND hwnd,App& a){
     if(!a.native_lab&&a.background_services&&shown.linked_output()){
         if(a.linked.observe(shown,GetTickCount64()))a.system_dirty=true;
         const bool linked=a.linked.ready(shown);
-        auto text=output_summary(a,shown.id)+L"\r\n\r\nEqualizer APO · "+a.linked.status(shown,a.system_dirty);
-        text+=shown.external==studio_ui::LinkedStage::post_mix?L" · Mezcla final":L" · Antes de mezclar";
-        text+=L"\r\nLa conexión aplica las bandas estáticas y el preamplificador a la salida predeterminada. "
-            L"La dinámica y los efectos espaciales requieren el motor propio.\r\n\r\n";
+        auto text=engine_summary(a,shown)+L"\r\n\r\n"+output_summary(a,shown.id);
+        text+=L"\r\n\r\nStudio envía la curva a un solo motor. Equalizer APO admite las bandas estáticas y el "
+            L"preamplificador. La dinámica y los efectos espaciales requieren LJ-EQ Native.\r\n\r\n";
         if(!linked)text+=L"Vincular agrega la referencia de LJ-EQ a config.txt con copia de seguridad. "
             L"Conserva tus filtros actuales. Baja el volumen antes de conectar.";
         else text+=L"Para comprobarlo con música, baja el preamplificador 12 dB y luego restáuralo. "
@@ -3799,8 +3861,9 @@ void audio_diagnostic(HWND hwnd,App& a){
 #ifdef LJEQ_NATIVE_PREFLIGHT
     native_status_dialog(hwnd,a);
 #else
-    const auto text=output_summary(a,a.output_id)+L"\n\nEsta compilación permite editar perfiles y medir el audio. El control del APO requiere la compilación de Windows x64 con el SDK de Microsoft.";
-    studio_ui::message(hwnd,L"LJ-EQ Native",text.c_str(),L"Entendido");
+    const auto text=engine_summary(a,shown)+L"\r\n\r\n"+output_summary(a,shown.id)+
+        L"\n\nPara controlar LJ-EQ Native se requiere la compilación de Windows x64 con el SDK de Microsoft.";
+    studio_ui::message(hwnd,L"Ruta de audio",text.c_str(),L"Entendido");
 #endif
 }
 void signal_tick(HWND hwnd,App& a){
@@ -4917,7 +4980,9 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.startup_deadline=0;
     app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
-    app.auto_device_profiles=background_services&&!app.native_lab&&studio_ui::automatic_device_preference(session_path);
+    // Remember the preference even in a direct trial. The eligibility check
+    // suppresses lookup until Studio returns to its normal monitoring mode.
+    app.auto_device_profiles=background_services&&studio_ui::automatic_device_preference(session_path);
     app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);
     app.workspace_view=load_workspace_view(session_path);
     app.advisor_visible=load_advisor_visibility(session_path);
@@ -4993,6 +5058,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR command,int show){
         if(studio_ui::message(nullptr,L"Prueba directa del APO propio",
             L"Solo para un APO ya registrado en una salida compatible, sin otros efectos detectados. "
             L"La curva y la EQ dinámica se guardan en CAPX y pueden persistir al cerrar. "
+            L"Al terminar la prueba, Studio podrá retomar Equalizer APO si ya está vinculado y la salida es compatible. "
             L"No se instalarán controladores. Usa volumen bajo. "
             L"Antes de cerrar, activa Audio → Bypass de efectos y comprueba que se guardó.",
             L"Probar",L"Cancelar",true)!=IDYES)return 0;

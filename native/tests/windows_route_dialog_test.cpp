@@ -63,6 +63,10 @@ int main(){
         changed=current;changed.guid.clear();check(!binding.matches(changed)&&!changed.native_trial_possible(),"missing endpoint GUID");
         changed=current;changed.guid[1]='1';check(!changed.native_trial_possible(),"other output's registry inventory");
         changed=current;changed.id[3]=L'1';check(!changed.native_trial_possible(),"capture endpoint");
+        changed=current;changed.external=studio_ui::LinkedStage::post_mix;
+        check(!changed.native_trial_possible()&&!changed.linked_output(),"conflicting route evidence admits neither engine");
+        changed.native=ljeq::deployment::NativePresence::absent_in_inspected_slots;
+        check(!changed.native_trial_possible()&&!changed.linked_output(),"stale native isolation is not permission to publish");
         changed=current;changed.isolated_native=false;check(!binding.matches(changed)&&!changed.native_trial_possible(),"mixed effects");
         changed=current;changed.native=ljeq::deployment::NativePresence::unknown;
         check(!binding.matches(changed)&&!changed.native_trial_possible(),"unknown inventory");

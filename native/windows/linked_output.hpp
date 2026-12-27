@@ -30,6 +30,35 @@ struct LinkedBinding {
     }
 };
 
+// Return to normal monitoring after an authorized native trial ends. Wait for
+// two different FX scans from the monitor, even when minimized. This grants no
+// write access: LinkedOutput still requires a managed link and checks the live
+// inventory again on the publishing thread. No rescan or wait on the UI thread.
+class NativeFallback {
+    struct Candidate {
+        LinkedBinding output;
+        ljeq::deployment::NativePresence native;
+        ULONGLONG checked_at;
+    };
+    std::optional<Candidate> first;
+public:
+    bool observe(const DefaultReading& m,bool consent,bool failed,bool writer_stopped){
+        if(!consent||!failed||!writer_stopped||!m.effects_checked_at||!m.linked_output()){
+            first.reset();return false;
+        }
+        const bool same=first&&first->output.matches(m);
+        if(!same){
+            first.emplace(Candidate{LinkedBinding(m),m.native,m.effects_checked_at});
+            return false;
+        }
+        if(m.effects_checked_at<=first->checked_at)return false;
+        const bool resume=ljeq::deployment::resume_external_after_native_failure(
+            consent,failed,writer_stopped,same,first->native,m.native,m.linked_output());
+        first.reset();
+        return resume;
+    }
+};
+
 class LinkedOutput {
     ApoLink link;
     std::optional<LinkedBinding> binding;

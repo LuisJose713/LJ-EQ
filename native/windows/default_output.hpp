@@ -83,10 +83,13 @@ struct DefaultReading {
     ljeq::deployment::NativePresence native=ljeq::deployment::NativePresence::unknown;
     bool isolated_native=false;
     LinkedStage external=LinkedStage::none;
+    // Meter packets reuse the same FX inventory between independent scans.
+    ULONGLONG effects_checked_at=0;
     ljeq::StudioSession::Reading audio{};
     void refresh_effects(){
         effect=endpoint_effect(guid);
         native=native_presence(guid,&isolated_native,&external);
+        effects_checked_at=GetTickCount64();
     }
     bool matches_render_guid() const noexcept {
         constexpr std::wstring_view prefix=L"{0.0.0.00000000}.";
@@ -101,12 +104,13 @@ struct DefaultReading {
         return endpoint_ready&&!alternate&&!cable&&matches_render_guid()&&
             ljeq::deployment::output_format(rate,channels).supported()&&
             ljeq::deployment::allow_external_profile(native)&&effect==EndpointEffect::enabled&&
-            external!=LinkedStage::none;
+            !isolated_native&&external!=LinkedStage::none;
     }
     bool native_trial_possible() const noexcept {
         return endpoint_ready&&!alternate&&!cable&&matches_render_guid()&&
             ljeq::deployment::output_format(rate,channels).supported()&&
-            native==ljeq::deployment::NativePresence::present&&isolated_native&&effect==EndpointEffect::enabled;
+            native==ljeq::deployment::NativePresence::present&&isolated_native&&
+            external==LinkedStage::none&&effect==EndpointEffect::enabled;
     }
 };
 // Bind asynchronous diagnostics to the observed output, including changes

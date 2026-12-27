@@ -93,6 +93,44 @@ int main() try {
         wait_store();
         check(route.prepare_native()&&read(profile)==header,"verified neutral file before native trial");
         const auto original=read(config);
+        studio_ui::NativeFallback fallback;
+        auto resume=[&](const studio_ui::DefaultReading& output){return fallback.observe(output,true,true,true);};
+        m.effects_checked_at=100;
+        check(!fallback.observe(m,false,true,true)&&!fallback.observe(m,true,false,true)&&
+              !fallback.observe(m,true,true,false),"no recovery without consent, fault and a stopped native writer");
+        m.effects_checked_at=200;
+        check(!resume(m)&&!resume(m),"two meter packets from one FX scan are not independent");
+        auto changed=m;
+        changed.effects_checked_at=300;changed.native=ljeq::deployment::NativePresence::unknown;
+        check(!resume(changed),"unknown FX inventory discards candidate");
+        m.effects_checked_at=400;rejected.effects_checked_at=450;
+        check(!resume(m)&&!resume(rejected),"native effect still present");
+        m.effects_checked_at=500;
+        check(!resume(m),"new candidate after native registration");
+        changed=m;changed.effects_checked_at=600;changed.external=studio_ui::LinkedStage::post_mix;
+        check(!resume(changed),"stage change requires a fresh pair");
+        changed.effects_checked_at=700;changed.rate=96000;
+        check(!resume(changed),"format change requires a fresh pair");
+        changed.effects_checked_at=800;changed.guid[1]='2';changed.id[18]=L'2';
+        check(changed.linked_output()&&!resume(changed),"valid but different physical endpoint");
+        changed.effects_checked_at=900;changed.alternate=true;
+        check(!resume(changed),"never resume on an application-specific output");
+        m.effects_checked_at=1000;
+        check(!resume(m)&&read(profile)==header,"profile stays neutral during output checks");
+        m.effects_checked_at=1100;
+        check(resume(m)&&route.observe(m,95)&&route.ready(m)&&route.submit(m,p,96,verify),
+              "stopped native writer returns to the verified previous link");
+        wait_store();
+        check(read(profile)==studio_ui::LinkedBinding(m).render(p)&&read(config)==original,
+              "one external curve after handoff without modifying the root");
+        check(route.prepare_native()&&read(profile)==header,"a new trial retires the fallback curve again");
+        write(config,"# removed by the user\r\n");
+        m.effects_checked_at=1200;
+        check(!resume(m),"one-shot recovery does not retain old observations");
+        m.effects_checked_at=1300;
+        check(resume(m)&&route.observe(m,99)&&!route.ready(m)&&!route.submit(m,p,99,verify)&&
+              read(config)=="# removed by the user\r\n"&&read(profile)==header,"never restore a removed link");
+        route.suspend();
         write(config,original+"Include: LJ-EQ-Studio.txt\r\n");
         check(route.observe(m,100)&&!route.ready(m)&&!route.connect(m),"refuse duplicate stage");
         write(config,original);

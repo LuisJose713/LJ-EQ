@@ -752,6 +752,10 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         check(value(preamp)==L"0","auto preamp is undoable");
         SetFocus(preamp);SetWindowTextW(preamp,original_preamp.c_str());SetFocus(hz);
         select(window,102,LJEQ_HIGH);
+        RECT q_box{},slope_box{};
+        check(GetWindowRect(GetDlgItem(window,105),&q_box)&&GetWindowRect(GetDlgItem(window,106),&slope_box)&&
+              EqualRect(&q_box,&slope_box)&&q_box.right-q_box.left>20&&q_box.bottom-q_box.top>5,
+              "Q and slope share a usable rectangle when switching filters without resizing");
         check(!IsWindowEnabled(GetDlgItem(window,105))&&IsWindowEnabled(GetDlgItem(window,106)),"shelf uses slope");
         if(!view.compact)check(!IsWindowVisible(GetDlgItem(window,105))&&IsWindowVisible(GetDlgItem(window,106)),"only shelf slope is visible");
         select(window,102,LJEQ_BELL);
@@ -840,6 +844,20 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
               value(gain)==themed_gain&&value(hz)==themed_hz,"gold theme applies without touching the curve");
         SendMessageW(window,WM_COMMAND,6650,0);
         check(studio_ui::current_theme==studio_ui::Theme::aurora,"Aurora restored from the menu command");
+        for(unsigned theme:{2u,3u,1u,0u}){
+            SendMessageW(GetDlgItem(window,6650+theme),BM_CLICK,0,0);
+            check(unsigned(studio_ui::current_theme)==theme&&
+                  bool(IsWindowVisible(GetDlgItem(window,6642)))==(theme!=1),"theme and waterfall selection");
+            for(int id:{6490,6491,6492})
+                check(IsWindowVisible(GetDlgItem(window,id))&&IsWindowEnabled(GetDlgItem(window,id)),"three active dials in each palette");
+            check_resize_background(window);
+            check(value(gain)==themed_gain&&value(hz)==themed_hz,"palette preserves selected band");
+        }
+        for(bool visible:{false,true}){
+            SendMessageW(window,WM_COMMAND,6330,0);
+            for(int id:{6407,6643})check(bool(IsWindowVisible(GetDlgItem(window,id)))==visible,
+                "advisor preference updates the toolbar and dock immediately");
+        }
         std::cerr<<"[editor] phase and navigation\n";
         const auto phase_button=GetDlgItem(window,121);check(phase_button!=nullptr,"phase control exists");
         for(unsigned i:{0u,2u,8u,9u,7u})check_rail(window,i,i==0); // the five dock entries
@@ -887,6 +905,29 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         const auto micros=[](auto elapsed){return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();};
         std::cerr<<"[editor] band selection us: apply="<<micros(applied-start_choice)<<" paint="<<micros(painted-applied)<<"\n";
         check(IsWindowVisible(GetDlgItem(window,6530)),"last frequency button");
+        SendMessageW(window,WM_COMMAND,6471,0);
+        for(int i=0;i<31;++i){
+            const auto h=GetDlgItem(window,6420+i);
+            RECT bounds{};
+            check(h&&IsWindowVisible(h)&&GetClientRect(h,&bounds)&&bounds.right>1&&bounds.bottom>14,"usable fader in every lane");
+        }
+        const auto last=GetDlgItem(window,6450);
+        RECT last_rect{};
+        check(GetWindowRect(last,&last_rect),"read last fader bounds");
+        const auto covered_point=MAKELPARAM((last_rect.left+last_rect.right)/2,last_rect.top+2);
+        SendMessageW(window,WM_COMMAND,6643,0);
+        check(SendMessageW(last,WM_NCHITTEST,0,covered_point)==HTTRANSPARENT,"observations panel covers the fader");
+        SendMessageW(window,WM_COMMAND,6643,0);
+        check(SendMessageW(last,WM_NCHITTEST,0,covered_point)==HTCLIENT,"closing observations restores the fader");
+        const auto last_gain=SendMessageW(last,TBM_GETPOS,0,0);
+        SendMessageW(last,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(5,0));
+        SendMessageW(last,WM_LBUTTONUP,0,MAKELPARAM(5,3000));
+        check(GetCapture()!=last&&value(gain)==L"-24"&&SendMessageW(last,TBM_GETPOS,0,0)==480,
+              "last fader uses final pointer position even without a move");
+        SendMessageW(window,WM_COMMAND,400,0);
+        check(SendMessageW(last,TBM_GETPOS,0,0)==last_gain,"single undo restores the last fader");
+        SendMessageW(GetDlgItem(window,6503),BM_CLICK,0,0);
+        SendMessageW(window,WM_COMMAND,6470,0);
         const auto notify_count=[&](WORD event){
             SendMessageW(window,WM_COMMAND,MAKEWPARAM(100,event),reinterpret_cast<LPARAM>(band_combo));
         };
@@ -1248,7 +1289,7 @@ int main(){
         ~Cleanup(){
             DeleteFileW(file);
             DeleteFileW(studio_ui::profile_backup(file).c_str());
-            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view",L".workspace-custom",L".tone"}){
+            for(const auto* suffix:{L".shortcuts",L".preferences",L".workspace-view",L".workspace-custom",L".tone",L".theme",L".advisor-visibility"}){
                 auto path=std::filesystem::path(file);
                 path+=suffix;
                 DeleteFileW(path.c_str());

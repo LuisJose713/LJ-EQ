@@ -73,8 +73,22 @@ void check_drag(){
     s.bands[0].hz=20;s.bands[15].hz=20000;
     check(graph_frequency_range(g,s,0).low==20&&graph_frequency_range(g,s,15).high==20000);
 }
+void check_zoomed_drag(){
+    for(double limit:{6.,12.})for(double gain:{-20.,20.}){
+        const GraphGeometry g{80,108,1400,1108,limit,-limit};
+        ljeq_settings_v1 s{};s.count=1;
+        auto& b=s.bands[0];b={800,gain,1,1,LJEQ_BELL,1};
+        const double x=g.x(b.hz),y=g.node_y(gain);
+        check(y>g.top&&y<g.bottom&&std::abs(y-g.y(gain))>13);
+        check(nearest_band(g,s.bands,s.count,0,x,y,13)==0);
+        auto drag=GraphDrag::begin(g,s,0,x,y,false);
+        check(drag.move(g,x,y+10,b)&&std::abs(b.gain_db-(gain-.02*limit))<1.e-10);
+        check(drag.move(g,x,y,b)&&std::abs(b.gain_db-gain)<1.e-10);
+    }
+}
 int main(){
     check_drag();
+    check_zoomed_drag();
     for(auto g:{GraphGeometry{65,83,1000,400},GraphGeometry{65,83,700,287},GraphGeometry{0,0,2000,900}}){
         check(g.valid());
         for(double hz:{20.,40.,73.,800.,1000.,16000.,20000.})check(std::abs(g.hz(g.x(hz))-hz)<1e-8);

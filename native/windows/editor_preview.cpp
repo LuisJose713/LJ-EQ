@@ -697,7 +697,7 @@ struct App {
     std::array<double,3> hold_db{-200,-200,-200};
     std::array<ULONGLONG,3> hold_at{};
     std::uint64_t clip_blocks_seen=0;
-    std::vector<std::vector<double>> band_cache;
+    std::vector<ljeq::BandTrace> band_cache;
     std::wstring level_text,target_label,smooth_label,observations_label,status_text,device_name,device_info;
     double target_w=113.8,smooth_w=112.8,capture_w=118,observations_w=130.3;
     std::array<HWND,4> tool_buttons{};  // analyzer, phase, freeze, waterfall
@@ -716,7 +716,7 @@ struct App {
     bool graphic=false,compact_graphic=false;
     HWND view_buttons[2]{},sidebar_toggle=nullptr,inspector_toggle=nullptr;
     unsigned focus_band=LJEQ_MAX_BANDS;
-    std::array<double,321> focus_curve{};
+    ljeq::BandTrace focus_curve{};
     bool focus_valid=false;
     ljeq::FilterSpan focus_span{};
     bool edit_enabled=true,edit_bypass=false,syncing_fields=false;
@@ -1048,7 +1048,9 @@ void install_tooltips(HWND hwnd,App& a){
     static_assert(std::size(navigation_help)==console_commands.size());
     for(unsigned i=0;i<console_commands.size();++i)add(a.console_nav[i],navigation_help[i]);
     add(a.theme_buttons[0],L"Tema Aurora.");
-    add(a.theme_buttons[1],L"Tema Consola de precisión.");
+    add(a.theme_buttons[1],L"Paleta Porcelana.");
+    add(a.theme_buttons[2],L"Paleta Ultravioleta.");
+    add(a.theme_buttons[3],L"Tema Consola de precisión.");
     for(unsigned i=0;i<a.history_buttons.size();++i){
         constexpr const wchar_t* help[]={L"Deshacer",L"Rehacer",L"Alternar con la referencia A",L"Guardar la referencia A"};
         add(a.history_buttons[i],help[i]);
@@ -3144,7 +3146,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         // Menu key or Shift+F10 on the graph: menu of the selected node.
         if(reinterpret_cast<HWND>(wp)==hwnd&&lp==-1&&!a->dragging&&a->selected<a->model.draft().count){
             const auto g=geometry(hwnd);const auto& b=a->model.draft().bands[a->selected];
-            open_node_menu(hwnd,*a,a->selected,screen_point(hwnd,g.x(b.hz),g.y(b.gain_db)));return 0;
+            open_node_menu(hwnd,*a,a->selected,screen_point(hwnd,g.x(b.hz),g.node_y(b.gain_db)));return 0;
         }
         break;
     case WM_MOUSEWHEEL:{
@@ -3689,8 +3691,10 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
             const bool visible=!a->advisor_visible;
             if(!save_advisor_visibility(a->session_path,visible)){SetWindowTextW(a->status,L"No se pudo guardar la preferencia");return 0;}
             a->advisor_visible=visible;
-            sync_console_bank(*a);
+            if(!visible)a->show_observations=false;
+            layout(hwnd,*a);
             install_main_menu(hwnd,*a);
+            InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
         if(id==spectrum_advisor_cmd&&lp==0){if(a->advisor_visible&&!a->dragging)show_spectrum_advice(hwnd,*a);return 0;}

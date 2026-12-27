@@ -30,9 +30,18 @@ void check_band_preview(){
         check(!band_preview(source,settings.count,one));
         settings.bands[1].enabled=0;
         check(source.edit(settings)&&!band_preview(source,1,one)&&band_preview(source,0,one));
+        std::vector<BandTrace> traces;
+        check(active_band_previews(source,traces)&&traces.size()==settings.count-1);
+        check(traces.front()==one&&band_preview(source,2,one)&&traces[1]==one);
+        sum.fill(settings.preamp_db);
+        for(const auto& trace:traces)
+            for(unsigned k=0;k<trace.size();++k)sum[k]+=trace[k];
+        check(source.curve(combined));
+        for(unsigned k=0;k<sum.size();++k)check(std::abs(sum[k]-combined[k])<1e-9);
         check(source.dirty()&&source.queued().bands[1].enabled&&!source.draft().bands[1].enabled);
         settings.bypass=1;
         check(source.edit(settings)&&!band_preview(source,0,one));
+        check(active_band_previews(source,traces)&&traces.empty());
     }
 }
 void check_cached_curve(){

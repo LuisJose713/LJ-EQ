@@ -1,6 +1,7 @@
 #include <source_location>
 #include <string>
 #include <ljeq/console_layout.hpp>
+#include <ljeq/design_layout.hpp>
 #include <ljeq/dpi_geometry.hpp>
 #include <ljeq/system_usage.hpp>
 #include <iostream>
@@ -127,7 +128,27 @@ void verify(ConsoleLayout c){
     }
 }
 } // namespace
+void check_fader_bank(){
+    for(double w:{420.,460.,640.,785.,899.,1440.})for(double h:{240.,310.,550.,900.})
+        for(unsigned count:{12u,16u,18u,24u,28u,31u}){
+            design::Layout l;
+            l.W=w;l.H=h;l.compact=w<900||h<610;l.graphic=true;
+            const auto area=l.fader_area(count);
+            std::vector<design::Rect> controls;
+            for(unsigned i=0;i<count;++i){
+                const auto f=l.fader(i,count),chip=l.chip(i,count);
+                check(f.w>=20&&f.h>=44&&chip.w>=20&&chip.h>=24);
+                check(area.contains(f.cx(),f.cy())&&l.chip_at(chip.cx(),chip.cy(),count)==i);
+                for(const auto& r:{f,chip}){
+                    check(r.x>=0&&r.right()<=w&&r.y>=48&&r.bottom()<=h);
+                    for(const auto& earlier:controls)check(!r.intersects(earlier));
+                    controls.push_back(r);
+                }
+            }
+        }
+}
 int main(){
+    check_fader_bank();
     for(int w:{900,901,991,1099,1100,1200,1263,1264,1280,1366,1440,1600,1920,2560,3840,7680})
         for(int h:{610,611,649,679,680,699,700,739,740,759,760,779,780,839,840,900,1080,1440,2160,4320})
             for(bool graphic:{false,true})for(bool sidebar:{false,true})for(bool band:{false,true})for(bool fall:{false,true})

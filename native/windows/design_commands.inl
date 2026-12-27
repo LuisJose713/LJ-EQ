@@ -261,7 +261,7 @@ POINT screen_point(HWND hwnd,double x,double y){
 }
 // Clicks on the observations panel, which floats over the graph.
 bool panel_click(HWND hwnd,App& a,double x,double y){
-    if(!a.show_observations)return false;
+    if(!a.show_observations||!a.advisor_visible)return false;
     const auto L=scene_frame(hwnd,a).layout;
     if(L.curve_only||L.compact)return false;
     const auto found=observations(a);

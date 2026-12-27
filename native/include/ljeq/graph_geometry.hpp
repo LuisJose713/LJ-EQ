@@ -12,7 +12,12 @@ struct GraphGeometry {
     double x(double hz) const noexcept {return left+(right-left)*std::log10(std::clamp(hz,20.,20000.)/20.)/3.;}
     // Visible gain range. The editor narrows it to fit the response.
     double hi=36.,lo=-36.;
-    double y(double db) const noexcept {return top+(bottom-top)*(hi-std::clamp(db,lo,hi))/(hi-lo);}
+    double response_y(double db) const noexcept {return top+(bottom-top)*(hi-db)/(hi-lo);}
+    double y(double db) const noexcept {return response_y(std::clamp(db,lo,hi));}
+    // Keep handles inside the plot even when the gain is outside the view.
+    double node_y(double db) const noexcept {
+        return std::clamp(y(db),top+(bottom-top)*.024,top+(bottom-top)*.970);
+    }
     double hz(double px) const noexcept {
         return std::clamp(20.*std::pow(1000.,std::clamp((px-left)/(right-left),0.,1.)),20.,20000.);
     }
@@ -55,7 +60,8 @@ struct GraphDrag {
                            unsigned selected,double x,double y,bool frequency) noexcept {
         const auto& b=s.bands[selected];
         if(frequency)return {true,false,x,g.x(b.hz),graph_frequency_range(g,s,selected)};
-        return {false,false,y,g.y(b.gain_db),{}};
+        // Preserve the actual gain, including the part outside a zoomed view.
+        return {false,false,y,g.response_y(b.gain_db),{}};
     }
     bool move(const GraphGeometry& g,double x,double y,ljeq_band_v1& b) noexcept {
         const double delta=(frequency?x:y)-start;
@@ -103,7 +109,7 @@ void response_band_runs(const GraphGeometry& g,const ljeq_settings_v1& settings,
 template<class Band> unsigned nearest_band(const GraphGeometry& g,const Band* bands,unsigned count,unsigned selected,double x,double y,double radius) noexcept {
     if(!g.valid()||!bands||radius<=0)return count;
     unsigned hit=count;double nearest=radius*radius;
-    for(unsigned i=0;i<count;++i){const double dx=x-g.x(bands[i].hz),dy=y-g.y(bands[i].gain_db),distance=dx*dx+dy*dy;
+    for(unsigned i=0;i<count;++i){const double dx=x-g.x(bands[i].hz),dy=y-g.node_y(bands[i].gain_db),distance=dx*dx+dy*dy;
         if(distance<nearest||(distance==nearest&&i==selected)){hit=i;nearest=distance;}}
     return hit;
 }

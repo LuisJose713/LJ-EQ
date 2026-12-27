@@ -94,14 +94,7 @@ void update_meters(App& a){
 void update_band_curves(App& a){
     if(!a.band_curves){a.band_cache.clear();a.band_cache_valid=false;return;}
     if(a.band_cache_valid)return;
-    const auto& s=a.model.draft();
-    a.band_cache.assign(s.count,{});
-    a.band_cache_valid=true;
-    for(unsigned i=0;i<s.count;++i){
-        std::array<double,321> one{};
-        if(!ljeq::band_preview(a.model,i,one)){a.band_cache_valid=false;break;}
-        a.band_cache[i].assign(one.begin(),one.end());
-    }
+    a.band_cache_valid=ljeq::active_band_previews(a.model,a.band_cache);
 }
 
 std::uint64_t backdrop_signature(const App& a,const dsn::Layout& L,int w,int h){
@@ -236,6 +229,15 @@ LRESULT CALLBACK scene_slider(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DW
     auto& a=*reinterpret_cast<App*>(data);
     const HWND parent=GetParent(h);
     const bool horizontal=h==a.gain_slider;
+    // The panel is painted over the faders. Leave its buttons and background
+    // to the parent window so a click cannot move a hidden thumb.
+    if(msg==WM_NCHITTEST&&!horizontal&&a.show_observations&&a.advisor_visible){
+        const auto f=scene_frame(parent,a);
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if(!f.layout.bare()&&ScreenToClient(parent,&p)&&
+           Scene::observation_panel(f.layout,observations(a).size()).contains(p.x/f.scale,p.y/f.scale))
+            return HTTRANSPARENT;
+    }
     const auto follow=[&](){
         RECT r{};GetClientRect(h,&r);
         const double scale=scene_frame(parent,a).scale,half=7.*scale;
@@ -294,15 +296,15 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     const auto pixels=[&](const DRect& r){
         return RECT{std::lround(r.x*s),std::lround(r.y*s),std::lround(r.right()*s),std::lround(r.bottom()*s)};
     };
-    const auto put=[&](HWND h,const DRect& r){
+    const auto put=[&](HWND h,const DRect& r,bool active=true){
         if(!h)return;
-        const bool show=!r.empty();
+        const bool show=active&&!r.empty();
         if(!show&&GetFocus()==h)SetFocus(hwnd);
         moves.visible(h,show);
-        if(!show)return;
+        if(r.empty())return;
         const auto q=pixels(r);
         moves.add(h,q.left,q.top,q.right-q.left,q.bottom-q.top);
-        InvalidateRect(h,nullptr,FALSE);
+        if(show)InvalidateRect(h,nullptr,FALSE);
     };
     const auto hide=[&](HWND h){
         if(!h)return;
@@ -310,7 +312,6 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
         moves.visible(h,false);
     };
     const auto& draft=a.model.draft();
-    const bool editor=L.editor_visible(),full=!L.bare();
 
     for(unsigned i=0;i<a.menu_buttons.size();++i)put(a.menu_buttons[i],L.menu(i));
     put(a.history_buttons[0],L.undo());put(a.history_buttons[1],L.redo());
@@ -332,7 +333,7 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     constexpr unsigned slot[]={0,2,8,9,7};
     for(unsigned i=0;i<a.console_nav.size();++i){
         const auto found=std::find(std::begin(slot),std::end(slot),i);
-        if(found==std::end(slot))hide(a.console_nav[i]);
+        if(found==std::end(slot)||(console_commands[i]==advisor_cmd&&!a.advisor_visible))hide(a.console_nav[i]);
         else put(a.console_nav[i],L.nav(unsigned(found-std::begin(slot))));
     }
     for(unsigned i=0;i<a.theme_buttons.size();++i)put(a.theme_buttons[i],L.swatch(i));
@@ -356,14 +357,16 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     put(a.hpf_button,L.filter(3));put(a.lpf_button,L.filter(4));
     for(unsigned i=0;i<a.precision_dials.size();++i)put(a.precision_dials[i],L.knob(i));
     const bool bell=draft.bands[a.selected].kind==LJEQ_BELL;
-    const auto field=[&](HWND h,const DRect& box,double font){
+    const auto field=[&](HWND h,const DRect& box,double font,bool show=true){
         if(box.empty()){hide(h);return;}
         const double height=font+6.;
-        put(h,{box.x+3,box.cy()-height/2,box.w-6,height});
+        put(h,{box.x+3,box.cy()-height/2,box.w-6,height},show);
     };
     field(a.hz,L.value_box(0),13);field(a.gain,L.value_box(1),13);
-    field(a.q,editor&&bell?L.value_box(2):DRect{},13);
-    field(a.slope,editor&&!bell?L.value_box(2):DRect{},13);
+    // Changing bands or filter types swaps visibility without a layout pass.
+    // Keep both native edit controls aligned under the third knob.
+    field(a.q,L.value_box(2),13,bell);
+    field(a.slope,L.value_box(2),13,!bell);
     for(unsigned i=0;i<a.channel_buttons.size();++i)put(a.channel_buttons[i],L.channel(i));
     put(a.dynamic_button,L.dynamic_button());put(a.latency_button,L.latency());
 
@@ -375,7 +378,6 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     for(auto h:{a.load,a.update,a.status,a.edit_hint,a.kind,a.count,a.domain_button,a.channel_button,a.save,a.route,a.stereo,a.flat,
                 a.sidebar_toggle,a.inspector_toggle})hide(h);
     for(auto h:a.labels)hide(h);
-    (void)full;
 }
 
 void place_bank(HWND hwnd,App& a){

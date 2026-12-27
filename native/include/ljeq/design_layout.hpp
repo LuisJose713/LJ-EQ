@@ -138,18 +138,37 @@ struct Layout {
         if(compact)return graphic&&!curve_only?Rect{12,H-62,W-24,50}:Rect{};
         return curve_only?Rect{}:Rect{left(),H-256+panel_shift(),right()-left(),54};
     }
+    // A narrow bank needs two rows to keep every thumb and selector usable.
+    constexpr bool split_bank(unsigned count)const noexcept{
+        return compact&&graphic&&!curve_only&&W-20<34.*count;
+    }
+    constexpr Rect compact_cell(unsigned i,unsigned count)const noexcept{
+        if(i>=count||!split_bank(count))return {};
+        const unsigned columns=(count+1)/2;
+        const double step=(W-20)/columns,height=(H-68)/2;
+        return {12+(i%columns)*step,48+(i/columns)*(height+8),step-4,height};
+    }
     constexpr Rect chip(unsigned i,unsigned count)const noexcept{
+        if(split_bank(count)){
+            const auto c=compact_cell(i,count);
+            return c.empty()?Rect{}:Rect{c.x,c.bottom()-24,c.w,24};
+        }
         const auto s=strip();
         if(s.empty()||i>=count||!count)return {};
         const double w=(s.w-4.*(count-1))/count;
         return {s.x+i*(w+4),s.y,w,s.h};
     }
-    constexpr Rect fader_area()const noexcept{
+    constexpr Rect fader_area(unsigned count=0)const noexcept{
         if(!graphic||curve_only)return {};
+        if(split_bank(count))return {12,48,W-24,H-88};
         if(compact)return {12,48,W-24,H-116};
         return {left(),112,right()-left(),H-376+panel_shift()};
     }
     constexpr Rect fader_column(unsigned i,unsigned count)const noexcept{
+        if(split_bank(count)){
+            const auto c=compact_cell(i,count);
+            return c.empty()?Rect{}:Rect{c.x,c.y,c.w,c.h-28};
+        }
         const auto a=fader_area();
         if(a.empty()||i>=count||!count)return {};
         const double w=(a.w-4.*(count-1))/count;
@@ -159,6 +178,10 @@ struct Layout {
         const auto c=fader_column(i,count);
         if(c.empty())return {};
         const double w=std::min(28.,c.w);
+        if(split_bank(count)){
+            const double top=c.h>=92&&c.w>=30?24.:6.;
+            return {c.cx()-w/2,c.y+top,w,c.h-top-6};
+        }
         return {c.cx()-w/2,c.y+34,w,c.h-68};
     }
     // ---- Band editor ----------------------------------------------------------
@@ -238,7 +261,7 @@ struct Layout {
     constexpr Rect device()const noexcept{return in_output(13,H-62.2,146,36);}
     constexpr unsigned chip_at(double x,double y,unsigned count)const noexcept{
         const auto s=strip();
-        if(!s.contains(x,y))return count;
+        if(!split_bank(count)&&!s.contains(x,y))return count;
         for(unsigned i=0;i<count;++i)if(chip(i,count).contains(x,y))return i;
         return count;
     }

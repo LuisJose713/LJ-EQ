@@ -508,8 +508,10 @@ int inspect(std::wostream& out,ljeq::windows::NativePreflightReport& result,bool
     out<<L"Deployment review: "<<reason<<L"\n";
     if(hr!=S_OK||!store){
         if(hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
-            out<<L"CAPX context/store not found (expected on endpoints without LJ-EQ provisioning); not proof of access denial.\n";
-        out<<L"NOT READY: context unavailable or access denied. No changes made.\n";
+            out<<L"NOT READY: LJ-EQ CAPX "<<(result.activation==S_OK?L"user store":L"context")<<L" not found. No changes made.\n";
+        else if(hr==E_ACCESSDENIED)
+            out<<L"NOT READY: Windows denied access to the LJ-EQ CAPX "<<(result.activation==S_OK?L"user store":L"context")<<L". No changes made.\n";
+        else out<<L"NOT READY: could not verify the LJ-EQ CAPX context or user store. No changes made.\n";
         return finish(3);
     }
     if(id.empty()||id.size()>ljeq::wire::endpoint_limit)return 2;

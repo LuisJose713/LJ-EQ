@@ -7,10 +7,11 @@ import json
 import re
 import zipfile
 from pathlib import Path
-from plan_oem_apo import plan
+from plan_oem_apo import EXTERNAL, plan
 
 GUID = re.compile(r'\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}', re.I)
 KEYS = {13: 'streameffectclsid', 14: 'modeeffectclsid', 15: 'endpointeffectclsid'}
+FX_RECHECK = 'FX slot evidence and audio protection rechecked (read-only).'
 
 
 def require(ok, message):
@@ -90,10 +91,18 @@ def compare(raw, report, group, expected_sha256, expected_endpoint, hardware_id)
     topology = links[0].rsplit('\\', 1)[-1].strip()
     require(topology.casefold() in {v.casefold() for v in topologies}, 'topology outside reviewed group')
     live = {}
+    rechecked = False
     for line in report.splitlines():
+        # Current preflight emits this exact footer. Older reports have
+        # only the endpoint revalidation. Never skip malformed FX rows.
+        if line == FX_RECHECK:
+            require(not rechecked, 'duplicate FX recheck')
+            rechecked = True
+            continue
         if not line.startswith('FX slot '):
             continue
-        m = re.fullmatch(r'FX slot (\d+): (\{[^}]+\})(?: \([^)]*\))?', line)
+        require(not rechecked, 'FX slot after final recheck')
+        m = re.fullmatch(r'FX slot (1|2|5|6|7|13|14|15): (\{[^}]+\})(?: \([^)]*\))?', line)
         require(m and GUID.fullmatch(m[2]), 'malformed live FX slot')
         live.setdefault(int(m[1]), []).append(m[2].casefold())
     matches = {slot: live.get(slot, []) == chain for slot, chain in declared.items()}
@@ -108,7 +117,9 @@ def compare(raw, report, group, expected_sha256, expected_endpoint, hardware_id)
         blockers.append('shared render group; scope exceeds selected endpoint')
     return {'status': 'REVIEW_ONLY_NOT_INSTALLABLE', 'topology': topology,
             'declared_topology_count': len(topologies), 'ordered_slot_matches': matches,
-            'legacy_slots_present': legacy, 'blockers': blockers, 'installation_authorized': False}
+            'legacy_slots_present': legacy,
+            'equalizer_apo_slots': sorted(slot for slot, ids in live.items() if EXTERNAL.intersection(ids)),
+            'blockers': blockers, 'installation_authorized': False}
 
 
 if __name__ == '__main__':

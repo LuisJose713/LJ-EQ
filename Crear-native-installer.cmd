@@ -70,7 +70,6 @@ echo Incluye acceso desde Inicio, acceso directo opcional y desinstalador.
 echo Solo incluye LJ-EQ Studio y su DSP. No instala motores ni controladores de terceros.
 echo No registra el APO propio ni sustituye motores existentes automaticamente.
 echo El instalador no tiene firma digital. Uso personal.
-echo Setup no contiene el controlador APO. La ruta USB firmada se ejecuta por separado.
 if defined LJEQ_BUILD_ONLY (
   echo Modo build-only: no se abre el instalador.
   exit /b 0
@@ -91,7 +90,6 @@ if not "%ERRORLEVEL%"=="0" (
   echo Setup generado. No se abre automaticamente porque falta confirmar el APO propio.
   echo Conserva tu instalacion actual. Para editar perfiles puedes usar el EXE del directorio Release.
   if defined LJEQ_APO_USB exit /b 1
-  echo Para la primera instalacion USB consulta README.md. Se necesita el par de paquetes firmado.
   exit /b 0
 )
 echo La salida admite una prueba aislada. La audicion real sigue pendiente de verificar.

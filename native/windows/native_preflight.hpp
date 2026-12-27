@@ -64,12 +64,12 @@ inline const wchar_t* trial_status(const NativePreflightReport& r,std::wstring_v
        (r.rate&&(r.rate!=hz||r.channels!=count)))
         return L"Cambió la salida o el formato. Actualiza el diagnóstico.";
     if(r.code==2||r.code==1)return L"No se pudo identificar la salida. Actualiza el diagnóstico.";
-    if(r.protection!=S_OK)return L"No se pudo confirmar la protección de audio de Windows.";
     if(r.decision==Decision::inspect_failed)return L"Falta verificar el controlador, los efectos o el formato de la salida.";
     if(r.decision==Decision::unsupported_format)return L"La prueba requiere PCM flotante mono o estéreo de 44,1 a 192 kHz.";
     if(!r.native_seen)return r.external_seen?
-        L"LJ-EQ no figura en los efectos revisados. Se detectó Equalizer APO. Esta salida requiere el paquete propio firmado y una revisión de los efectos instalados.":
+        L"LJ-EQ no figura en los efectos revisados. Hay referencias a Equalizer APO. Esta salida necesita un paquete firmado compatible con los efectos del fabricante.":
         L"LJ-EQ no figura en los efectos revisados. Se necesita el paquete nativo firmado para esta salida.";
+    if(r.protection!=S_OK)return L"No se pudo confirmar la protección de audio de Windows.";
     if(r.decision==Decision::existing_effects||r.external_seen)
         return L"Hay otros efectos junto a LJ-EQ. La prueba aislada queda bloqueada para evitar doble procesamiento.";
     if(r.activation==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))return L"Falta el contexto CAPX de LJ-EQ. Revisa la extensión del dispositivo.";
@@ -87,6 +87,25 @@ inline const wchar_t* trial_status(const NativePreflightReport& r,std::wstring_v
     if(!r.permits_trial(current,hz,count)||!monitor_eligible)
         return L"No se ha confirmado una salida física con LJ-EQ como único efecto habilitado.";
     return L"Salida apta para una prueba aislada. El procesamiento de audio sigue sin verificar.";
+}
+// Only the typed, revalidated scan may suggest the separate USB workflow.
+// This is guidance, never permission to install or change an effect.
+inline std::wstring setup_guidance(const NativePreflightReport& r){
+    if(r.permits_trial(r.endpoint,r.rate,r.channels))return {};
+    if(r.code==5||r.endpoint.empty()||r.code==1||r.code==2)
+        return L"Repite el chequeo con la misma salida activa. El informe no permite elegir un paquete.";
+    if(r.usb_stage()==UsbStage::unused)
+        return L"Consulta la primera instalación USB en README.md. Verifica el modelo y el par firmado antes de instalar.";
+    std::wstring advice=trial_status(r,r.endpoint,r.rate,r.channels,true);
+    if(!r.native_seen&&r.decision==deployment::Decision::existing_effects&&!r.usb_speaker)
+        advice+=L"\nConserva los efectos del fabricante. Falta verificar la integración con el controlador de esta salida.";
+    if(!r.native_seen&&r.activation==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+        advice+=L"\nFalta el contexto CAPX de LJ-EQ para esta salida.";
+    if(!r.native_seen&&r.activation==E_ACCESSDENIED)
+        advice+=L"\nWindows denegó el acceso al contexto CAPX. Se desconoce si está instalado.";
+    if(!r.native_seen&&r.protection!=S_OK&&r.protection!=E_PENDING)
+        advice+=L"\nLa prueba sigue bloqueada por la comprobación de audio protegido. No se cambiaron las protecciones.";
+    return advice;
 }
 // Report only completed stages and never attribute stale evidence to a
 // different output. A successful read is not proof of audible processing.

@@ -25,6 +25,10 @@ int main(int argc,char** argv){
         const bool lab=mode==PreflightMode::lab_ready;
         const auto r=ljeq::windows::inspect_native_audio(lab);
         std::wcout<<r.detail;
-        return r.code==0&&lab&&!r.permits_trial(r.endpoint,r.rate,r.channels)?6:r.code;
+        if(lab&&!r.permits_trial(r.endpoint,r.rate,r.channels)){
+            std::wcout<<L"\n"<<setup_guidance(r)<<L"\n";
+            return r.code==0?6:r.code;
+        }
+        return r.code;
     }catch(...){std::wcerr<<L"Preflight aborted. No changes made.\n";return 2;}
 }

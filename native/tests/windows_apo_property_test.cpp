@@ -197,6 +197,28 @@ int main(){
         trial.edit=S_FALSE;check(!ready(trial));
         trial.edit=S_OK;
         check(ready(trial)); // First use, no stored profile yet.
+        check(setup_guidance(trial).empty());
+        {
+            // An OEM render output with existing external EQ entries, a
+            // missing CAPX context and an unverified audio protection policy.
+            auto oem=trial;
+            oem.code=3;oem.lab_candidate=false;oem.decision=Decision::existing_effects;
+            oem.native_seen=false;oem.external_seen=true;oem.system_effects=S_OK;
+            oem.protection=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+            oem.activation=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+            oem.capx=oem.profile=oem.guard=oem.edit=E_PENDING;
+            const auto guidance=setup_guidance(oem);
+            check(!ready(oem)&&oem.usb_stage()==UsbStage::blocked);
+            check(reason(oem).find(L"Equalizer APO")!=std::wstring_view::npos);
+            for(auto text:{L"no figura",L"fabricante",L"CAPX",L"audio protegido"})
+                check(guidance.find(text)!=std::wstring::npos);
+            check(guidance.find(L"USB")==std::wstring::npos);
+            oem.activation=E_ACCESSDENIED;
+            check(setup_guidance(oem).find(L"Falta el contexto")==std::wstring::npos);
+            check(setup_guidance(oem).find(L"denegó")!=std::wstring::npos);
+            oem.code=5;
+            check(setup_guidance(oem).find(L"Equalizer APO")==std::wstring::npos);
+        }
         {
             auto usb=trial;
             check(usb.usb_stage()==UsbStage::blocked);
@@ -211,8 +233,10 @@ int main(){
             usb.code=3;usb.profile=E_PENDING;usb.capx=E_PENDING;
             usb.activation=E_ACCESSDENIED;check(usb.usb_stage()==UsbStage::blocked);
             usb.activation=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);check(usb.usb_stage()==UsbStage::unused);
+            check(setup_guidance(usb).find(L"README.md")!=std::wstring::npos);
             for(auto field:{&NativePreflightReport::protection,&NativePreflightReport::system_effects}){
                 auto test=usb;test.*field=E_FAIL;check(test.usb_stage()==UsbStage::blocked);
+                check(setup_guidance(test).find(L"README.md")==std::wstring::npos);
             }
             usb.external_seen=true;check(usb.usb_stage()==UsbStage::blocked);usb.external_seen=false;
             usb.usb_speaker=false;check(usb.usb_stage()==UsbStage::blocked);usb.usb_speaker=true;

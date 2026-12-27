@@ -175,6 +175,23 @@ class LiveReview(unittest.TestCase):
         result = compare(raw, report, group, digest, endpoint, HARDWARE)
         self.assertTrue(all(result['ordered_slot_matches'].values()))
         self.assertFalse(result['installation_authorized'])
+        self.assertEqual(result['equalizer_apo_slots'], [])
+        footer = 'FX slot evidence and audio protection rechecked (read-only).'
+        end = 'Default active render endpoint revalidated after inspection.'
+        current = report.replace('FX slot 13:', '\n'.join((
+            'FX slot 5: {EACD2258-FCAC-4FF4-B36D-419E924A6D79} (Equalizer APO class ID)',
+            'FX slot 7: {EC1CC9CE-FAED-4822-828A-82A81A6F018F} (Equalizer APO class ID)',
+            'FX slot 13:'))).replace(end, footer + '\n' + end)
+        live = compare(raw, current.replace('\n', '\r\n'), group, digest, endpoint, HARDWARE)
+        self.assertTrue(all(live['ordered_slot_matches'].values()))
+        self.assertEqual(live['legacy_slots_present'], [5, 7])
+        self.assertEqual(live['equalizer_apo_slots'], [5, 7])
+        self.assertIn('legacy FX overlap; preserve current route', live['blockers'])
+        self.assertFalse(live['installation_authorized'])
+        for bad in (footer + ' extra', 'FX slot 7: bad', f'FX slot 12: {guid}',
+                    footer + '\n' + footer, footer + f'\nFX slot 15: {guid}'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                compare(raw, current.replace(footer, bad), group, digest, endpoint, HARDWARE)
         with self.assertRaisesRegex(ValueError, 'hardware ID missing or ambiguous'):
             compare(raw, report.replace('Hardware ID: ' + HARDWARE, 'Hardware ID: ' + HARDWARE + '9'),
                     group, digest, endpoint, HARDWARE)

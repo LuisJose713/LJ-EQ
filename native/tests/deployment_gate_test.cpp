@@ -51,6 +51,23 @@ int main(){
         }
         return monitor;
     };
+    constexpr wchar_t pre_id[]=L"{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
+    constexpr wchar_t post_id[]=L"{EC1CC9CE-FAED-4822-828A-82A81A6F018F}";
+    check(scan({},5,pre_id).linked_stage()==LinkedStage::pre_mix);
+    check(scan(oem,7,post_id).linked_stage()==LinkedStage::post_mix);
+    check(scan(own_composite,7,post_id).linked_stage()==LinkedStage::none);
+    check(scan({},5,pre_id,15).linked_stage()==LinkedStage::none);
+    check(scan(oem).linked_stage()==LinkedStage::none);
+    for(bool duplicate:{false,true}){
+        MonitoredEffects observed;
+        for(auto slot:ljeq::effects::slots){
+            if(slot.id==5)observed.record(slot,SlotRead::present,pre_id);
+            else if(slot.id==7||(duplicate&&slot.id==6))observed.record(slot,SlotRead::present,post_id);
+            else if(slot.id==15)observed.record(slot,SlotRead::present,oem);
+            else observed.record(slot,SlotRead::absent);
+        }
+        check(observed.linked_stage()==(duplicate?LinkedStage::none:LinkedStage::post_mix));
+    }
     check(scan(own_composite).isolated());
     check(allow_external_profile(scan({}).presence()));
     check(!allow_external_profile(scan({},7).presence()));

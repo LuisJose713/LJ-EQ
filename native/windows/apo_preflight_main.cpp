@@ -36,8 +36,15 @@ int setup_summary(){
             message+=L"Hay audio en otra salida. Studio la seguirá para medir la señal. El APO se comprueba en la predeterminada.\n";
     }
     if(!result.permits_trial(result.endpoint,result.rate,result.channels)){
-        message+=setup_guidance(result)+L"\n";
-        message+=L"Studio permite editar y medir. Esta comprobación no ha activado la ecualización de Windows.\n";
+        if(result.external_seen&&!result.native_seen&&result.system_effects==S_OK&&
+           result.decision==ljeq::deployment::Decision::existing_effects&&
+           ljeq::deployment::output_format(result.rate,result.channels).supported()){
+            message+=L"Windows muestra referencias a Equalizer APO. Studio comprobará el vínculo anterior al abrirse.\n"
+                L"Si aparece «Falta vincular», usa Audio → Ruta de audio → Vincular. Este modo no requiere instalar otro controlador.\n";
+        }else{
+            message+=setup_guidance(result)+L"\n";
+            message+=L"Abre Audio → Ruta de audio en Studio para consultar la conexión. Esta comprobación no cambia el sonido.\n";
+        }
         setup_output(message);
         return result.code==0?6:result.code;
     }

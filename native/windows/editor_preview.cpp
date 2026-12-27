@@ -1,4 +1,4 @@
-// Windows Studio controls only LJ-EQ Native. Loopback is read-only.
+// Windows Studio. The loopback meter never replays the system mix.
 #include "studio_chrome.hpp"
 #include "studio_tray.hpp"
 #include "gain_fader_paint.hpp"
@@ -16,6 +16,7 @@
 #include "child_layout.hpp"
 #include "system_usage.hpp"
 #include "default_output.hpp"
+#include "linked_output.hpp"
 #include <ljeq/playback_headroom.hpp>
 #include <ljeq/spatial_room.hpp>
 #include "update_check.hpp"
@@ -541,6 +542,8 @@ struct App {
     ljeq::StudioSession session;
     studio_ui::StudioTray tray;
     studio_ui::DefaultOutput monitor;
+    // The profile writer must drain before its read-only monitor is destroyed.
+    studio_ui::LinkedOutput linked;
     studio_ui::UpdateCheck updates;
 #ifdef LJEQ_NATIVE_PREFLIGHT
     std::future<ljeq::windows::NativePreflightReport> native_scan;
@@ -1229,8 +1232,24 @@ void keep_current_device_curve(App& a){
     }
 }
 void submit_system_profile(App& a){
+    if(!a.system_dirty)return;
+    if(!a.native_lab){
+        if(!a.background_services||!a.session_ready||a.session.running()||!a.monitor.running())return;
+        const auto current=a.monitor.read();
+        if(!a.linked.ready(current)||current.id!=a.output_id||current.guid!=a.output_guid||
+           current.rate!=a.live_rate||current.channels!=a.output_channels||
+           !ljeq::deployment::allow_external_profile(a.output_native))return;
+        if(automatic_device_eligible(a,current)){
+            const auto path=studio_ui::device_profile_path(a.session_path,current.guid);
+            if(!path.empty()&&!a.auto_device_gate.resolved(path))return;
+        }
+        if(a.linked.submit(current,advanced(a),GetTickCount64(),
+           [monitor=&a.monitor](const studio_ui::LinkedBinding& binding){return binding.recheck(*monitor);}))
+            a.system_dirty=false;
+        return;
+    }
 #ifdef LJEQ_NATIVE_PREFLIGHT
-    if(!a.native_lab||!a.system_dirty||!a.native_route||a.native_lab_failed)return;
+    if(!a.native_route||a.native_lab_failed)return;
     const auto current=a.monitor.read();
     if(!current.native_trial_possible()||current.id!=a.output_id||current.guid!=a.output_guid||
        current.rate!=a.live_rate||current.channels!=a.output_channels){
@@ -3287,6 +3306,10 @@ void native_status_dialog(HWND hwnd,App& a){
                 studio_ui::message(hwnd,L"Motor nativo",L"La salida cambió o hay otra operación de audio activa. No se inició la prueba.",L"Entendido");
                 return;
             }
+            if(!a.linked.prepare_native()){
+                studio_ui::message(hwnd,L"Motor nativo",L"No se pudo retirar el perfil de respaldo. Prueba cancelada.",L"Entendido");
+                return;
+            }
             // The existing worker independently revalidates the exact endpoint
             // and isolated native effect inventory before every CAPX write.
             // Keep endpoint verification independent of the dialog snapshot.
@@ -3366,6 +3389,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
         a.auto_device_gate.suspend();
+        a.linked.suspend();
         // Drop stale meter and spectrum readings during a monitor retry, even without a GUID.
         if(a.reading.running||a.spectrum_display||a.frozen_spectrum||a.display_rate||!a.display_output.empty()){
             clear_spectrum_hold(hwnd,a);a.reading={};a.display_rate=0;a.display_output.clear();
@@ -3388,6 +3412,7 @@ void monitor_tick(HWND hwnd,App& a){
     const auto m=a.monitor.read();
     // Update admission before any profile submission, including cancellation of
     // temporary audition on a changed endpoint. A stale device must not authorize writes.
+    if(!a.native_lab&&a.linked.observe(m,now))a.system_dirty=true;
     const auto presence=m.id.empty()?ljeq::deployment::NativePresence::unknown:m.native;
     if(presence!=a.output_native){a.output_native=presence;a.system_dirty=true;}
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -3418,6 +3443,7 @@ void monitor_tick(HWND hwnd,App& a){
     a.display_rate=identified?m.rate:0;
     if(!identified)a.monitor_label=L"Sin salida identificada";
     else if(!format_known)a.monitor_label=L"EQ suspendido · formato";
+    else if(!a.native_lab&&a.linked.matches(m))a.monitor_label=a.linked.status(m,a.system_dirty);
     else if(!ready)a.monitor_label=L"Medidor no disponible";
 #ifdef LJEQ_NATIVE_PREFLIGHT
     else if(a.native_lab)a.monitor_label=a.native_lab_failed?L"APO propio · detenido":
@@ -3450,6 +3476,9 @@ void monitor_tick(HWND hwnd,App& a){
         }
         if(!a.native_route&&!a.native_lab_failed&&identified&&native_trial_ready(a,m)){
             try{
+                if(!a.linked.prepare_native()){
+                    a.native_lab_failed=true;return;
+                }
                 const auto after=a.monitor.read();
                 if(!studio_ui::NativeScanBinding(m).matches(after)||!native_trial_ready(a,after)){
                     a.native_lab_failed=true;
@@ -3498,11 +3527,18 @@ void monitor_tick(HWND hwnd,App& a){
     submit_system_profile(a);
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     publish_reading(a,m.audio);
-    std::wstring status=L"LJ-EQ Native · Solo medición";
+    const bool fallback=a.linked.matches(m);
+    std::wstring status=fallback?L"Equalizer APO · ":L"Solo medición";
+    if(fallback)status+=a.linked.status(m,a.system_dirty);
     if(device){status+=L" · ";status+=ljeq::outputs::activity_name(device->activity);}
     if(!m.name.empty())status+=L" · "+a.display_output;
     if(!identified)status+=L" · Esperando salida de Windows";
     else if(m.alternate)status+=L" · Otra salida de reproducción · Monitor sin control del APO";
+    else if(fallback){
+        if(!a.linked.ready(m))status+=L" · Audio → Ruta de audio → Vincular";
+        else status+=m.external==studio_ui::LinkedStage::post_mix?L" · Mezcla final":L" · Antes de mezclar";
+        if(advanced(a).has_dynamic())status+=L" · Solo EQ estática";
+    }
     else if(m.cable)status+=L" · Salida virtual de Windows";
     else if(m.native==ljeq::deployment::NativePresence::present)status+=L" · APO detectado. Comprueba la salida en Audio";
     else status+=L" · APO propio sin confirmar. No se está enviando la curva";
@@ -3591,7 +3627,11 @@ bool copy_engine_diagnostic(HWND hwnd,App& a){
         const auto m=a.monitor.read();
         const auto presence=m.native==ljeq::deployment::NativePresence::present?L"present":m.native==ljeq::deployment::NativePresence::absent_in_inspected_slots?L"absent in inspected slots":L"unknown";
         std::wstring report=L"LJ-EQ Studio " LJEQ_VERSION_W L" | Windows\r\n";
-        report+=L"Audio engine: LJ-EQ Native only\r\nNative APO: ";report+=presence;
+        report+=L"Native APO: ";report+=presence;
+        report+=L"\r\nExisting Equalizer APO: ";
+        report+=m.external==studio_ui::LinkedStage::post_mix?L"post-mix":
+            m.external==studio_ui::LinkedStage::pre_mix?L"pre-mix":L"not verified";
+        report+=L"\r\nExternal profile: ";report+=a.linked.status(m,a.system_dirty);
         report+=L"\r\nPCM rate / channels: "+std::to_wstring(m.rate)+L" / "+std::to_wstring(m.channels);
         report+=L"\r\nEndpoint metadata verified: ";report+=m.endpoint_ready?L"yes":L"no";
         report+=L"\r\nMonitor HRESULT: "+std::to_wstring(static_cast<unsigned long>(m.status));
@@ -3734,8 +3774,29 @@ void show_audio_advice(HWND hwnd,const App& a){
     studio_ui::message(hwnd,L"LJ Intelligence",body.c_str());
 }
 void audio_diagnostic(HWND hwnd,App& a){
-#ifdef LJEQ_NATIVE_PREFLIGHT
     if(a.session.running()){notify_editor(hwnd,a,L"Detén la prueba PCM para revisar la salida",true);return;}
+    const auto shown=a.monitor.read();
+    if(!a.native_lab&&a.background_services&&shown.linked_output()){
+        if(a.linked.observe(shown,GetTickCount64()))a.system_dirty=true;
+        const bool linked=a.linked.ready(shown);
+        auto text=output_summary(a,shown.id)+L"\r\n\r\nEqualizer APO · "+a.linked.status(shown,a.system_dirty);
+        text+=shown.external==studio_ui::LinkedStage::post_mix?L" · Mezcla final":L" · Antes de mezclar";
+        text+=L"\r\nLa conexión aplica las bandas estáticas y el preamplificador a la salida predeterminada. "
+            L"La dinámica y los efectos espaciales requieren el motor propio.\r\n\r\n";
+        if(!linked)text+=L"Vincular agrega la referencia de LJ-EQ a config.txt con copia de seguridad. "
+            L"Conserva tus filtros actuales. Baja el volumen antes de conectar.";
+        else text+=L"Para comprobarlo con música, baja el preamplificador 12 dB y luego restáuralo. "
+            L"Usa audio compartido. Si no se oye el cambio, revisa las mejoras de audio de la salida en Windows.";
+        if(studio_ui::message(hwnd,L"Ruta de audio",text.c_str(),linked?L"Reenviar":L"Vincular",L"Cerrar")!=IDYES)return;
+        const studio_ui::LinkedBinding bound(shown);
+        if(a.native_lab||a.session.running()||!bound.recheck(a.monitor)||!a.linked.connect(shown)){
+            studio_ui::message(hwnd,L"Conexión detenida",L"Revisa que la salida siga seleccionada y que el archivo config.txt de Equalizer APO permita escritura. Se conservan los perfiles ajenos.",L"Cerrar");
+            return;
+        }
+        a.system_dirty=true;submit_system_profile(a);
+        return;
+    }
+#ifdef LJEQ_NATIVE_PREFLIGHT
     native_status_dialog(hwnd,a);
 #else
     const auto text=output_summary(a,a.output_id)+L"\n\nEsta compilación permite editar perfiles y medir el audio. El control del APO requiere la compilación de Windows x64 con el SDK de Microsoft.";
@@ -3990,7 +4051,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const UINT command=(wp&0xfff0)==0x1f30?undo_cmd:(wp&0xfff0)==0x1f40?redo_cmd:(wp&0xfff0)==0x1f50?store_a_cmd:compare_cmd;
         SendMessageW(hwnd,WM_COMMAND,command,0);return 0;
     }else if((wp&0xfff0)==0x1f20){
-        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows",L"Elige tus audífonos o altavoces en Windows y usa la salida compartida. En Audio > Ruta de audio revisa el APO propio. Si falta, Studio solo mide y guarda perfiles. La prueba interna procesa una señal silenciosa.",L"Entendido");return 0;
+        studio_ui::message(hwnd,L"LJ-EQ | Audio de Windows",L"Elige tus audífonos o altavoces en Windows y usa la salida compartida. En Audio > Ruta de audio revisa el APO propio o vincula Equalizer APO si ya está instalado en la salida. La prueba interna procesa una señal silenciosa.",L"Entendido");return 0;
     }else if((wp&0xfff0)==0x1f10){
         update_clicked(hwnd,*a);return 0;
     }break;

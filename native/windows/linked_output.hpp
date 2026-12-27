@@ -1,0 +1,118 @@
+#pragma once
+#include "apo_link.hpp"
+#include "default_output.hpp"
+#include <ljeq/playback_headroom.hpp>
+#include <optional>
+
+namespace studio_ui {
+// A profile belongs to one exact output, mix and stage. Signal levels
+// and successes or failures of the loopback meter do not grant permission.
+struct LinkedBinding {
+    std::wstring id;
+    std::string guid;
+    unsigned rate,channels;
+    LinkedStage stage;
+    explicit LinkedBinding(const DefaultReading& m):
+        id(m.id),guid(m.guid),rate(m.rate),channels(m.channels),stage(m.external){}
+    bool matches(const DefaultReading& m)const noexcept {
+        return m.linked_output()&&id==m.id&&guid==m.guid&&rate==m.rate&&
+            channels==m.channels&&stage==m.external;
+    }
+    bool recheck(DefaultOutput& monitor)const {
+        auto current=monitor.read();
+        if(!matches(current))return false;
+        current.refresh_effects();
+        return matches(current)&&matches(monitor.read());
+    }
+    std::string render(const ljeq::AdvancedProfile& profile)const {
+        const auto where=stage==LinkedStage::pre_mix?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
+        return ljeq::system_profile(profile,rate,channels,guid,where,ljeq::playback_attenuation(profile,rate));
+    }
+};
+
+class LinkedOutput {
+    ApoLink link;
+    std::optional<LinkedBinding> binding;
+    ljeq::RecoveryBudget retry;
+    ULONGLONG next_scan=0;
+    bool pending=false,submitted=false,readable=false,installed=false;
+    bool hook_ready()const {
+        return binding&&link.linked()&&
+            (binding->stage==LinkedStage::post_mix||link.supports_pre_mix());
+    }
+public:
+    LinkedOutput()=default;
+    explicit LinkedOutput(std::filesystem::path test_path):link(std::move(test_path)){}
+    bool matches(const DefaultReading& m)const {return binding&&binding->matches(m);}
+    bool ready(const DefaultReading& m)const {return matches(m)&&hook_ready();}
+    void suspend(){
+        if(submitted&&link.linked())link.publish(std::string(ljeq::system_profile_header),true);
+        pending=submitted=false;binding.reset();retry.reset();next_scan=0;
+    }
+    bool prepare_native(){
+        suspend();
+        return link.prepare_native_handoff();
+    }
+    // Return true when the editor should resubmit its current, complete curve.
+    bool observe(const DefaultReading& m,ULONGLONG now){
+        if(!m.linked_output()){
+            if(binding)suspend();
+            return false;
+        }
+        bool dirty=false;
+        if(!matches(m)){
+            suspend();
+            binding.emplace(m);dirty=true;
+        }
+        if(now>=next_scan){
+            const bool was_ready=hook_ready();
+            readable=link.recover_previous_link();installed=link.installed();next_scan=now+4000;
+            if(!hook_ready()){
+                submitted=pending=false;
+                return dirty;
+            }
+            if(!was_ready){retry.reset();dirty=true;}
+        }
+        if(pending){
+            const auto state=link.state();
+            if(state==ApoLink::WriteState::failed){
+                retry.failure(now);dirty=true;pending=false;
+            }else if(state==ApoLink::WriteState::applied){
+                retry.reset();pending=false;
+            }
+        }
+        return dirty;
+    }
+    // A missing include is only appended on an explicit connection. Never
+    // re-create a link removed by the user during background discovery.
+    bool connect(const DefaultReading& m){
+        if(!matches(m))return false;
+        retry.reset();next_scan=0;
+        if(!hook_ready()&&!link.connect_existing())return false;
+        return hook_ready();
+    }
+    template<class Verify>
+    bool submit(const DefaultReading& m,const ljeq::AdvancedProfile& profile,ULONGLONG now,Verify verify){
+        if(!ready(m)||!retry.allowed(now))return false;
+        if(profile.domain&&m.channels!=2){
+            if(submitted)link.publish(std::string(ljeq::system_profile_header),true);
+            pending=submitted=false;
+            return false;
+        }
+        link.publish_guarded([dest=*binding,profile]{return dest.render(profile);},
+            [dest=*binding,verify]{return verify(dest);});
+        submitted=pending=true;
+        return true;
+    }
+    const wchar_t* status(const DefaultReading& m,bool dirty){
+        if(!matches(m))return L"Sin conexión";
+        if(!readable)return L"Revisa config.txt";
+        if(!installed)return L"Sin configuración";
+        if(!hook_ready())return L"Falta vincular";
+        const auto state=link.state();
+        if(state==ApoLink::WriteState::failed||retry.exhausted())return L"Error de escritura";
+        if(!submitted||dirty||state!=ApoLink::WriteState::applied)return L"Perfil pendiente";
+        return L"Curva enviada";
+    }
+};
+}

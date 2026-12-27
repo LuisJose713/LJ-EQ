@@ -466,6 +466,12 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     set_property(TARGET ljeq_windows_band_edit_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_test(NAME windows_band_edit COMMAND ljeq_windows_band_edit_test)
     set_tests_properties(windows_band_edit PROPERTIES TIMEOUT 30)
+    add_executable(ljeq_apo_link_test tests/windows_apo_link_test.cpp)
+    target_compile_definitions(ljeq_apo_link_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_compile_options(ljeq_apo_link_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
+    target_link_libraries(ljeq_apo_link_test PRIVATE ljeq_dsp ljeq_native shell32 ole32 uuid advapi32 Threads::Threads)
+    add_test(NAME windows_apo_link COMMAND ljeq_apo_link_test)
+    set_tests_properties(windows_apo_link PROPERTIES TIMEOUT 20)
     add_executable(ljeq_route_dialog_test tests/windows_route_dialog_test.cpp windows/endpoint_keys.cpp)
     target_compile_definitions(ljeq_route_dialog_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
     target_compile_options(ljeq_route_dialog_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
@@ -509,7 +515,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     string(SUBSTRING "${notice}" 0 ${notice_end} notice)
     string(REGEX REPLACE "^# " "" notice "${notice}")
     string(REGEX REPLACE "\\[([^]]+)\\]\\(([^)]+)\\)" "\\1 (\\2)" notice "${notice}")
-    string(PREPEND notice "Este asistente instala LJ-EQ Studio y su motor de procesamiento. Puedes editar perfiles y medir la señal en cualquier equipo. Para ecualizar el sonido de Windows se necesita el APO de LJ-EQ instalado en la salida de audio. Este asistente conserva los controladores y efectos existentes.\n\n")
+    string(PREPEND notice "Este asistente instala LJ-EQ Studio y su motor de procesamiento. Puedes editar perfiles y medir la señal en cualquier equipo. Studio recupera la conexión con un efecto compatible ya instalado en la salida de Windows. Revisa Audio > Ruta de audio al abrir Studio. Este asistente conserva los controladores y efectos existentes.\n\n")
     string(ASCII 239 187 191 utf8_bom)
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_BINARY_DIR}/Studio-uso-personal.txt")
     file(CONFIGURE OUTPUT "${CPACK_RESOURCE_FILE_LICENSE}" CONTENT "${utf8_bom}${notice}" @ONLY NEWLINE_STYLE CRLF)
@@ -537,7 +543,7 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       StrCmp $0 "$INSTDIR" 0 ljeq_unknown_target
       IfFileExists "$INSTDIR\ljeq_editor_preview.exe" 0 ljeq_unknown_target
       IfFileExists "$INSTDIR\Uninstall.exe" 0 ljeq_unknown_target
-      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Reemplazar los archivos de Studio en $INSTDIR? Esta versión requiere el APO de LJ-EQ en la salida física para ecualizar Windows. Sin él, solo mide y edita perfiles.$\r$\nLos perfiles se conservan en tu cuenta. Guarda antes una copia del paquete anterior y de tus perfiles." /SD IDNO IDYES ljeq_install_ready
+      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Reemplazar los archivos de Studio en $INSTDIR? Studio puede reutilizar un efecto compatible ya instalado en la salida de Windows. Si falta, solo mide y edita perfiles.$\r$\nLos perfiles se conservan en tu cuenta. Guarda antes una copia del paquete anterior y de tus perfiles." /SD IDNO IDYES ljeq_install_ready
       Goto ljeq_abort_install
       ljeq_check_empty:
       FindFirst $0 $1 "$INSTDIR\*"

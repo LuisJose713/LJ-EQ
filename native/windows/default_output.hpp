@@ -7,6 +7,7 @@
 #include <ljeq/recovery_budget.hpp>
 
 namespace studio_ui {
+using ljeq::deployment::LinkedStage;
 enum class EndpointEffect { unknown, enabled, disabled };
 inline EndpointEffect endpoint_effect(const std::string& guid){
     if(!ljeq::endpoint_guid(guid))return EndpointEffect::unknown;
@@ -24,11 +25,25 @@ inline EndpointEffect endpoint_effect(const std::string& guid){
     return flag==ERROR_SUCCESS||flag==ERROR_FILE_NOT_FOUND?
         EndpointEffect::enabled:EndpointEffect::unknown;
 }
-// Native COM class references can exist without an HKLM Classes registration. Never infer
-// absence from a failed DLL lookup or an unreadable FX property.
-inline ljeq::deployment::NativePresence native_presence(const std::string& guid,bool* isolated=nullptr){
+inline bool registered_mixer(std::wstring_view clsid){
+    // Do not load the effect or resolve unrelated OEM COM classes.
+    const auto key=L"SOFTWARE\\Classes\\CLSID\\"+std::wstring(clsid)+L"\\InprocServer32";
+    wchar_t dll[2048]{};DWORD bytes=sizeof(dll);
+    if(RegGetValueW(HKEY_LOCAL_MACHINE,key.c_str(),nullptr,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ|
+       RRF_SUBKEY_WOW6464KEY,nullptr,dll,&bytes)!=ERROR_SUCCESS)return false;
+    const std::filesystem::path path(dll);
+    std::error_code ec;
+    return path.is_absolute()&&_wcsicmp(path.filename().c_str(),L"EqualizerAPO.dll")==0&&
+        std::filesystem::is_regular_file(path,ec);
+}
+// Native classes can exist without machine-wide COM registration. Never
+// infer native absence from a DLL lookup or an unreadable FX property.
+inline ljeq::deployment::NativePresence native_presence(const std::string& guid,bool* isolated=nullptr,
+                                                        LinkedStage* external=nullptr){
     using namespace ljeq::deployment;
     if(isolated)*isolated=false;
+    if(external)*external=LinkedStage::none;
+    bool pre=false,post=false;
     if(!ljeq::endpoint_guid(guid))return NativePresence::unknown;
     const std::wstring key=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\"+
         std::wstring(guid.begin(),guid.end())+L"\\FxProperties";
@@ -45,9 +60,16 @@ inline ljeq::deployment::NativePresence native_presence(const std::string& guid,
         if(rc!=ERROR_SUCCESS||type!=(slot.composite?REG_MULTI_SZ:REG_SZ)||bytes>sizeof(data)||bytes%sizeof(wchar_t)){
             inv.record(slot,SlotRead::unknown);continue;
         }
-        inv.record(slot,SlotRead::present,std::span(data).first(bytes/sizeof(wchar_t)));
+        const auto values=std::span(data).first(bytes/sizeof(wchar_t));
+        inv.record(slot,SlotRead::present,values);
+        if(external)ljeq::effects::for_each(values,slot.composite,[&](std::wstring_view id){
+            if(Inventory::is_external_eq(id)&&registered_mixer(id))(slot.post_mix?post:pre)=true;
+        });
     }
     if(isolated)*isolated=inv.isolated();
+    const auto stage=inv.linked_stage();
+    if(external&&((post&&stage==LinkedStage::post_mix)||(pre&&stage==LinkedStage::pre_mix)))
+        *external=stage;
     return inv.presence();
 }
 struct DefaultReading {
@@ -60,10 +82,11 @@ struct DefaultReading {
     EndpointEffect effect=EndpointEffect::unknown;
     ljeq::deployment::NativePresence native=ljeq::deployment::NativePresence::unknown;
     bool isolated_native=false;
+    LinkedStage external=LinkedStage::none;
     ljeq::StudioSession::Reading audio{};
     void refresh_effects(){
         effect=endpoint_effect(guid);
-        native=native_presence(guid,&isolated_native);
+        native=native_presence(guid,&isolated_native,&external);
     }
     bool matches_render_guid() const noexcept {
         constexpr std::wstring_view prefix=L"{0.0.0.00000000}.";
@@ -74,6 +97,12 @@ struct DefaultReading {
         return true;
     }
     // Optional loopback status is deliberately independent of playback.
+    bool linked_output() const noexcept {
+        return endpoint_ready&&!alternate&&!cable&&matches_render_guid()&&
+            ljeq::deployment::output_format(rate,channels).supported()&&
+            ljeq::deployment::allow_external_profile(native)&&effect==EndpointEffect::enabled&&
+            external!=LinkedStage::none;
+    }
     bool native_trial_possible() const noexcept {
         return endpoint_ready&&!alternate&&!cable&&matches_render_guid()&&
             ljeq::deployment::output_format(rate,channels).supported()&&

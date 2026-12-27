@@ -16,7 +16,7 @@ C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
 Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
 El acceso directo al escritorio es opcional. El Setup local no está firmado.
 Setup incluye solo Studio, el DSP de LJ-EQ y la documentación.
-Sin un APO propio configurado en la salida, Studio solo edita y mide.
+Para escuchar los cambios, la salida debe tener un efecto compatible.
 El modo normal abre Setup aunque falte el APO o esté desconectada la salida.
 La comprobación de audio es informativa. Studio detecta las salidas al abrirse.
 Studio no registra su APO propio ni reemplaza motores existentes automáticamente.
@@ -47,9 +47,15 @@ Escuchar por la salida predeterminada de Windows
    Audio > Estado del audio y edición para los mensajes detallados. Si cambias
    la salida, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
    compartida mono o estéreo entre 44,1 y 192 kHz.
-2. Abre Audio > Ruta de audio y revisa el diagnóstico de la salida.
-   Solo si ya está configurado el APO propio y se confirma su aislamiento
-   podrás iniciar la prueba. La medición por sí sola no confirma el efecto.
+2. Si Equalizer APO ya está instalado y activo en la salida, Studio
+   recupera el vínculo anterior. Si aparece Falta vincular, usa
+   Audio > Ruta de audio > Vincular. Se conserva el archivo original
+   de configuración en una copia antes de añadir la referencia a LJ-EQ.
+   Curva enviada indica que Studio verificó el perfil en disco. Comprueba
+   la diferencia al bajar el preamplificador 12 dB y luego restáuralo.
+   Este respaldo aplica la curva estática con margen para los realces.
+   El limitador, la dinámica y el espacio requieren el motor propio.
+   La prueba nativa solo se habilita al confirmar una salida aislada.
 3. La prueba de señal procesa PCM en memoria y no envía audio al equipo.
 4. Con la prueba del APO propio activa, EQ enlazado y acceso temporal
    de Windows, Solo aísla una banda durante cinco segundos de audio.

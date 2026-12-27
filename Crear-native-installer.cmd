@@ -97,9 +97,7 @@ echo No se confirmo la salida USB despues del registro. Se detiene la instalacio
 exit /b 1
 
 :studio_only
-echo Studio se puede instalar para editar perfiles y medir audio.
-echo No se ha confirmado la ecualizacion de Windows con LJ-EQ en esta salida.
-echo Si tu version actual controla otro motor, conserva una copia antes de reemplazarla.
+echo El APO propio no esta confirmado. Studio comprobara la ruta disponible al abrirse.
 :launch_studio
 echo Abriendo el instalador recien generado. Acepta el aviso UAC y completa la instalacion.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "try { $p = Start-Process -FilePath $env:LJEQ_SETUP -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { Write-Error $_; exit 1 }"

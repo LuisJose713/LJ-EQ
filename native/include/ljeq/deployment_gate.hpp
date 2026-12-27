@@ -141,8 +141,10 @@ enum class NativePresence { unknown, absent_in_inspected_slots, present };
 // The monitor already reads every FX slot. Keep the evidence needed to
 // revoke an isolated trial even when the device ID and mix do not change.
 // Presence alone still blocks external EQ, including on mixed chains.
+enum class LinkedStage { none, pre_mix, post_mix };
 class MonitoredEffects {
     Inventory inventory;
+    unsigned pre=0,post=0;
     std::size_t next=0;
     SlotRead legacy=SlotRead::unknown,composite=SlotRead::unknown;
     std::array<wchar_t,Inventory::system_clsid.size()+2> chain{};
@@ -151,7 +153,9 @@ public:
         if(next>=effects::slots.size()||effects::slots[next].id!=slot.id||
            effects::slots[next].composite!=slot.composite)inventory.complete=false;
         ++next;
+        const auto before=inventory.external_eq_count;
         inventory.record(status,data,slot.composite);
+        (slot.post_mix?post:pre)+=inventory.external_eq_count-before;
         if(slot.id==7)legacy=status;
         if(slot.id==15){
             composite=status;
@@ -163,6 +167,12 @@ public:
         if(inventory.native)return NativePresence::present;
         return next==effects::slots.size()&&inventory.complete?
             NativePresence::absent_in_inspected_slots:NativePresence::unknown;
+    }
+    // Both stages may be installed on the same output. Publish to just
+    // one of them. An incomplete or duplicated chain is not a binding.
+    LinkedStage linked_stage() const noexcept {
+        if(presence()!=NativePresence::absent_in_inspected_slots||pre>1||post>1)return LinkedStage::none;
+        return post?LinkedStage::post_mix:pre?LinkedStage::pre_mix:LinkedStage::none;
     }
     bool isolated() const noexcept {
         return next==effects::slots.size()&&isolated_endpoint_chain(inventory,legacy,composite,chain);

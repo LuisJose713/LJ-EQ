@@ -43,9 +43,11 @@ Si una aplicación reproduce en otra salida, el monitor sigue la señal estable.
 
 La detección respeta el volumen y las rutas de Windows. El control del APO sigue ligado a la salida predeterminada verificada. Durante la prueba nativa, el monitor permanece en esa salida y la lista sigue mostrando la actividad de las demás.
 
-Studio y Setup ya no instalan, enlazan ni controlan VB-CABLE o Equalizer APO. Tampoco eliminan controladores o perfiles compartidos de una instalación anterior. Si Windows sigue enviando música a CABLE Input, selecciona tus audífonos o altavoces a volumen bajo antes de cerrar la versión anterior. Verifica también la salida que usa cada aplicación.
+**Recuperar la ecualización con Equalizer APO ya instalado.** Al abrir Studio se recupera el vínculo de una versión anterior si la salida física predeterminada usa ese efecto, tiene las mejoras habilitadas y está libre del APO de LJ-EQ. Studio verifica la salida, la etapa, la configuración y la identidad del perfil antes de enviar cambios. Con dos etapas disponibles, solo ecualiza la mezcla final.
 
-**La instalación del editor por sí sola no ecualiza Windows.** Se necesita el APO propio firmado y registrado en la salida física. Abre **Audio → Ruta de audio**. Si el APO no está disponible, Studio permite editar perfiles, medir la mezcla y probar el DSP en memoria. Conserva la versión anterior hasta verificar la reproducción.
+Si aparece **Falta vincular**, abre **Audio → Ruta de audio → Vincular**. Studio conserva la configuración existente y guarda una copia antes de agregar la referencia a su perfil. No instala controladores ni modifica los efectos del fabricante. Con **Reenviar** puedes volver a publicar la curva después de corregir un problema de escritura.
+
+**Curva enviada** confirma que Studio escribió y leyó el perfil. Comprueba el sonido a volumen bajo, con música en la salida predeterminada y en modo compartido. Baja el preamplificador 12 dB y vuelve al ajuste anterior. El respaldo aplica las bandas estáticas y el preamplificador con margen automático para realces. La dinámica, el limitador de muestras y el espacio del motor propio requieren la ruta nativa. Si la salida no dispone de un efecto compatible, Studio permite editar perfiles y medir la señal.
 
 **Cerrar la ventana y seguir escuchando.** En uso normal, la **X** y **Alt+F4** dejan Studio en segundo plano. Para abrirlo otra vez, pulsa el icono junto al reloj o ejecuta el acceso directo. Si la bandeja no está disponible, la ventana queda minimizada en la barra de tareas.
 

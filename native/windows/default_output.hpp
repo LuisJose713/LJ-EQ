@@ -242,7 +242,8 @@ class DefaultOutput {
         }
         info.status=E_PENDING;publish(info);
         if(!stream.ready.value)return E_FAIL;
-        hr=stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK,0,0,stream.format.get(),nullptr);
+        hr=stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+            2000000 /* 200 ms: device checks on this thread must not lose sound */,0,stream.format.get(),nullptr);
         if(FAILED(hr))return hr;
         hr=stream.client->SetEventHandle(stream.ready.value);if(FAILED(hr))return hr;
         ComPtr<IAudioCaptureClient> client;
@@ -256,7 +257,7 @@ class DefaultOutput {
         auto last_check=GetTickCount64(),last_packet=last_check,last_publish=last_check,last_effect=last_check;
         bool gap=false,received_audio=false;
         while(!token.stop_requested()&&analysis_enabled.load(std::memory_order_acquire)){
-            const auto event=WaitForSingleObject(stream.ready.value,100);
+            const auto event=WaitForSingleObject(stream.ready.value,20);
             if(event==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
             const auto now=GetTickCount64();
             if(now-last_check>=400){
@@ -264,7 +265,7 @@ class DefaultOutput {
                 last_check=now;
             }
             if(now-last_effect>=3000){info.refresh_effects();last_effect=now;}
-            if(event==WAIT_OBJECT_0)for(unsigned packet=0;packet<16;++packet){
+            for(unsigned packet=0;packet<64;++packet){
                 UINT32 available=0;hr=client->GetNextPacketSize(&available);
                 if(FAILED(hr))return hr;
                 if(!available)break;
@@ -286,7 +287,7 @@ class DefaultOutput {
                 hr=client->ReleaseBuffer(frames);if(FAILED(hr)||!ok)return FAILED(hr)?hr:E_FAIL;
                 if(frames){last_packet=now;received_audio=true;}
             }
-            if(now-last_publish>=45){
+            if(now-last_publish>=15){
                 info.audio=now-last_packet>250?ljeq::StudioSession::Reading{}:session.read();
                 if(gap)info.audio.analysis.loudness.flags&=~(LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY|LJEQ_LOUD_R_60S);
                 publish(info);last_publish=now;

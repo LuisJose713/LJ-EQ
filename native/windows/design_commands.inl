@@ -5,16 +5,61 @@ double popup_scale(HWND hwnd,const App& a){
     const double device=(dpi(hwnd).dpi?dpi(hwnd).dpi:96)/96.;
     return std::max(scene_frame(hwnd,a).scale,device*.9);
 }
+// `count` bands over the whole spectrum with the same curve, as one undo step.
+bool arrange_bands(HWND hwnd,App& a,unsigned count){
+    const auto before=snapshot(a);
+    const auto& s=before.settings;
+    if(a.selected>=s.count)return false;
+    const double centre=s.bands[a.selected].hz;
+    const bool flat=std::all_of(s.bands,s.bands+s.count,[](const auto& b){
+        return b.enabled&&b.gain_db==0&&!ljeq::fixed_gain(b.kind);});
+    ljeq::BandSpread report{0,0,true};
+    if(flat?!a.model.new_flat_layout(count):!ljeq::spread_bands(a.model,count,&report)){
+        notify_editor(hwnd,a,L"No se pudieron repartir las bandas. La curva no cambi\u00F3",true);
+        return false;
+    }
+    a.history.record(before);
+    // Stay on the band closest to the one that was being edited.
+    const auto& now=a.model.draft();
+    a.selected=0;
+    for(unsigned i=1;i<now.count;++i)
+        if(std::abs(std::log(now.bands[i].hz/centre))<std::abs(std::log(now.bands[a.selected].hz/centre)))a.selected=i;
+    a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);
+    std::wstring text=std::to_wstring(count)+L" bandas";
+    if(!report.spread)text+=L". La curva no cambi\u00F3; las nuevas ocupan los huecos";
+    else{
+        text+=L" repartidas por todo el espectro";
+        if(!flat){
+            wchar_t difference[64]{};
+            swprintf_s(difference,L" \u00B7 la curva var\u00EDa hasta %.1f dB",report.error_db);
+            text+=report.error_db<.35?L" \u00B7 misma curva":difference;
+        }
+    }
+    notify_editor(hwnd,a,text.c_str(),report.error_db>2.);
+    return true;
+}
+// Volume per application, as a panel beside its sidebar button.
+void open_mixer(HWND hwnd,App& a){
+    constexpr auto slot=std::size(console_commands)-1;
+    static_assert(console_commands[slot]==mixer_cmd);
+    const double scale=popup_scale(hwnd,a);
+    const HWND button=a.console_nav[slot];
+    RECT r{};POINT anchor{LONG(12*scale),LONG(56*scale)};
+    if(button&&IsWindowVisible(button)&&GetWindowRect(button,&r))anchor={r.right+LONG(18*scale),r.top-LONG(10*scale)};
+    else ClientToScreen(hwnd,&anchor);
+    studio_ui::toggle_app_mixer(hwnd,a.background_services,anchor,scale,button);
+    if(button)InvalidateRect(button,nullptr,FALSE);
+}
 // Header captions open the same commands the menu bar held.
 void open_header_menu(HWND hwnd,App& a,unsigned index){
     if(index>=a.menu_buttons.size()||!a.menu_buttons[index])return;
     const auto items=header_menu(hwnd,a,index);
     RECT r{};GetWindowRect(a.menu_buttons[index],&r);
-    a.menu_open=int(index);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+    a.menu_open=int(index);refresh_view(hwnd);update_view(hwnd,a);
     studio_ui::popup::Style style;style.scale=popup_scale(hwnd,a);style.width=276;
     SetForegroundWindow(hwnd);
     const UINT command=studio_ui::popup::track(hwnd,items,style,{r.left,r.bottom+LONG(6*style.scale)});
-    a.menu_open=-1;InvalidateRect(hwnd,nullptr,FALSE);
+    a.menu_open=-1;refresh_view(hwnd);
     if(command)SendMessageW(hwnd,WM_COMMAND,command,0);
 }
 void open_preset_list(HWND combo,App& a){
@@ -49,9 +94,9 @@ void open_preset_list(HWND combo,App& a){
     studio_ui::popup::Style style;style.scale=popup_scale(hwnd,a);style.width=214;
     RECT r{};GetWindowRect(combo,&r);
     const LONG width=LONG(style.width*style.scale);
-    a.preset_open=true;InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+    a.preset_open=true;refresh_view(hwnd);update_view(hwnd,a);
     const UINT chosen=studio_ui::popup::track(hwnd,items,style,{(r.left+r.right-width)/2,r.bottom+LONG(8*style.scale)});
-    a.preset_open=false;InvalidateRect(hwnd,nullptr,FALSE);
+    a.preset_open=false;refresh_view(hwnd);
     if(chosen){
         a.saved_name.clear();
         SendMessageW(combo,CB_SETCURSEL,chosen-1,0);
@@ -74,7 +119,7 @@ LRESULT CALLBACK preset_picker(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,D
 // Right click on a node.
 void open_node_menu(HWND hwnd,App& a,unsigned band,POINT screen){
     if(band>=a.model.draft().count||a.solo&&a.selected!=band||a.audio_probe)return;
-    a.selected=band;fields(a);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);
+    a.selected=band;fields(a);refresh_view(hwnd);update_view(hwnd,a);
     const auto& b=a.model.draft().bands[band];
     std::vector<studio_ui::popup::Item> items;
     items.push_back(entry(b.enabled?L"Desactivar":L"Activar",enable_id));
@@ -83,11 +128,15 @@ void open_node_menu(HWND hwnd,App& a,unsigned band,POINT screen){
     items.push_back(entry(L"Bell",kind_base,b.kind==LJEQ_BELL));
     items.push_back(entry(L"Shelf de graves",kind_base+1,b.kind==LJEQ_LOW));
     items.push_back(entry(L"Shelf de agudos",kind_base+2,b.kind==LJEQ_HIGH));
-    items.push_back(entry(L"Pasa altos (pr\u00F3ximamente)",hpf_cmd,false,false));
-    items.push_back(entry(L"Pasa bajos (pr\u00F3ximamente)",lpf_cmd,false,false));
+    items.push_back(entry(L"Pasa altos 12 dB/oct",pass_base,b.kind==LJEQ_HPF));
+    items.push_back(entry(L"Pasa altos 24 dB/oct",pass_base+1,b.kind==LJEQ_HPF24));
+    items.push_back(entry(L"Pasa bajos 12 dB/oct",pass_base+2,b.kind==LJEQ_LPF));
+    items.push_back(entry(L"Pasa bajos 24 dB/oct",pass_base+3,b.kind==LJEQ_LPF24));
+    items.push_back(entry(L"Notch",notch_cmd,b.kind==LJEQ_NOTCH));
     items.push_back(divider_entry());
-    items.push_back(entry(L"Ganancia a 0 dB",zero_band_cmd));
-    items.push_back(entry(b.kind==LJEQ_BELL?L"Q a 1.00":L"Pendiente a 1.00",unit_q_cmd));
+    items.push_back(entry(L"Ganancia a 0 dB",zero_band_cmd,false,!ljeq::fixed_gain(b.kind)));
+    items.push_back(entry(ljeq::fixed_gain(b.kind)?(b.kind==LJEQ_NOTCH?L"Q a 4.00":L"Q a 0.71"):
+        b.kind==LJEQ_BELL?L"Q a 1.00":L"Pendiente a 1.00",unit_q_cmd));
     studio_ui::popup::Style style;style.scale=popup_scale(hwnd,a);style.width=224;style.row=26;
     style.title=L"Banda "+std::to_wstring(band+1)+L" \u00B7 "+short_hz(b.hz)+L" Hz";
     const UINT command=studio_ui::popup::track(hwnd,items,style,{screen.x+LONG(14*style.scale),screen.y});
@@ -156,8 +205,8 @@ void show_shortcut_help(HWND hwnd,const App& a){
 // Returns false for every other command.
 bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
     if(lp&&event!=BN_CLICKED)return false;
-    const auto redraw=[&]{InvalidateRect(hwnd,nullptr,FALSE);};
-    const auto relayout=[&]{layout(hwnd,a);InvalidateRect(hwnd,nullptr,FALSE);};
+    const auto redraw=[&]{refresh_view(hwnd);};
+    const auto relayout=[&]{layout(hwnd,a);refresh_view(hwnd);};
     const auto say=[&](const wchar_t* text){notify_editor(hwnd,a,text);};
     const bool on_a=a.editing_a||!a.compare_slot;
     if(id==listening_picker_cmd){
@@ -179,6 +228,7 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         if(a.compare_slot)SendMessageW(hwnd,WM_COMMAND,compare_cmd,0);
         else{
             a.compare_slot=snapshot(a);a.editing_a=false;a.reference_rate=0;
+            a.system_dirty=true;submit_system_profile(a);
             update_history_buttons(a);say(L"Curva B: copia de A. Edita y compara");
         }
         a.level_dirty=true;redraw();return true;
@@ -188,23 +238,50 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         const bool first=!a.compare_slot;
         a.compare_slot=snapshot(a);
         if(first)a.editing_a=true;
-        a.reference_rate=0;update_history_buttons(a);
+        a.reference_rate=0;a.level_dirty=true;a.system_dirty=true;submit_system_profile(a);
+        update_history_buttons(a);
         say(on_a?L"Curva A copiada en B":L"Curva B copiada en A");redraw();return true;
     }
     if(id==level_cmd){
-        if(!a.compare_slot)say(L"Sin referencia: A y B suenan con el mismo nivel");
-        else SendMessageW(hwnd,WM_COMMAND,ab_level_cmd,0);
-        return true;
+        a.auto_gain=!a.auto_gain;a.level_dirty=true;a.system_dirty=true;submit_system_profile(a);
+        if(!a.auto_gain)say(L"Auto Gain desactivado: A y B suenan a su nivel real");
+        else if(curve_reaches_audio(a)&&!a.native_lab&&!a.session.running())
+            say(L"Auto Gain activado: al comparar se baja el lado m\u00E1s fuerte");
+        else say(L"Auto Gain necesita la ruta de Equalizer APO en esta salida");
+        redraw();return true;
     }
-    if(id==delta_cmd){say(L"\u0394 Delta todav\u00EDa no est\u00E1 programado en el motor");return true;}
-    if(id==hpf_cmd||id==lpf_cmd){say(L"Los filtros pasa altos y pasa bajos todav\u00EDa no est\u00E1n programados");return true;}
+    if(id==delta_cmd){
+        if(!a.delta){if(const auto* why=delta_blocker(a)){say(why);return true;}}
+        a.delta=!a.delta;a.system_dirty=true;submit_system_profile(a);
+        say(a.delta?L"\u0394 Delta: solo se oye lo que cambia el ecualizador":L"\u0394 Delta desactivado: sonido completo");
+        redraw();return true;
+    }
+    if(id==hpf_cmd||id==lpf_cmd||id==notch_cmd||(id>=pass_base&&id<pass_base+4)){
+        if(a.selected>=a.model.draft().count||a.solo||a.audio_probe||a.dragging)return true;
+        auto s=a.model.draft();auto& b=s.bands[a.selected];
+        // A second press on the HPF or LPF button changes the slope.
+        unsigned kind=LJEQ_NOTCH;
+        if(id==hpf_cmd)kind=b.kind==LJEQ_HPF?LJEQ_HPF24:LJEQ_HPF;
+        else if(id==lpf_cmd)kind=b.kind==LJEQ_LPF?LJEQ_LPF24:LJEQ_LPF;
+        else if(id>=pass_base&&id<pass_base+4){
+            constexpr unsigned kinds[]={LJEQ_HPF,LJEQ_HPF24,LJEQ_LPF,LJEQ_LPF24};
+            kind=kinds[id-pass_base];
+        }
+        if(b.kind==kind)return true;
+        const bool cut=kind!=LJEQ_NOTCH;
+        const bool was_cut=ljeq::high_pass(b.kind)||ljeq::low_pass(b.kind);
+        if(cut&&!was_cut)b.q=ljeq::default_cut_q;
+        else if(!cut)b.q=4;
+        b.kind=kind;b.enabled=1;
+        commit_band_edit(hwnd,a,s,true);redraw();return true;
+    }
     if(id==latency_cmd){say(L"El ecualizador trabaja en fase m\u00EDnima, sin latencia a\u00F1adida");return true;}
     if(id==band_curves_cmd){a.band_curves=!a.band_curves;a.band_cache_valid=false;redraw();return true;}
     if(id==target_cmd){a.target=(a.target+1)%3;relayout();return true;}
     if(id==smooth_cmd){a.smoothing=(a.smoothing+1)%4;a.envelope_valid=false;relayout();return true;}
     if(id==capture_cmd){
         if(a.capture_valid)a.capture_valid=false;
-        else if(analyzer_levels(a,a.captured))a.capture_valid=true;
+        else if(analyzer_target(a,a.captured))a.capture_valid=true;
         else say(L"No hay espectro para capturar. Reproduce audio o usa la se\u00F1al de prueba");
         relayout();return true;
     }
@@ -223,8 +300,11 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
     if(id==zero_band_cmd||id==unit_q_cmd){
         auto s=a.model.draft();if(a.selected>=s.count||a.solo&&id==unit_q_cmd)return true;
         auto& b=s.bands[a.selected];
-        if(id==zero_band_cmd){if(b.gain_db==0)return true;b.gain_db=0;}
-        else if(b.kind==LJEQ_BELL){if(b.q==1)return true;b.q=1;}
+        if(id==zero_band_cmd){if(b.gain_db==0||ljeq::fixed_gain(b.kind))return true;b.gain_db=0;}
+        else if(ljeq::uses_q(b.kind)){
+            const double q=b.kind==LJEQ_NOTCH?4.:ljeq::fixed_gain(b.kind)?ljeq::default_cut_q:1.;
+            if(b.q==q)return true;b.q=q;
+        }
         else{if(b.slope==1)return true;b.slope=1;}
         commit_band_edit(hwnd,a,s,true);redraw();return true;
     }
@@ -240,6 +320,7 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
     }
     if(id>=fix_one_base&&id<fix_one_base+3){apply_finding(hwnd,a,id-fix_one_base);redraw();return true;}
     if(id==panel_close_cmd){a.show_observations=false;redraw();return true;}
+    if(id==spread_cmd){if(!a.dragging)arrange_bands(hwnd,a,a.model.draft().count);return true;}
     if(id==shortcut_help_cmd){show_shortcut_help(hwnd,a);return true;}
     if(id>band_count_base&&id<=band_count_base+LJEQ_MAX_BANDS){
         const unsigned wanted=id-band_count_base;
@@ -298,7 +379,7 @@ void track_cursor(HWND hwnd,App& a,double x,double y,bool inside){
         TrackMouseEvent(&track);
     }
     a.cursor_in_graph=next;a.cursor_x=x;a.cursor_y=y;
-    InvalidateRect(hwnd,nullptr,FALSE);
+    refresh_view(hwnd);
 }
 // The wheel over a node changes its Q or slope.
 bool wheel_band(HWND hwnd,App& a,double x,double y,int delta){
@@ -309,11 +390,11 @@ bool wheel_band(HWND hwnd,App& a,double x,double y,int delta){
     a.selected=hit;
     auto& b=s.bands[hit];
     const double factor=std::exp(double(delta)*.0015); // wheel up raises Q
-    if(b.kind==LJEQ_BELL)b.q=std::clamp(b.q*factor,.25,10.);
+    if(ljeq::uses_q(b.kind))b.q=std::clamp(b.q*factor,.25,10.);
     else b.slope=std::clamp(b.slope*factor,.1,1.);
     const auto& old=a.model.draft().bands[hit];
     if(b.q!=old.q||b.slope!=old.slope){b.enabled=1;commit_band_edit(hwnd,a,s,true);}
     else fields(a);
-    InvalidateRect(hwnd,nullptr,FALSE);
+    refresh_view(hwnd);
     return true;
 }

@@ -9,7 +9,7 @@ namespace ljeq {
 inline double playback_trim(const ljeq_settings_v1& s,unsigned rate) noexcept {
     if(s.bypass||s.count>LJEQ_MAX_BANDS)return 0;
     bool boost=false;
-    for(unsigned i=0;i<s.count;++i)boost|=s.bands[i].enabled&&s.bands[i].gain_db>0;
+    for(unsigned i=0;i<s.count;++i)boost|=s.bands[i].enabled&&(s.bands[i].gain_db>0||fixed_gain(s.bands[i].kind));
     if(!boost)return 0;
     double peak=0;
     if(!eq_peak_db(s,rate,PeakGrid::interactive,peak))return 0;

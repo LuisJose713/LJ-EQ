@@ -141,8 +141,8 @@ class Engine {
     // Reuse the shared validated coefficient generator, not the stereo
     // processor's routing or clipping. Six independent filter histories.
     struct OutputEq {
-        std::array<ljeq::Coeff,16> stages{};
-        std::array<double,16> z1{},z2{};
+        std::array<ljeq::Coeff,32> stages{};
+        std::array<double,32> z1{},z2{};
         unsigned count=0;double gain=1;
         void install(const ljeq::Prepared& p)noexcept{
             *this={};gain=p.gain;

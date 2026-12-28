@@ -64,6 +64,15 @@ int main() try {
               content.find("Device: "+m.guid+"\r\nStage: post-mix")!=content.npos&&
               content.find("Stage: pre-mix")==content.npos&&content.find("Filter 31: ON")!=content.npos&&
               content.find("Preamp: -")!=content.npos,"one stage, all bands and boost headroom");
+        const ljeq::MonitorOptions listen{true,0};
+        check(route.submit(m,p,42,verify,listen),"delta");
+        wait([&]{return route.settled()&&read(profile).find("LJDL")!=std::string::npos;},"delta published");
+        check(read(profile)==studio_ui::LinkedBinding(m).render(p,listen)&&!route.failed(),"delta text");
+        check(route.submit(m,p,44,verify,{false,3}),"level match");
+        wait([&]{return route.settled()&&read(profile)!=content&&read(profile).find("LJDL")==std::string::npos;},"level match published");
+        check(read(profile)==studio_ui::LinkedBinding(m).render(p,{false,3}),"level match text");
+        check(route.submit(m,p,46,verify),"plain curve again");
+        wait([&]{return route.settled()&&read(profile)==content;},"plain curve restored");
         p.first.bypass=1;
         check(route.submit(m,p,50,verify),"bypass");wait_store();
         check(read(profile).find("Filter ")==std::string::npos,"bypass clears filters");

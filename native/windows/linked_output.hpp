@@ -24,9 +24,16 @@ struct LinkedBinding {
         current.refresh_effects();
         return matches(current)&&matches(monitor.read());
     }
-    std::string render(const ljeq::AdvancedProfile& profile)const {
+    std::string render(const ljeq::AdvancedProfile& profile,const ljeq::MonitorOptions& options={})const {
         const auto where=stage==LinkedStage::pre_mix?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
-        return ljeq::system_profile(profile,rate,channels,guid,where,ljeq::playback_attenuation(profile,rate));
+        const double trim=ljeq::playback_attenuation(profile,rate);
+        // Delta needs a stereo output. Never leave a partial profile behind.
+        auto text=ljeq::monitored_profile(profile,rate,channels,guid,where,trim,options);
+        if(text.empty()&&options.delta){
+            auto plain=options;plain.delta=false;
+            text=ljeq::monitored_profile(profile,rate,channels,guid,where,trim,plain);
+        }
+        return text;
     }
 };
 
@@ -120,15 +127,23 @@ public:
         if(!hook_ready()&&!link.connect_existing())return false;
         return hook_ready();
     }
+    // The last write failed or keeps failing: the curve is not reaching Windows.
+    bool failed(){return retry.exhausted()||link.state()==ApoLink::WriteState::failed;}
+    // Wait a moment for the last write, used before the window closes.
+    bool settled(){
+        const auto state=link.state();
+        return !pending||state==ApoLink::WriteState::applied||state==ApoLink::WriteState::failed;
+    }
     template<class Verify>
-    bool submit(const DefaultReading& m,const ljeq::AdvancedProfile& profile,ULONGLONG now,Verify verify){
+    bool submit(const DefaultReading& m,const ljeq::AdvancedProfile& profile,ULONGLONG now,Verify verify,
+                const ljeq::MonitorOptions& options={}){
         if(!ready(m)||!retry.allowed(now))return false;
         if(profile.domain&&m.channels!=2){
             if(submitted)link.publish(std::string(ljeq::system_profile_header),true);
             pending=submitted=false;
             return false;
         }
-        link.publish_guarded([dest=*binding,profile]{return dest.render(profile);},
+        link.publish_guarded([dest=*binding,profile,options]{return dest.render(profile,options);},
             [dest=*binding,verify]{return verify(dest);});
         submitted=pending=true;
         return true;

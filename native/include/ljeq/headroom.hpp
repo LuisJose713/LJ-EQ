@@ -15,11 +15,12 @@ inline bool eq_peak_db(const ljeq_settings_v1& settings,unsigned rate,PeakGrid g
                        double* peak_hz=nullptr) noexcept {
     Prepared p{};
     if(settings.bypass||!EditorModel::coefficients(settings,rate,p))return false;
-    std::array<double,LJEQ_MAX_BANDS> centres{};
+    std::array<double,max_stages> centres{};
     unsigned count=0;
     for(unsigned i=0;i<p.count;++i){
         if(p.stages[i]==Coeff{})continue;
-        centres[count]=settings.bands[i].hz;
+        // Cascaded sections share the original cutoff.
+        centres[count]=i<settings.count?settings.bands[i].hz:20.;
         p.stages[count++]=p.stages[i];
     }
     if(!count){peak=0;if(peak_hz)*peak_hz=0;return true;}
@@ -36,7 +37,8 @@ inline bool eq_peak_db(const ljeq_settings_v1& settings,unsigned rate,PeakGrid g
             if(!(den>0))return std::numeric_limits<double>::quiet_NaN();
             power*=(nr*nr+ni*ni)/den;
         }
-        return power>0?10*std::log10(power):std::numeric_limits<double>::quiet_NaN();
+        // Exact DC, Nyquist and notch zeros are valid minima.
+        return power>=0?10*std::log10(std::max(power,1.e-60)):std::numeric_limits<double>::quiet_NaN();
     };
     return refined_response_peak(rate*.5,sample,peak,grid,{centres.data(),count},peak_hz);
 }

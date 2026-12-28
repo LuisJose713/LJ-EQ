@@ -43,30 +43,34 @@ void update_captions(App& a){
     // Level of the reference against the current curve.
     if(a.level_dirty){
     a.level_dirty=false;
-    a.level_matched=true;a.level_text=L"Igualado 0.0 dB";
+    a.level_matched=a.auto_gain;a.level_text=a.auto_gain?L"Igualado 0.0 dB":L"Auto Gain off";
     if(a.compare_slot){
-        const auto& saved=*a.compare_slot;
-        ljeq::AdvancedProfile reference{};
-        reference.domain=saved.domain;reference.active=saved.active;
-        reference.first=saved.active?saved.other:saved.settings;
-        reference.second=saved.active?saved.settings:saved.other;
-        reference.dynamic=saved.dynamic;
         ljeq::ABLevel report{};
-        if(ljeq::estimate_ab_profiles(reference,advanced(a),a.live_rate,report,a.editing_a)){
-            const double delta=report.b_db-report.a_db;
-            if(std::abs(delta)>=.05){a.level_matched=false;a.level_text=L"B \u2212 A "+signed_text(delta)+L" dB";}
+        if(ab_levels(a,report)){
+            const double gap=report.b_db-report.a_db,cut=match_cut(a,report);
+            // "Igualado" only when the attenuation was really sent to Windows.
+            const bool sent=a.auto_gain&&std::abs(a.sent_options.match_db-cut)<.05&&(cut==0||a.route_applies);
+            a.level_matched=std::abs(gap)<.05||sent;
+            a.level_text=!a.level_matched?L"B \u2212 A "+signed_text(gap)+L" dB":
+                cut>0?L"Igualado "+signed_text(-cut)+L" dB":std::wstring(L"Igualado 0.0 dB");
         }else{a.level_matched=false;a.level_text=L"Sin igualar";}
     }
     }
 
     const auto& s=a.model.draft();
     a.status_text.clear();
-    if(a.solo)a.status_text=L"SOLO \u00B7 banda "+std::to_wstring(a.selected+1);
+    if(a.delta)a.status_text=L"\u0394 DELTA \u00B7 solo lo que cambia el EQ";
+    else if(a.solo)a.status_text=L"SOLO \u00B7 banda "+std::to_wstring(a.selected+1);
     else if(s.bypass)a.status_text=L"BYPASS";
     // As in the design: the label is the peak of the filters alone; the
     // margin under the preamp slider is the figure that includes the preamp.
     else if(a.curve_valid&&a.curve_readout.valid)
         a.status_text=L"Pico de curva "+signed_text(std::max(0.,a.curve_readout.peak_db-s.preamp_db))+L" dB";
+    // Only a measured result is added here; "sin verificar" stays in Audio.
+    if(!a.delta&&!a.solo&&!s.bypass&&!a.session.running()&&curve_reaches_audio(a)){
+        if(a.eq_evidence==ljeq::EqEvidence::verified)a.status_text+=L" \u00B7 EQ verificado";
+        else if(a.eq_evidence==ljeq::EqEvidence::no_effect)a.status_text+=L" \u00B7 EQ sin efecto";
+    }
 
     a.device_name=a.session.running()?L"Prueba interna (PCM)":output_label(a);
     const auto rate=a.session.running()?test_rate:a.monitor.running()?a.display_rate:0u;
@@ -81,6 +85,12 @@ void update_meters(App& a){
     const auto& m=a.reading.meter.audio.audio;
     const bool available=a.reading.running&&a.reading.meter_status==LJEQ_OK&&m.frames>0;
     const auto now=GetTickCount64();
+    const auto& in=a.input_reading.meter.audio.audio;
+    if(!(a.input_reading.running&&a.input_reading.meter_status==LJEQ_OK&&in.frames>0))a.hold_db[0]=-200;
+    else{
+        const double peak=ljeq::console_meter_linear(std::max(in.peak_l,in.peak_r),true).db;
+        if(peak>=a.hold_db[0]||now-a.hold_at[0]>1500){a.hold_db[0]=peak;a.hold_at[0]=now;}
+    }
     for(unsigned i=1;i<3;++i){
         if(!available){a.hold_db[i]=-200;continue;}
         const double peak=ljeq::console_meter_linear(i==2?m.peak_r:m.peak_l,true).db;
@@ -107,34 +117,145 @@ std::uint64_t backdrop_signature(const App& a,const dsn::Layout& L,int w,int h){
     return key;
 }
 
-// Draws `region` (client pixels, the whole client area when null) into the
-// scene bitmap.
-bool render_scene(HWND hwnd,App& a,const RECT* region){
+using ljeq::damage::Area;
+RECT to_rect(const Area& a){return {a.left,a.top,a.right,a.bottom};}
+Area to_area(const RECT& r){return {r.left,r.top,r.right,r.bottom};}
+// The price of one more rectangle, in pixels: binding and reading it back.
+constexpr std::int64_t rectangle_overhead=120000;
+
+// Everything the picture depends on, up to date, and the surfaces that hold it.
+bool prepare_scene(HWND hwnd,App& a,SceneFrame& f){
     RECT client{};GetClientRect(hwnd,&client);
     const int w=client.right,h=client.bottom;
     if(w<=0||h<=0||!a.painter.initialize())return false;
     ensure_curve(hwnd,a,studio(hwnd));
     update_band_curves(a);
     update_captions(a);
-    const auto f=scene_frame(hwnd,a);
+    f=scene_frame(hwnd,a);
     const bool resized=a.scene.width()!=w||a.scene.height()!=h;
     if(!a.scene.ensure(w,h)||!a.backdrop.ensure(w,h))return false;
     const auto key=backdrop_signature(a,f.layout,w,h);
-    if(key!=a.backdrop_key){paint_backdrop(a.backdrop,f.layout,f.scale);a.backdrop_key=key;}
-    RECT area=client;
-    if(region&&!resized&&!IntersectRect(&area,&client,region))return false;
+    const bool changed=key!=a.backdrop_key||resized;
+    if(changed){paint_backdrop(a.backdrop,f.layout,f.scale);a.backdrop_key=key;}
+    if(!a.damage.ensure(w,h,std::clamp(int(std::lround(40.*f.scale)),24,160))&&changed)a.damage.forget_all();
     display_range(a);
-    a.vector_rendered=false;
+    return true;
+}
+// Shadows and glows reach a little outside the section that casts them.
+DRect scene_clip(const Area& area,double scale){
+    return DRect{area.left/scale,area.top/scale,(area.right-area.left)/scale,(area.bottom-area.top)/scale}.inset(-40);
+}
+bool draw_scene(App& a,const SceneFrame& f,const Area& area){
+    const RECT r=to_rect(area);
     for(int attempt=0;attempt<2;++attempt){
-        if(!a.painter.begin(a.scene.dc(),area,f.scale))return false;
-        a.painter.backdrop(a.backdrop.bits(),unsigned(w),unsigned(h),key);
-        const DRect clip{area.left/f.scale,area.top/f.scale,(area.right-area.left)/f.scale,(area.bottom-area.top)/f.scale};
-        Scene{a,a.painter,f.layout,clip}.all();
-        if(a.painter.end()){a.vector_rendered=true;break;}
+        if(!a.painter.begin(a.scene.dc(),r,f.scale))return false;
+        a.painter.backdrop(a.backdrop.bits(),unsigned(a.backdrop.width()),unsigned(a.backdrop.height()),a.backdrop_key);
+        Scene{a,a.painter,f.layout,scene_clip(area,f.scale)}.all();
+        if(a.painter.end())return true;
         a.painter.release_device();
     }
+    return false;
+}
+// Brings the scene bitmap up to date: inside `region` (client pixels, null for
+// all of it), only the tiles whose content changed are drawn.
+bool update_scene(HWND hwnd,App& a,const RECT* region){
+    SceneFrame f;
+    a.vector_rendered=false;
+    if(!prepare_scene(hwnd,a,f))return false;
+    const Area whole{0,0,a.scene.width(),a.scene.height()};
+    Area area=whole;
+    if(region){
+        // Whole tiles, or their fingerprint would miss some commands.
+        const int tile=a.damage.tile();
+        area={std::max(0L,region->left)/tile*tile,std::max(0L,region->top)/tile*tile,
+              std::min(whole.right,int((region->right+tile-1)/tile*tile)),std::min(whole.bottom,int((region->bottom+tile-1)/tile*tile))};
+        if(area.empty())return false;
+    }
+    a.damage.begin(a.backdrop_key);
+    if(!a.painter.begin_record(a.damage,f.scale))return false;
+    Scene{a,a.painter,f.layout,scene_clip(area,f.scale)}.all();
+    a.painter.end_record();
+    for(const auto& r:a.damage.changed(a.damage.scene,area,rectangle_overhead)){
+        if(!draw_scene(a,f,r)){a.damage.forget_all();return false;}
+        a.damage.accept(a.damage.scene,r);
+    }
     GdiFlush();
-    return a.vector_rendered;
+    return a.vector_rendered=true;
+}
+
+void push_children(HWND hwnd,App& a,const std::vector<Area>& areas);
+// Updates and shows one part of the window now, without a WM_PAINT.
+bool show_part(HWND hwnd,App& a,const RECT& part){
+    if(IsRectEmpty(&part)||!update_scene(hwnd,a,&part))return false;
+    const auto areas=a.damage.changed(a.damage.window,to_area(part),rectangle_overhead);
+    if(areas.empty())return true;
+    const HDC dc=GetDC(hwnd);
+    if(!dc)return false;
+    for(const auto& r:areas){
+        BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,a.scene.dc(),r.left,r.top,SRCCOPY);
+        a.damage.accept(a.damage.window,r);
+    }
+    ReleaseDC(hwnd,dc);
+    push_children(hwnd,a,areas);
+    return true;
+}
+// The waterfall changes whole with every sample: draw exactly its rectangle,
+// not the tiles around it, which also hold a strip of the graph.
+bool show_exactly(HWND hwnd,App& a,const RECT& part){
+    SceneFrame f;RECT client{},inside{};GetClientRect(hwnd,&client);
+    if(!IntersectRect(&inside,&client,&part)||!prepare_scene(hwnd,a,f))return false;
+    const Area area=to_area(inside);
+    const bool ok=draw_scene(a,f,area);
+    a.damage.forget(area);
+    const HDC dc=ok?GetDC(hwnd):nullptr;
+    if(!dc)return false;
+    GdiFlush();
+    BitBlt(dc,inside.left,inside.top,inside.right-inside.left,inside.bottom-inside.top,a.scene.dc(),inside.left,inside.top,SRCCOPY);
+    ReleaseDC(hwnd,dc);
+    push_children(hwnd,a,{area});
+    return true;
+}
+// The next frame of the moving analyzer under the kept layer. False when the
+// usual paint is needed.
+bool render_live_graph(HWND hwnd,App& a,const RECT& r){
+    SceneFrame f;
+    RECT client{},inside{};GetClientRect(hwnd,&client);
+    if(!a.vector_rendered||!IntersectRect(&inside,&client,&r)||!prepare_scene(hwnd,a,f))return false;
+    const Area area=to_area(inside);
+    // Exactly the graph: the meters and the waterfall next to it change with
+    // every block of sound and must not count.
+    const DRect clip=scene_clip(area,f.scale).inset(40);
+    // The layer stays valid while the same commands would draw it.
+    a.damage.begin(a.backdrop_key);
+    if(!a.painter.begin_record(a.damage,f.scale))return false;
+    Scene{a,a.painter,f.layout,clip,Scene::Part::still}.all();
+    a.painter.end_record();
+    const auto key=a.damage.fingerprint(area);
+    if(!a.painter.begin(a.scene.dc(),inside,f.scale))return false;
+    bool ok=true;
+    if(key!=a.graph_layer_key||!a.painter.has_layer()){
+        a.graph_layer_key=0;
+        ok=a.painter.begin_layer(unsigned(area.right-area.left),unsigned(area.bottom-area.top));
+        if(ok){
+            Scene{a,a.painter,f.layout,clip,Scene::Part::still}.all();
+            ok=a.painter.end_layer();
+        }
+        if(ok)a.graph_layer_key=key;
+    }
+    if(ok){
+        a.painter.backdrop(a.backdrop.bits(),unsigned(client.right),unsigned(client.bottom),a.backdrop_key);
+        if(!f.layout.graphic)Scene{a,a.painter,f.layout,clip,Scene::Part::moving}.graph();
+        ok=a.painter.draw_layer(inside.left/f.scale,inside.top/f.scale);
+    }
+    a.damage.forget(area);
+    if(!a.painter.end()||!ok){a.graph_layer_key=0;return false;}
+    GdiFlush();
+    const HDC dc=GetDC(hwnd);
+    if(!dc)return false;
+    BitBlt(dc,inside.left,inside.top,inside.right-inside.left,inside.bottom-inside.top,a.scene.dc(),inside.left,inside.top,SRCCOPY);
+    ReleaseDC(hwnd,dc);
+    push_children(hwnd,a,{area});
+    return true;
 }
 
 // A new audio block only changes the analyzer, the waterfall and the meters.
@@ -150,27 +271,6 @@ std::array<RECT,3> live_rects(HWND hwnd,const App& a){
     }
     return out;
 }
-void invalidate_live(HWND hwnd,App& a,bool everything){
-    if(everything){InvalidateRect(hwnd,nullptr,FALSE);return;}
-    for(const auto& r:live_rects(hwnd,a))if(!IsRectEmpty(&r))InvalidateRect(hwnd,&r,FALSE);
-}
-// The live rectangles that need painting, when nothing else does.
-unsigned live_update(HWND hwnd,const App& a,std::array<RECT,3>& parts){
-    RECT client{};GetClientRect(hwnd,&client);
-    if(a.scene.width()!=client.right||a.scene.height()!=client.bottom||!a.vector_rendered)return 0;
-    const HRGN dirty=CreateRectRgn(0,0,0,0),cover=CreateRectRgn(0,0,0,0),rest=CreateRectRgn(0,0,0,0);
-    unsigned count=0;
-    if(dirty&&cover&&rest&&GetUpdateRgn(hwnd,dirty,FALSE)>NULLREGION){
-        const auto live=live_rects(hwnd,a);
-        for(const auto& r:live)if(!IsRectEmpty(&r)){
-            if(const HRGN one=CreateRectRgnIndirect(&r)){CombineRgn(cover,cover,one,RGN_OR);DeleteObject(one);}
-        }
-        if(CombineRgn(rest,dirty,cover,RGN_DIFF)==NULLREGION)
-            for(const auto& r:live)if(!IsRectEmpty(&r)&&RectInRegion(dirty,&r))parts[count++]=r;
-    }
-    for(const HRGN region:{dirty,cover,rest})if(region)DeleteObject(region);
-    return count;
-}
 
 RECT child_area(HWND parent,HWND child){
     RECT r{};GetWindowRect(child,&r);
@@ -185,18 +285,23 @@ bool paint_from_scene(HWND child,App& a,HDC dc){
     if(r.right<=r.left||r.bottom<=r.top)return false;
     // The window paint leaves a current scene behind. Render only this
     // control's area again so hover and focus states are up to date.
-    if(!render_scene(parent,a,&r))return false;
+    if(!update_scene(parent,a,&r))return false;
+    // The keyboard ring surrounds the control: the window shows most of it.
+    if(const HWND focus=GetFocus();focus!=a.ring_shown){a.ring_shown=focus;refresh_view(parent);}
     return BitBlt(dc,0,0,r.right-r.left,r.bottom-r.top,a.scene.dc(),r.left,r.top,SRCCOPY)!=FALSE;
 }
 bool is_edit_field(const App& a,HWND h){return h==a.hz||h==a.gain||h==a.q||h==a.slope||h==a.preamp;}
 // After painting the window, hand every visible control its part of it.
-void push_children(HWND hwnd,App& a,const RECT* area=nullptr){
+// Copies the scene to the controls over the areas that changed, and to those
+// that are waiting to be painted: one pass instead of one paint each.
+void push_children(HWND hwnd,App& a,const std::vector<Area>& areas){
     for(HWND child=GetWindow(hwnd,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
         if(!(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE))continue;
         const RECT r=child_area(hwnd,child);
-        RECT touched{};
-        if(area&&!IntersectRect(&touched,area,&r))continue;
-        if(is_edit_field(a,child)&&GetFocus()==child){InvalidateRect(child,nullptr,FALSE);continue;}
+        const auto box=to_area(r);
+        const bool touched=std::any_of(areas.begin(),areas.end(),[&](const Area& part){return part.touches(box);});
+        if(!touched&&!GetUpdateRect(child,nullptr,FALSE))continue;
+        if(is_edit_field(a,child)&&GetFocus()==child){if(touched)InvalidateRect(child,nullptr,FALSE);continue;}
         if(HDC dc=GetDC(child)){
             BitBlt(dc,0,0,r.right-r.left,r.bottom-r.top,a.scene.dc(),r.left,r.top,SRCCOPY);
             ReleaseDC(child,dc);
@@ -355,9 +460,9 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     for(unsigned i=0;i<2;++i)put(a.step_buttons[i],i?L.next_band():L.prev_band());
     put(a.enabled,L.band_enable());put(a.solo_button,L.band_solo());
     for(unsigned i=0;i<a.kind_buttons.size();++i)put(a.kind_buttons[i],L.filter(i));
-    put(a.hpf_button,L.filter(3));put(a.lpf_button,L.filter(4));
+    put(a.hpf_button,L.filter(3));put(a.lpf_button,L.filter(4));put(a.notch_button,L.filter(5));
     for(unsigned i=0;i<a.precision_dials.size();++i)put(a.precision_dials[i],L.knob(i));
-    const bool bell=draft.bands[a.selected].kind==LJEQ_BELL;
+    const bool quality=ljeq::uses_q(draft.bands[a.selected].kind);
     const auto field=[&](HWND h,const DRect& box,double font,bool show=true){
         if(box.empty()){hide(h);return;}
         const double height=font+6.;
@@ -366,8 +471,8 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     field(a.hz,L.value_box(0),13);field(a.gain,L.value_box(1),13);
     // Changing bands or filter types swaps visibility without a layout pass.
     // Keep both native edit controls aligned under the third knob.
-    field(a.q,L.value_box(2),13,bell);
-    field(a.slope,L.value_box(2),13,!bell);
+    field(a.q,L.value_box(2),13,quality);
+    field(a.slope,L.value_box(2),13,!quality);
     for(unsigned i=0;i<a.channel_buttons.size();++i)put(a.channel_buttons[i],L.channel(i));
     put(a.dynamic_button,L.dynamic_button());put(a.latency_button,L.latency());
 
@@ -480,6 +585,7 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         auto bands=entry(L"N\u00FAmero de bandas",0);
         for(unsigned n:band_choices)bands.children.push_back(entry((std::to_wstring(n)+L" bandas").c_str(),band_count_base+n,s.count==n));
         items.push_back(std::move(bands));
+        items.push_back(entry(L"Repartir bandas por el espectro",spread_cmd));
         break;
     }
     case 2:{
@@ -508,7 +614,7 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         items.push_back(divider_entry());
         with(entry(L"Se\u00F1al de prueba",test_id,a.session.running()),L"Espacio");
         with(entry(L"Bypass",bypass_id,s.bypass!=0),shortcut_text(a,bypass_id).empty()?std::wstring(L"B"):shortcut_text(a,bypass_id));
-        with(entry(L"Delta (pr\u00F3ximamente)",delta_cmd,false,false),L"D");
+        with(entry(L"Delta \u00B7 o\u00EDr lo que cambia el EQ",delta_cmd,a.delta),L"D");
         with(entry(L"Solo de banda",solo_id,a.solo),L"S");
         items.push_back(divider_entry());
         append(native(1),{test_id});

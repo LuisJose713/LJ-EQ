@@ -89,7 +89,8 @@ double curve_average(const App& a,double from,double to){
     const unsigned count=a.curve_count;
     for(unsigned i=0;i<count;++i){
         const double hz=20.*std::pow(1000.,double(i)/(count-1));
-        if(hz>=from&&hz<=to){sum+=a.cached_curve[i];++n;}
+        // A notch or a cut must not drag the average down without limit.
+        if(hz>=from&&hz<=to){sum+=std::max(a.cached_curve[i],-40.);++n;}
     }
     return n?sum/n:0.;
 }
@@ -105,14 +106,17 @@ std::vector<Finding> observations(const App& a){
     if(!a.curve_valid||s.bypass)return found;
     double top=-200;
     for(unsigned i=0;i<a.curve_count;++i)top=std::max(top,a.cached_curve[i]);
-    const bool flat=std::all_of(s.bands,s.bands+s.count,[](const auto& b){return !b.enabled||b.gain_db==0;});
+    const bool flat=std::all_of(s.bands,s.bands+s.count,[](const auto& b){
+        return !b.enabled||(ljeq::fixed_gain(b.kind)?b.kind==LJEQ_NOTCH:b.gain_db==0);});
     if(top>0.05&&!flat){
         wchar_t text[96]{};swprintf_s(text,L"Faltan %.1f dB de margen",top);
         found.push_back({find_clip,true,L"Riesgo de clipping",text,L"Preamp"});
     }
     const double middle=curve_average(a,200,2000);
     const double air=curve_average(a,8000,20000)-middle;
-    if(air<-9)found.push_back({find_air,false,L"Agudos anulados",signed_text(air,0)+L" dB sobre 8 kHz",L"Shelf \u22123"});
+    // A low pass removes the treble on purpose.
+    const bool low_passed=std::any_of(s.bands,s.bands+s.count,[](const auto& b){return b.enabled&&ljeq::low_pass(b.kind);});
+    if(air<-9&&!low_passed)found.push_back({find_air,false,L"Agudos anulados",signed_text(air,0)+L" dB sobre 8 kHz",L"Shelf \u22123"});
     const double low=curve_average(a,35,100)-middle;
     if(low>5)found.push_back({find_low,false,L"Graves acumulados",L"Los graves suman "+signed_text(low)+L" dB",L"Mitad"});
     return found;
@@ -129,7 +133,9 @@ void display_range(App& a){
     if(a.graph_range==3){a.view_hi=36;a.view_lo=-36;return;}
     double high=0,low=0;
     if(a.curve_valid)for(unsigned i=0;i<a.curve_count;++i){high=std::max(high,a.cached_curve[i]);low=std::min(low,a.cached_curve[i]);}
-    for(unsigned i=0;i<s.count;++i)if(s.bands[i].enabled){
+    // Cuts and notches fall without limit: keep the scale useful for the rest.
+    for(unsigned i=0;i<s.count;++i)if(s.bands[i].enabled&&ljeq::fixed_gain(s.bands[i].kind))low=std::max(low,-18.);
+    for(unsigned i=0;i<s.count;++i)if(s.bands[i].enabled&&!ljeq::fixed_gain(s.bands[i].kind)){
         low=std::min(low,s.bands[i].gain_db);high=std::max(high,s.bands[i].gain_db);
     }
     a.view_hi=std::min(48.,std::max(12.,std::ceil((high+3.)/6.)*6.));
@@ -141,7 +147,7 @@ double target_db(unsigned kind,double f){
 }
 constexpr unsigned analyzer_points=241;
 // The analyzer of the design: 3 dB/oct tilt and fractional-octave smoothing.
-bool analyzer_levels(const App& a,std::array<double,analyzer_points>& out){
+bool analyzer_target(const App& a,std::array<double,analyzer_points>& out){
     if(!a.workspace_view.spectrum||(!a.frozen_spectrum&&!a.spectrum_display))return false;
     const auto& r=a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display;
     if(!r.running||r.analysis.spectrum_status!=LJEQ_OK||!ljeq::analysis::valid(r.analysis.spectrum))return false;
@@ -159,12 +165,17 @@ bool analyzer_levels(const App& a,std::array<double,analyzer_points>& out){
     }
     return true;
 }
-// Retained maximum of the measured spectrum, falling slowly.
-void update_envelope(App& a){
+// What the graph draws: the moving copy while it is animated.
+bool analyzer_levels(const App& a,std::array<double,analyzer_points>& out){
+    if(a.frozen_spectrum||!a.spectrum_shown_valid||!a.frames.active()||!a.workspace_view.spectrum)return analyzer_target(a,out);
+    out=a.spectrum_shown;return true;
+}
+// Retained maximum of the measured spectrum, falling `drop` dB per call.
+void update_envelope(App& a,double drop){
     std::array<double,analyzer_points> now{};
     if(!analyzer_levels(a,now)){a.envelope_valid=false;return;}
     if(!a.envelope_valid){a.envelope=now;a.envelope_valid=true;return;}
-    const double fall=a.frozen_spectrum?0.:.5;
+    const double fall=a.frozen_spectrum?0.:drop;
     for(unsigned i=0;i<analyzer_points;++i)a.envelope[i]=std::max(now[i],a.envelope[i]-fall);
 }
 
@@ -174,6 +185,14 @@ struct Scene {
     gfx::Gfx& g;
     const dsn::Layout& L;
     DRect clip;
+    // The live graph is drawn in two parts: what moves with the sound, and
+    // everything over it, which is kept in a layer between changes.
+    enum class Part { whole, moving, still };
+    Part part=Part::whole;
+    const HWND focus=GetFocus(),capture=GetCapture();
+    // Only the control that holds the mouse or the keyboard can be pressed.
+    bool pushed(HWND h)const{return h&&(h==capture||h==focus)&&pressed_of(h);}
+    bool ringed(HWND h)const{return h&&focus==h&&focus_ring_of(h);}
     const studio_ui::DesignTheme& t=studio_ui::design;
     bool need(const DRect& r)const{return !r.empty()&&r.intersects(clip);}
     Rgba ink(float a_)const{return t.ink.alpha(a_);}
@@ -189,8 +208,8 @@ struct Scene {
         if(!h)return;
         const float hot=hover_of(h);
         if(hot>0)g.fill_round(r,radius,(filled&&!t.light?hex(0xffffff):t.ink).alpha((filled?.14f:.06f)*hot));
-        if(pressed_of(h))g.fill_round(r,radius,t.ink.alpha(.07f));
-        if(focus_ring_of(h))g.border(r.inset(-3),radius+3,t.acc,2.);
+        if(pushed(h))g.fill_round(r,radius,t.ink.alpha(.07f));
+        if(ringed(h))g.border(r.inset(-3),radius+3,t.acc,2.);
     }
     // Outlined or filled pill with a centred caption.
     void pill(const DRect& r,double radius,const Rgba& fill,const Rgba& edge,const wchar_t* text,
@@ -219,7 +238,7 @@ struct Scene {
             if(L.split_bank(s.count)&&a.selected<s.count){
                 const auto& b=s.bands[a.selected];
                 const auto text=std::to_wstring(a.selected+1)+L" \u00B7 "+long_hz(b.hz)+L" \u00B7 "+
-                    (b.enabled?signed_text(b.gain_db)+L" dB":L"OFF");
+                    (!b.enabled?std::wstring(L"OFF"):ljeq::fixed_gain(b.kind)?std::wstring(cut_caption(b.kind)):signed_text(b.gain_db)+L" dB");
                 g.text(text.c_str(),{140,10,L.W-224,30},mono(11),t.text,gfx::Align::center);
             }
             return;
@@ -247,7 +266,7 @@ struct Scene {
         const bool level=a.compare_slot.has_value();
         pill(L.matched(),18,Rgba{0,0,0,0},a.level_matched?t.good.alpha(.55f):ink(.1f),a.level_text.c_str(),mono(11),t.text,a.level_button);
         (void)level;
-        pill(L.delta(),18,Rgba{0,0,0,0},ink(.1f),L"\u0394 Delta",sans(12),t.text,a.delta_button);
+        pill(L.delta(),18,a.delta?accent_soft():Rgba{0,0,0,0},a.delta?t.acc:ink(.1f),L"\u0394 Delta",sans(12),t.text,a.delta_button);
         test_button();
         power();
     }
@@ -322,12 +341,14 @@ struct Scene {
         const auto r=L.power();
         if(!need(r.inset(-4)))return;
         const bool off=a.edit_bypass;
+        // Filled only while the curve really reaches Windows.
+        const bool measuring=!off&&!curve_reaches_audio(a);
         const float k=enabled_of(a.bypass)?1.f:.3f;
-        if(!off)g.fill_round(r,18,t.acc.fade(k));
-        else g.border(r,18,t.warm.fade(k));
-        states(r,18,a.bypass,!off);
-        const auto c=(off?t.text:t.on_acc).fade(k);
-        const wchar_t* label=off?L"Bypass":L"EQ activo";
+        if(!off&&!measuring)g.fill_round(r,18,t.acc.fade(k));
+        else g.border(r,18,(off?t.warm:t.warn).fade(k));
+        states(r,18,a.bypass,!off&&!measuring);
+        const auto c=(off||measuring?t.text:t.on_acc).fade(k);
+        const wchar_t* label=off?L"Bypass":measuring?L"Solo mide":L"EQ activo";
         const double w=g.measure(label,bold(12)),x=r.cx()-(w+21)/2;
         g.icon("M7 1.5v5M3.8 3.5a5 5 0 1 0 6.4 0",x,r.cy()-7,1,c,1.8);
         g.text(label,{x+21,r.y,w+2,r.h},bold(12),c);
@@ -345,10 +366,12 @@ struct Scene {
             if(r.empty()||(console_commands[slot[i]]==advisor_cmd&&!a.advisor_visible))continue;
             const HWND h=a.console_nav[slot[i]];
             const bool current=i==0;
+            const bool open=console_commands[slot[i]]==mixer_cmd&&studio_ui::app_mixer_window();
             if(current)g.fill_round(r,21,t.acc);
+            else if(open)g.fill_round(r,21,accent_soft());
             states(r,21,h,current);
             const float k=enabled_of(h)||current?1.f:.3f;
-            g.icon(icons[i],r.x+11,r.y+11,1,(current?t.on_acc:t.mut).fade(k),1.7);
+            g.icon(icons[i],r.x+11,r.y+11,1,(current?t.on_acc:open?t.acc:t.mut).fade(k),1.7);
         }
         constexpr Rgba white{1,1,1,1};
         for(unsigned i=0;i<dsn::Layout::swatch_count;++i){
@@ -440,14 +463,25 @@ struct Scene {
             for(unsigned i=0;i<n;++i)p[i]=D2D1::Point2F(float(r.x+r.w*i/(n-1)),float(std::clamp(map(values[i]),r.y-40,r.bottom()+40)));
             return p;
         };
-        if(analyzer){
+        if(analyzer&&part!=Part::still){
             auto p=trace(levels.data(),analyzer_points,SY);
             p.push_back(D2D1::Point2F(float(r.right()),float(r.bottom())));
             p.push_back(D2D1::Point2F(float(r.x),float(r.bottom())));
             const auto shape=g.polyline(p,true);
             const auto fill=g.linear(0,r.y,0,r.bottom(),{{0.f,t.spec.alpha(.34f)},{.3f,t.spec.alpha(.34f)},{1.f,t.spec.alpha(.02f)}});
             g.area(shape.Get(),fill.Get());
+            if(a.envelope_valid){
+                const auto line=g.polyline(trace(a.envelope.data(),analyzer_points,SY),false);
+                g.stroke(line.Get(),t.spec_line.alpha(.6f),1.);
+            }
+            if(a.peak_hold&&a.peaks.ready()){
+                std::vector<double> held(spectrum_points);
+                for(unsigned k=0;k<spectrum_points;++k)held[k]=a.peaks.level(k)*100.-100.;
+                const auto line=g.polyline(trace(held.data(),spectrum_points,SY),false);
+                g.stroke(line.Get(),t.warn.alpha(.8f),1.);
+            }
         }
+        if(part==Part::moving){g.unclip();return;}
         // Grid: minor and major decades, then the gain lines.
         for(double f:{30.,40.,60.,70.,80.,90.,300.,400.,600.,700.,800.,900.,3000.,4000.,6000.,7000.,8000.,9000.})
             g.vline(X(f),r.y,r.bottom(),t.text.alpha(.025f));
@@ -456,16 +490,6 @@ struct Scene {
         for(double d=std::ceil(lo/step)*step;d<=hi+1e-9;d+=step){
             const double y=std::clamp(Y(d),r.y+.5,r.bottom()-.5);
             g.hline(r.x,r.right(),y,t.text.alpha(std::abs(d)<1e-9?.24f:.065f));
-        }
-        if(analyzer&&a.envelope_valid){
-            const auto line=g.polyline(trace(a.envelope.data(),analyzer_points,SY),false);
-            g.stroke(line.Get(),t.spec_line.alpha(.6f),1.);
-        }
-        if(analyzer&&a.peak_hold&&a.peaks.ready()){
-            std::vector<double> held(spectrum_points);
-            for(unsigned k=0;k<spectrum_points;++k)held[k]=a.peaks.level(k)*100.-100.;
-            const auto line=g.polyline(trace(held.data(),spectrum_points,SY),false);
-            g.stroke(line.Get(),t.warn.alpha(.8f),1.);
         }
         if(!bare&&a.capture_valid){
             const auto line=g.polyline(trace(a.captured.data(),analyzer_points,SY),false);
@@ -489,7 +513,7 @@ struct Scene {
         const auto c1=t.solid_curve?t.line:t.c1,c2=t.solid_curve?t.line:t.c2,c3=t.solid_curve?t.line:t.c3;
         const auto sweep=g.linear(r.x,0,r.right(),0,{{0.f,c1},{.5f,c2},{1.f,c3}});
         if(!bare)g.area(curve_area.Get(),sweep.Get(),.075f);
-        if(!bare&&a.focus_valid&&!s.bypass&&a.selected<s.count&&std::abs(s.bands[a.selected].gain_db)>0.005){
+        if(!bare&&a.focus_valid&&!s.bypass&&a.selected<s.count&&(std::abs(s.bands[a.selected].gain_db)>0.005||ljeq::fixed_gain(s.bands[a.selected].kind))){
             auto p=trace(a.focus_curve.data(),unsigned(a.focus_curve.size()),Y);
             const auto line=g.polyline(p,false);
             p.push_back(D2D1::Point2F(float(r.right()),zero));
@@ -568,16 +592,18 @@ struct Scene {
     }
     void nodes(const DRect& r,const ljeq::GraphGeometry& plot)const{
         const auto& s=a.model.draft();
+        // The markers shrink when there are many for the width of the graph.
+        const double room=std::clamp(r.w/std::max(1u,s.count)*.42,6.5,11.);
         const auto draw=[&](unsigned i){
             const auto& b=s.bands[i];
             const bool selected=i==a.selected;
-            const double x=plot.x(b.hz),y=plot.node_y(b.gain_db);
-            const double radius=selected?15:11;
+            const double x=plot.node_x(b.hz),y=plot.node_y(ljeq::node_db(b));
+            const double radius=selected?std::min(15.,room+4):room;
             const Rgba color=band_color(i);
             const Rgba edge=!b.enabled?t.off:selected?(t.solid_curve?t.acc_hi:t.text):t.solid_curve&&a.uniform_bands?t.acc.alpha(.75f):color;
             if(selected){
-                g.glow(x,y,15,26,color.alpha(t.solid_curve?.55f:.8f));
-                g.circle(x,y,21,color.alpha(.22f));
+                g.glow(x,y,radius,26,color.alpha(t.solid_curve?.55f:.8f));
+                g.circle(x,y,radius+6,color.alpha(.22f));
                 g.circle(x,y,radius,b.enabled?color:t.off);
             }else{
                 g.glow(x,y+3,radius,8,t.shadow.alpha(t.shadow_alpha));
@@ -585,7 +611,7 @@ struct Scene {
                 if(i==a.hovered_band&&!a.dragging)g.circle(x,y,radius+4,color.alpha(.2f));
             }
             g.ring(x,y,radius-.75,edge,1.5);
-            g.text(std::to_wstring(i+1).c_str(),{x-14,y-8,28,16},mono(11),
+            if(radius>=8)g.text(std::to_wstring(i+1).c_str(),{x-14,y-8,28,16},mono(radius<10?9.f:11.f),
                    selected?(t.solid_curve?t.on_acc:t.on_text):b.enabled?t.text:t.mut,gfx::Align::center);
         };
         for(unsigned i=0;i<s.count;++i)if(i!=a.selected)draw(i);
@@ -595,9 +621,10 @@ struct Scene {
         const auto& b=s.bands[a.selected];
         wchar_t text[128]{};
         swprintf_s(text,L"%ls Hz \u00B7 %ls dB \u00B7 Q %.2f",short_hz(b.hz).c_str(),signed_text(b.gain_db).c_str(),b.q);
-        if(b.kind!=LJEQ_BELL)swprintf_s(text,L"%ls Hz \u00B7 %ls dB \u00B7 S %.2f",short_hz(b.hz).c_str(),signed_text(b.gain_db).c_str(),b.slope);
+        if(!ljeq::uses_q(b.kind))swprintf_s(text,L"%ls Hz \u00B7 %ls dB \u00B7 S %.2f",short_hz(b.hz).c_str(),signed_text(b.gain_db).c_str(),b.slope);
+        if(ljeq::fixed_gain(b.kind))swprintf_s(text,L"%ls Hz \u00B7 %ls \u00B7 Q %.2f",short_hz(b.hz).c_str(),filter_caption(b.kind).c_str(),b.q);
         const double w=g.measure(text,mono(12))+26,h=27;
-        const double x=plot.x(b.hz),y=plot.node_y(b.gain_db);
+        const double x=plot.node_x(b.hz),y=plot.node_y(ljeq::node_db(b));
         const double nx=(x-r.x)/r.w,ny=(y-r.y)/r.h;
         double left=nx<.09?x-12:nx>.90?x+12-w:x-w/2;
         left=std::clamp(left,r.x+4,std::max(r.x+4,r.right()-w-4));
@@ -622,19 +649,19 @@ struct Scene {
             const auto& b=s.bands[i];
             const auto f=L.fader(i,s.count);
             if(f.y-col.y>=24)
-                g.text(signed_text(b.gain_db).c_str(),{col.x,col.y+(split?5:10),col.w,15},mono(col.w<36?9.f:11.f),t.text,gfx::Align::center);
+                g.text(ljeq::fixed_gain(b.kind)?cut_caption(b.kind):signed_text(b.gain_db).c_str(),{col.x,col.y+(split?5:10),col.w,15},mono(col.w<36?9.f:11.f),t.text,gfx::Align::center);
             if(!split)
                 g.text(short_hz(b.hz).c_str(),{col.x,col.bottom()-25,col.w,15},mono(col.w<36?9.f:11.f),t.mut,gfx::Align::center);
             g.fill_round({f.cx()-2,f.y,4,f.h},2,ink(.12f));
-            const double y=f.y+7+(f.h-14)*std::clamp((24.-b.gain_db)/48.,0.,1.);
+            const double y=f.y+7+(f.h-14)*std::clamp((24.-ljeq::node_db(b))/48.,0.,1.);
             const double width=std::min(26.,std::max(10.,col.w-6));
             const DRect thumb{f.cx()-width/2,y-7,width,14};
-            const float k=b.enabled&&!s.bypass?1.f:.45f;
+            const float k=b.enabled&&!s.bypass&&!ljeq::fixed_gain(b.kind)?1.f:.45f;
             g.glow(thumb.cx(),thumb.cy()+4,6,10,hex(0x000000,.4f));
             g.vertical(thumb,4,{{0.f,hex(0x8b93a1).fade(k)},{.45f,hex(0x3c434f).fade(k)},{.46f,t.acc.fade(k)},
                 {.54f,t.acc.fade(k)},{.55f,hex(0x3c434f).fade(k)},{1.f,hex(0x20252e).fade(k)}});
             g.border(thumb,4,hex(0x05070a));
-            if(focus_ring_of(a.band_faders[i]))g.border(col.inset(-1),15,t.acc,2.);
+            if(ringed(a.band_faders[i]))g.border(col.inset(-1),15,t.acc,2.);
         }
     }
 
@@ -682,11 +709,12 @@ struct Scene {
                 continue;
             }
             g.text(name.c_str(),{r.x,r.y+11,r.w,17},mono(size),(selected?t.acc_hi:t.text).fade(k),gfx::Align::center);
-            const std::wstring db=!b.enabled?L"OFF":a.workspace_view.gain_labels?signed_text(b.gain_db):L"";
+            const std::wstring db=!b.enabled?L"OFF":!a.workspace_view.gain_labels?L"":
+                ljeq::fixed_gain(b.kind)?std::wstring(cut_caption(b.kind)):signed_text(b.gain_db);
             g.text(db.c_str(),{r.x,r.y+28.5,r.w,15},mono(size-1),t.mut.fade(k),gfx::Align::center);
             const DRect bar{r.x+r.w*.14,r.bottom()-6,r.w*.72,3};
             g.fill_round(bar,2,ink(.08f));
-            const double part=std::min(.5,std::abs(b.gain_db)/24.*.5);
+            const double part=std::min(.5,std::abs(ljeq::node_db(b))/24.*.5);
             if(part>.0005){
                 const double width=std::max(1.,bar.w*part),x=bar.cx()-(b.gain_db<0?width:0);
                 g.fill_round({x,bar.y,width,3},1.5,(b.gain_db>0?t.acc:t.warm).fade(k));
@@ -718,21 +746,24 @@ struct Scene {
         pill(L.band_solo(),15,a.solo?accent_soft():Rgba{0,0,0,0},a.solo?t.acc:ink(.1f),L"Solo",sans(12),t.text,a.solo_button);
         for(unsigned i=0;i<3;++i)g.fill(L.divider(i),ink(.08f));
         g.text(L"FILTRO",L.filter_title(),sans(11,1.98f),t.mut);
-        static constexpr const char* shapes[]={"M1 11C9 11 10 3 14 3s5 8 13 8","M1 4h7c5 0 5 6 10 6h9","M1 10h9c5 0 5-6 10-6h7","M2 13C6 4 9 3 14 3h13","M1 3h13c5 0 8 1 12 10"};
-        static constexpr const wchar_t* names[]={L"Bell",L"L.Sh",L"H.Sh",L"HPF",L"LPF"};
-        for(unsigned i=0;i<5;++i){
+        static constexpr const char* shapes[]={"M1 11C9 11 10 3 14 3s5 8 13 8","M1 4h7c5 0 5 6 10 6h9","M1 10h9c5 0 5-6 10-6h7","M2 13C6 4 9 3 14 3h13","M1 3h13c5 0 8 1 12 10","M1 4h7c3 0 4 9 6 9s3-9 6-9h7"};
+        static constexpr const wchar_t* names[]={L"Bell",L"L.Sh",L"H.Sh",L"HPF",L"LPF",L"Notch"};
+        for(unsigned i=0;i<6;++i){
             const auto r=L.filter(i);
-            const HWND h=i<3?a.kind_buttons[i]:i==3?a.hpf_button:a.lpf_button;
-            const bool current=i<3&&b.kind==kind_order[i];
-            const float k=i>=3?.3f:enabled_of(h)?1.f:.3f;
+            const HWND h=i<3?a.kind_buttons[i]:i==3?a.hpf_button:i==4?a.lpf_button:a.notch_button;
+            const bool current=i<3?b.kind==kind_order[i]:i==3?ljeq::high_pass(b.kind):i==4?ljeq::low_pass(b.kind):b.kind==LJEQ_NOTCH;
+            const float k=enabled_of(h)?1.f:.3f;
             if(current)g.fill_round(r,10,accent_soft().fade(k));
-            g.border(r,10,(current?t.acc:ink(.1f)).fade(i>=3?1.f:k));
+            g.border(r,10,(current?t.acc:ink(.1f)).fade(k));
             states(r,10,h);
             g.icon(shapes[i],r.x+15,r.y+7.5,1,t.text.fade(k),1.4);
-            g.text(names[i],{r.x,r.y+23,r.w,16},sans(11),t.text.fade(k),gfx::Align::center);
+            std::wstring name=names[i];
+            if(current&&(i==3||i==4))name+=ljeq::steep_cut(b.kind)?L" 24":L" 12";
+            g.text(name.c_str(),{r.x,r.y+23,r.w,16},sans(11),t.text.fade(k),gfx::Align::center);
         }
         wchar_t info[64]{};
-        if(b.kind==LJEQ_BELL)swprintf_s(info,L"Ancho %.2f oct",2./std::log(2.)*std::asinh(1./(2.*std::max(b.q,.05))));
+        if(b.kind==LJEQ_BELL||b.kind==LJEQ_NOTCH)swprintf_s(info,L"Ancho %.2f oct",2./std::log(2.)*std::asinh(1./(2.*std::max(b.q,.05))));
+        else if(ljeq::fixed_gain(b.kind))swprintf_s(info,L"%d dB por octava",ljeq::steep_cut(b.kind)?24:12);
         else swprintf_s(info,L"Pendiente %.2f",b.slope);
         g.text(info,L.filter_info(),mono(11),t.mut);
         knobs(b);
@@ -749,31 +780,36 @@ struct Scene {
         pill(L.latency(),16,Rgba{0,0,0,0},ink(.1f),L"Fase m\u00EDnima \u00B7 0 smp",sans(12),t.text,a.latency_button);
     }
     void knobs(const ljeq_band_v1& b)const{
-        const wchar_t* labels[]={L"FRECUENCIA",L"GANANCIA",b.kind==LJEQ_BELL?L"Q":L"PENDIENTE"};
-        const HWND edits[]={a.hz,a.gain,b.kind==LJEQ_BELL?a.q:a.slope};
+        const bool quality=ljeq::uses_q(b.kind),gainless=ljeq::fixed_gain(b.kind);
+        const wchar_t* labels[]={L"FRECUENCIA",L"GANANCIA",quality?L"Q":L"PENDIENTE"};
+        const HWND edits[]={a.hz,a.gain,quality?a.q:a.slope};
         for(unsigned i=0;i<3;++i){
             g.text(labels[i],L.knob_label(i),sans(11,1.98f),t.mut,gfx::Align::center);
             const auto kind=precision_kind(i,b);
-            const double value=i==0?b.hz:i==1?b.gain_db:b.kind==LJEQ_BELL?b.q:b.slope;
+            const double value=i==0?b.hz:i==1?ljeq::node_db(b):quality?b.q:b.slope;
             // Pointer scales of the design: gain reads -24..+12 dB with zero at
             // two thirds, Q reads 0.1..10. Boosts above +12 dB (beyond the
             // design's scale) carry on a little past its last tick.
             double position=std::clamp(double(ljeq::dial_position(kind,value))/ljeq::dial_ticks,0.,1.);
             if(i==1)position=value<=12.?std::clamp((value+24.)/36.,0.,1.):1.+std::min(value-12.,12.)/12.*(45./270.);
-            else if(i==2&&b.kind==LJEQ_BELL)position=std::clamp((std::log10(std::max(value,.1))+1.)/2.,0.,1.);
+            else if(i==2&&quality)position=std::clamp((std::log10(std::max(value,.1))+1.)/2.,0.,1.);
             const double zero=i==1?2./3.:0.;
             const float k=enabled_of(a.precision_dials[i])?1.f:.45f;
             knob(L.knob(i),position,zero,k);
-            if(focus_ring_of(a.precision_dials[i]))g.ring(L.knob(i).cx(),L.knob(i).y+55.7,46,t.acc,2.);
+            if(ringed(a.precision_dials[i]))g.ring(L.knob(i).cx(),L.knob(i).y+55.7,46,t.acc,2.);
             const auto box=L.value_box(i);
-            const bool editing=GetFocus()==edits[i];
+            const bool editing=focus==edits[i];
             g.fill_round(box,8,t.well);
             g.border(box,8,editing&&a.invalid_field==edits[i]?t.warn:editing?t.acc:ink(.12f),editing?1.5:1.);
             if(!editing){
-                const std::wstring shown=i==0?long_hz(value):i==1?signed_text(value)+L" dB":two_decimals(value);
+                const std::wstring shown=i==0?long_hz(value):i!=1?two_decimals(value):gainless?std::wstring(L"\u2014"):signed_text(value)+L" dB";
                 g.text(shown.c_str(),box,mono(13),t.text.fade(enabled_of(edits[i])?1.f:.45f),gfx::Align::center);
             }
         }
+    }
+    static std::wstring filter_caption(unsigned kind){
+        if(kind==LJEQ_NOTCH)return L"Notch";
+        return std::wstring(cut_caption(kind))+(ljeq::steep_cut(kind)?L" 24 dB/oct":L" 12 dB/oct");
     }
     static std::wstring two_decimals(double v){wchar_t out[32]{};swprintf_s(out,L"%.2f",v);return out;}
     // The knob of the reference picture: scale ticks, a dark ring with the
@@ -830,7 +866,7 @@ struct Scene {
         g.text(L"Auto",autob,sans(12),t.acc.fade(enabled_of(a.headroom)?1.f:.3f),gfx::Align::center);
         const auto& s=a.model.draft();
         const auto box=L.preamp_box();
-        const bool editing=GetFocus()==a.preamp;
+        const bool editing=focus==a.preamp;
         g.fill_round(box,8,t.well);
         g.border(box,8,editing&&a.invalid_field==a.preamp?t.warn:editing?t.acc:ink(.12f),editing?1.5:1.);
         if(!editing)g.text(signed_text(s.preamp_db).c_str(),box,mono(18),t.text,gfx::Align::center);
@@ -843,7 +879,7 @@ struct Scene {
         g.border(track,4,ink(.25f));
         g.fill_round({track.x,track.y,knob_x-track.x,8},4,t.acc.fade(k));
         g.circle(knob_x,slider.cy(),7,t.acc.fade(k));
-        if(focus_ring_of(a.gain_slider))g.ring(knob_x,slider.cy(),10,t.acc,2.);
+        if(ringed(a.gain_slider))g.ring(knob_x,slider.cy(),10,t.acc,2.);
         const auto margin=L.margin_readout();
         const bool valid=a.curve_valid&&a.curve_readout.valid&&!s.bypass;
         const bool boost=valid&&a.curve_readout.boost;
@@ -869,10 +905,13 @@ struct Scene {
         static constexpr const wchar_t* names[]={L"IN",L"L",L"R"};
         for(unsigned i=0;i<3;++i){
             const auto r=L.meter_bar(i);
-            // The engine measures the processed output only; there is no input meter.
-            const bool has=i>0&&available;
-            const double peak=has?ljeq::console_meter_linear(i==2?m.peak_r:m.peak_l,true).db:-200;
-            const double rms=has?ljeq::console_meter_linear(i==2?m.rms_r:m.rms_l,true).db:-200;
+            // IN is the sound of the applications before the system effects.
+            const auto& source=i?m:a.input_reading.meter.audio.audio;
+            const bool has=i?available:a.input_reading.running&&a.input_reading.meter_status==LJEQ_OK&&source.frames>0;
+            const float high=i==0?std::max(source.peak_l,source.peak_r):i==2?source.peak_r:source.peak_l;
+            const float mean=i==0?std::max(source.rms_l,source.rms_r):i==2?source.rms_r:source.rms_l;
+            const double peak=has?ljeq::console_meter_linear(high,true).db:-200;
+            const double rms=has?ljeq::console_meter_linear(mean,true).db:-200;
             const double held=has?a.hold_db[i]:-200;
             g.text(has&&held>-100?signed_text(held).c_str():L"\u2014",L.meter_hold(i),mono(11),t.text,gfx::Align::center);
             g.fill_round(r,7,t.well2);
@@ -920,7 +959,7 @@ struct Scene {
 
     // ---- Notices and the observations panel ---------------------------------
     void toast()const{
-        const bool correcting=a.invalid_field&&a.invalid_field==GetFocus()&&a.allowed_range;
+        const bool correcting=a.invalid_field&&a.invalid_field==focus&&a.allowed_range;
         const wchar_t* message=correcting?a.allowed_range:a.notice[0]?a.notice:nullptr;
         if(!message)return;
         const auto area=L.graphic?L.fader_area(a.model.draft().count):L.graph();
@@ -985,9 +1024,9 @@ struct Scene {
 };
 
 // ---- Static backdrop: background light, panels and their shadows ----------
-void paint_backdrop(gfx::Dib& target,const dsn::Layout& L,double scale){
+void paint_backdrop_rows(gfx::Dib& target,const dsn::Layout& L,double scale,int first,int last){
     const auto& t=studio_ui::design;
-    gfx::Raster r{target.bits(),target.width(),target.height(),scale};
+    gfx::Raster r{target.bits(),target.width(),target.height(),scale,first,last};
     r.radial_background(t);
     const auto ink=[&](float a){return t.ink.alpha(a);};
     const auto group=[&](const DRect& box,double radius,float fill,float edge){
@@ -1013,4 +1052,21 @@ void paint_backdrop(gfx::Dib& target,const dsn::Layout& L,double scale){
     }
     panel(L.editor(),t.panel_top,t.panel_bottom);
     panel(L.output(),t.aside_top,t.aside_bottom);
+}
+// The backdrop is computed again for every size: share it between the cores.
+void paint_backdrop(gfx::Dib& target,const dsn::Layout& L,double scale){
+    const int height=target.height();
+    const int parts=std::clamp(std::min(int(std::thread::hardware_concurrency()),height/120),1,8);
+    std::vector<std::thread> helpers;
+    int done=0; // rows given to helpers; whatever cannot start is painted here
+    try{
+        helpers.reserve(size_t(parts));
+        for(int i=0;i+1<parts;++i){
+            const int until=height*(i+1)/parts;
+            helpers.emplace_back([&target,&L,scale,from=done,until]{paint_backdrop_rows(target,L,scale,from,until);});
+            done=until;
+        }
+    }catch(const std::exception&){}
+    paint_backdrop_rows(target,L,scale,done,height);
+    for(auto& h:helpers)h.join();
 }

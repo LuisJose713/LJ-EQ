@@ -209,9 +209,9 @@ struct Layout {
         return {e.x+x,e.y+19,1,144};
     }
     constexpr Rect filter_title()const noexcept{return in_editor(224,17,186,15);}
-    // Bell, low shelf, high shelf, high pass, low pass.
+    // Bell, low shelf, high shelf, high pass, low pass, notch.
     constexpr Rect filter(unsigned i)const noexcept{
-        return i<5?in_editor(224+64.*(i%3),42.5+52.*(i/3),58,46):Rect{};
+        return i<6?in_editor(224+64.*(i%3),42.5+52.*(i/3),58,46):Rect{};
     }
     constexpr Rect filter_info()const noexcept{return in_editor(224,151,186,14);}
     constexpr double knob_center(unsigned i)const noexcept{

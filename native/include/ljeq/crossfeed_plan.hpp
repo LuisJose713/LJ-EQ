@@ -17,6 +17,8 @@ inline bool plan_crossfeed(std::span<const Band> bands,unsigned level,CrossfeedP
         double distance=0;
         for(unsigned i=0;i<bands.size();++i){
             const auto& b=bands[i];
+            // Never turn a cut or notch filter into a crossfeed shelf.
+            if constexpr(requires{b.kind;})if(b.kind>LJEQ_HIGH)continue;
             if(b.enabled!=1||b.gain_db!=0||!std::isfinite(b.hz)||b.hz<20||b.hz>20000)continue;
             const double d=std::abs(std::log(b.hz/700.));
             if(slot==bands.size()||d<distance){slot=i;distance=d;}

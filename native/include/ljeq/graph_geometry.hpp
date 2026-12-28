@@ -6,6 +6,12 @@
 namespace ljeq {
 // Shared drawing/hit-test coordinates. Gain nodes represent band gain, not
 // the combined curve. Frequency is logarithmic; screen y increases downwards.
+// Cut and notch filters have no band gain: their node sits on the 0 dB line.
+template<class Band> constexpr bool gainless_band(const Band& b) noexcept {
+    if constexpr(requires{b.kind;})return b.kind>=LJEQ_HPF&&b.kind<=LJEQ_LAST_FILTER;
+    else return false;
+}
+template<class Band> constexpr double node_db(const Band& b) noexcept {return gainless_band(b)?0.:b.gain_db;}
 struct GraphGeometry {
     double left,top,right,bottom;
     bool valid() const noexcept {return right>left&&bottom>top;}
@@ -17,6 +23,11 @@ struct GraphGeometry {
     // Keep handles inside the plot even when the gain is outside the view.
     double node_y(double db) const noexcept {
         return std::clamp(y(db),top+(bottom-top)*.024,top+(bottom-top)*.970);
+    }
+    // And whole at both ends of the frequency axis.
+    double node_x(double hz) const noexcept {
+        const double edge=std::min(12.,(right-left)*.011);
+        return std::clamp(x(hz),left+edge,right-edge);
     }
     double hz(double px) const noexcept {
         return std::clamp(20.*std::pow(1000.,std::clamp((px-left)/(right-left),0.,1.)),20.,20000.);
@@ -59,6 +70,8 @@ struct GraphDrag {
     static GraphDrag begin(const GraphGeometry& g,const ljeq_settings_v1& s,
                            unsigned selected,double x,double y,bool frequency) noexcept {
         const auto& b=s.bands[selected];
+        // Without a gain axis, a drag moves the frequency over the full range.
+        if(gainless_band(b))return {true,false,x,g.x(b.hz),GraphFrequencyRange{20,20000}};
         if(frequency)return {true,false,x,g.x(b.hz),graph_frequency_range(g,s,selected)};
         // Preserve the actual gain, including the part outside a zoomed view.
         return {false,false,y,g.response_y(b.gain_db),{}};
@@ -109,7 +122,7 @@ void response_band_runs(const GraphGeometry& g,const ljeq_settings_v1& settings,
 template<class Band> unsigned nearest_band(const GraphGeometry& g,const Band* bands,unsigned count,unsigned selected,double x,double y,double radius) noexcept {
     if(!g.valid()||!bands||radius<=0)return count;
     unsigned hit=count;double nearest=radius*radius;
-    for(unsigned i=0;i<count;++i){const double dx=x-g.x(bands[i].hz),dy=y-g.node_y(bands[i].gain_db),distance=dx*dx+dy*dy;
+    for(unsigned i=0;i<count;++i){const double dx=x-g.node_x(bands[i].hz),dy=y-g.node_y(node_db(bands[i])),distance=dx*dx+dy*dy;
         if(distance<nearest||(distance==nearest&&i==selected)){hit=i;nearest=distance;}}
     return hit;
 }

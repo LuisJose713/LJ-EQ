@@ -31,6 +31,13 @@ extern "C" {
 #define LJEQ_LOW 0u
 #define LJEQ_BELL 1u
 #define LJEQ_HIGH 2u
+/* Additive filter kinds. HPF, LPF and notch use frequency and Q, no gain. */
+#define LJEQ_HPF 3u
+#define LJEQ_LPF 4u
+#define LJEQ_NOTCH 5u
+#define LJEQ_HPF24 6u
+#define LJEQ_LPF24 7u
+#define LJEQ_LAST_FILTER LJEQ_LPF24
 #define LJEQ_STEREO 0u
 #define LJEQ_MONO 1u
 #define LJEQ_LEFT 2u

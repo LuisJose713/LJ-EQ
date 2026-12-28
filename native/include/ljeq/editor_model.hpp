@@ -20,7 +20,7 @@ public:
         if(s.abi_version!=LJEQ_ABI_VERSION||s.struct_size!=sizeof(s)||s.reserved||s.count<5||s.count>LJEQ_MAX_BANDS||s.mode>LJEQ_SWAP||s.width>150||s.balance< -100||s.balance>100||s.bypass>1)return false;
         Settings v{};v.count=s.count;v.preamp=s.preamp_db;v.bypass=s.bypass!=0;
         v.stereo={static_cast<Channels>(s.mode),s.balance,static_cast<int>(s.width)};
-        for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1)return false;v.bands[i]={static_cast<Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
+        for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_LAST_FILTER||b.enabled>1)return false;v.bands[i]={static_cast<Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
         return prepare(v,fs,p);
     }
     // Initial settings must match the host's initial settings.

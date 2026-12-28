@@ -15,7 +15,21 @@
 
 namespace ljeq {
 constexpr std::size_t max_bands=LJEQ_MAX_BANDS, max_channels=2;
-enum class Kind { low, bell, high };
+// A 24 dB/octave cut uses two biquads but occupies one editable band.
+// Keep all public structures and the first three wire identifiers unchanged.
+constexpr std::size_t max_stages=2*max_bands;
+enum class Kind { low, bell, high, high_pass, low_pass, notch, high_pass24, low_pass24 };
+constexpr bool fixed_gain(unsigned kind) noexcept {return kind>=LJEQ_HPF&&kind<=LJEQ_LAST_FILTER;}
+constexpr bool uses_q(unsigned kind) noexcept {return kind!=LJEQ_LOW&&kind!=LJEQ_HIGH;}
+constexpr bool high_pass(unsigned kind) noexcept {return kind==LJEQ_HPF||kind==LJEQ_HPF24;}
+constexpr bool low_pass(unsigned kind) noexcept {return kind==LJEQ_LPF||kind==LJEQ_LPF24;}
+constexpr bool steep_cut(unsigned kind) noexcept {return kind==LJEQ_HPF24||kind==LJEQ_LPF24;}
+constexpr double default_cut_q=std::numbers::sqrt2/2;
+// At the nominal Q the two sections form a fourth-order Butterworth pair.
+// Vary the resonance of the second section only.
+constexpr double section_q(unsigned kind,double q,unsigned section) noexcept {
+    return !steep_cut(kind)?q:section?1.3065629648763766*q/default_cut_q:.541196100146197;
+}
 enum class Channels { stereo, mono, left, right, swap };
 struct Stereo {
     Channels mode=Channels::stereo; int balance=0,width=100;
@@ -42,12 +56,12 @@ struct Settings { std::array<Band,max_bands> bands{}; std::size_t count=8; doubl
 struct Coeff { double b0=1,b1=0,b2=0,a1=0,a2=0; bool operator==(const Coeff&) const noexcept = default; };
 enum class EqDomain { linked, independent, mid_side };
 struct Prepared {
-    std::array<Coeff,max_bands> stages{}; std::size_t count=0; double gain=1;
+    std::array<Coeff,max_stages> stages{}; std::size_t count=0; double gain=1;
     double rate=0; Stereo stereo{}; std::uint64_t revision=0;
     EqDomain domain=EqDomain::linked;
-    std::array<Coeff,max_bands> second{};std::size_t second_count=0;double second_gain=1;
+    std::array<Coeff,max_stages> second{};std::size_t second_count=0;double second_gain=1;
     bool valid_domain(std::size_t channels)const noexcept {
-        return domain==EqDomain::linked||((domain==EqDomain::independent||domain==EqDomain::mid_side)&&channels==2&&second_count>=5&&second_count<=max_bands);
+        return domain==EqDomain::linked||((domain==EqDomain::independent||domain==EqDomain::mid_side)&&channels==2&&second_count>=5&&second_count<=max_stages);
     }
     bool same_channel_filters(const Prepared& p,std::size_t ch)const noexcept {
         // Gain and stereo routing follow the cascade and do not affect its state.
@@ -64,8 +78,20 @@ inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
     Prepared p{}; p.rate=rate;p.count=s.count;p.stereo=s.stereo;p.gain=s.bypass?1:std::pow(10.,s.preamp/20.);
     for(std::size_t i=0;i<s.count;++i){
         const auto& b=s.bands[i];
-        if((b.kind!=Kind::low&&b.kind!=Kind::bell&&b.kind!=Kind::high)||!std::isfinite(b.hz)||b.hz<20||b.hz>20000||b.hz>=rate/2||!std::isfinite(b.gain)||std::abs(b.gain)>LJEQ_MAX_BAND_GAIN_DB||!std::isfinite(b.q)||b.q<.25||b.q>10||!std::isfinite(b.slope)||b.slope<.1||b.slope>1)return false;
-        if(s.bypass||!b.enabled||b.gain==0)continue;
+        if(static_cast<unsigned>(b.kind)>LJEQ_LAST_FILTER||!std::isfinite(b.hz)||b.hz<20||b.hz>20000||b.hz>=rate/2||!std::isfinite(b.gain)||std::abs(b.gain)>LJEQ_MAX_BAND_GAIN_DB||!std::isfinite(b.q)||b.q<.25||b.q>10||!std::isfinite(b.slope)||b.slope<.1||b.slope>1)return false;
+        const unsigned kind=static_cast<unsigned>(b.kind);
+        if(s.bypass||!b.enabled||(!fixed_gain(kind)&&b.gain==0))continue;
+        if(fixed_gain(kind)){
+            const double w=2*std::numbers::pi*b.hz/rate,c=std::cos(w),t=std::sin(w);
+            for(unsigned j=0;j<(steep_cut(kind)?2u:1u);++j){
+                const double alpha=t/(2*section_q(kind,b.q,j)),inv=1/(1+alpha);
+                const double edge=high_pass(kind)?(1+c)*.5:(1-c)*.5;
+                const double b0=kind==LJEQ_NOTCH?1.:edge;
+                const double b1=kind==LJEQ_NOTCH?-2*c:high_pass(kind)?-2*edge:2*edge;
+                p.stages[j?p.count++:i]={b0*inv,b1*inv,b0*inv,-2*c*inv,(1-alpha)*inv};
+            }
+            continue;
+        }
         double w=2*std::numbers::pi*b.hz/rate,c=std::cos(w),t=std::sin(w),a=std::pow(10.,b.gain/40.),b0,b1,b2,a0,a1,a2;
         if(b.kind==Kind::bell){double alpha=t/(2*b.q);b0=1+alpha*a;b1=-2*c;b2=1-alpha*a;a0=1+alpha/a;a1=-2*c;a2=1-alpha/a;}
         else {double beta=std::sqrt(a)*t*std::sqrt((a+1/a)*(1/b.slope-1)+2),plus=a+1,minus=a-1;
@@ -79,7 +105,7 @@ inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
 // No allocation, locks, I/O, or coefficient calculation in process(). Float PCM in/out, double DSP.
 class Engine {
     struct FilterState {
-        std::array<std::array<double,max_bands>,max_channels> z1{},z2{};
+        std::array<std::array<double,max_stages>,max_channels> z1{},z2{};
         void copy_prefix(const FilterState& source,std::size_t ch,std::size_t count) noexcept {
             std::copy_n(source.z1[ch].begin(),count,z1[ch].begin());
             std::copy_n(source.z2[ch].begin(),count,z2[ch].begin());
@@ -90,9 +116,9 @@ class Engine {
         // Keep the original slot indices for checkpoint and prefix replay.
         // Compile each sparse cascade only once, outside the sample loop.
         struct Stages {
-            std::array<unsigned,max_bands> index{};
+            std::array<unsigned,max_stages> index{};
             unsigned size=0;
-            void bind(const std::array<Coeff,max_bands>& filters,std::size_t count) noexcept {
+            void bind(const std::array<Coeff,max_stages>& filters,std::size_t count) noexcept {
                 size=0;
                 for(unsigned i=0;i<count;++i)if(filters[i]!=Coeff{})index[size++]=i;
             }
@@ -206,7 +232,7 @@ class Engine {
                 // has elapsed. Retain the rebuilt state at its original time.
                 auto& saved=checkpoints[replay_pos/stride];
                 if(replay_channel==max_channels)saved=next;
-                else saved.copy_prefix(next,replay_channel,max_bands);
+                else saved.copy_prefix(next,replay_channel,max_stages);
             }
             const double l=history[0][replay_pos],r=channels==2?history[1][replay_pos]:l;
             if(replay_channel==max_channels){
@@ -231,7 +257,7 @@ class Engine {
     }
 public:
     bool reset(const Prepared& p,std::size_t ch) noexcept {
-        if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_bands||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
+        if(!p.stereo.valid()||ch<1||ch>max_channels||!p.valid_domain(ch)||p.count<5||p.count>max_stages||!std::isfinite(p.rate)||p.rate<44100||p.rate>192000)return false;
         dynamic.reset();limiter=PeakLimiter{};lookahead.reset();guard.reset();use_lookahead=use_guard=false;block_min_gain=1;current={};current.bind(p);next={};channels=ch;fade=0;fade_total=static_cast<std::size_t>(p.rate/50);changing=false;head=filled=replay_pos=replay_pending=0;
         history_frames=static_cast<std::size_t>(p.rate/25);
         history_size=((history_frames+stride-1)/stride+1)*stride;
@@ -263,7 +289,7 @@ public:
     // retain the full history and crossfade. No per-sample coefficient work.
     void enable_adaptive_replay() noexcept {adaptive_replay=true;}
     static std::size_t adaptive_replay_limit(const Prepared& p,std::size_t ch) noexcept {
-        if(ch<1||ch>max_channels||p.count<5||p.count>max_bands||!p.valid_domain(ch))return replay_per_frame;
+        if(ch<1||ch>max_channels||p.count<5||p.count>max_stages||!p.valid_domain(ch))return replay_per_frame;
         const std::size_t stages=p.count+(ch==2?(p.domain==EqDomain::linked?p.count:p.second_count):0);
         return std::min<std::size_t>(8,replay_per_frame*max_bands*ch/stages);
     }
@@ -271,7 +297,7 @@ public:
     // Bounded history replay: four historical frames by default; the
     // opt-in native policy budgets up to eight for smaller cascades.
     bool transition(const Prepared& p,bool dynamic_change=false) noexcept {
-        if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||!p.valid_domain(channels)||p.count<5||p.count>max_bands)return false;
+        if(!p.stereo.valid()||!channels||changing||p.rate!=current.p.rate||!p.valid_domain(channels)||p.count<5||p.count>max_stages)return false;
         const bool first_same=p.same_channel_filters(current.p,0);
         const bool second_same=p.domain==EqDomain::linked?first_same:p.same_channel_filters(current.p,1);
         shared_filters=first_same&&second_same;
@@ -292,7 +318,10 @@ public:
             if(first_same!=second_same){
                 replay_channel=first_same?1:0;
                 // At most 8 x 31 stages, the same bound as 4 stereo frames.
-                if(adaptive_replay)replay_limit=2*replay_per_frame;
+                if(adaptive_replay){
+                    const auto length=first_same?p.second_count:p.count;
+                    replay_limit=std::min<std::size_t>(8,2*replay_per_frame*max_bands/length);
+                }
             }
             start_replay();
         }

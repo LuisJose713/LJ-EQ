@@ -139,7 +139,7 @@ inline std::unique_ptr<Popup> open(HWND owner,const std::vector<Item>& items,con
 inline UINT track(HWND owner,const std::vector<Item>& items,const Style& style,POINT anchor,bool above=false){
     static bool active=false;
     if(active||items.empty())return 0;
-    gfx::Gfx g;
+    auto& g=gfx::shared();
     if(!g.initialize())return 0;
     std::vector<std::unique_ptr<detail::Popup>> stack;
     if(auto root=detail::open(owner,items,style,anchor,nullptr,above))stack.push_back(std::move(root));

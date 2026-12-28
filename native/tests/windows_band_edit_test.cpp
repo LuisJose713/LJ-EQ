@@ -6,6 +6,8 @@
 #include "../windows/profile_dialog.hpp"
 #include "../windows/dynamic_dialog.hpp"
 #include "../windows/hifi_workspace_window.hpp"
+#include "../windows/app_mixer.hpp"
+#include "../windows/frame_clock.hpp"
 #include <initializer_list>
 #ifdef LJEQ_NATIVE_PREFLIGHT
 #include "../windows/native_advanced_dialog.hpp"
@@ -375,6 +377,82 @@ void CALLBACK inspect_effects(HWND owner,UINT,UINT_PTR timer,DWORD){
                   SendDlgItemMessageW(dialog,IDC_TONE_DETAIL,TBM_GETPOS,0,0)==22;
     PostMessageW(dialog,WM_COMMAND,IDCANCEL,0);
 }
+// The graph must keep moving with the internal test signal, and the frame
+// pace must stop with it.
+unsigned live_frames=0;
+LRESULT CALLBACK count_frames(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    if(m==studio_ui::frame_message)++live_frames;
+    return DefSubclassProc(h,m,w,l);
+}
+// The command that spreads the bands is one undo step.
+void check_band_spread(HWND owner){
+    const auto hz=GetDlgItem(owner,103),gain=GetDlgItem(owner,104);
+    const auto text=[](HWND h){wchar_t out[64]{};GetWindowTextW(h,out,64);return std::wstring(out);};
+    const auto first_hz=text(hz),first_gain=text(gain);
+    SendMessageW(owner,WM_COMMAND,6698,0);
+    SendMessageW(owner,WM_COMMAND,400,0);
+    check(text(hz)==first_hz&&text(gain)==first_gain,"one undo brings the bands back");
+}
+void check_live_spectrum(HWND owner){
+    const auto pump=[](DWORD time){
+        const auto end=GetTickCount64()+time;MSG msg{};
+        while(GetTickCount64()<end){
+            while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+            Sleep(1);
+        }
+    };
+    check(SetWindowSubclass(owner,count_frames,77,0)!=FALSE,"count frames");
+    SendMessageW(owner,WM_COMMAND,116,0);
+    pump(2000);live_frames=0;pump(2000);
+    check(live_frames>=4,"the analyzer is animated while it receives sound");
+    SendMessageW(owner,WM_COMMAND,116,0);
+    pump(400);live_frames=0;pump(600);
+    check(live_frames==0,"no frames without sound");
+    RemoveWindowSubclass(owner,count_frames,77);
+}
+// The panel of per-application volumes, fed with fixed rows.
+void check_mixer_panel(HWND owner){
+    const auto apps=GetDlgItem(owner,6409);
+    SendMessageW(apps,BM_CLICK,0,0);
+    const auto panel=studio_ui::app_mixer_window();
+    check(panel&&IsWindowVisible(panel)&&IsWindowEnabled(owner)&&GetWindow(panel,GW_OWNER)==owner,
+          "mixer opens beside the editor");
+    std::vector<ljeq::mixer::Row> rows;
+    for(unsigned i=0;i<9;++i){
+        const auto n=std::to_wstring(i+1);
+        rows.push_back({L"out",L"Altavoces",L"@instance:"+n,L"app"+n,{n},40,false,false});
+    }
+    studio_ui::mixer_show_rows(rows);
+    check(studio_ui::mixer_rows().size()==9,"mixer rows");
+    const auto point=[](const RECT& r,double across){
+        return MAKELPARAM(int(r.left+(r.right-r.left)*across),(r.top+r.bottom)/2);
+    };
+    const auto track=studio_ui::mixer_control_rect(1,false),mute=studio_ui::mixer_control_rect(1,true);
+    check(!IsRectEmpty(&track)&&!IsRectEmpty(&mute),"mixer controls visible");
+    SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,point(track,.5));
+    SendMessageW(panel,WM_MOUSEMOVE,MK_LBUTTON,point(track,.8));
+    SendMessageW(panel,WM_LBUTTONUP,0,point(track,.8));
+    auto now=studio_ui::mixer_rows();
+    check(std::abs(now[1].percent-80)<=2&&now[0].percent==40&&now[2].percent==40,"one application changes volume");
+    SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,point(mute,.5));
+    SendMessageW(panel,WM_LBUTTONUP,0,point(mute,.5));
+    check(studio_ui::mixer_rows()[1].muted&&!studio_ui::mixer_rows()[0].muted,"one application is muted");
+    // Keyboard: choose the first row, raise it and mute it.
+    SendMessageW(panel,WM_KEYDOWN,VK_DOWN,0);
+    SendMessageW(panel,WM_KEYDOWN,VK_END,0);
+    SendMessageW(panel,WM_KEYDOWN,'M',0);
+    now=studio_ui::mixer_rows();
+    check(now[0].percent==100&&now[0].muted,"keyboard volume");
+    for(unsigned i=0;i<8;++i)SendMessageW(panel,WM_KEYDOWN,VK_DOWN,0);
+    const auto last=studio_ui::mixer_control_rect(8,false);
+    check(!IsRectEmpty(&last),"a long list scrolls to the chosen row");
+    SendMessageW(panel,WM_KEYDOWN,VK_ESCAPE,0);
+    check(!IsWindow(panel)&&!studio_ui::app_mixer_window()&&IsWindow(owner),"Escape closes only the mixer");
+    SendMessageW(apps,BM_CLICK,0,0);
+    check(studio_ui::app_mixer_window()!=nullptr,"mixer opens again");
+    SendMessageW(apps,BM_CLICK,0,0);
+    check(!studio_ui::app_mixer_window()&&IsWindow(owner),"the same button closes it");
+}
 void check_audio_commands(HWND owner){
     const auto audio=GetSubMenu(app_menu(owner),1);
     HMENU bass=nullptr;
@@ -439,14 +517,9 @@ void check_audio_commands(HWND owner){
         check(effect_opened&&IsWindow(owner)&&IsWindowEnabled(owner),"effects menu and sidebar preserve editor");
     }
     // The offline editor exercises actual creation and disposal, without COM.
-    const auto apps=GetDlgItem(owner,6409);
-    SendMessageW(apps,BM_CLICK,0,0);
-    const auto mixer=owned_panel(owner,IDC_MIX_INFO);
-    check(mixer&&IsWindowVisible(mixer)&&IsWindowEnabled(owner),"mixer stays alongside editor");
-    SendMessageW(apps,BM_CLICK,0,0);
-    check(owned_panel(owner,IDC_MIX_INFO)==mixer,"reuse the mixer");
-    SendMessageW(mixer,WM_CLOSE,0,0);
-    check(!IsWindow(mixer)&&IsWindow(owner),"mixer closes separately");
+    check_live_spectrum(owner);
+    check_band_spread(owner);
+    check_mixer_panel(owner);
 }
 void check_secondary_windows(HWND owner){
     std::cerr<<"[editor] tone dialogs\n";
@@ -491,7 +564,6 @@ void check_secondary_windows(HWND owner){
     std::cerr<<"[editor] mixer and secondary dialogs\n";
     // All five rows visible, no access to real audio sessions in CI.
     check_dialog(owner,IDD_ROOM,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
-    check_dialog(owner,IDD_APP_MIXER,[](HWND,UINT,WPARAM,LPARAM)->INT_PTR{return FALSE;},nullptr);
     studio_ui::stereo_detail::State stereo(settings);
     check_dialog(owner,IDD_STEREO,studio_ui::stereo_detail::proc,&stereo);
     studio_ui::dynamic_detail::State dynamics{{},settings,48000,0};
@@ -993,6 +1065,7 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         notify_count(CBN_DROPDOWN);
         for(int n=last_choice-1;n>=0;--n)select(window,100,n);
         check(!bank_reads&&IsWindowVisible(GetDlgItem(window,6530)),"highlights do not resize the bank");
+        const double spread_from=std::stod(value(hz));
         notify_count(CBN_SELENDOK);
         notify_count(CBN_CLOSEUP);
         notify_count(CBN_SELCHANGE); // Windows can deliver the last notification after close.
@@ -1000,7 +1073,8 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         apply_pending_count();
         RemoveWindowSubclass(first_fader,count_position_reads,72);
         check(bank_reads==1&&!IsWindowVisible(GetDlgItem(window,6530)),"one bank refresh for the final count");
-        check(std::abs(std::stod(value(gain))-dragged_gain)<.0001,"resize preserves existing band");
+        // The bands are spread again: the selection stays by its frequency.
+        check(std::abs(std::log(std::stod(value(hz))/spread_from))<.45,"selection follows the frequency");
         SendMessageW(window,WM_COMMAND,400,0);
         check(SendMessageW(GetDlgItem(window,100),CB_GETCURSEL,0,0)==last_choice,"undo resize");
         for(int index=last_choice-1;index>=0;--index)select(window,100,index);

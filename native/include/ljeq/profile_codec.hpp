@@ -12,7 +12,7 @@
 namespace ljeq {
 struct ProfileCodec {
     static constexpr std::size_t max_bytes=4096;
-    static constexpr std::array<std::string_view,3> kinds{"LOW","BELL","HIGH"};
+    static constexpr std::array<std::string_view,8> kinds{"LOW","BELL","HIGH","HPF","LPF","NOTCH","HPF24","LPF24"};
     static constexpr std::array<std::string_view,5> modes{"STEREO","MONO","LEFT","RIGHT","SWAP"};
     static bool split(std::string_view text,char delim,std::span<std::string_view> fields,unsigned& count){
         count=0;for(;;){if(count==fields.size())return false;auto pos=text.find(delim);fields[count++]=text.substr(0,pos);if(pos==text.npos)return true;text.remove_prefix(pos+1);}

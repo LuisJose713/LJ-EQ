@@ -29,7 +29,7 @@ inline ToneResult render_tone(const ljeq_settings_v1& base,unsigned rate,ToneCon
         unsigned slot=s.count;
         for(unsigned i=0;i<s.count;++i){
             const auto& b=s.bands[i];
-            if(!b.enabled||b.gain_db!=0)continue;
+            if(!b.enabled||fixed_gain(b.kind)||b.gain_db!=0)continue;
             if(slot==s.count||std::abs(std::log(b.hz/filter.hz))<std::abs(std::log(s.bands[slot].hz/filter.hz)))slot=i;
         }
         if(slot<s.count){s.bands[slot]=filter;return true;}

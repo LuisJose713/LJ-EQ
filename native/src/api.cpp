@@ -39,7 +39,7 @@ bool convert(const ljeq_settings_v1* s,uint32_t rate,ljeq::Prepared& prepared) n
     if(!s||s->abi_version!=LJEQ_ABI_VERSION||s->struct_size!=sizeof(*s)||s->reserved||s->count<5||s->count>LJEQ_MAX_BANDS||s->bypass>1||s->mode>LJEQ_SWAP||s->width>150||s->balance < -100||s->balance>100)return false;
     ljeq::Settings v{};v.count=s->count;v.bypass=s->bypass!=0;v.preamp=s->preamp_db;
     v.stereo={static_cast<ljeq::Channels>(s->mode),s->balance,static_cast<int>(s->width)};
-    for(uint32_t i=0;i<s->count;++i){const auto& b=s->bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1)return false;v.bands[i]={static_cast<ljeq::Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
+    for(uint32_t i=0;i<s->count;++i){const auto& b=s->bands[i];if(b.kind>LJEQ_LAST_FILTER||b.enabled>1)return false;v.bands[i]={static_cast<ljeq::Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
     return ljeq::prepare(v,rate,prepared);
 }
 bool convert_split(uint32_t rate,uint32_t domain,const ljeq_settings_v1* first,const ljeq_settings_v1* second,ljeq::Prepared& out) noexcept {

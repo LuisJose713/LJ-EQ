@@ -15,7 +15,9 @@ bool arrange_bands(HWND hwnd,App& a,unsigned count){
         return b.enabled&&b.gain_db==0&&!ljeq::fixed_gain(b.kind);});
     ljeq::BandSpread report{0,0,true};
     if(flat?!a.model.new_flat_layout(count):!ljeq::spread_bands(a.model,count,&report)){
-        notify_editor(hwnd,a,L"No se pudieron repartir las bandas. La curva no cambi\u00F3",true);
+        notify_editor(hwnd,a,report.insufficient_slots?
+            L"No caben todos los filtros y bandas desactivadas. Elige m\u00E1s bandas. Se conserv\u00F3 la curva":
+            L"No se pudieron repartir las bandas. La curva no cambi\u00F3",true);
         return false;
     }
     a.history.record(before);
@@ -261,17 +263,17 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         auto s=a.model.draft();auto& b=s.bands[a.selected];
         // A second press on the HPF or LPF button changes the slope.
         unsigned kind=LJEQ_NOTCH;
-        if(id==hpf_cmd)kind=b.kind==LJEQ_HPF?LJEQ_HPF24:LJEQ_HPF;
-        else if(id==lpf_cmd)kind=b.kind==LJEQ_LPF?LJEQ_LPF24:LJEQ_LPF;
+        if(id==hpf_cmd)kind=!b.enabled&&ljeq::high_pass(b.kind)?b.kind:b.kind==LJEQ_HPF?LJEQ_HPF24:LJEQ_HPF;
+        else if(id==lpf_cmd)kind=!b.enabled&&ljeq::low_pass(b.kind)?b.kind:b.kind==LJEQ_LPF?LJEQ_LPF24:LJEQ_LPF;
         else if(id>=pass_base&&id<pass_base+4){
             constexpr unsigned kinds[]={LJEQ_HPF,LJEQ_HPF24,LJEQ_LPF,LJEQ_LPF24};
             kind=kinds[id-pass_base];
         }
-        if(b.kind==kind)return true;
+        if(b.kind==kind&&b.enabled)return true;
         const bool cut=kind!=LJEQ_NOTCH;
         const bool was_cut=ljeq::high_pass(b.kind)||ljeq::low_pass(b.kind);
         if(cut&&!was_cut)b.q=ljeq::default_cut_q;
-        else if(!cut)b.q=4;
+        else if(!cut&&b.kind!=kind)b.q=4;
         b.kind=kind;b.enabled=1;
         commit_band_edit(hwnd,a,s,true);redraw();return true;
     }

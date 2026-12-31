@@ -12,6 +12,7 @@ struct BandSpread {
     double error_db=0;      // largest difference with the previous curve
     unsigned anchored=0;    // bands that keep their own frequency
     bool spread=false;      // false: the bands stay and new ones fill the gaps
+    bool insufficient_slots=false;
 };
 // Even places on the logarithmic axis; 31 bands use the ISO third octaves.
 inline double spread_hz(unsigned i,unsigned count) noexcept {
@@ -134,6 +135,7 @@ inline bool anchor(Slots& slots,const ljeq_band_v1& band,bool exact){
 // the even places cannot replace. The caller records the undo step.
 inline bool spread_bands(EditorModel& model,unsigned count,BandSpread* report=nullptr){
     using namespace band_layout;
+    if(report)*report={};
     const auto old=model.draft();
     if(!model.sample_rate()||count<5||count>LJEQ_MAX_BANDS)return false;
     const Grid g(model.sample_rate());
@@ -148,9 +150,13 @@ inline bool spread_bands(EditorModel& model,unsigned count,BandSpread* report=nu
         for(unsigned k=0;k<points;++k)sum[k]+=one[k];
         (fixed_gain(b.kind)?exact:sources).push_back(b);
     }
-    if(exact.size()+4>count)return false;
-    // A band that is off is only worth a place when there is plenty of room.
-    if(resting.size()+exact.size()+sources.size()/2+4>count)resting.clear();
+    // Reserve disabled settings just like cuts and notches. Never trade them
+    // for more fitting slots, even when the requested count is unchanged.
+    const auto reserved=exact.size()+resting.size();
+    if(reserved>count||(reserved==count&&!sources.empty())){
+        if(report)report->insufficient_slots=true;
+        return false;
+    }
 
     const double spacing=count==third_octave.size()?std::cbrt(2.):std::pow(400.,1./(count-1));
     const double matched=1./(2.*std::sinh(std::log(spacing)/2.));
@@ -212,8 +218,18 @@ inline bool spread_bands(EditorModel& model,unsigned count,BandSpread* report=nu
     score=compare(g,target,have);
     BandSpread result{score.worst,0,true};
     for(const auto& s:best)result.anchored+=s.anchored;
+    // With few free slots an approximation may be worse than keeping the
+    // original filters. If they all fit, only redistribute the neutral ones.
+    if(reserved&&reserved+sources.size()<=count&&score.worst>.35){
+        auto slots=place(1.);
+        for(const auto& b:sources)if(!anchor(slots,b,true))return false;
+        std::stable_sort(slots.begin(),slots.end(),[](const Slot& a,const Slot& b){return a.band.hz<b.band.hz;});
+        for(unsigned i=0;i<count;++i)next.bands[i]=slots[i].band;
+        next.preamp_db=old.preamp_db;
+        result={0,static_cast<unsigned>(reserved+sources.size()),true};
+    }
     // More bands must never cost accuracy: keep them and fill the gaps.
-    if(count>old.count&&score.worst>1.){
+    else if(count>old.count&&score.worst>1.){
         if(!model.resize_bands(count))return false;
         next=model.draft();
         std::stable_sort(next.bands,next.bands+count,[](const auto& a,const auto& b){return a.hz<b.hz;});

@@ -393,6 +393,24 @@ void check_band_spread(HWND owner){
     SendMessageW(owner,WM_COMMAND,400,0);
     check(text(hz)==first_hz&&text(gain)==first_gain,"one undo brings the bands back");
 }
+void check_flatten(HWND owner){
+    const auto kind=GetDlgItem(owner,102),gain=GetDlgItem(owner,104),preamp=GetDlgItem(owner,108);
+    const auto original=value(gain),trim=value(preamp);
+    const auto command=[&](UINT id){SendMessageW(owner,WM_COMMAND,id,0);};
+    command(6614); // Notch
+    const auto q=value(GetDlgItem(owner,105));
+    command(111); // Edit > flatten all bands
+    check(value(gain)==L"0"&&value(preamp)==L"0"&&SendMessageW(kind,CB_GETCURSEL,0,0)==LJEQ_NOTCH,
+          "flatten keeps the notch position and resets levels");
+    command(6614); // re-enable the same notch, which must now be off
+    check(value(GetDlgItem(owner,105))==q,"reactivation preserves Q");
+    command(400);
+    check(value(preamp)==L"0"&&value(gain)==L"0","reactivation has its own undo");
+    command(400);
+    check(value(preamp)==trim&&value(gain)==original&&SendMessageW(kind,CB_GETCURSEL,0,0)==LJEQ_NOTCH,
+          "one undo restores the complete static EQ");
+    command(400);
+}
 void check_live_spectrum(HWND owner){
     const auto pump=[](DWORD time){
         const auto end=GetTickCount64()+time;MSG msg{};
@@ -519,6 +537,7 @@ void check_audio_commands(HWND owner){
     // The offline editor exercises actual creation and disposal, without COM.
     check_live_spectrum(owner);
     check_band_spread(owner);
+    check_flatten(owner);
     check_mixer_panel(owner);
 }
 void check_secondary_windows(HWND owner){

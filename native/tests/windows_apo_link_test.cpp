@@ -68,11 +68,19 @@ int main() try {
         check(route.submit(m,p,42,verify,listen),"delta");
         wait([&]{return route.settled()&&read(profile).find("LJDL")!=std::string::npos;},"delta published");
         check(read(profile)==studio_ui::LinkedBinding(m).render(p,listen)&&!route.failed(),"delta text");
+        check(route.needs_restore()&&!route.confirm_plain(),"Delta cannot authorize stopping the monitor");
+        check(route.submit(m,p,43,[](const auto&){return false;})&&!route.confirm_plain()&&route.needs_restore(),
+              "failed restoration leaves the monitor running");
+        check(read(profile)==studio_ui::LinkedBinding(m).render(p,listen),"failed guard preserved the existing file");
+        check(route.submit(m,p,43,verify)&&route.confirm_plain()&&!route.needs_restore()&&read(profile)==content,
+              "restore and read back the plain curve before stopping for the internal signal");
         check(route.submit(m,p,44,verify,{false,3}),"level match");
         wait([&]{return route.settled()&&read(profile)!=content&&read(profile).find("LJDL")==std::string::npos;},"level match published");
         check(read(profile)==studio_ui::LinkedBinding(m).render(p,{false,3}),"level match text");
-        check(route.submit(m,p,46,verify),"plain curve again");
+        check(route.needs_restore()&&route.submit(m,p,46,verify)&&route.confirm_plain(),"remove temporary A/B trim");
         wait([&]{return route.settled()&&read(profile)==content;},"plain curve restored");
+        check(route.submit(m,p,47,verify,{true,2})&&route.submit(m,p,48,verify)&&route.confirm_plain()&&
+              !route.needs_restore()&&read(profile)==content,"last plain write wins over pending Delta plus A/B");
         p.first.bypass=1;
         check(route.submit(m,p,50,verify),"bypass");wait_store();
         check(read(profile).find("Filter ")==std::string::npos,"bypass clears filters");

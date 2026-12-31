@@ -338,12 +338,15 @@ public:
     unsigned last_store_retries(){std::lock_guard lock(mutex);return last_store_retries_;}
     unsigned long long notifications(){std::lock_guard lock(mutex);return notifications_;}
     Diagnostics diagnostics(){std::lock_guard lock(mutex);auto snapshot=diagnostics_;snapshot.notifications=notifications_;return snapshot;}
+    bool wait_applied(std::chrono::milliseconds timeout){
+        std::unique_lock lock(mutex);
+        const bool finished=changed.wait_for(lock,timeout,[&]{return result!=WriteState::pending;});
+        return finished&&result==WriteState::applied;
+    }
     bool neutral(){
         if(!linked_)return true;
         publish(std::string(ljeq::system_profile_header),true);
-        std::unique_lock lock(mutex);
-        const bool finished=changed.wait_for(lock,std::chrono::seconds(3),[&]{return result!=WriteState::pending;});
-        return finished&&result==WriteState::applied;
+        return wait_applied(std::chrono::seconds(3));
     }
 };
 }

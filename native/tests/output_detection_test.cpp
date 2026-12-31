@@ -21,6 +21,7 @@ int main(){
         FollowPlayback follow;
         follow.update(list,0);
         check(list.selected.empty()&&!preferred(list),"startup without outputs");
+        check(!list.isolates_input(L""),"no input attribution without an endpoint");
         list.devices={phones,speakers,buds,screen};
         follow.update(list,1);
         check(list.selected.empty(),"never guess between idle devices");
@@ -30,6 +31,8 @@ int main(){
         list.devices[0].activity=Activity::signal;
         follow.update(list,50);follow.update(list,249);
         check(list.selected==speakers.id,"ignore short notification");
+        check(!list.isolates_input(speakers.id)&&!list.isolates_input(phones.id),
+              "unrelated audio cannot feed IN during selection debounce");
         list.devices[0].activity=Activity::idle;
         follow.update(list,300);
         list.devices[0].activity=Activity::signal;
@@ -37,6 +40,18 @@ int main(){
         check(list.selected==speakers.id,"a new signal must stabilize again");
         follow.update(list,710);
         check(list.selected==phones.id&&list.primary==speakers.id,"follow the per-app route without changing Windows");
+        check(list.isolates_input(phones.id)&&!list.isolates_input(speakers.id),"one USB route is unambiguous");
+        auto mixed=list;
+        for(auto activity:{Activity::signal,Activity::session,Activity::unavailable,Activity::muted}){
+            mixed.devices[1].activity=activity;
+            check(!mixed.isolates_input(phones.id),"another possible stream blocks IN and verification");
+        }
+        mixed.devices[1].muted_idle=true;
+        check(mixed.isolates_input(phones.id),"muted endpoint without a stream is harmless");
+        mixed.partial=true;
+        check(!mixed.isolates_input(phones.id),"incomplete discovery is never sufficient");
+        mixed.partial=false;mixed.devices[1].activity=Activity::idle;
+        check(mixed.isolates_input(phones.id),"isolated input recovers after competing playback stops");
         const auto status=summary(list,list.selected);
         check(status.find(L"Con señal · Monitor de Studio")!=status.npos&&status.find(L"Disponible · Predeterminada")!=status.npos,
               "differentiate the monitor and the default");
@@ -55,6 +70,7 @@ int main(){
         list.devices[2].activity=Activity::signal;
         follow.update(list,4200);follow.update(list,4600);
         check(list.selected==speakers.id,"prefer the default among simultaneous signals");
+        check(!list.isolates_input(speakers.id),"playback preference does not prove the input is isolated");
         list.devices[2].activity=Activity::muted;
         list.devices[0].activity=Activity::idle;
         follow.update(list,4800);

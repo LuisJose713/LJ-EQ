@@ -152,6 +152,7 @@ class DefaultOutput {
     std::atomic<bool> active{false},analysis_enabled{true},default_only{false};
     using Inventory=ljeq::outputs::Inventory;
     std::atomic<std::shared_ptr<const Inventory>> available;
+    std::atomic<ULONGLONG> last_scan{0};
     // Separate from both the WASAPI packet loop and the UI dispatcher.
     // Publish only immutable changes. No COM object crosses apartments.
     void discover(std::stop_token token){
@@ -169,6 +170,7 @@ class DefaultOutput {
                 previous=std::make_shared<const Inventory>(std::move(list));
                 available.store(previous);
             }
+            last_scan.store(now);
             if(WaitForSingleObject(stop.get(),analysis_enabled.load()?200:500)!=WAIT_TIMEOUT)break;
         }
     }
@@ -343,6 +345,10 @@ public:
     void stop(){if(worker.joinable()){worker.request_stop();worker.join();}available.store(nullptr);publish({});}
     void pin_default(bool pinned) noexcept {default_only.store(pinned);}
     std::shared_ptr<const Inventory> outputs()const noexcept{return available.load();}
+    bool fresh_inventory(ULONGLONG now)const noexcept{
+        const auto at=last_scan.load();
+        return at&&now<=at+800;
+    }
     void set_analysis_enabled(bool enabled)noexcept{analysis_enabled.store(enabled,std::memory_order_release);}
     bool running()const noexcept{return active.load(std::memory_order_acquire);}
     DefaultReading read(){std::lock_guard lock(mutex);return latest;}

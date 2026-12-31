@@ -11,6 +11,16 @@ inline constexpr unsigned studio_min_bands=12;
 inline constexpr std::array<double,31> third_octave{
     20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,
     800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000};
+// Keep the layout and filter parameters. A cut or notch ignores gain, so
+// it must be switched off to obtain unity without bypassing the whole EQ.
+inline void flatten_static_eq(ljeq_settings_v1& s) noexcept {
+    for(unsigned i=0;i<s.count;++i){
+        auto& b=s.bands[i];
+        b.gain_db=0;
+        if(fixed_gain(b.kind))b.enabled=0;
+    }
+    s.preamp_db=0;s.bypass=0;s.mode=LJEQ_STEREO;s.width=100;s.balance=0;
+}
 class EditorModel {
     ljeq_settings_v1 desired{},accepted{};
     unsigned rate=0;

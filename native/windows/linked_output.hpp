@@ -72,6 +72,8 @@ class LinkedOutput {
     ljeq::RecoveryBudget retry;
     ULONGLONG next_scan=0;
     bool pending=false,submitted=false,readable=false,installed=false;
+    // Queuing a plain curve does not prove it replaced a temporary one.
+    bool temporary=false,last_plain=false;
     bool hook_ready()const {
         return binding&&link.linked()&&
             (binding->stage==LinkedStage::post_mix||link.supports_pre_mix());
@@ -83,7 +85,7 @@ public:
     bool ready(const DefaultReading& m)const {return matches(m)&&hook_ready();}
     void suspend(){
         if(submitted&&link.linked())link.publish(std::string(ljeq::system_profile_header),true);
-        pending=submitted=false;binding.reset();retry.reset();next_scan=0;
+        temporary=last_plain=pending=submitted=false;binding.reset();retry.reset();next_scan=0;
     }
     bool prepare_native(){
         suspend();
@@ -129,6 +131,16 @@ public:
     }
     // The last write failed or keeps failing: the curve is not reaching Windows.
     bool failed(){return retry.exhausted()||link.state()==ApoLink::WriteState::failed;}
+    bool applied(){return submitted&&link.state()==ApoLink::WriteState::applied;}
+    bool needs_restore(){
+        if(last_plain&&applied())temporary=false;
+        return temporary;
+    }
+    bool confirm_plain(){
+        if(!submitted||!last_plain||!link.wait_applied(std::chrono::milliseconds(1500)))return false;
+        temporary=false;
+        return true;
+    }
     // Wait a moment for the last write, used before the window closes.
     bool settled(){
         const auto state=link.state();
@@ -145,6 +157,8 @@ public:
         }
         link.publish_guarded([dest=*binding,profile,options]{return dest.render(profile,options);},
             [dest=*binding,verify]{return verify(dest);});
+        last_plain=options==ljeq::MonitorOptions{};
+        if(!last_plain)temporary=true;
         submitted=pending=true;
         return true;
     }

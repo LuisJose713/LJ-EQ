@@ -1,9 +1,10 @@
 #pragma once
-#include <ljeq/api.h>
+#include <ljeq/advanced_profile.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 namespace ljeq {
@@ -48,12 +49,12 @@ public:
     unsigned count() const noexcept {return observations;}
     // One pair of spectra taken at about the same time. Silence is ignored.
     bool add(const ljeq_spectrum_v1& input,const ljeq_spectrum_v1& output) noexcept {
-        if(!usable(input)||!usable(output))return false;
+        if(!usable(input)||!usable(output)||input.rate!=output.rate)return false;
         std::array<double,bands> x{},y{};
         measure(input,x);measure(output,y);
         double loud=0;
         for(double v:x)loud=std::max(loud,v);
-        if(loud<1.e-7)return false; // Below about -70 dBFS per bin.
+        if(loud<1.e-7||*std::max_element(y.begin(),y.end())<1.e-12)return false;
         // A plain average at first, then forget old blocks slowly.
         const double weight=std::max(.03,1./(observations+1));
         for(unsigned b=0;b<bands;++b){
@@ -101,6 +102,42 @@ public:
         if(with<=limit&&with<.6*without)return EqEvidence::verified;
         if(without<=limit&&without<.6*with)return EqEvidence::no_effect;
         return EqEvidence::unclear;
+    }
+};
+
+// A verdict belongs to a continuous sequence of comparable measurements.
+// The editor also resets this window on each output or profile submission.
+class LiveEqCheck {
+    EqCheck samples;
+    EqEvidence result=EqEvidence::waiting;
+    std::uint64_t ready_at=0,last_pair=0,input_end=0,output_end=0;
+    unsigned rate=0;
+    bool post_mix=false;
+public:
+    static bool comparable(const AdvancedProfile& p) noexcept {
+        return !p.domain&&!p.first.bypass&&!p.dynamic_enabled()&&AdvancedProfileCodec::neutral(p.first);
+    }
+    EqEvidence evidence() const noexcept {return result;}
+    void reset() noexcept {
+        samples.reset();result=EqEvidence::waiting;
+        ready_at=last_pair=input_end=output_end=0;rate=0;
+    }
+    void update(std::uint64_t now,unsigned hz,bool post,const ljeq_spectrum_v1& in,
+                const ljeq_spectrum_v1& out,std::span<const double> curve) noexcept {
+        if(!hz||in.rate!=hz||out.rate!=hz){reset();return;}
+        if(rate!=hz||post_mix!=post||in.end_frame<input_end||out.end_frame<output_end||
+           (last_pair&&now>last_pair+350)){
+            reset();rate=hz;post_mix=post;
+            ready_at=now+900; // Allow the new profile and both FFTs to settle.
+        }
+        if(now<ready_at){input_end=in.end_frame;output_end=out.end_frame;return;}
+        if(in.end_frame==input_end||out.end_frame==output_end)return;
+        input_end=in.end_frame;output_end=out.end_frame;
+        if(!samples.add(in,out))return;
+        last_pair=now;
+        result=samples.verdict(curve);
+        // A pre-mix tap may already contain the effect.
+        if(result==EqEvidence::no_effect&&!post_mix)result=EqEvidence::unclear;
     }
 };
 }

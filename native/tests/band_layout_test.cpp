@@ -91,6 +91,34 @@ int main(){
             check(holds(m,s.bands[0])&&holds(m,s.bands[6])&&holds(m,s.bands[5]),"cuts, notches and resting bands are kept");
             check(difference(surgery,m)<.6,"surgery: same sound "+std::to_string(difference(surgery,m)));
         }
+        // Nine saved edits, all muted, used to disappear even at the same count.
+        auto bank=start(48000,12);
+        s=bank.draft();
+        for(unsigned i=0;i<9;++i)s.bands[i]={third_octave[i],double(i+1),2.4,.65,LJEQ_BELL,0};
+        s.bands[0].kind=LJEQ_NOTCH;
+        check(bank.edit(s),"muted bank");
+        for(unsigned count:{12u,31u}){
+            auto m=bank;
+            check(spread_bands(m,count)&&difference(bank,m)<1.e-9,"silent edits do not change sound");
+            for(unsigned i=0;i<9;++i)check(holds(m,s.bands[i]),"preserve each muted band");
+        }
+        s.bands[9]={320,0,.71,.85,LJEQ_HPF,1};
+        s.bands[10]={6000,0,.71,.85,LJEQ_LPF24,1};
+        s.bands[11]={910,-8,9,.85,LJEQ_BELL,1};
+        check(bank.edit(s),"full bank");
+        auto full=bank;
+        check(spread_bands(full,12)&&difference(bank,full)<.36,"one active slot remains usable");
+        for(unsigned i=0;i<11;++i)check(holds(full,s.bands[i]),"all reserved slots kept");
+        BandSpread refused{};
+        check(!spread_bands(bank,11,&refused)&&refused.insufficient_slots&&bank.draft().count==12,
+              "refuse to discard the only active gain");
+        auto many=start(48000,31);
+        auto all=many.draft();
+        for(unsigned i=0;i<all.count;++i)all.bands[i].enabled=0;
+        check(many.edit(all)&&spread_bands(many,31),"all muted at the same count");
+        check(!spread_bands(many,12,&refused)&&refused.insufficient_slots&&many.draft().count==31,
+              "refuse to discard muted bands on reduction");
+        for(unsigned i=0;i<31;++i)check(holds(many,all.bands[i]),"rejected reduction is atomic");
         // Without anything to keep it is the even flat layout.
         auto flat=start(48000,12);
         check(spread_bands(flat,18)&&difference(flat,start(48000,18))<1e-9,"flat");

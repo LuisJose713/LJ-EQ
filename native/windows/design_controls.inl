@@ -68,8 +68,8 @@ void update_captions(App& a){
         a.status_text=L"Pico de curva "+signed_text(std::max(0.,a.curve_readout.peak_db-s.preamp_db))+L" dB";
     // Only a measured result is added here; "sin verificar" stays in Audio.
     if(!a.delta&&!a.solo&&!s.bypass&&!a.session.running()&&curve_reaches_audio(a)){
-        if(a.eq_evidence==ljeq::EqEvidence::verified)a.status_text+=L" \u00B7 EQ verificado";
-        else if(a.eq_evidence==ljeq::EqEvidence::no_effect)a.status_text+=L" \u00B7 EQ sin efecto";
+        if(a.eq_check.evidence()==ljeq::EqEvidence::verified)a.status_text+=L" \u00B7 EQ verificado";
+        else if(a.eq_check.evidence()==ljeq::EqEvidence::no_effect)a.status_text+=L" \u00B7 EQ sin efecto";
     }
 
     a.device_name=a.session.running()?L"Prueba interna (PCM)":output_label(a);

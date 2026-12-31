@@ -14,6 +14,7 @@ struct Device {
     Kind kind=Kind::unknown;
     Connection connection=Connection::other;
     Activity activity=Activity::unavailable;
+    bool muted_idle=false;
     bool operator==(const Device&) const=default;
 };
 struct Inventory {
@@ -23,6 +24,17 @@ struct Inventory {
     const Device* find(std::wstring_view id) const noexcept {
         if(!id.empty())for(const auto& d:devices)if(d.id==id)return &d;
         return nullptr;
+    }
+    // Process loopback spans render endpoints. While playback selection is
+    // settling or another output may contribute, it cannot represent this IN.
+    bool isolates_input(std::wstring_view id) const noexcept {
+        if(partial||selected!=id||!find(id))return false;
+        for(const auto& d:devices){
+            if(d.id==id||d.activity==Activity::idle)continue;
+            if(d.activity==Activity::muted&&d.muted_idle)continue;
+            return false;
+        }
+        return true;
     }
     bool operator==(const Inventory&) const=default;
 };

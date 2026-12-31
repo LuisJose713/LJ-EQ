@@ -67,6 +67,19 @@ void storage_and_export(){
     const auto text=ljeq::system_profile(s,48000,2,device);
     check(occurrences(text," ON HPQ ")==3&&occurrences(text," ON LPQ ")==3&&occurrences(text," ON NO ")==1,
           "one section per 12 dB, two per 24 dB");
+    s.preamp_db=-7;s.width=128;s.balance=-10;s.bypass=1;
+    s.bands[5].gain_db=6;s.bands[5].enabled=1;
+    ljeq::flatten_static_eq(s);
+    check(!s.bypass&&s.preamp_db==0&&s.width==100&&s.balance==0&&s.bands[5].enabled,"flat global controls");
+    for(unsigned i=0;i<5;++i)
+        check(!s.bands[i].enabled&&s.bands[i].kind==kinds[i]&&s.bands[i].hz==back.bands[i].hz&&
+              s.bands[i].q==back.bands[i].q,"flatten keeps cut and notch parameters");
+    ljeq::EditorModel model;
+    std::array<double,601> curve{};
+    check(model.bind(48000,s)&&model.curve(curve),"flatten response");
+    for(double gain:curve)check(std::abs(gain)<1.e-9,"static EQ is flat from 20 Hz to 20 kHz");
+    const auto cleared=ljeq::system_profile(s,48000,2,device);
+    check(!cleared.empty()&&cleared.find("Filter ")==cleared.npos,"external profile is flat too");
 }
 void listening(){
     ljeq::AdvancedProfile profile{};profile.first=flat();profile.first.preamp_db=-6;profile.first.bands[2].gain_db=4;
@@ -120,6 +133,52 @@ void verification(){
     check_audio.reset();
     for(unsigned i=0;i<ljeq::EqCheck::required;++i)check_audio.add(*out,*in);
     check(check_audio.verdict(curve)==ljeq::EqEvidence::unclear,"an unrelated difference proves nothing");
+
+    ljeq::AdvancedProfile profile{};profile.first=settings;
+    using Live=ljeq::LiveEqCheck;
+    using Verdict=ljeq::EqEvidence;
+    check(Live::comparable(profile),"plain stereo is comparable");
+    profile.domain=LJEQ_EQ_LR;
+    check(!Live::comparable(profile),"identical visible bands on split channels cannot inherit verification");
+    profile.domain=0;profile.first.balance=10;
+    check(!Live::comparable(profile),"balance changes the signal");
+    profile.first.balance=0;profile.first.bypass=1;
+    check(!Live::comparable(profile),"bypass invalidates verification");
+    profile.first.bypass=0;profile.dynamic[0]=ljeq::default_dynamic_band();profile.dynamic[0].enabled=1;
+    check(!Live::comparable(profile),"dynamic EQ invalidates a static comparison");
+
+    Live live;
+    std::uint64_t now=100;
+    auto feed=[&](ljeq_spectrum_v1& output,unsigned iterations,bool post=true){
+        for(unsigned i=0;i<iterations;++i){
+            now+=50;in->end_frame+=2400;output.end_frame+=2400;
+            live.update(now,48000,post,*in,output,curve);
+        }
+        return live.evidence();
+    };
+    check(feed(*out,18)==Verdict::waiting,"wait for the new curve before accumulating evidence");
+    check(feed(*out,ljeq::EqCheck::required-1)==Verdict::waiting,"settling samples do not count");
+    check(feed(*out,1)==Verdict::verified,"live verification needs the full window");
+    now+=400;
+    live.update(now,48000,true,*in,*out,curve);
+    check(live.evidence()==Verdict::waiting,"a frozen spectrum expires");
+    check(feed(*out,60)==Verdict::verified,"fresh pairs can verify again");
+    live.update(now,96000,true,*in,*out,curve);
+    check(live.evidence()==Verdict::waiting,"old FFTs are invalid at a new mix rate");
+    check(feed(*out,60)==Verdict::verified,"fresh sequence");
+    check(feed(*out,1,false)==Verdict::waiting,"same endpoint with a different stage");
+    live.reset();
+    check(feed(*same,60,false)==Verdict::unclear,"pre-mix equality is inconclusive");
+    live.reset();
+    check(feed(*same,60)==Verdict::no_effect,"post-mix evidence");
+    live.reset(); // an edit, unavailable input, competing endpoint or route loss
+    check(live.evidence()==Verdict::waiting&&feed(*same,40)==Verdict::waiting,"reset drops verdict and history");
+    check(feed(*same,20)==Verdict::no_effect,"collect a new verdict");
+    in->end_frame=0;
+    check(feed(*same,1)==Verdict::waiting,"capture restart invalidates the previous window");
+    check(feed(*same,60)==Verdict::no_effect,"fresh audio after restart");
+    silence->end_frame=same->end_frame;
+    check(feed(*silence,10)==Verdict::waiting,"silent output cannot keep a verdict alive");
 }
 }
 int main(){

@@ -625,12 +625,8 @@ struct App : ModeEdits {
     // Sound before the system effects, for the IN meter and the audio check.
     studio_ui::InputMonitor input;
     ljeq::StudioSession::Reading input_reading{};
-    ljeq::EqCheck eq_check;
-    ljeq::EqEvidence eq_evidence=ljeq::EqEvidence::waiting;
-    ljeq_settings_v1 eq_checked{};
-    std::string eq_checked_guid;
-    ULONGLONG eq_check_from=0;
-    uint64_t eq_seen_input=0,eq_seen_output=0;
+    ljeq::LiveEqCheck eq_check;
+    ULONGLONG input_ready_at=0;
     bool route_applies=false,eq_warned=false;
     // Temporary listening aids. Never saved with a profile.
     bool delta=false,auto_gain=true;
@@ -1444,7 +1440,7 @@ bool curve_reaches_audio(const App& a){
 const wchar_t* eq_check_label(const App& a){
     if(!curve_reaches_audio(a))return L"Solo medición";
     if(a.delta)return L"Sin verificar (Delta)";
-    switch(a.eq_evidence){
+    switch(a.eq_check.evidence()){
     case ljeq::EqEvidence::verified:return L"EQ verificado en la salida";
     case ljeq::EqEvidence::no_effect:return L"La salida no muestra el EQ";
     case ljeq::EqEvidence::flat_curve:return L"Sin verificar: curva casi plana";
@@ -1485,8 +1481,9 @@ const wchar_t* delta_blocker(App& a){
     if(current.channels!=2)return L"\u0394 Delta necesita una salida estéreo";
     return nullptr;
 }
-void submit_system_profile(App& a){
+void submit_system_profile(App& a,bool plain=false){
     if(!a.system_dirty)return;
+    a.eq_check.reset();
     if(!a.native_lab){
         if(!a.background_services||!a.session_ready||a.session.running()||!a.monitor.running())return;
         const auto current=a.monitor.read();
@@ -1497,7 +1494,7 @@ void submit_system_profile(App& a){
             const auto path=studio_ui::device_profile_path(a.session_path,current.guid);
             if(!path.empty()&&!a.auto_device_gate.resolved(path))return;
         }
-        const auto options=listening_options(a);
+        const auto options=plain?ljeq::MonitorOptions{}:listening_options(a);
         if(a.linked.submit(current,advanced(a),GetTickCount64(),
            [monitor=&a.monitor](const studio_ui::LinkedBinding& binding){return binding.recheck(*monitor);},options)){
             a.system_dirty=false;
@@ -1560,13 +1557,19 @@ void cancel_audio_probe(App& a){
     a.system_dirty=true;submit_system_profile(a);
 }
 // Delta and the level match are listening aids. Leave the plain curve behind.
-void restore_monitoring(App& a){
-    a.delta=false;a.auto_gain=false;
-    if(a.native_lab||a.sent_options==ljeq::MonitorOptions{})return;
-    a.system_dirty=true;
-    submit_system_profile(a);
-    const auto until=GetTickCount64()+1500;
-    while(!a.linked.settled()&&GetTickCount64()<until)Sleep(10);
+bool restore_monitoring(App& a){
+    if(!a.native_lab&&a.linked.needs_restore()){
+        // Keep the live binding available to the writer through its final
+        // guard and readback. Preserve the user's Auto Gain preference.
+        a.system_dirty=true;
+        submit_system_profile(a,true);
+        if(a.system_dirty||!a.linked.confirm_plain()){
+            a.system_dirty=true;
+            return false;
+        }
+    }
+    a.delta=false;
+    return true;
 }
 void publish_editor_change(App& a,HWND typing){
     // A manual filter edit commits the visible curve. Never undo a user's
@@ -2530,6 +2533,11 @@ bool pause_default(HWND hwnd,App& a){
         return false;
     }
     cancel_audio_probe(a);cancel_solo(a);
+    if(!restore_monitoring(a)){
+        notify_editor(hwnd,a,L"No se pudo restaurar la curva en Equalizer APO. Prueba cancelada",true);
+        return false;
+    }
+    a.eq_check.reset();a.input.stop();a.input_reading={};
     clear_spectrum_hold(hwnd,a);a.monitor.stop();a.reading={};a.output_guid.clear();a.output_id.clear();return true;
 }
 std::wstring output_summary(const App& a,std::wstring_view monitored){
@@ -2730,34 +2738,17 @@ void automatic_device_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,U
 }
 // Compare the sound before and after Windows with the curve on screen.
 void update_eq_check(HWND hwnd,App& a,const studio_ui::DefaultReading& m,ULONGLONG now){
-    a.input_reading=a.input.read();
-    const auto& s=a.model.draft();
-    const bool changed=m.guid!=a.eq_checked_guid||s.count!=a.eq_checked.count||s.bypass!=a.eq_checked.bypass||
-        s.mode!=a.eq_checked.mode||s.width!=a.eq_checked.width||s.preamp_db!=a.eq_checked.preamp_db||
-        !std::equal(s.bands,s.bands+s.count,a.eq_checked.bands,[](const ljeq_band_v1& x,const ljeq_band_v1& y){
-            return x.hz==y.hz&&x.gain_db==y.gain_db&&x.q==y.q&&x.slope==y.slope&&x.kind==y.kind&&x.enabled==y.enabled;});
-    if(changed){
-        if(m.guid!=a.eq_checked_guid)a.eq_warned=false;
-        a.eq_checked=s;a.eq_checked_guid=m.guid;a.eq_check.reset();
-        a.eq_check_from=now+900; // Windows needs a moment to load the new curve.
-        a.eq_evidence=ljeq::EqEvidence::waiting;
-    }
-    // Only a plain, linked stereo curve has a single expected response.
-    const bool comparable=a.route_applies&&!a.delta&&!a.solo&&!a.dragging&&!a.system_dirty&&!a.domain&&
-        !s.bypass&&s.mode==LJEQ_STEREO&&s.width==100&&a.curve_valid&&now>=a.eq_check_from&&
-        a.input_reading.running&&m.audio.running&&a.input_reading.analysis.spectrum_status==LJEQ_OK&&
-        m.audio.analysis.spectrum_status==LJEQ_OK;
-    if(!comparable)return;
-    if(a.input_reading.analysis.spectra==a.eq_seen_input||m.audio.analysis.spectra==a.eq_seen_output)return;
-    a.eq_seen_input=a.input_reading.analysis.spectra;a.eq_seen_output=m.audio.analysis.spectra;
-    if(!a.eq_check.add(a.input_reading.analysis.spectrum,m.audio.analysis.spectrum))return;
-    auto evidence=a.eq_check.verdict(std::span<const double>(a.cached_curve).first(a.curve_count));
-    // With effects installed before mixing, the input capture may already carry
-    // them, so an equal signal proves nothing there.
-    if(evidence==ljeq::EqEvidence::no_effect&&m.external!=studio_ui::LinkedStage::post_mix)
-        evidence=ljeq::EqEvidence::unclear;
-    if(evidence==a.eq_evidence)return;
-    a.eq_evidence=evidence;
+    const auto previous=a.eq_check.evidence();
+    const bool comparable=a.route_applies&&!a.system_dirty&&a.linked.applied()&&
+        !a.delta&&!a.solo&&!a.audio_probe&&!a.dragging&&a.curve_valid&&m.channels==2&&
+        ljeq::LiveEqCheck::comparable(advanced(a))&&a.input_reading.running&&m.audio.running&&
+        a.input_reading.analysis.spectrum_status==LJEQ_OK&&m.audio.analysis.spectrum_status==LJEQ_OK;
+    if(!comparable)a.eq_check.reset();
+    else a.eq_check.update(now,m.rate,m.external==studio_ui::LinkedStage::post_mix,
+            a.input_reading.analysis.spectrum,m.audio.analysis.spectrum,
+            std::span<const double>(a.cached_curve).first(a.curve_count));
+    const auto evidence=a.eq_check.evidence();
+    if(evidence==previous)return;
     if(evidence==ljeq::EqEvidence::verified)a.eq_warned=false;
     // Warn once per output or route, not after every edit.
     if(evidence==ljeq::EqEvidence::no_effect&&!a.eq_warned){
@@ -2771,13 +2762,13 @@ void monitor_tick(HWND hwnd,App& a){
     const bool audio_busy=a.session.running()||!IsWindowEnabled(a.test);
     const auto now=GetTickCount64();
     if(now<a.startup_deadline)return;
-    if(audio_busy){a.auto_device_gate.suspend();a.input.stop();a.input_reading={};return;}
+    if(audio_busy){a.auto_device_gate.suspend();a.input.stop();a.input_reading={};a.eq_check.reset();return;}
     if(a.solo&&(now>=a.solo_deadline||a.solo_slot!=a.selected))cancel_solo(a);
     if(a.audio_probe&&now>=a.probe_deadline)cancel_audio_probe(a);
     if(!a.monitor.running()){
         a.auto_device_gate.suspend();
         a.linked.suspend();
-        a.input.stop();a.input_reading={};a.route_applies=false;a.delta=false;
+        a.input.stop();a.input_reading={};a.eq_check.reset();a.route_applies=false;a.delta=false;
         // Drop stale meter and spectrum readings during a monitor retry, even without a GUID.
         if(a.reading.running||a.spectrum_display||a.frozen_spectrum||a.display_rate||!a.display_output.empty()){
             clear_spectrum_hold(hwnd,a);a.reading={};a.display_rate=0;a.display_output.clear();
@@ -2817,7 +2808,7 @@ void monitor_tick(HWND hwnd,App& a){
     if(!a.native_lab&&a.linked.observe(m,now))a.system_dirty=true;
     {
         const bool applies=!a.native_lab&&a.linked.ready(m)&&!a.linked.failed();
-        if(applies!=a.route_applies){a.route_applies=applies;a.eq_check.reset();a.eq_evidence=ljeq::EqEvidence::waiting;
+        if(applies!=a.route_applies){a.route_applies=applies;a.eq_check.reset();
             a.eq_warned=false;a.level_dirty=true;refresh_view(hwnd);}
         if(a.delta&&delta_blocker(a)){
             a.delta=false;a.system_dirty=true;
@@ -2866,6 +2857,7 @@ void monitor_tick(HWND hwnd,App& a){
     visual_changed|=std::wcscmp(previous_monitor_label,a.monitor_label)!=0;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels){
         visual_changed=true;
+        a.eq_check.reset();a.eq_warned=false;a.input_ready_at=now+300;
         // Do not carry drag coordinates or a selected-band edit across a
         // device/format rebind. Any already accepted settings remain intact.
         if(a.dragging){a.dragging=false;if(GetCapture()==hwnd)ReleaseCapture();}
@@ -2913,7 +2905,7 @@ void monitor_tick(HWND hwnd,App& a){
         const auto& curve=a.model.draft();
         const bool can_solo=a.solo||(base&&a.selected<curve.count&&curve.bands[a.selected].enabled);
         if((IsWindowEnabled(a.solo_button)!=FALSE)!=can_solo)EnableWindow(a.solo_button,can_solo);
-        a.input.stop();a.input_reading={};
+        a.input.stop();a.input_reading={};a.eq_check.reset();
         if(a.minimized)return; // CAPX control stays active without loopback or repaint.
         publish_reading(a,m.audio);
         std::wstring status=L"APO propio · "+m.name;
@@ -2940,8 +2932,17 @@ void monitor_tick(HWND hwnd,App& a){
     automatic_device_tick(hwnd,a,m,now);
     submit_system_profile(a);
     // The input capture only runs while its meter and check can be seen.
-    if(!a.minimized&&!m.cable&&m.status==S_OK&&!m.id.empty())a.input.keep(m.rate,now);
-    else{a.input.stop();a.input_reading={};}
+    const bool had_input=a.input_reading.running;
+    if(!a.minimized&&!m.cable&&m.status==S_OK&&!m.id.empty()){
+        a.input.keep(m.rate,now);
+        // Discard global loopback while other endpoints may be contributing.
+        // Let old packets and the preceding FFT drain before showing IN again.
+        if(!outputs||!a.monitor.fresh_inventory(now)||!outputs->isolates_input(m.id))
+            a.input_ready_at=now+300;
+        if(now>=a.input_ready_at)a.input_reading=a.input.read();
+        else a.input_reading={};
+    }else{a.input.stop();a.input_reading={};a.eq_check.reset();}
+    visual_changed|=had_input!=a.input_reading.running;
     if(a.minimized)return; // No visual analysis or repaint while minimized.
     update_eq_check(hwnd,a,m,now);
     publish_reading(a,m.audio);
@@ -3031,7 +3032,6 @@ void stop_signal(HWND hwnd,App& a,const wchar_t* message){
 void toggle_signal(HWND hwnd,App& a){
     if(a.session.running()){stop_signal(hwnd,a,L"Prueba detenida | Sin audio activo");return;}
     if(!pause_default(hwnd,a))return;
-    if(a.delta){a.delta=false;a.system_dirty=true;submit_system_profile(a);}
     if(a.session.start(test_rate,2,test_frames,advanced(a))!=LJEQ_OK){
         SetWindowTextW(a.status,L"No se pudo iniciar la prueba DSP");start_default(a);return;
     }
@@ -3337,6 +3337,7 @@ __declspec(noinline) LRESULT editor_size(HWND hwnd,App* a,WPARAM wp){
             a->monitor.set_analysis_enabled(!minimized);
             if(a->background_services)SetTimer(hwnd,system_timer,minimized?250:50,nullptr);
             if(minimized){
+                a->eq_check.reset();a->input_reading={};
                 static const ljeq::StudioSession::Reading empty{};
                 a->reading=empty;clear_spectrum_hold(hwnd,*a);
                 a->main_canvas.release_surface();a->control_canvas.release_surface();
@@ -4417,8 +4418,7 @@ __declspec(noinline) LRESULT editor_command(HWND hwnd,App* a,WPARAM wp,LPARAM lp
                    L"Se restablecerá el EQ estático a estéreo enlazado, con todas las ganancias y preamp a 0 dB. "
                    L"El volumen puede subir: bájalo antes de continuar. La EQ dinámica se conserva.",
                    L"Restablecer",L"Cancelar",true)!=IDYES)return 0;
-            for(unsigned i=0;i<settings.count;++i)settings.bands[i].gain_db=0;
-            settings.preamp_db=0;settings.bypass=0;settings.mode=LJEQ_STEREO;settings.width=100;settings.balance=0;
+            ljeq::flatten_static_eq(settings);
             const auto before=snapshot(*a);
             if(a->model.edit(settings)){
                 a->domain=0;a->active=0;a->other=settings;a->other_selected=a->selected;

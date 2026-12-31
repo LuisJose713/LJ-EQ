@@ -123,9 +123,14 @@ struct Probe {
 #endif
     }
     Activity sample(){
+        data.muted_idle=false;
         BOOL silent=FALSE;float level=0;
         if(volume&&((volume->GetMute(&silent)==S_OK&&silent)||
-           (volume->GetMasterVolumeLevelScalar(&level)==S_OK&&level==0)))return Activity::muted;
+           (volume->GetMasterVolumeLevelScalar(&level)==S_OK&&level==0))){
+            // Endpoint mute alone does not rule out pre-volume audio.
+            data.muted_idle=session_activity(true)==Activity::idle;
+            return Activity::muted;
+        }
 #if defined(_MSC_VER) || defined(__IAudioMeterInformation_INTERFACE_DEFINED__)
         if(meter){
             float peak=0;
@@ -133,8 +138,12 @@ struct Probe {
                 return peak>0.00001f?Activity::signal:Activity::idle;
         }
 #endif
+        return session_activity(false);
+    }
+    Activity session_activity(bool include_muted){
         // Fallback for devices/SDKs without a peak meter. An open session
         // is not proof of a signal. Ignore Studio's own loopback client.
+        BOOL silent=FALSE;float level=0;
         if(!tried_sessions){open(device.Get(),sessions);tried_sessions=true;}
         ComPtr<IAudioSessionEnumerator> list;
         int n=0;
@@ -145,10 +154,13 @@ struct Probe {
             ComPtr<IAudioSessionControl2> control;
             ComPtr<ISimpleAudioVolume> session_volume;
             AudioSessionState state{};DWORD pid=0;
-            if(list->GetSession(i,base.GetAddressOf())!=S_OK||!base||
-               base->GetState(&state)!=S_OK||state!=AudioSessionStateActive||
-               FAILED(base.As(&control))||FAILED(control->GetProcessId(&pid))||
-               pid==GetCurrentProcessId()||control->IsSystemSoundsSession()==S_OK)continue;
+            if(list->GetSession(i,base.GetAddressOf())!=S_OK||!base||base->GetState(&state)!=S_OK)
+                return Activity::unavailable;
+            if(state!=AudioSessionStateActive)continue;
+            if(FAILED(base.As(&control))||FAILED(control->GetProcessId(&pid)))return Activity::unavailable;
+            if(pid==GetCurrentProcessId())continue;
+            if(include_muted)return Activity::session;
+            if(control->IsSystemSoundsSession()==S_OK)continue;
             if(SUCCEEDED(base.As(&session_volume))&&
                ((session_volume->GetMute(&silent)==S_OK&&silent)||
                 (session_volume->GetMasterVolume(&level)==S_OK&&level==0)))continue;

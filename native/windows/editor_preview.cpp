@@ -2116,7 +2116,7 @@ void publish_reading(App& a,const ljeq::StudioSession::Reading& next){
     }
     if(!a.spectrum_display||now>=a.next_spectrum_sample){
         a.spectrum_display=next;
-        if(!a.frozen_spectrum)a.input_trace_valid=a.input_trace&&a.workspace_view.spectrum&&!a.show_phase&&a.input_reading.running&&
+        if(!a.frozen_spectrum)a.input_trace_valid=a.input_trace&&a.workspace_view.spectrum&&a.input_reading.running&&
             a.input_reading.analysis.spectrum.rate==next.analysis.spectrum.rate&&
             project_analyzer(a,a.input_reading,a.input_levels);
         if(a.peak_hold&&a.workspace_view.spectrum&&!a.show_phase&&!a.frozen_spectrum)
@@ -3009,7 +3009,9 @@ void monitor_tick(HWND hwnd,App& a){
     }
     // The input capture only runs while its meter and check can be seen.
     const bool had_input=a.input_reading.running;
-    const bool need_spectrum=(a.input_trace&&a.workspace_view.spectrum&&!a.show_phase&&!a.frozen_spectrum)||
+    const bool live_trace=a.input_trace&&a.workspace_view.spectrum&&!a.frozen_spectrum&&
+        !studio(hwnd).graphic&&!studio(hwnd).minimal();
+    const bool need_spectrum=live_trace||
         (a.route_applies&&m.channels==2&&!a.delta&&!a.solo&&!a.audio_probe);
     const bool need_input=a.workspace_view.meters||need_spectrum||
         (a.auto_gain&&a.compare_slot&&!a.measured&&(a.route_applies||a.native_lab));
@@ -4614,8 +4616,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     app.startup_deadline=0;
     app.monitor.set_analysis_enabled(!login_start);
     app.session_path=session_path;app.background_services=background_services;app.shortcuts=load_shortcuts(session_path);app.preferences=load_preferences(session_path);
-    // Remember the preference even in a direct trial. The eligibility check
-    // suppresses lookup until Studio returns to its normal monitoring mode.
+    // Both routes use the same validated device and listening-mode identity.
     app.auto_device_profiles=background_services&&studio_ui::automatic_device_preference(session_path);
     app.uniform_bands=load_uniform_bands(session_path);app.hifi_workspace.set_uniform_bands(app.uniform_bands);
     app.workspace_view=load_workspace_view(session_path);

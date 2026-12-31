@@ -3,6 +3,7 @@
 #include <array>
 #include <ljeq/api.h>
 #include <cmath>
+#include <span>
 namespace ljeq {
 // Shared drawing/hit-test coordinates. Gain nodes represent band gain, not
 // the combined curve. Frequency is logarithmic; screen y increases downwards.
@@ -36,6 +37,48 @@ struct GraphGeometry {
         return std::clamp(hi-(hi-lo)*((py-top)/(bottom-top)),-LJEQ_MAX_BAND_GAIN_DB,LJEQ_MAX_BAND_GAIN_DB);
     }
 };
+struct BandPoint { double x,y; };
+// Keep the preferred placement if it is clear. Otherwise use the closest
+// free row above or below the handle. Only the readout moves, never the EQ.
+inline double readout_top(const GraphGeometry& plot,std::span<const BandPoint> points,
+        double y,double left,double width,double height,double radius,std::span<const double> curve={}) noexcept {
+    const double low=plot.top+3,high=std::max(low,plot.bottom-height-3);
+    const double gap=radius+3;
+    const bool prefer_below=y-plot.top<(plot.bottom-plot.top)*.14;
+    const auto find=[&](bool below){
+        double pos=below?y+24:y-24-height;
+        // Each shift clears at least one marker for the rest of this scan.
+        for(std::size_t pass=0;pass<points.size()&&pos>=low&&pos<=high;++pass){
+            const double previous=pos;
+            for(const auto& p:points){
+                if(p.x+gap<=left||p.x-gap>=left+width||p.y+gap<=pos||p.y-gap>=pos+height)continue;
+                pos=below?p.y+gap:p.y-gap-height;
+            }
+            if(pos==previous)break;
+        }
+        return pos;
+    };
+    const double first=find(prefer_below),other=find(!prefer_below);
+    const bool fits=first>=low&&first<=high;
+    if(other>=low&&other<=high){
+        if(!fits)return other;
+        // Compare only the portion of the already computed response under
+        // the label. Prefer a clear line, then the nearer of the two rows.
+        if(curve.size()>1&&plot.valid()){
+            const auto index=[&](double x){
+                return std::clamp((x-plot.left)/(plot.right-plot.left),0.,1.)*(curve.size()-1);
+            };
+            const auto [lo,hi]=std::minmax_element(curve.begin()+std::size_t(index(left-4)),
+                curve.begin()+std::size_t(std::ceil(index(left+width+4)))+1);
+            const double top=plot.response_y(*hi)-4,bottom=plot.response_y(*lo)+4;
+            const auto clear=[&](double pos){return pos+height<=top||pos>=bottom;};
+            if(clear(first)!=clear(other))return clear(first)?first:other;
+        }
+        if(std::abs(other+height*.5-y)<std::abs(first+height*.5-y))return other;
+    }
+    if(fits)return first;
+    return std::clamp(prefer_below?y+24:y-24-height,low,high);
+}
 // Horizontal graph edits are fine adjustments. Reserve the selected halo
 // (13 DIPs), the next marker (5 DIPs) and room for both outlines. Derive
 // neighbours from actual frequencies, including disabled and unsorted slots.

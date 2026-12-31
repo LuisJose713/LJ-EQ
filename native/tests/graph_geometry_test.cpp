@@ -86,8 +86,25 @@ void check_zoomed_drag(){
         check(drag.move(g,x,y,b)&&std::abs(b.gain_db-gain)<1.e-10);
     }
 }
+void check_readout(){
+    GraphGeometry plot{10,15,1090,685};
+    constexpr std::array<BandPoint,4> dense{{{590,356},{634,346},{675,331},{718,322}}};
+    const auto above=readout_top(plot,dense,356,461,258,27,11);
+    check(above>=plot.top&&above+27<=322-14||above>=356+24);
+    const std::array<double,5> attenuated{-5,-5,-5,-5,-5};
+    const auto clear_line=readout_top(plot,dense,356,461,258,27,11,attenuated);
+    check(clear_line+27<=322-14);
+    const auto clear=readout_top(plot,dense,356,100,258,27,11);
+    check(clear==356-24-27);
+    check(readout_top(plot,dense,20,461,258,27,11)==44);
+    check(readout_top(plot,dense,680,461,258,27,11)==629);
+    constexpr std::array<BandPoint,4> both{{{500,310},{510,290},{520,395},{495,360}}};
+    const double top=readout_top(plot,both,360,400,220,27,11);
+    for(auto p:both)check(top+27<=p.y-14||top>=p.y+14);
+}
 int main(){
     check_drag();
+    check_readout();
     check_zoomed_drag();
     for(auto g:{GraphGeometry{65,83,1000,400},GraphGeometry{65,83,700,287},GraphGeometry{0,0,2000,900}}){
         check(g.valid());

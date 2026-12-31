@@ -600,10 +600,15 @@ struct Scene {
         const auto& s=a.model.draft();
         // The markers shrink when there are many for the width of the graph.
         const double room=std::clamp(r.w/std::max(1u,s.count)*.42,6.5,11.);
+        std::array<ljeq::BandPoint,LJEQ_MAX_BANDS> points{};
+        for(unsigned i=0;i<s.count;++i){
+            const auto& band=s.bands[i];
+            points[i]={plot.node_x(band.hz),plot.node_y(ljeq::node_db(band))};
+        }
         const auto draw=[&](unsigned i){
             const auto& b=s.bands[i];
             const bool selected=i==a.selected;
-            const double x=plot.node_x(b.hz),y=plot.node_y(ljeq::node_db(b));
+            const auto [x,y]=points[i];
             const double radius=selected?std::min(15.,room+4):room;
             const Rgba color=band_color(i);
             const Rgba edge=!b.enabled?t.off:selected?(t.solid_curve?t.acc_hi:t.text):t.solid_curve&&a.uniform_bands?t.acc.alpha(.75f):color;
@@ -629,12 +634,14 @@ struct Scene {
         swprintf_s(text,L"%ls Hz \u00B7 %ls dB \u00B7 Q %.2f",short_hz(b.hz).c_str(),signed_text(b.gain_db).c_str(),b.q);
         if(!ljeq::uses_q(b.kind))swprintf_s(text,L"%ls Hz \u00B7 %ls dB \u00B7 S %.2f",short_hz(b.hz).c_str(),signed_text(b.gain_db).c_str(),b.slope);
         if(ljeq::fixed_gain(b.kind))swprintf_s(text,L"%ls Hz \u00B7 %ls \u00B7 Q %.2f",short_hz(b.hz).c_str(),filter_caption(b.kind).c_str(),b.q);
+        if(locked_band(a,a.selected))wcscat_s(text,L" · Bloqueada");
         const double w=g.measure(text,mono(12))+26,h=27;
-        const double x=plot.node_x(b.hz),y=plot.node_y(ljeq::node_db(b));
-        const double nx=(x-r.x)/r.w,ny=(y-r.y)/r.h;
+        const auto [x,y]=points[a.selected];
+        const double nx=(x-r.x)/r.w;
         double left=nx<.09?x-12:nx>.90?x+12-w:x-w/2;
         left=std::clamp(left,r.x+4,std::max(r.x+4,r.right()-w-4));
-        double top=ny<.14?y+24:y-24-h;
+        const double top=ljeq::readout_top(plot,std::span(points).first(s.count),y,left,w,h,room,
+            std::span(a.cached_curve).first(a.curve_count));
         const DRect box{left,top,w,h};
         g.glow(box.cx(),box.cy()+8,8,26,t.shadow.alpha(t.shadow_alpha*.5f));
         g.fill_round(box,14,t.pop);

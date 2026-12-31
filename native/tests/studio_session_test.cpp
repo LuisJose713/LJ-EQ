@@ -1,4 +1,7 @@
 #include <ljeq/studio_session.hpp>
+#include <ljeq/input_analysis.hpp>
+#include <memory>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <iostream>
@@ -38,5 +41,42 @@ int main(){
     for(unsigned i=0;i<10;++i)check(session.process(x,y,4800).status==LJEQ_OK);
     check(x==y);
     session.stop();
+    s.preamp_db=0;
+    check(session.start(48000,2,4800,s)==LJEQ_OK);
+    for(unsigned i=0;i<4800;++i)x[2*i]=x[2*i+1]=(i%4<2?.84f:-.84f);
+    check(session.process(x,y,4800).status==LJEQ_OK);
+    std::fill(x.begin(),x.end(),0.f);
+    for(int i=0;i<3;++i)check(session.process(x,y,4800).status==LJEQ_OK);
+    r=session.read();
+    check(r.valid_peak()&&r.true_peak>1.16f&&r.true_peak<1.28f&&r.meter.audio.audio.peak_l==0);
+    session.reset_peak();
+    check(session.process(x,y,4800).status==LJEQ_OK&&session.read().true_peak==0);
+    r.analysis.loudness_status=LJEQ_OK;r.analysis.loudness.flags=LJEQ_LOUD_I_READY|LJEQ_LOUD_M_READY|LJEQ_LOUD_LOSS;
+    check(!r.loudness_ready(LJEQ_LOUD_I_READY)&&r.loudness_ready(LJEQ_LOUD_M_READY));
+    session.stop();
+    const auto input=std::make_unique<InputAnalysis>();
+    check(input->start(48000));
+    std::vector<float> block(960);
+    for(unsigned i=0;i<480;++i)block[2*i]=float(.5*std::sin(2*std::numbers::pi*64*i/2048));
+    input->push(block,false);
+    check(input->read().meter.audio.audio.peak_l==.5f&&input->read().analysis.spectra==0);
+    for(unsigned n=0;n<5;++n)input->push(block,true);
+    const auto& measured=input->read();
+    check(measured.analysis.spectra==1&&measured.analysis.spectrum.end_frame==2880&&measured.analysis.spectrum.bins==1025);
+    check(std::abs(measured.analysis.spectrum.left[64]-.5)<.0001&&measured.analysis.spectrum.right[64]==0);
+    check(input->read().analysis.spectra==1&&!input->read().valid_peak()&&!input->read().analysis.loudness_updates);
+    input->push(block,true,true);check(input->read().analysis.spectrum_status==LJEQ_BUSY);
+    input->push(block,false);check(input->read().analysis.spectra==1);
+    // Fixed work, no hardware timing threshold. 10 s at 48 kHz in 10 ms packets.
+    for(const bool trace:{false,true}){
+        const auto begin=std::chrono::steady_clock::now();
+        for(unsigned n=0;n<1000;++n){
+            input->push(block,trace);
+            if(n%5==4)check(input->read().running);
+        }
+        const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+        std::cout<<"IN 48 kHz / 10 s, FFT "<<trace<<": "<<ms<<" ms, "<<input->read().analysis.spectra-1<<" new spectra\n";
+    }
+    check(input->read().analysis.spectra==201);
     std::cout<<"OK: offline session, 192000 PCM frames, actual LUFS, live preamp, stop/restart\n";
 }

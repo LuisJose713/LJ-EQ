@@ -43,16 +43,18 @@ void update_captions(App& a){
     // Level of the reference against the current curve.
     if(a.level_dirty){
     a.level_dirty=false;
-    a.level_matched=a.auto_gain;a.level_text=a.auto_gain?L"Igualado 0.0 dB":L"Auto Gain off";
+    a.level_matched=false;a.level_text=a.auto_gain?L"Auto Gain":L"Auto Gain off";
     if(a.compare_slot){
         ljeq::ABLevel report{};
         if(ab_levels(a,report)){
             const double gap=report.b_db-report.a_db,cut=match_cut(a,report);
-            // "Igualado" only when the attenuation was really sent to Windows.
-            const bool sent=a.auto_gain&&std::abs(a.sent_options.match_db-cut)<.05&&(cut==0||a.route_applies);
-            a.level_matched=std::abs(gap)<.05||sent;
-            a.level_text=!a.level_matched?L"B \u2212 A "+signed_text(gap)+L" dB":
-                cut>0?L"Igualado "+signed_text(-cut)+L" dB":std::wstring(L"Igualado 0.0 dB");
+            const bool measured=a.measured&&same_comparison(a);
+            const bool sent=a.auto_gain&&curve_reaches_audio(a)&&!a.session.running()&&
+                std::abs(a.sent_options.match_db-cut)<.05&&
+                (a.match_confirmed||(a.native_lab&&cut==0&&!a.native_listen_revision));
+            a.level_matched=sent&&std::abs(gap)<=24.05;
+            a.level_text=!a.level_matched?L"B − A "+signed_text(gap)+L" dB":
+                (measured?L"LUFS ":L"Est. ")+signed_text(-cut)+L" dB";
         }else{a.level_matched=false;a.level_text=L"Sin igualar";}
     }
     }
@@ -96,7 +98,9 @@ void update_meters(App& a){
         const double peak=ljeq::console_meter_linear(i==2?m.peak_r:m.peak_l,true).db;
         if(peak>=a.hold_db[i]||now-a.hold_at[i]>1500){a.hold_db[i]=peak;a.hold_at[i]=now;}
     }
-    if(available&&(m.peak_l>=1.f||m.peak_r>=1.f||m.clip_blocks>a.clip_blocks_seen))a.clip_latched=true;
+    if(available&&m.frames!=a.clip_reset_frame&&(m.peak_l>=1.f||m.peak_r>=1.f||m.clip_blocks>a.clip_blocks_seen||
+       (a.reading.valid_peak()&&a.reading.true_peak>=1.f)))a.clip_latched=true;
+    if(available&&m.frames!=a.clip_reset_frame)a.clip_reset_frame=0;
     a.clip_blocks_seen=available?m.clip_blocks:0;
 }
 
@@ -580,8 +584,9 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         with(entry(L"Guardar referencia A",store_a_cmd),shortcut_text(a,store_a_cmd));
         items.push_back(entry(L"A/B \u00B7 Estimar compensaci\u00F3n de nivel",ab_level_cmd,false,a.compare_slot.has_value()));
         items.push_back(divider_entry());
-        items.push_back(entry(L"Banda a 0 dB",zero_band_cmd));
-        items.push_back(entry(L"Aplanar todas las bandas",flat_id));
+        items.push_back(entry(L"Bloquear banda",lock_band_cmd,locked_band(a,a.selected),!a.solo&&!a.audio_probe));
+        items.push_back(entry(L"Banda a 0 dB",zero_band_cmd,false,!locked_band(a,a.selected)));
+        items.push_back(entry(L"Aplanar todas las bandas",flat_id,false,!a.locks[0]&&!a.locks[1]));
         auto bands=entry(L"N\u00FAmero de bandas",0);
         for(unsigned n:band_choices)bands.children.push_back(entry((std::to_wstring(n)+L" bandas").c_str(),band_count_base+n,s.count==n));
         items.push_back(std::move(bands));
@@ -593,6 +598,8 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         items.push_back(entry(L"Faders",view_graphic,a.graphic));
         items.push_back(divider_entry());
         items.push_back(entry(L"Analizador",view_spectrum_cmd,a.workspace_view.spectrum));
+        items.push_back(entry(L"Espectro IN / OUT",input_trace_cmd,a.input_trace));
+        items.push_back(entry(L"True Peak y LUFS",pro_meter_cmd,a.pro_meter));
         items.push_back(entry(L"Curvas por banda",band_curves_cmd,a.band_curves));
         with(entry(L"Fase",phase_id,a.show_phase),shortcut_text(a,phase_id));
         if(studio_ui::current_theme!=studio_ui::Theme::consola)

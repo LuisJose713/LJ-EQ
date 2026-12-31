@@ -11,21 +11,25 @@ bool arrange_bands(HWND hwnd,App& a,unsigned count){
     const auto& s=before.settings;
     if(a.selected>=s.count)return false;
     const double centre=s.bands[a.selected].hz;
-    const bool flat=std::all_of(s.bands,s.bands+s.count,[](const auto& b){
+    const bool flat=!a.locks[a.active]&&std::all_of(s.bands,s.bands+s.count,[](const auto& b){
         return b.enabled&&b.gain_db==0&&!ljeq::fixed_gain(b.kind);});
     ljeq::BandSpread report{0,0,true};
-    if(flat?!a.model.new_flat_layout(count):!ljeq::spread_bands(a.model,count,&report)){
+    if(flat?!a.model.new_flat_layout(count):!ljeq::spread_bands(a.model,count,&report,a.locks[a.active])){
         notify_editor(hwnd,a,report.insufficient_slots?
-            L"No caben todos los filtros y bandas desactivadas. Elige m\u00E1s bandas. Se conserv\u00F3 la curva":
+            L"No caben todos los filtros y bandas protegidas. Elige m\u00E1s bandas. Se conserv\u00F3 la curva":
             L"No se pudieron repartir las bandas. La curva no cambi\u00F3",true);
         return false;
     }
     a.history.record(before);
+    a.locks[a.active]=report.locked;
     // Stay on the band closest to the one that was being edited.
     const auto& now=a.model.draft();
     a.selected=0;
     for(unsigned i=1;i<now.count;++i)
         if(std::abs(std::log(now.bands[i].hz/centre))<std::abs(std::log(now.bands[a.selected].hz/centre)))a.selected=i;
+    if(before.locks[before.active]&(1u<<before.selected))for(unsigned i=0;i<now.count;++i){
+        if(locked_band(a,i)&&ljeq::identical_band(now.bands[i],s.bands[before.selected])){a.selected=i;break;}
+    }
     a.active_preset=0;a.saved_name.clear();refresh(hwnd,a);
     std::wstring text=std::to_wstring(count)+L" bandas";
     if(!report.spread)text+=L". La curva no cambi\u00F3; las nuevas ocupan los huecos";
@@ -124,6 +128,7 @@ void open_node_menu(HWND hwnd,App& a,unsigned band,POINT screen){
     a.selected=band;fields(a);refresh_view(hwnd);update_view(hwnd,a);
     const auto& b=a.model.draft().bands[band];
     std::vector<studio_ui::popup::Item> items;
+    items.push_back(entry(L"Bloquear banda",lock_band_cmd,locked_band(a,band)));
     items.push_back(entry(b.enabled?L"Desactivar":L"Activar",enable_id));
     items.push_back(entry(L"Solo",solo_id,a.solo,IsWindowEnabled(a.solo_button)!=FALSE||a.solo));
     items.push_back(divider_entry());
@@ -139,6 +144,7 @@ void open_node_menu(HWND hwnd,App& a,unsigned band,POINT screen){
     items.push_back(entry(L"Ganancia a 0 dB",zero_band_cmd,false,!ljeq::fixed_gain(b.kind)));
     items.push_back(entry(ljeq::fixed_gain(b.kind)?(b.kind==LJEQ_NOTCH?L"Q a 4.00":L"Q a 0.71"):
         b.kind==LJEQ_BELL?L"Q a 1.00":L"Pendiente a 1.00",unit_q_cmd));
+    if(locked_band(a,band))for(auto& item:items)if(item.command!=lock_band_cmd&&item.command!=solo_id)item.enabled=false;
     studio_ui::popup::Style style;style.scale=popup_scale(hwnd,a);style.width=224;style.row=26;
     style.title=L"Banda "+std::to_wstring(band+1)+L" \u00B7 "+short_hz(b.hz)+L" Hz";
     const UINT command=studio_ui::popup::track(hwnd,items,style,{screen.x+LONG(14*style.scale),screen.y});
@@ -211,6 +217,14 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
     const auto relayout=[&]{layout(hwnd,a);refresh_view(hwnd);};
     const auto say=[&](const wchar_t* text){notify_editor(hwnd,a,text);};
     const bool on_a=a.editing_a||!a.compare_slot;
+    if(id==lock_band_cmd){
+        if(a.dragging||a.audio_probe||a.solo||a.selected>=a.model.draft().count)return true;
+        a.history.record(snapshot(a));
+        a.locks[a.active]^=1u<<a.selected;
+        fields(a);update_history_buttons(a);queue_session(hwnd,a);redraw();
+        say(locked_band(a,a.selected)?L"Banda bloqueada":L"Banda desbloqueada");
+        return true;
+    }
     if(id==listening_picker_cmd){
         RECT r{};GetWindowRect(a.listening_picker,&r);
         studio_ui::popup::Style style;style.scale=popup_scale(hwnd,a);style.width=264;style.title=L"MODO DE ESCUCHA";
@@ -245,16 +259,16 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         say(on_a?L"Curva A copiada en B":L"Curva B copiada en A");redraw();return true;
     }
     if(id==level_cmd){
-        a.auto_gain=!a.auto_gain;a.level_dirty=true;a.system_dirty=true;submit_system_profile(a);
+        a.auto_gain=!a.auto_gain;clear_comparison(a);request_listening(a);
         if(!a.auto_gain)say(L"Auto Gain desactivado: A y B suenan a su nivel real");
-        else if(curve_reaches_audio(a)&&!a.native_lab&&!a.session.running())
+        else if(curve_reaches_audio(a)&&!a.session.running())
             say(L"Auto Gain activado: al comparar se baja el lado m\u00E1s fuerte");
-        else say(L"Auto Gain necesita la ruta de Equalizer APO en esta salida");
+        else say(L"Auto Gain requiere una salida vinculada o el APO propio compatible");
         redraw();return true;
     }
     if(id==delta_cmd){
         if(!a.delta){if(const auto* why=delta_blocker(a)){say(why);return true;}}
-        a.delta=!a.delta;a.system_dirty=true;submit_system_profile(a);
+        a.delta=!a.delta;request_listening(a);
         say(a.delta?L"\u0394 Delta: solo se oye lo que cambia el ecualizador":L"\u0394 Delta desactivado: sonido completo");
         redraw();return true;
     }
@@ -288,7 +302,19 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         relayout();return true;
     }
     if(id>=range_base&&id<range_base+4){a.graph_range=id-range_base;a.curve_valid=false;redraw();return true;}
-    if(id==clip_reset_cmd){a.clip_latched=false;redraw();return true;}
+    if(id==pro_meter_cmd){a.pro_meter=!a.pro_meter;redraw();return true;}
+    if(id==input_trace_cmd){
+        a.input_trace=!a.input_trace;a.input_trace_valid=false;a.next_spectrum_sample=0;
+        if(a.input_trace&&!a.workspace_view.spectrum)SendMessageW(hwnd,WM_COMMAND,view_spectrum_cmd,0);
+        if(a.input_trace)say(L"IN en color de acento y OUT relleno. IN requiere una sola salida con señal");
+        redraw();return true;
+    }
+    if(id==clip_reset_cmd){
+        a.monitor.reset_peak();a.session.reset_peak();a.reading.true_peak=0;
+        a.clip_reset_frame=a.reading.meter.audio.audio.frames;
+        a.clip_blocks_seen=a.reading.meter.audio.audio.clip_blocks;
+        a.clip_latched=false;redraw();return true;
+    }
     if(id==export_cmd){export_coefficients(hwnd,a);return true;}
     if(id==revert_cmd){
         if(a.last_preset&&a.preset){

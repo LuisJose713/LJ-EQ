@@ -147,9 +147,7 @@ double target_db(unsigned kind,double f){
 }
 constexpr unsigned analyzer_points=241;
 // The analyzer of the design: 3 dB/oct tilt and fractional-octave smoothing.
-bool analyzer_target(const App& a,std::array<double,analyzer_points>& out){
-    if(!a.workspace_view.spectrum||(!a.frozen_spectrum&&!a.spectrum_display))return false;
-    const auto& r=a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display;
+bool project_analyzer(const App& a,const ljeq::StudioSession::Reading& r,std::array<double,analyzer_points>& out){
     if(!r.running||r.analysis.spectrum_status!=LJEQ_OK||!ljeq::analysis::valid(r.analysis.spectrum))return false;
     std::array<double,analyzer_points> raw{};
     ljeq::analysis::project(r.analysis.spectrum,analyzer_points,[&](unsigned k,double hz,double magnitude){
@@ -164,6 +162,10 @@ bool analyzer_target(const App& a,std::array<double,analyzer_points>& out){
         out[i]=sum/n;
     }
     return true;
+}
+bool analyzer_target(const App& a,std::array<double,analyzer_points>& out){
+    if(!a.workspace_view.spectrum||(!a.frozen_spectrum&&!a.spectrum_display))return false;
+    return project_analyzer(a,a.frozen_spectrum?*a.frozen_spectrum:*a.spectrum_display,out);
 }
 // What the graph draws: the moving copy while it is animated.
 bool analyzer_levels(const App& a,std::array<double,analyzer_points>& out){
@@ -470,6 +472,10 @@ struct Scene {
             const auto shape=g.polyline(p,true);
             const auto fill=g.linear(0,r.y,0,r.bottom(),{{0.f,t.spec.alpha(.34f)},{.3f,t.spec.alpha(.34f)},{1.f,t.spec.alpha(.02f)}});
             g.area(shape.Get(),fill.Get());
+            if(a.input_trace&&a.input_trace_valid){
+                const auto input=g.polyline(trace(a.input_levels.data(),analyzer_points,SY),false);
+                g.stroke(input.Get(),t.acc.alpha(.88f),1.25);
+            }
             if(a.envelope_valid){
                 const auto line=g.polyline(trace(a.envelope.data(),analyzer_points,SY),false);
                 g.stroke(line.Get(),t.spec_line.alpha(.6f),1.);
@@ -947,12 +953,21 @@ struct Scene {
         const std::wstring crest=peak.valid&&rms.valid&&std::isfinite(peak.db-rms.db)?[&]{wchar_t out[32]{};swprintf_s(out,L"%.1f dB",peak.db-rms.db);return std::wstring(out);}():L"\u2014";
         std::wstring corr=L"\u2014";
         if(available&&std::isfinite(m.correlation))corr=signed_text(m.correlation,2);
-        const std::wstring values[]={value(peak.valid,peak.db),value(rms.valid,rms.db),crest,corr};
-        static constexpr const wchar_t* names[]={L"Pico",L"RMS",L"Cresta",L"Correl."};
+        std::wstring values[]={value(peak.valid,peak.db),value(rms.valid,rms.db),crest,corr};
+        const wchar_t* names[]={L"Pico",L"RMS",L"Cresta",L"Correl."};
+        if(a.pro_meter){
+            const auto& r=a.reading;const auto& l=r.analysis.loudness;
+            names[0]=L"TP dBTP";names[1]=L"LUFS M";names[2]=L"LUFS S";names[3]=L"LUFS I";
+            values[0]=value(r.valid_peak(),r.true_peak>0?20.*std::log10(r.true_peak):-INFINITY);
+            values[1]=value(r.loudness_ready(LJEQ_LOUD_M_READY),l.momentary);
+            values[2]=value(r.loudness_ready(LJEQ_LOUD_S_READY),l.short_term);
+            values[3]=value(r.loudness_ready(LJEQ_LOUD_I_READY),l.integrated);
+        }
         for(unsigned i=0;i<4;++i){
             const double y=area.y+11+19.*i;
             g.text(names[i],{area.x,y,80,16},mono(12),t.mut);
-            g.text(values[i].c_str(),{area.x+95.6,y,60,16},mono(12),t.text);
+            const bool over=a.pro_meter&&!i&&a.reading.valid_peak()&&a.reading.true_peak>=1;
+            g.text(values[i].c_str(),{area.x+95.6,y,60,16},mono(12),over?t.bad:t.text);
         }
         g.fill({area.x,area.y+93.2,area.w,1},ink(.08f));
     }

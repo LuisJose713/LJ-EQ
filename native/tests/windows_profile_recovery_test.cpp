@@ -3,7 +3,10 @@
 #include <iostream>
 #include <stdexcept>
 using namespace studio_ui;
-void check(bool ok){if(!ok)throw std::runtime_error("profile recovery regression");}
+#include <source_location>
+void check(bool ok,const std::source_location& where=std::source_location::current()){
+    if(!ok){std::cerr<<"Profile recovery regression at line "<<where.line()<<std::endl;throw std::runtime_error("profile recovery regression");}
+}
 int main(){
     wchar_t root[MAX_PATH]{},name[MAX_PATH]{};
     check(GetTempPathW(MAX_PATH,root)&&GetTempFileNameW(root,L"LJQ",0,name));
@@ -112,6 +115,28 @@ int main(){
     check(save_profile_protected(stereo_path,stereo2,48000));
     check(read_profile_bytes(profile_backup(stereo_path),raw)&&raw==stereo1);
     check(read_profile_bytes(stereo_path,raw)&&raw==stereo2);
+    {
+        const auto session=dir/L"drag-checkpoint.ljeq";
+        const auto pending=checkpoint_path(session);
+        ljeq::AdvancedProfile draft{},restored{};draft.first=b;draft.locks[0]=8;
+        check(save_profile_protected(session,first,48000));
+        check(checkpoint_session(session,draft,48000));
+        check(recover_session(session,48000,restored)==Recovery::backup&&restored.locks[0]==8&&restored.first.bands[3].gain_db==24);
+        check(recover_advanced_profile(session,48000,restored)==Recovery::primary&&!restored.has_locks());
+        draft.first.bands[3].gain_db=-4;
+        check(checkpoint_session(session,draft,48000)&&recover_session(session,48000,restored)==Recovery::backup&&restored.first.bands[3].gain_db==-4);
+        check(save_profile_protected(session,second,48000));
+        check(recover_session(session,48000,restored)==Recovery::primary&&restored.first.bands[3].gain_db==24);
+        discard_checkpoint(session);check(!std::filesystem::exists(pending));
+        check(save_profile(pending,"foreign")&&!checkpoint_session(session,draft,48000));
+        discard_checkpoint(session);std::string intact;
+        check(read_profile_bytes(pending,intact)&&intact=="foreign"&&recover_session(session,48000,restored)==Recovery::primary);
+        const auto fresh=dir/L"drag-checkpoint.ljeq.voice";
+        check(checkpoint_session(fresh,draft,48000)&&recover_session(fresh,48000,restored)==Recovery::backup);
+        std::string corrupt;check(read_profile_bytes(checkpoint_path(fresh),corrupt));
+        corrupt[corrupt.size()/2]^=1;check(save_profile(checkpoint_path(fresh),corrupt));
+        check(recover_session(fresh,48000,restored)==Recovery::missing);
+    }
     // Exact case-insensitive GUID identity, no name collisions or path traversal.
     const auto d1=device_profile_path(path,"{ABCDEF01-1234-5678-9ABC-DEF012345678}");
     const auto d2=device_profile_path(path,"{ABCDEF02-1234-5678-9ABC-DEF012345678}");
@@ -126,6 +151,19 @@ int main(){
     // Automatic lookup is read-only, including when using a backup.
     constexpr std::string_view g1="{abcdef01-1234-5678-9abc-def012345678}",g2="{abcdef02-1234-5678-9abc-def012345678}";
     constexpr std::string_view missing_guid="{abcdef03-1234-5678-9abc-def012345678}";
+    check(device_profile_path(path,g2,0)==d2&&device_profile_path(path,g2,4).empty());
+    ljeq::AdvancedProfile per_mode{};
+    for(unsigned mode=1;mode<4;++mode){
+        const auto file=device_profile_path(path,g2,mode);
+        check(file!=d2&&file!=device_profile_path(path,g1,mode));
+        check(read_automatic_device_profile(path,g2,48000,2,per_mode,mode)==Recovery::missing);
+        per_mode.first=a;per_mode.first.bands[3].gain_db=-double(mode);per_mode.locks[0]=1u<<mode;
+        check(save_profile_protected(file,ljeq::AdvancedProfileCodec::encode_for_storage(per_mode,48000),48000));
+    }
+    for(unsigned mode=1;mode<4;++mode){
+        check(read_automatic_device_profile(path,g2,48000,2,per_mode,mode)==Recovery::primary);
+        check(per_mode.first.bands[3].gain_db==-double(mode)&&per_mode.locks[0]==(1u<<mode));
+    }
     const auto before_automatic=count_files();
     ljeq::AdvancedProfile automatic{};
     check(read_automatic_device_profile(path,g2,48000,2,automatic)==Recovery::primary&&automatic.first.bands[3].gain_db==24);

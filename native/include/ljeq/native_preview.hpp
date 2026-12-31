@@ -5,7 +5,9 @@ namespace ljeq::wire {
 // Volatile commands are never valid persisted profiles. The full endpoint,
 // confirmed revision, format and request age bind them to a single audition.
 // No clock calls or packet decoding in the render callback.
-enum class PreviewAction : uint32_t { cancel, tone, solo };
+// For listen actions the parameter word is attenuation in 0.01 dB units.
+// Older receivers reject unknown actions without changing the saved curve.
+enum class PreviewAction : uint32_t { cancel, tone, solo, delta, match };
 struct PreviewRequest {
     uint64_t sequence=0,issued_ms=0;
     unsigned rate=0,channels=0;
@@ -19,6 +21,8 @@ struct PreviewRequest {
           case PreviewAction::cancel:return !slot;
           case PreviewAction::tone:return !slot&&!curve.bypass&&valid(curve);
           case PreviewAction::solo:return slot<LJEQ_MAX_BANDS;
+          case PreviewAction::delta:return channels==2&&slot<=2400;
+          case PreviewAction::match:return channels==2&&slot>0&&slot<=2400;
           default:return false;
         }
     }

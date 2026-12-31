@@ -397,6 +397,14 @@ void check_flatten(HWND owner){
     const auto kind=GetDlgItem(owner,102),gain=GetDlgItem(owner,104),preamp=GetDlgItem(owner,108);
     const auto original=value(gain),trim=value(preamp);
     const auto command=[&](UINT id){SendMessageW(owner,WM_COMMAND,id,0);};
+    const auto initial=SendMessageW(kind,CB_GETCURSEL,0,0);
+    command(6762); // Lock the selected band.
+    command(6614);command(111);
+    check(!IsWindowEnabled(gain)&&value(gain)==original&&value(preamp)==trim&&
+          SendMessageW(kind,CB_GETCURSEL,0,0)==initial,"lock blocks filter changes and flatten");
+    command(400);
+    check(IsWindowEnabled(kind)&&value(gain)==original,"undo lock without changing audio");
+    command(6760);command(6760); // Optional metering, same layout.
     command(6614); // Notch
     const auto q=value(GetDlgItem(owner,105));
     command(111); // Edit > flatten all bands

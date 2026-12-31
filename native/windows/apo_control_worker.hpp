@@ -196,15 +196,26 @@ public:
         }else if(curve){
             temp.action=wire::PreviewAction::tone;temp.curve=*curve;
         }
+        return queue_preview(temp);
+    }
+    bool listen(uint64_t base,unsigned rate,unsigned channels,bool delta,unsigned hundredths){
+        wire::PreviewRequest temp{base,GetTickCount64(),rate,channels};
+        temp.action=delta?wire::PreviewAction::delta:hundredths?wire::PreviewAction::match:wire::PreviewAction::cancel;
+        temp.slot=hundredths;
+        return queue_preview(temp);
+    }
+private:
+    bool queue_preview(const wire::PreviewRequest& temp){
         if(!temp.valid_at(temp.issued_ms))return false;
         {
             std::lock_guard lock(mutex);
-            if(stopping||!latest.running||!base||base!=latest.revision||latest.requested!=latest.stored||
+            if(stopping||!latest.running||!temp.sequence||temp.sequence!=latest.revision||latest.requested!=latest.stored||
                latest.advanced_requested!=latest.advanced_stored)return false;
             preview_mailbox=temp;latest.preview_status=E_PENDING;
         }
         wake.notify_one();return true;
     }
+public:
     // Admit advanced writes only after all static edits are confirmed. Block
     // new static submissions until this transaction ends. No UI COM calls,
     // no latency changes on a running stream. Stored does not mean applied.

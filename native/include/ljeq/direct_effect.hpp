@@ -14,6 +14,7 @@ int32_t ljeq_reset_resident(ljeq_engine*,uint32_t,const ljeq_settings_v1*,const 
 #include <ljeq/playback_headroom.hpp>
 #include <ljeq/spatial_room.hpp>
 int32_t ljeq_preview_native(ljeq_engine*,const ljeq_settings_v1*,uint64_t,double) noexcept;
+int32_t ljeq_monitor_native(ljeq_engine*,uint64_t,bool,unsigned) noexcept;
 int32_t ljeq_solo_native(ljeq_engine*,const ljeq_settings_v1&,uint64_t,unsigned) noexcept;
 int32_t ljeq_bind_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,bool,double,ljeq::RoomMix) noexcept;
 int32_t ljeq_submit_native_playback(ljeq_engine*,const ljeq_playback_v1&,uint64_t,double,ljeq::RoomMix) noexcept;
@@ -96,8 +97,12 @@ public:
            !last.bands[slot].enabled)return LJEQ_INVALID;
         return ljeq_solo_native(engine,last,base,slot);
     }
+    int32_t monitor_native(uint64_t base,bool delta,unsigned hundredths) noexcept {
+        if(!native_mode||last_revision!=base||last.bypass||(last_domain&&last_second.bypass))return LJEQ_INVALID;
+        return ljeq_monitor_native(engine,base,delta,hundredths);
+    }
     int32_t preview_native(const ljeq_settings_v1* curve,uint64_t base) noexcept {
-        if(!native_mode||last_domain||last.bypass||last_revision!=base)return LJEQ_INVALID;
+        if(!native_mode||(curve&&last_domain)||last.bypass||last_revision!=base)return LJEQ_INVALID;
         if(curve&&(curve->mode!=last.mode||curve->balance!=last.balance||curve->width!=last.width))
             return LJEQ_INVALID;
         return ljeq_preview_native(engine,curve,base,curve?playback_attenuation(*curve,nullptr,rate):0.);

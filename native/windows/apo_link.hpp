@@ -270,6 +270,14 @@ public:
         if(!neutral())return false;
         return read_regular(directory/filename,profile)&&profile==ljeq::system_profile_header;
     }
+    // A comment in the managed file survives an abnormal exit. Its contents
+    // are never executed or copied into the replacement profile.
+    static constexpr std::string_view monitor_marker="# LJ-EQ Studio temporary listening v1\r\n";
+    bool interrupted_monitoring()const {
+        std::string previous;
+        return linked_&&read_regular(directory/filename,previous)&&
+            previous.starts_with(ljeq::system_profile_header)&&previous.ends_with(monitor_marker);
+    }
     bool installed()const {std::error_code ec;return !directory.empty()&&std::filesystem::is_regular_file(directory/L"config.txt",ec);}
     const std::filesystem::path& config_path()const noexcept{return directory;}
     bool linked()const noexcept{return linked_;}

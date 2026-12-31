@@ -60,6 +60,8 @@ struct Prepared {
     double rate=0; Stereo stereo{}; std::uint64_t revision=0;
     EqDomain domain=EqDomain::linked;
     std::array<Coeff,max_stages> second{};std::size_t second_count=0;double second_gain=1;
+    // Volatile post-effect monitoring. Never included in a saved profile.
+    double listen_gain=1,dry_gain=0;
     bool valid_domain(std::size_t channels)const noexcept {
         return domain==EqDomain::linked||((domain==EqDomain::independent||domain==EqDomain::mid_side)&&channels==2&&second_count>=5&&second_count<=max_stages);
     }
@@ -306,6 +308,7 @@ public:
             // An equivalent revision needs one real PCM block, not another
             // fade. Dynamic changes still need the complete 20 ms interval.
             if(!dynamic_change&&p.gain==current.p.gain&&p.stereo==current.p.stereo&&
+               p.listen_gain==current.p.listen_gain&&p.dry_gain==current.p.dry_gain&&
                (p.domain==EqDomain::linked||p.second_gain==current.p.second_gain)){
                 current.p.revision=p.revision;
                 return true;
@@ -356,6 +359,21 @@ public:
             for(double& sample:routed)if(!std::isfinite(sample)){sample=0;over=true;}
             if(channels==1)routed[1]=0;
             else if(spatial)spatial->process_pair(routed[0],routed[1],mix_target,!replay_pending);
+#if defined(LJEQ_STATIC_API)
+            // Both paths still have the same clock here, before any limiter
+            // lookahead. Fade the subtraction and the level trim together.
+            if(combined_profile){
+                double wet=current.p.listen_gain,dry=current.p.dry_gain;
+                if(fading){
+                    wet+=mix*(next.p.listen_gain-wet);
+                    dry+=mix*(next.p.dry_gain-dry);
+                }
+                if(wet!=1||dry!=0){
+                    routed[0]=routed[0]*wet-l*dry;
+                    routed[1]=routed[1]*wet-r*dry;
+                }
+            }
+#endif
             if(use_guard)guard.process(routed[0],routed[1]);
             else if(use_lookahead)lookahead.process(routed[0],routed[1]);
             else limiter.process(routed[0],routed[1]);

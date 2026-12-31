@@ -536,7 +536,15 @@ bool system_test(GetFactory get){
         // The first default low shelf rejects this 1 kHz test tone.
         for(unsigned block=0;block<60;++block)rt->APOProcess(1,inputs,1,outputs);
         for(const auto sample:y)if(!std::isfinite(sample)||std::abs(sample)>.008f)return false;
-        audition.action=ljeq::wire::PreviewAction::cancel;audition.issued_ms=GetTickCount64();
+        audition.action=ljeq::wire::PreviewAction::delta;audition.issued_ms=GetTickCount64();
+        if(write_preview_property(temp.Get(),primary_wire,audition)!=S_OK)return false;
+        notify->HandleNotification(&n);
+        for(unsigned block=0;block<60;++block)rt->APOProcess(1,inputs,1,outputs);
+        for(const auto sample:y)if(!std::isfinite(sample)||std::abs(sample)>.00001f)return false;
+        audition.action=ljeq::wire::PreviewAction::match;audition.slot=300;audition.issued_ms=GetTickCount64();
+        if(write_preview_property(temp.Get(),primary_wire,audition)!=S_OK)return false;
+        notify->HandleNotification(&n);ok=measure(-12,-12)&&ok;
+        audition.action=ljeq::wire::PreviewAction::cancel;audition.slot=0;audition.issued_ms=GetTickCount64();
         if(write_preview_property(temp.Get(),primary_wire,audition)!=S_OK)return false;
         notify->HandleNotification(&n);ok=measure(-9,-9)&&ok;
         p.propertyStore=store.Get();p.propertyKey=profile_key;p.propertyStoreType=original_type;

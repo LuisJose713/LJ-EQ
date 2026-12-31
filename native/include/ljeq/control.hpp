@@ -65,7 +65,12 @@ struct PlaybackControl {
     RoomMix room{};
     // Temporary linked EQ has its own mailbox. Never let an audition replace
     // an unconsumed persistent edit. Restore from prepared filters on expiry.
-    struct Preview { Prepared filters{}; unsigned frames=0; };
+    struct Preview {
+        Prepared filters{};
+        unsigned frames=0;
+        bool listen=false,delta=false;
+        double attenuation=1;
+    };
     LatestSnapshot<Preview> preview;
     Preview audition{};
     Prepared saved{};
@@ -162,6 +167,13 @@ public:
             else if(!engine.transitioning()){
                 auto& temp=playback->audition;
                 if(playback->preview.pop(temp)&&temp.filters.revision==playback->saved.revision){
+                    if(temp.listen){
+                        temp.filters=playback->saved;
+                        const double common=temp.filters.domain==EqDomain::linked?temp.filters.gain:
+                            std::max(temp.filters.gain,temp.filters.second_gain);
+                        temp.filters.listen_gain=temp.attenuation;
+                        temp.filters.dry_gain=temp.delta?common*temp.attenuation:0.;
+                    }
                     if(!temp.frames)playback->remaining=0;
                     else if(begin_edit(temp.filters)){
                         playback->remaining=temp.frames;

@@ -33,6 +33,7 @@ struct LinkedBinding {
             auto plain=options;plain.delta=false;
             text=ljeq::monitored_profile(profile,rate,channels,guid,where,trim,plain);
         }
+        if(!text.empty()&&options!=ljeq::MonitorOptions{})text+=ApoLink::monitor_marker;
         return text;
     }
 };
@@ -74,6 +75,7 @@ class LinkedOutput {
     bool pending=false,submitted=false,readable=false,installed=false;
     // Queuing a plain curve does not prove it replaced a temporary one.
     bool temporary=false,last_plain=false;
+    bool interrupted=false,repeat=false;
     bool hook_ready()const {
         return binding&&link.linked()&&
             (binding->stage==LinkedStage::post_mix||link.supports_pre_mix());
@@ -85,7 +87,7 @@ public:
     bool ready(const DefaultReading& m)const {return matches(m)&&hook_ready();}
     void suspend(){
         if(submitted&&link.linked())link.publish(std::string(ljeq::system_profile_header),true);
-        temporary=last_plain=pending=submitted=false;binding.reset();retry.reset();next_scan=0;
+        interrupted=repeat=temporary=last_plain=pending=submitted=false;binding.reset();retry.reset();next_scan=0;
     }
     bool prepare_native(){
         suspend();
@@ -109,7 +111,10 @@ public:
                 submitted=pending=false;
                 return dirty;
             }
-            if(!was_ready){retry.reset();dirty=true;}
+            if(!was_ready){
+                retry.reset();dirty=true;
+                if(!submitted&&link.interrupted_monitoring())interrupted=temporary=true;
+            }
         }
         if(pending){
             const auto state=link.state();
@@ -117,6 +122,7 @@ public:
                 retry.failure(now);dirty=true;pending=false;
             }else if(state==ApoLink::WriteState::applied){
                 retry.reset();pending=false;
+                if(interrupted&&last_plain){interrupted=temporary=false;dirty|=repeat;repeat=false;}
             }
         }
         return dirty;
@@ -138,7 +144,7 @@ public:
     }
     bool confirm_plain(){
         if(!submitted||!last_plain||!link.wait_applied(std::chrono::milliseconds(1500)))return false;
-        temporary=false;
+        temporary=interrupted=repeat=false;
         return true;
     }
     // Wait a moment for the last write, used before the window closes.
@@ -155,9 +161,13 @@ public:
             pending=submitted=false;
             return false;
         }
-        link.publish_guarded([dest=*binding,profile,options]{return dest.render(profile,options);},
+        // After a crash publish a plain, verified curve before any new
+        // audition. Keep the marker until the guarded write is acknowledged.
+        const auto effective=interrupted?ljeq::MonitorOptions{}:options;
+        repeat=interrupted&&effective!=options;
+        link.publish_guarded([dest=*binding,profile,effective]{return dest.render(profile,effective);},
             [dest=*binding,verify]{return verify(dest);});
-        last_plain=options==ljeq::MonitorOptions{};
+        last_plain=effective==ljeq::MonitorOptions{};
         if(!last_plain)temporary=true;
         submitted=pending=true;
         return true;

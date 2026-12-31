@@ -88,8 +88,10 @@ public:
             auto hr=open_user_profile_store(device,STGM_READWRITE,transient_store.GetAddressOf(),nullptr,true);
             if(hr!=S_OK)return hr;
             wire::NativeProfile original{};
+            const bool linked_only=temp.action==wire::PreviewAction::tone||temp.action==wire::PreviewAction::solo;
             if(read_profile_property(saved,id,original)!=S_OK||!publisher.matches_confirmed(original)||
-               original.domain||original.first.bypass||original.bypass_effects)return E_UNEXPECTED;
+               (original.domain&&(linked_only||original.second.bypass))||original.first.bypass||
+               original.bypass_effects)return E_UNEXPECTED;
             if((hr=publisher.verify_endpoint(device))!=S_OK)return hr;
             return write_preview_property(transient_store.Get(),id,temp);
         });

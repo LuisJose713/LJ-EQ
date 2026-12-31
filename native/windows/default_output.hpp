@@ -153,6 +153,7 @@ class DefaultOutput {
     using Inventory=ljeq::outputs::Inventory;
     std::atomic<std::shared_ptr<const Inventory>> available;
     std::atomic<ULONGLONG> last_scan{0};
+    std::atomic<bool> clear_peak{false};
     // Separate from both the WASAPI packet loop and the UI dispatcher.
     // Publish only immutable changes. No COM object crosses apartments.
     void discover(std::stop_token token){
@@ -275,6 +276,7 @@ class DefaultOutput {
                 hr=client->GetBuffer(&data,&frames,&flags,nullptr,nullptr);
                 if(hr==AUDCLNT_S_BUFFER_EMPTY)break;
                 if(FAILED(hr))return hr;
+                if(clear_peak.exchange(false))session.reset_peak();
                 const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
                 if(received_audio&&(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY))gap=true;
                 bool ok=silent||data!=nullptr;
@@ -344,6 +346,7 @@ public:
     }
     void stop(){if(worker.joinable()){worker.request_stop();worker.join();}available.store(nullptr);publish({});}
     void pin_default(bool pinned) noexcept {default_only.store(pinned);}
+    void reset_peak() noexcept {clear_peak.store(true);}
     std::shared_ptr<const Inventory> outputs()const noexcept{return available.load();}
     bool fresh_inventory(ULONGLONG now)const noexcept{
         const auto at=last_scan.load();

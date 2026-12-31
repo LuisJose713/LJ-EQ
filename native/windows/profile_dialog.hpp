@@ -255,11 +255,62 @@ inline Recovery recover_advanced_profile(const std::filesystem::path& path,unsig
     };
     return missing(path)&&missing(backup)?Recovery::missing:Recovery::unavailable;
 }
+// A checkpoint belongs to one exact primary. A later save or a manually
+// replaced primary invalidates it, even if the old checkpoint was left behind.
+inline std::filesystem::path checkpoint_path(std::filesystem::path path){path+=L".pending";return path;}
+inline constexpr std::string_view checkpoint_magic="LJEQ-DRAFT/1|";
+inline std::string checkpoint_base(const std::filesystem::path& path){
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&attr)){
+        const auto error=GetLastError();
+        return (error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)?"missing":"";
+    }
+    std::string previous;
+    if(!read_profile_bytes(path,previous,true))return {};
+    return std::to_string(attr.ftLastWriteTime.dwHighDateTime)+"."+
+        std::to_string(attr.ftLastWriteTime.dwLowDateTime)+"."+
+        std::to_string(ljeq::AdvancedProfileCodec::checksum(previous));
+}
+inline bool owned_checkpoint(const std::filesystem::path& path,std::string& bytes){
+    if(!read_profile_bytes(path,bytes)||!bytes.starts_with(checkpoint_magic))return false;
+    const auto end=bytes.rfind('|');
+    uint32_t checksum=0;
+    return end>=checkpoint_magic.size()&&ljeq::ProfileCodec::number(std::string_view(bytes).substr(end+1),checksum)&&
+        checksum==ljeq::AdvancedProfileCodec::checksum(std::string_view(bytes).substr(0,end+1));
+}
+inline bool checkpoint_session(const std::filesystem::path& path,const ljeq::AdvancedProfile& profile,unsigned rate){
+    if(path.empty())return false;
+    const auto raw=ljeq::AdvancedProfileCodec::encode_for_storage(profile,rate);
+    const auto base=checkpoint_base(path);
+    if(raw.empty()||base.empty())return false;
+    auto bytes=std::string(checkpoint_magic)+base+"|"+raw+"|";
+    bytes+=std::to_string(ljeq::AdvancedProfileCodec::checksum(bytes));
+    const auto pending=checkpoint_path(path);
+    std::string previous;
+    const bool replace=owned_checkpoint(pending,previous);
+    return (replace&&bytes==previous)||save_profile(pending,bytes,replace);
+}
+inline void discard_checkpoint(const std::filesystem::path& path){
+    const auto pending=checkpoint_path(path);
+    std::string bytes;
+    if(owned_checkpoint(pending,bytes))DeleteFileW(pending.c_str());
+}
+inline Recovery recover_session(const std::filesystem::path& path,unsigned rate,ljeq::AdvancedProfile& profile){
+    std::string bytes;
+    if(!path.empty()&&owned_checkpoint(checkpoint_path(path),bytes)){
+        const auto base=checkpoint_base(path);
+        const auto prefix=std::string(checkpoint_magic)+base+"|";
+        if(!base.empty()&&bytes.starts_with(prefix)&&bytes.rfind('|')>prefix.size()&&
+           ljeq::AdvancedProfileCodec::decode(std::string_view(bytes).substr(prefix.size(),bytes.rfind('|')-prefix.size()),rate,profile))
+            return Recovery::backup;
+    }
+    return recover_advanced_profile(path,rate,profile);
+}
 inline Recovery recover_profile(const std::filesystem::path& path,unsigned rate,ljeq_settings_v1& settings,unsigned& selected){
     ljeq::AdvancedProfile p{};
     const auto result=recover_advanced_profile(path,rate,p);
     if(result==Recovery::primary||result==Recovery::backup){
-        if(p.domain||p.has_dynamic())return Recovery::incompatible;
+        if(p.domain||p.has_dynamic()||p.has_locks())return Recovery::incompatible;
         settings=p.first;selected=p.first_selected;
     }
     return result;

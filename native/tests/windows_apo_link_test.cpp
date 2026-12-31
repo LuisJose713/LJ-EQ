@@ -81,6 +81,14 @@ int main() try {
         wait([&]{return route.settled()&&read(profile)==content;},"plain curve restored");
         check(route.submit(m,p,47,verify,{true,2})&&route.submit(m,p,48,verify)&&route.confirm_plain()&&
               !route.needs_restore()&&read(profile)==content,"last plain write wins over pending Delta plus A/B");
+        for(const auto test:{listen,ljeq::MonitorOptions{false,3}}){
+            write(profile,studio_ui::LinkedBinding(m).render(p,test));
+            studio_ui::LinkedOutput restarted(box.path);
+            check(restarted.observe(m,100)&&restarted.needs_restore(),"reopen detects temporary audio");
+            check(restarted.submit(m,p,101,verify,test)&&restarted.confirm_plain()&&!restarted.needs_restore(),
+                  "a new audition cannot bypass recovery on startup");
+            check(read(profile)==content,"recovered file contains no residual Delta or gain trim");
+        }
         p.first.bypass=1;
         check(route.submit(m,p,50,verify),"bypass");wait_store();
         check(read(profile).find("Filter ")==std::string::npos,"bypass clears filters");

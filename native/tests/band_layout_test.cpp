@@ -119,6 +119,21 @@ int main(){
         check(!spread_bands(many,12,&refused)&&refused.insufficient_slots&&many.draft().count==31,
               "refuse to discard muted bands on reduction");
         for(unsigned i=0;i<31;++i)check(holds(many,all.bands[i]),"rejected reduction is atomic");
+        auto pins=start(48000,12);
+        auto pinned=pins.draft();pinned.bands[2].hz=401.5;pinned.bands[2].gain_db=4;
+        pinned.bands[3]=pinned.bands[2];pinned.bands[9].hz=7878.1;
+        check(pins.edit(pinned),"create two identical pins and a neutral pin");
+        uint32_t mask=(1u<<2)|(1u<<3)|(1u<<9);
+        for(auto count:{12u,5u,31u,8u}){
+            BandSpread r;check(spread_bands(pins,count,&r,mask),"spread locked");
+            mask=r.locked;unsigned twins=0,zeros=0;
+            for(unsigned i=0;i<count;++i)if(mask&(1u<<i)){
+                twins+=identical_band(pinned.bands[2],pins.draft().bands[i]);
+                zeros+=identical_band(pinned.bands[9],pins.draft().bands[i]);
+            }
+            check(twins==2&&zeros==1,"locks follow exact filters");
+        }
+        check(!spread_bands(pins,5,&refused,63)&&refused.insufficient_slots&&pins.draft().count==8,"atomic lock refusal");
         // Without anything to keep it is the even flat layout.
         auto flat=start(48000,12);
         check(spread_bands(flat,18)&&difference(flat,start(48000,18))<1e-9,"flat");

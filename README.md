@@ -14,7 +14,16 @@ Puedes usar el mismo paquete en tus PC propios, sin activación. Cada equipo gua
 
 Los botones de las esquinas superiores permiten ocultar y recuperar la barra izquierda (**F9**) y el panel de banda derecho (**F8**) por separado. La curva y los faders aprovechan el espacio libre. También puedes elegir los paneles en **Configuración → Personalizar espacio de trabajo**. LJ-EQ recuerda ambas elecciones al reiniciar y al guardar tu espacio. **F11** controla por separado la vista de solo curva al reducir la ventana.
 
-El selector ofrece **12, 16, 18, 24, 28 y 31 bandas**. Las sesiones nuevas empiezan con 12. Si abres un perfil con otra cantidad, el editor conserva sus filtros y muestra ese valor mientras siga en uso. Al ampliar una curva con ajustes de ganancia, los filtros añadidos empiezan a 0 dB. Al reducirla se retiran los últimos filtros y puedes recuperar la curva anterior con Deshacer. Con la curva plana, 31 bandas distribuyen los controles de 20 Hz a 20 kHz en tercios de octava. La vista de faders usa dos filas cuando hace falta.
+El selector ofrece **12, 16, 18, 24, 28 y 31 bandas**. Studio intenta conservar la respuesta al redistribuir los filtros. Con **Edición → Bloquear banda** o el menú del nodo, proteges frecuencia, ganancia, Q, pendiente, tipo y estado. El bloqueo sigue al filtro cuando cambia de posición. Si faltan espacios para los filtros protegidos, la curva se conserva. **Ctrl+Z** deshace el cambio. Los bloqueos se guardan por canal y perfil.
+
+### Medición y escucha en la versión 10.3
+
+- **Ver → True Peak y LUFS** muestra el máximo estimado con sobremuestreo 4× en dBTP y la sonoridad momentánea, de corto plazo e integrada. Pulsa **CLIP** para reiniciar el máximo. Las lecturas sin señal suficiente quedan vacías.
+- **Ver → Espectro IN / OUT** superpone la señal de las aplicaciones al espectro de salida. IN se oculta si Windows no permite aislar esa salida. Las dos capturas tienen relojes independientes.
+- **Auto Gain** compara A y B sobre los mismos segundos de audio de entrada en estéreo enlazado, sin dinámica ni cambios de imagen estéreo. **LUFS** indica una medición fija. **Est.** indica una estimación. La compensación solo atenúa la curva más fuerte y queda fuera del perfil guardado.
+- **Δ Delta** permite escuchar la diferencia en una salida estéreo vinculada o con el APO propio compatible. El instalador normal de Studio no instala el APO propio. En esa ruta la escucha temporal caduca si el editor deja de renovarla. En Equalizer APO, tras un cierre inesperado, vuelve a abrir Studio con la salida vinculada para restablecer la curva normal.
+- **Archivo → Guardar perfil de esta salida** guarda la curva para esa salida y el modo actual. Música mantiene los perfiles anteriores. Activa la carga automática en **Audio** para buscar el perfil al cambiar de salida o de modo. Si falta o es incompatible, se mantiene la curva del modo.
+- Durante la edición se guardan borradores de recuperación por modo. Al volver a abrir Studio, se usa el último borrador válido si la sesión original sigue intacta. Al minimizar se detienen las capturas de análisis y se mantiene el control de la salida.
 
 La EQ dinámica y el espacio Hi-Fi multicanal mantienen 16 bandas. La ABI 3 amplía el tamaño de los ajustes. Actualiza el ejecutable y la DLL juntos.
 

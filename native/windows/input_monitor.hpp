@@ -3,6 +3,8 @@
 // application except Studio itself. It only reads; nothing is played, routed
 // or changed. Needs Windows 10 2004 or later; otherwise the meter stays empty.
 #include "live_route.hpp"
+#include <ljeq/live_ab.hpp>
+#include <ljeq/input_analysis.hpp>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <objidl.h>
@@ -88,6 +90,8 @@ inline HRESULT activate(live_detail::ComPtr<IAudioClient>& out,const std::stop_t
 class InputMonitor {
     std::mutex mutex;
     ljeq::StudioSession::Reading latest{};
+    std::atomic<std::shared_ptr<ljeq::LiveAB>> comparison;
+    std::atomic<bool> spectrum_enabled{false};
     std::atomic<HRESULT> state{E_PENDING};
     std::atomic<bool> finished{true};
     std::jthread worker;
@@ -117,9 +121,8 @@ class InputMonitor {
         hr=client->SetEventHandle(ready.value);if(FAILED(hr))return hr;
         ComPtr<IAudioCaptureClient> packets;
         hr=client->GetService(IID_PPV_ARGS(packets.GetAddressOf()));if(FAILED(hr))return hr;
-        ljeq_settings_v1 flat{};
-        ljeq::StudioSession session;
-        if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK||session.start(hz,2,LJEQ_MAX_BLOCK_FRAMES,flat)!=LJEQ_OK)return E_FAIL;
+        auto analysis=std::make_unique<ljeq::InputAnalysis>();
+        if(!analysis->start(hz))return E_FAIL;
         std::vector<float> pcm(std::size_t(LJEQ_MAX_BLOCK_FRAMES)*2);
         hr=client->Start();if(FAILED(hr))return hr;
         struct Stop{IAudioClient* client;~Stop(){client->Stop();}}stop{client.Get()};
@@ -138,20 +141,23 @@ class InputMonitor {
                 if(hr==AUDCLNT_S_BUFFER_EMPTY)break;
                 if(FAILED(hr))return hr;
                 const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0||!data;
-                bool ok=true;
-                for(unsigned at=0;ok&&at<frames;){
+                const auto pair=comparison.load();
+                const bool analyze=spectrum_enabled.load(std::memory_order_relaxed);
+                const bool gap=(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)!=0||now-last_packet>250;
+                for(unsigned at=0;at<frames;){
                     const auto n=std::min<unsigned>(frames-at,LJEQ_MAX_BLOCK_FRAMES);
                     auto samples=std::span<float>(pcm).first(std::size_t(n)*2);
                     if(silent)std::fill(samples.begin(),samples.end(),0.f);
                     else std::memcpy(samples.data(),data+std::size_t(at)*8,samples.size_bytes());
-                    ok=session.process(samples,samples,n).status>=0;
+                    analysis->push(samples,analyze,!at&&gap);
+                    if(pair)pair->push(samples,hz,!at&&gap);
                     at+=n;
                 }
-                hr=packets->ReleaseBuffer(frames);if(FAILED(hr)||!ok)return FAILED(hr)?hr:E_FAIL;
+                hr=packets->ReleaseBuffer(frames);if(FAILED(hr))return hr;
                 if(frames)last_packet=now;
             }
             if(now-last_publish>=45){
-                publish(now-last_packet>250?ljeq::StudioSession::Reading{}:session.read());
+                publish(now-last_packet>250?ljeq::StudioSession::Reading{}:analysis->read());
                 last_publish=now;
             }
         }
@@ -162,6 +168,7 @@ public:
     InputMonitor(const InputMonitor&)=delete;
     InputMonitor& operator=(const InputMonitor&)=delete;
     ~InputMonitor(){stop();}
+    void compare(std::shared_ptr<ljeq::LiveAB> pair){comparison.store(std::move(pair));}
     bool running()const noexcept {return worker.joinable()&&!finished.load();}
     HRESULT status()const noexcept {return state.load();}
     ljeq::StudioSession::Reading read(){
@@ -170,7 +177,8 @@ public:
     }
     // Start, keep or restart the capture at the output rate. A failure is
     // retried every few seconds, never in a tight loop.
-    void keep(unsigned hz,ULONGLONG now){
+    void keep(unsigned hz,ULONGLONG now,bool spectrum){
+        spectrum_enabled.store(spectrum,std::memory_order_relaxed);
         if(hz<44100||hz>192000){stop();return;}
         if(running()&&rate==hz)return;
         if(!running()&&worker.joinable()&&rate==hz&&now<retry_at)return;
@@ -191,6 +199,8 @@ public:
         }catch(...){finished.store(true);state.store(E_FAIL);}
     }
     void stop(){
+        if(!worker.joinable()&&!rate)return;
+        compare({});
         if(worker.joinable()){worker.request_stop();worker.join();}
         finished.store(true);rate=0;retry_at=0;
         publish({});

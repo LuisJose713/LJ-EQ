@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/direct_effect.hpp>
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -24,6 +25,7 @@ private:
     void run(DirectEffect& effect,bool spectrum,bool loudness) {
         Snapshot current{};
         ljeq_spectrum_v1 fft{};ljeq_loudness_v1 loud{};
+        unsigned idle_ms=2;
         while(!stopping.load(std::memory_order_relaxed)){
             bool changed=false;
             // Bound FFT work per iteration so loudness cannot starve.
@@ -41,7 +43,10 @@ private:
             // FFT. Counts and last measurements remain exact; the audio producer
             // never touches this mutex. Publish a final partial batch on stop.
             if(changed){std::lock_guard guard(mutex);latest=current;}
-            if(!stopping.load(std::memory_order_relaxed))std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            // Back off when both queues are empty. The 32k-frame spectrum
+            // queue holds over 170 ms even at the highest supported rate.
+            idle_ms=changed?2:std::min(10u,idle_ms+2);
+            if(!stopping.load(std::memory_order_relaxed))std::this_thread::sleep_for(std::chrono::milliseconds(idle_ms));
         }
     }
 public:

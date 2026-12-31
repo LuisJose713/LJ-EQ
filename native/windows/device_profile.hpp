@@ -1,15 +1,18 @@
 #pragma once
 #include "profile_dialog.hpp"
 #include <ljeq/system_profile.hpp>
+#include <ljeq/listening_mode.hpp>
 #include <cstdint>
 
 namespace studio_ui {
 // Use the exact endpoint GUID, not its mutable friendly name. Keep these
 // explicitly saved profiles separate from the shared autosave and manual files.
-inline std::filesystem::path device_profile_path(const std::filesystem::path& session,std::string_view guid){
-    if(session.empty()||session.parent_path().empty()||!ljeq::endpoint_guid(guid))return {};
+inline std::filesystem::path device_profile_path(const std::filesystem::path& session,std::string_view guid,unsigned mode=0){
+    if(mode>=ljeq::listening_modes.size()||session.empty()||session.parent_path().empty()||!ljeq::endpoint_guid(guid))return {};
     std::wstring filename=L"DeviceProfile-";
     for(char ch:guid)filename+=static_cast<wchar_t>(ch>='A'&&ch<='F'?ch-'A'+'a':ch);
+    // Music keeps the original filename so existing device profiles still load.
+    if(mode){filename+=L".";for(const char* p=ljeq::listening_modes[mode].key;*p;++p)filename+=*p;}
     filename+=L".ljeq";
     return session.parent_path()/filename;
 }
@@ -18,9 +21,9 @@ inline std::filesystem::path device_profile_path(const std::filesystem::path& se
 // incompatible files leave the caller's current profile untouched. This
 // helper never rewrites a primary, promotes a backup or publishes audio.
 inline Recovery read_automatic_device_profile(const std::filesystem::path& session,
-    std::string_view guid,unsigned rate,unsigned channels,ljeq::AdvancedProfile& output){
+    std::string_view guid,unsigned rate,unsigned channels,ljeq::AdvancedProfile& output,unsigned mode=0){
     if(channels!=1&&channels!=2)return Recovery::incompatible;
-    const auto path=device_profile_path(session,guid);
+    const auto path=device_profile_path(session,guid,mode);
     if(path.empty())return Recovery::unavailable;
     ljeq::AdvancedProfile candidate{};
     const auto result=recover_advanced_profile(path,rate,candidate);

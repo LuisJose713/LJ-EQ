@@ -1,4 +1,5 @@
 // HPF, LPF, Notch, the Delta/level-match route text and the audio check.
+#include <ljeq/live_ab.hpp>
 #include <ljeq/editor_model.hpp>
 #include <ljeq/eq_verification.hpp>
 #include <ljeq/profile_codec.hpp>
@@ -107,6 +108,29 @@ void listening(){
     check(ms.find("LJDL")!=ms.npos&&ms.find("Copy: L=L+R R=L+-1.0*R")<ms.find("Copy: L=L+-1.0*LJDL"),
           "M/S is decoded before the subtraction");
 }
+void measured_comparison(){
+    const auto a=flat();
+    auto b=a;b.preamp_db=-6;
+    auto pair=ljeq::LiveAB::start(48000,a,b);
+    check(pair&&pair->matches(48000,a,b)&&!pair->matches(44100,a,b),"A/B identity");
+    ljeq::ABLevel levels{};
+    std::array<float,960> input{};
+    for(unsigned i=0;i<480;++i)input[2*i]=input[2*i+1]=float(.1*std::sin(2*std::numbers::pi*1000*i/48000));
+    const auto original=input;
+    for(unsigned i=0;i<150;++i)pair->push(input,48000);
+    for(unsigned i=0;i<200;++i)pair->push(input,48000,i==0);
+    check(!pair->read(levels),"partial windows across a gap are not combined");
+    for(unsigned i=0;i<110;++i)pair->push(input,48000);
+    check(pair->read(levels)&&std::abs(levels.a_db-levels.b_db-6)<.02&&input==original,"LUFS on identical PCM");
+    b.bands[2]={1000,-9,4,.85,LJEQ_BELL,1};b.preamp_db=0;
+    check(!pair->matches(48000,a,b),"filter edit invalidates a measurement");
+    pair=ljeq::LiveAB::start(48000,a,b);
+    for(unsigned i=0;i<305;++i)pair->push(input,48000);
+    check(pair->read(levels)&&std::abs(levels.a_db-levels.b_db-9)<.1,"match programme audio, not pink noise");
+    pair=ljeq::LiveAB::start(48000,a,b);input.fill(0);
+    for(unsigned i=0;i<305;++i)pair->push(input,48000);
+    check(!pair->read(levels),"silence has no A/B level");
+}
 void verification(){
     auto settings=flat();settings.bands[0]={100,9,1,1,LJEQ_BELL,1};settings.bands[1]={3000,-9,1,1,LJEQ_BELL,1};
     const auto p=prepared(settings);
@@ -182,7 +206,7 @@ void verification(){
 }
 }
 int main(){
-    try{responses();storage_and_export();listening();verification();}
+    try{responses();storage_and_export();listening();verification();measured_comparison();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"filters, listening aids and audio check passed\n";return 0;
 }

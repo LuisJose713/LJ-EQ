@@ -184,6 +184,16 @@ int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_
     return LJEQ_OK;
 }
 #if defined(LJEQ_STATIC_API)
+// The render owner supplies the protected filters for this exact revision.
+int32_t ljeq_monitor_native(ljeq_engine* e,uint64_t base,bool delta,unsigned hundredths) noexcept {
+    if(!e||!e->playback||!base||base!=e->playback->submitted||e->channels!=2||
+       hundredths>2400||(!delta&&!hundredths))return LJEQ_INVALID;
+    ljeq::PlaybackControl::Preview next{};
+    next.filters.revision=base;next.frames=5*e->rate;
+    next.listen=true;next.delta=delta;next.attenuation=std::pow(10.,-double(hundredths)/2000.);
+    e->playback->preview.push(next);
+    return LJEQ_OK;
+}
 // Solo always uses the confirmed filter, never untrusted input coefficients.
 // Keep any existing preamp attenuation and the current output routing.
 int32_t ljeq_solo_native(ljeq_engine* e,const ljeq_settings_v1& saved,uint64_t base,unsigned slot) noexcept {

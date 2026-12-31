@@ -368,8 +368,9 @@ void native_overload(unsigned rate,const ljeq_settings_v1& flat){
 void volatile_commands(const ljeq_settings_v1& flat){
     using namespace wire;
     NativeBytes packet{};
-    for(const auto action:{PreviewAction::cancel,PreviewAction::tone,PreviewAction::solo}){
+    for(const auto action:{PreviewAction::cancel,PreviewAction::tone,PreviewAction::solo,PreviewAction::delta,PreviewAction::match}){
         PreviewRequest req{7,100,48000,2,action,action==PreviewAction::solo?30u:0u,flat},decoded{};
+        if(action==PreviewAction::match)req.slot=2400;
         const auto size=encode_preview(id,req,packet);
         auto data=std::span(packet).first(size);
         NativeProfile persisted{};
@@ -387,6 +388,10 @@ void volatile_commands(const ljeq_settings_v1& flat){
     }
     PreviewRequest invalid{1,100,48000,2,PreviewAction::solo,LJEQ_MAX_BANDS};
     require(!encode_preview(id,invalid,packet),"invalid solo slot");
+    invalid.action=PreviewAction::delta;invalid.channels=1;
+    require(!encode_preview(id,invalid,packet),"mono delta denied");
+    invalid.channels=2;invalid.slot=2401;
+    require(!encode_preview(id,invalid,packet),"out of range temporary trim");
 }
 void solo_audio(unsigned rate,const ljeq_settings_v1& flat){
     const unsigned frames=rate/100;
@@ -419,6 +424,13 @@ void solo_audio(unsigned rate,const ljeq_settings_v1& flat){
     require(host.solo_native(0,17)==LJEQ_OK&&measure(30,1000)<-60,"solo low pass");
     require(host.solo_native(7,17)==LJEQ_OK&&measure(30,1000)<-55,"solo high pass");
     require(host.reset()==LJEQ_OK&&std::abs(measure(10,1000)+3)<.01,"solo reset");
+    require(host.monitor_native(16,true,0)==LJEQ_INVALID&&host.monitor_native(17,false,2401)==LJEQ_INVALID,
+            "reject stale delta or excessive A/B trim");
+    require(host.monitor_native(17,true,0)==LJEQ_OK&&measure(25,1000)<-100,"flat delta nulls including preamp");
+    require(host.monitor_native(17,false,350)==LJEQ_OK&&std::abs(measure(25,1000)+6.5)<.01,"temporary A/B cut");
+    require(host.preview_native(nullptr,17)==LJEQ_OK&&std::abs(measure(25,1000)+3)<.01,"restore after A/B");
+    if(rate==48000)require(host.monitor_native(17,true,0)==LJEQ_OK&&std::abs(measure(510,1000)+3)<.01,
+                           "delta expires without Studio");
     if(rate==48000)require(host.solo_native(2,17)==LJEQ_OK&&std::abs(measure(510,1000)+3)<.01,"solo expiry");
 }
 void tone_preview(const ljeq_settings_v1& flat){
@@ -446,6 +458,14 @@ void tone_preview(const ljeq_settings_v1& flat){
     verify(20,0,8);
     preview.width=120;
     require(host.preview_native(&preview,8)==LJEQ_INVALID,"routing changed");
+    auto right=flat;right.preamp_db=-6;
+    require(host.submit_native(LJEQ_EQ_LR,flat,right,{},9)==LJEQ_OK,"split delta profile");
+    require(host.monitor_native(9,true,0)==LJEQ_OK,"split delta");
+    for(int i=0;i<30;++i)require(host.process(input,output,frames).status==LJEQ_OK,"split delta render");
+    require(std::abs(output[0])<1.e-7&&std::abs(output[1]-.5*(std::pow(10.,-.3)-1.))<1.e-6,
+            "subtract the dry stereo signal at the common gain");
+    require(host.submit_native(0,flat,flat,{},10)==LJEQ_OK,"new edit ends delta");
+    verify(30,0,10);
 }
 void system_response(){
     constexpr unsigned rate=48000,frames=480;

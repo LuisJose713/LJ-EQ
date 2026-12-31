@@ -67,6 +67,14 @@ int main(){
     check(AdvancedProfileCodec::encode(restored,48000)==dyn);
     auto corrupted=dyn;corrupted[corrupted.find("CUSTOM")]='X';
     check(!AdvancedProfileCodec::decode(corrupted,48000,restored)&&AdvancedProfileCodec::encode(restored,48000)==dyn);
+    p.locks={1u,1u<<(p.second.count-1)};
+    const auto locked=AdvancedProfileCodec::encode_for_storage(p,48000);
+    check(!locked.empty()&&AdvancedProfileCodec::decode(locked,48000,restored));
+    check(restored.locks==p.locks&&restored.dynamic_enabled()&&restored.domain==p.domain);
+    auto altered=locked;altered[altered.find('|')+1]='2';
+    check(!AdvancedProfileCodec::decode(altered,48000,restored)&&restored.locks==p.locks);
+    p.locks[0]=1u<<p.first.count;check(AdvancedProfileCodec::encode(p,48000).empty());
+    p.locks={};
     p.dynamic[0].attack_ms=0;check(AdvancedProfileCodec::encode(p,48000).empty());
     std::cout<<"OK: 24 split profile round trips, legacy compatibility, CRC, failure atomicity and restored PCM\n";
 }

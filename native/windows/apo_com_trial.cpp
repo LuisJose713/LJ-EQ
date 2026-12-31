@@ -376,6 +376,8 @@ public:
                temp.sequence!=startup_sequence||temp.rate!=processing_rate||temp.channels!=channels)return;
             switch(temp.action){
                 case ljeq::wire::PreviewAction::solo:(void)adapter.solo_native(temp.slot,temp.sequence);break;
+                case ljeq::wire::PreviewAction::delta:(void)adapter.monitor_native(temp.sequence,true,temp.slot);break;
+                case ljeq::wire::PreviewAction::match:(void)adapter.monitor_native(temp.sequence,false,temp.slot);break;
                 case ljeq::wire::PreviewAction::tone:(void)adapter.preview_native(&temp.curve,temp.sequence);break;
                 case ljeq::wire::PreviewAction::cancel:(void)adapter.preview_native(nullptr,temp.sequence);break;
             }

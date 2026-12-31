@@ -13,6 +13,7 @@ struct BandSpread {
     unsigned anchored=0;    // bands that keep their own frequency
     bool spread=false;      // false: the bands stay and new ones fill the gaps
     bool insufficient_slots=false;
+    uint32_t locked=0;
 };
 // Even places on the logarithmic axis; 31 bands use the ISO third octaves.
 inline double spread_hz(unsigned i,unsigned count) noexcept {
@@ -133,22 +134,26 @@ inline bool anchor(Slots& slots,const ljeq_band_v1& band,bool exact){
 // `count` bands over the whole spectrum with the sound of the current curve.
 // Cuts, notches and disabled bands keep their settings; so does any band that
 // the even places cannot replace. The caller records the undo step.
-inline bool spread_bands(EditorModel& model,unsigned count,BandSpread* report=nullptr){
+inline bool identical_band(const ljeq_band_v1& a,const ljeq_band_v1& b) noexcept {
+    return a.hz==b.hz&&a.gain_db==b.gain_db&&a.q==b.q&&a.slope==b.slope&&a.kind==b.kind&&a.enabled==b.enabled;
+}
+inline bool spread_bands(EditorModel& model,unsigned count,BandSpread* report=nullptr,uint32_t locked=0){
     using namespace band_layout;
     if(report)*report={};
     const auto old=model.draft();
-    if(!model.sample_rate()||count<5||count>LJEQ_MAX_BANDS)return false;
+    if((locked>>old.count)||!model.sample_rate()||count<5||count>LJEQ_MAX_BANDS)return false;
     const Grid g(model.sample_rate());
     Curve target{},fixed{},one{};
     std::vector<ljeq_band_v1> sources,exact,resting;
     for(unsigned i=0;i<old.count;++i){
         const auto& b=old.bands[i];
         if(!b.enabled){resting.push_back(b);continue;}
-        if(!fixed_gain(b.kind)&&b.gain_db==0)continue;
+        const bool pin=fixed_gain(b.kind)||(locked&(1u<<i));
+        if(!pin&&b.gain_db==0)continue;
         if(!g.band(b,b.gain_db,one))return false;
-        auto& sum=fixed_gain(b.kind)?fixed:target;
+        auto& sum=pin?fixed:target;
         for(unsigned k=0;k<points;++k)sum[k]+=one[k];
-        (fixed_gain(b.kind)?exact:sources).push_back(b);
+        (pin?exact:sources).push_back(b);
     }
     // Reserve disabled settings just like cuts and notches. Never trade them
     // for more fitting slots, even when the requested count is unchanged.
@@ -230,10 +235,18 @@ inline bool spread_bands(EditorModel& model,unsigned count,BandSpread* report=nu
     }
     // More bands must never cost accuracy: keep them and fill the gaps.
     else if(count>old.count&&score.worst>1.){
-        if(!model.resize_bands(count))return false;
-        next=model.draft();
+        auto expanded=model;
+        if(!expanded.resize_bands(count))return false;
+        next=expanded.draft();
         std::stable_sort(next.bands,next.bands+count,[](const auto& a,const auto& b){return a.hz<b.hz;});
         result={};
+    }
+    // A frequency alone cannot identify a band. Match duplicates one at a time.
+    for(unsigned i=0;i<old.count;++i)if(locked&(1u<<i)){
+        unsigned j=0;
+        while(j<count&&((result.locked&(1u<<j))||!identical_band(old.bands[i],next.bands[j])))++j;
+        if(j==count)return false;
+        result.locked|=1u<<j;
     }
     if(!model.edit(next))return false;
     if(report)*report=result;

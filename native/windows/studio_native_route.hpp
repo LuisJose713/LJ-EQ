@@ -128,6 +128,10 @@ public:
     bool solo(std::wstring_view endpoint,unsigned hz,unsigned count,uint64_t base,unsigned slot){
         return slot<LJEQ_MAX_BANDS&&observe(endpoint,hz,count)&&control.preview(base,hz,count,nullptr,slot);
     }
+    bool listen(std::wstring_view endpoint,unsigned hz,unsigned count,uint64_t base,bool delta,double cut){
+        return count==2&&std::isfinite(cut)&&cut>=0&&cut<=24&&observe(endpoint,hz,count)&&
+            control.listen(base,hz,count,delta,static_cast<unsigned>(std::lround(cut*100)));
+    }
     bool submit_advanced(std::wstring_view endpoint,unsigned hz,unsigned count,const AdvancedProfile& profile){
         if(!observe(endpoint,hz,count))return false;
         return control.submit_advanced(rate,channels,profile);

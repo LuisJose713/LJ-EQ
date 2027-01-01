@@ -5,9 +5,11 @@ param(
     [switch]$Initialize,
     [switch]$TrustCertificate,
     [switch]$Build,
+    [switch]$CheckOnly,
     [string]$TimestampUrl = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($CheckOnly -and ($Initialize -or $TrustCertificate -or $Build)) { throw 'CheckOnly cannot modify signing state.' }
 $subject = 'CN=LJ-EQ Studio Private'
 $state = Join-Path $env:LOCALAPPDATA 'LJEQ-PrivateSigning'
 $pinFile = Join-Path $state 'publisher-sha256.txt'
@@ -56,7 +58,7 @@ if ($TrustCertificate) {
         Import-Certificate -FilePath $publicFile -CertStoreLocation "Cert:\CurrentUser\$store" | Out-Null
     }
 }
-if (!$Build) {
+if (!$Build -and !$CheckOnly) {
     Write-Host "Certificate SHA-256: $pin"
     Write-Host "Public certificate: $publicFile"
     return
@@ -66,10 +68,20 @@ foreach ($store in @('Root','TrustedPublisher')) {
     if (!$trusted -or (Get-CertificatePin $trusted) -ne $pin) { throw 'Trust the exact certificate with -TrustCertificate before building.' }
 }
 $signTool = Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (!$signTool) {
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    $sdkTool = Get-ChildItem -Path "$sdk\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if ($sdkTool) { $signTool = Get-Command -Name $sdkTool.FullName -CommandType Application }
+}
 if (!$signTool) { throw 'Open Developer PowerShell for Visual Studio with the Windows SDK SignTool installed.' }
 if ($TimestampUrl -and $TimestampUrl -notmatch '^https://[^/\s]+(?:/[^ \s]*)?$') { throw 'Timestamp URL must be HTTPS.' }
 $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'native/VERSION') -Raw).Trim()
 if ($version -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$') { throw 'Invalid version.' }
+if ($CheckOnly) {
+    Write-Host "Verified private signing identity, trust and SignTool for $version. Nothing signed."
+    return
+}
 & (Join-Path $PSScriptRoot 'Crear-native-installer.cmd') --build-only
 if ($LASTEXITCODE -ne 0) { throw 'Build or tests failed.' }
 $unsigned = Join-Path $PSScriptRoot "native-packages\LJ-EQ-Studio-$version-x64-Setup-UNSIGNED.exe"

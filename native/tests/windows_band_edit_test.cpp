@@ -852,6 +852,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         }
         select(window,113,2); // Rock
         check_listening_modes(window);
+        {
+            const auto before=value(GetDlgItem(window,104));
+            SendMessageW(window,WM_SIZE,SIZE_MINIMIZED,0);
+            SendMessageW(window,WM_SIZE,SIZE_RESTORED,0);
+            RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+            check_child_layout(window);
+            check(value(GetDlgItem(window,104))==before,"restoring drawing surfaces preserves the active gain");
+        }
         for(unsigned i=0;i<16;++i)check(!GetDlgItem(window,200+i),"no duplicate band cards");
         auto gain=GetDlgItem(window,104),hz=GetDlgItem(window,103);
         const ljeq::DpiGeometry dpi{GetDpiForWindow(window)};

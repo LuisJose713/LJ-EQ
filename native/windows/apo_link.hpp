@@ -1,5 +1,6 @@
 #pragma once
 #include "profile_dialog.hpp"
+#include "linear_phase_file.hpp"
 #include <ljeq/system_profile.hpp>
 #include <functional>
 #include <algorithm>
@@ -13,6 +14,10 @@ namespace studio_ui {
 class ApoLink {
 public:
     enum class WriteState { idle, pending, applied, failed };
+    struct Publication {
+        std::string profile,impulse;
+        Publication(std::string text,std::string wav={}):profile(std::move(text)),impulse(std::move(wav)){}
+    };
     // Session-only counters; snapshots are coherent under the existing writer mutex.
     // File publication/readback is not evidence of physical DSP processing.
     struct Diagnostics {
@@ -29,14 +34,14 @@ public:
 private:
     std::filesystem::path directory;
     bool linked_=false,pre_hook_=false,legacy_hook_=false,missing_profile_=false;
-    std::mutex mutex;
+    mutable std::mutex mutex;
     std::condition_variable changed;
     std::thread writer;
     bool closing=false,urgent=false,writing=false;
     WriteState result=WriteState::idle;
     // Render the most recent edit on the writer. Recheck FX admission on
     // this thread immediately before each replace, including transient retries.
-    using Render=std::function<std::string()>;
+    using Render=std::function<Publication()>;
     using Guard=std::function<bool()>;
     Render pending;
     Guard pending_guard;
@@ -159,7 +164,8 @@ private:
             bool ok=false,rewritten=false,superseded_retry=false;
             unsigned retries=0;
             try{
-                data=render();
+                auto proposal=render();
+                data=std::move(proposal.profile);
                 const auto allowed=[&]{
                     if(!data.starts_with(ljeq::system_profile_header))return false;
                     if(!guard)return true;
@@ -167,7 +173,15 @@ private:
                     return read_regular(directory/L"config.txt",root)&&includes_profile(root)&&
                         unambiguous(root)&&guard();
                 };
-                ok=data==published&&allowed()&&verify_profile(data);
+                if(!proposal.impulse.empty()){
+                    std::string previous;
+                    if(!guard||!allowed()||!read_regular(directory/filename,previous)||
+                       !previous.starts_with(ljeq::system_profile_header)||
+                       !linear_file::stage(directory,previous,data,proposal.impulse))data.clear();
+                }
+                bool unchanged;
+                {std::lock_guard check(mutex);unchanged=data==published;}
+                ok=unchanged&&allowed()&&verify_profile(data);
                 while(!ok){
                     // A temporary reader/antivirus can block the atomic rename.
                     // Never wait for the seconds-scale recovery budget for
@@ -342,6 +356,10 @@ public:
         if(linked_&&render&&guard)enqueue(std::move(render),false,std::move(guard));
     }
     WriteState state(){std::lock_guard lock(mutex);return result;}
+    bool linear_active()const{
+        std::lock_guard lock(mutex);
+        return result==WriteState::applied&&published.find(linear_file::marker)!=published.npos;
+    }
     unsigned long long last_store_ms(){std::lock_guard lock(mutex);return last_store_ms_;}
     unsigned last_store_retries(){std::lock_guard lock(mutex);return last_store_retries_;}
     unsigned long long notifications(){std::lock_guard lock(mutex);return notifications_;}

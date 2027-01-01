@@ -4,6 +4,7 @@
 #include <cfgmgr32.h>
 #include <endpointvolume.h>
 #include <audiopolicy.h>
+#include <ljeq/app_modes.hpp>
 
 namespace studio_ui::render_outputs {
 using live_detail::ComPtr;
@@ -102,6 +103,12 @@ public:
         return S_OK;
     }
 };
+inline std::string executable_key(std::wstring_view name){
+    if(name.empty()||name.size()>255)return {};
+    char bytes[256]{};
+    const int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,name.data(),int(name.size()),bytes,255,nullptr,nullptr);
+    return std::string(bytes,size);
+}
 struct Probe {
     Device data;
     ComPtr<IMMDevice> device;
@@ -168,6 +175,36 @@ struct Probe {
         }
         return Activity::idle;
     }
+    int playing_mode(const ljeq::AppModes& rules){
+        using Modes=ljeq::AppModes;
+        if(!sessions)open(device.Get(),sessions);
+        ComPtr<IAudioSessionEnumerator> list;
+        int count=0,result=Modes::idle;
+        if(!sessions||sessions->GetSessionEnumerator(list.GetAddressOf())!=S_OK||!list||
+           list->GetCount(&count)!=S_OK||count<0||count>512)return Modes::uncertain;
+        for(int i=0;i<count;++i){
+            ComPtr<IAudioSessionControl> base;
+            ComPtr<IAudioSessionControl2> control;
+            ComPtr<ISimpleAudioVolume> volume_control;
+            AudioSessionState state{};BOOL muted=FALSE;float level=0;DWORD pid=0;
+            if(list->GetSession(i,base.GetAddressOf())!=S_OK||!base||base->GetState(&state)!=S_OK)return Modes::uncertain;
+            if(state!=AudioSessionStateActive||FAILED(base.As(&control))||
+               control->IsSystemSoundsSession()==S_OK||FAILED(control->GetProcessId(&pid))||
+               !pid||pid==GetCurrentProcessId())continue;
+            if(FAILED(base.As(&volume_control))||volume_control->GetMute(&muted)!=S_OK||muted||
+               volume_control->GetMasterVolume(&level)!=S_OK||!(level>0))continue;
+            auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+            if(!process)continue;
+            wchar_t path[2048];DWORD length=DWORD(std::size(path));
+            const auto ok=QueryFullProcessImageNameW(process,0,path,&length);
+            CloseHandle(process);
+            if(!ok)continue;
+            const std::wstring_view full(path,length);
+            result=Modes::merge(result,rules.find(executable_key(full.substr(full.find_last_of(L"\\/")+1))));
+            if(result==Modes::uncertain)break;
+        }
+        return result;
+    }
 };
 
 class Scanner {
@@ -209,6 +246,10 @@ public:
     Scanner(const Scanner&)=delete;
     Scanner& operator=(const Scanner&)=delete;
     ~Scanner(){if(subscribed)enumerator->UnregisterEndpointNotificationCallback(events.Get());}
+    int playing_mode(std::wstring_view id,const ljeq::AppModes& rules){
+        for(auto& p:probes)if(p.data.id==id)return p.playing_mode(rules);
+        return ljeq::AppModes::uncertain;
+    }
     Inventory read(ULONGLONG now){
         const bool changed=events&&events->dirty.exchange(false,std::memory_order_acq_rel);
         if(changed||now>=next){

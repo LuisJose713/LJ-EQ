@@ -539,7 +539,10 @@ struct Scene {
             g.stroke(line.Get(),t.text.alpha(.55f),1.,true);
         }
         const auto PY=[&](double v){return r.y+r.h*(500.-v/180.*460.)/1000.;};
-        if(!bare&&a.show_phase&&a.curve_has_phase){
+        if(!bare&&a.show_phase&&a.linear_active){
+            // Phase after removing the FIR's constant transport delay.
+            g.line(r.x,PY(0),r.right(),PY(0),t.phase,1.25);
+        }else if(!bare&&a.show_phase&&a.curve_has_phase){
             const auto p=trace(a.cached_phase.data(),n,PY);
             unsigned first=0;
             for(unsigned i=1;i<=n;++i){
@@ -790,7 +793,9 @@ struct Scene {
         for(const auto& d:a.dynamic)dynamic|=d.struct_size&&d.enabled;
         pill(L.dynamic_button(),16,dynamic?accent_soft():Rgba{0,0,0,0},dynamic?t.acc:ink(.1f),
              dynamic?L"EQ din\u00E1mico: activado":L"EQ din\u00E1mico: desactivado",sans(12),t.text,a.dynamic_button);
-        pill(L.latency(),16,Rgba{0,0,0,0},ink(.1f),L"Fase m\u00EDnima \u00B7 0 smp",sans(12),t.text,a.latency_button);
+        const auto latency=a.linear_active?L"Lineal · "+std::to_wstring(ljeq::linear_phase_delay(a.live_rate))+L" smp":
+            a.linear_requested?std::wstring(L"Preparando FIR…"):std::wstring(L"Fase mínima · 0 smp");
+        pill(L.latency(),16,Rgba{0,0,0,0},ink(.1f),latency.c_str(),sans(12),t.text,a.latency_button);
     }
     void knobs(const ljeq_band_v1& b)const{
         const bool quality=ljeq::uses_q(b.kind),gainless=ljeq::fixed_gain(b.kind);

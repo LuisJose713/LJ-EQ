@@ -13,6 +13,15 @@ on:
       - 'native/windows/default_output.hpp'
       - 'native/windows/profile_dialog.hpp'
       - 'native/windows/editor_preview.cpp'
+      - 'native/windows/design_*'
+      - 'native/windows/studio_*.inl'
+      - 'native/windows/linear_phase_file.hpp'
+      - 'native/windows/linked_output.hpp'
+      - 'native/windows/render_outputs.hpp'
+      - 'native/windows/autoeq.hpp'
+      - 'native/windows/room_measurement.hpp'
+      - 'native/VERSION'
+      - 'Firmar-actualizacion-privada.ps1'
       - 'native/windows/hifi_workspace_window.hpp'
       - 'native/windows/route_dialog.hpp'
       - 'native/windows/live_route.hpp'
@@ -124,7 +133,7 @@ jobs:
         run: |
           & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
           if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
-          foreach ($script in @('Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1','native/windows/prepare-apo-submission.ps1','Preparar-envio-APO.ps1','Firmar-envio-APO.ps1')) {
+          foreach ($script in @('Firmar-actualizacion-privada.ps1','Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1','native/windows/prepare-apo-submission.ps1','Preparar-envio-APO.ps1','Firmar-envio-APO.ps1')) {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
             if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }

@@ -1,5 +1,8 @@
 // HPF, LPF, Notch, the Delta/level-match route text and the audio check.
 #include <ljeq/live_ab.hpp>
+#include <ljeq/direct_effect.hpp>
+#include <ljeq/spectrum.hpp>
+#include <limits>
 #include <ljeq/editor_model.hpp>
 #include <ljeq/eq_verification.hpp>
 #include <ljeq/profile_codec.hpp>
@@ -149,7 +152,12 @@ void verification(){
     check(!check_audio.add(*silence,*silence)&&check_audio.count()==0,"silence is ignored");
     check(check_audio.verdict(curve)==ljeq::EqEvidence::waiting,"waits for signal");
     for(unsigned i=0;i<ljeq::EqCheck::required;++i)check(check_audio.add(*in,*out),"signal");
-    check(check_audio.verdict(curve)==ljeq::EqEvidence::verified,"curve found in the output");
+    ljeq::EqMetrics metrics;
+    check(check_audio.verdict(curve,&metrics)==ljeq::EqEvidence::verified,"curve found in the output");
+    check(metrics.bands>=8&&metrics.observations==40&&metrics.rms_error_db<1.0,"shape error in dB");
+    auto invalid=curve;
+    std::fill(invalid.begin(),invalid.end(),std::numeric_limits<double>::quiet_NaN());
+    check(check_audio.verdict(invalid)==ljeq::EqEvidence::waiting,"invalid response cannot verify");
     check(check_audio.verdict(level)==ljeq::EqEvidence::flat_curve,"a flat curve cannot be proved");
     check_audio.reset();
     for(unsigned i=0;i<ljeq::EqCheck::required;++i)check_audio.add(*in,*same);
@@ -183,9 +191,13 @@ void verification(){
     check(feed(*out,18)==Verdict::waiting,"wait for the new curve before accumulating evidence");
     check(feed(*out,ljeq::EqCheck::required-1)==Verdict::waiting,"settling samples do not count");
     check(feed(*out,1)==Verdict::verified,"live verification needs the full window");
+    auto count=live.details().observations;
+    live.update(now+1,48000,true,*in,*out,curve);
+    check(count==live.details().observations&&count==40,"duplicate frame cannot inflate confidence");
     now+=400;
     live.update(now,48000,true,*in,*out,curve);
     check(live.evidence()==Verdict::waiting,"a frozen spectrum expires");
+    check(live.details().bands==0&&live.details().observations==0,"expired metrics are cleared");
     check(feed(*out,60)==Verdict::verified,"fresh pairs can verify again");
     live.update(now,96000,true,*in,*out,curve);
     check(live.evidence()==Verdict::waiting,"old FFTs are invalid at a new mix rate");
@@ -204,9 +216,52 @@ void verification(){
     silence->end_frame=same->end_frame;
     check(feed(*silence,10)==Verdict::waiting,"silent output cannot keep a verdict alive");
 }
+// Independent PCM path: compare the editor response with measured spectra
+// from the streaming engine. No analytical response is fed to the output tap.
+void verify_pcm(unsigned rate){
+    constexpr unsigned n=8192,block=64;
+    auto settings=flat();
+    settings.bands[0]={180,8,.85,1,LJEQ_BELL,1};
+    settings.bands[1]={3000,-8,.85,1,LJEQ_BELL,1};
+    settings.preamp_db=-10;
+    ljeq::EditorModel editor;
+    std::array<double,1025> curve{};
+    check(editor.bind(rate,settings)&&editor.curve(curve),"editor response for PCM");
+    ljeq::DirectEffect effect;
+    check(effect.lock(rate,2,block,settings)==LJEQ_OK,"lock PCM route");
+    auto fft=std::make_unique<ljeq::Spectrum>();
+    check(fft->configure(rate,n),"PCM analyzer");
+    auto frame=std::make_unique<ljeq::Spectrum::Frame>();
+    auto input=std::make_unique<ljeq_spectrum_v1>(),output=std::make_unique<ljeq_spectrum_v1>();
+    const auto analyze=[&](std::span<const float> pcm,ljeq_spectrum_v1& spectrum){
+        check(fft->analyze(pcm,2,*frame),"PCM spectrum");
+        spectrum.rate=rate;spectrum.fft_size=n;spectrum.bins=frame->bins;
+        std::copy_n(frame->left.begin(),frame->bins,spectrum.left);
+        std::copy_n(frame->right.begin(),frame->bins,spectrum.right);
+    };
+    std::vector<float> in(n*2),out(n*2);
+    uint32_t seed=17;
+    ljeq::EqCheck audible,unprocessed;
+    for(unsigned packet=0;packet<ljeq::EqCheck::required;++packet){
+        for(auto& v:in){
+            seed=1664525u*seed+1013904223u;
+            v=(float(seed>>8)/16777216.f-.5f)*.1f;
+        }
+        for(unsigned i=0;i<n;i+=block){
+            const auto src=std::span(in).subspan(2*i,2*block);
+            auto dst=std::span(out).subspan(2*i,2*block);
+            check(effect.process(src,dst,block).status==LJEQ_OK,"process PCM route");
+        }
+        analyze(in,*input);analyze(out,*output);
+        check(audible.add(*input,*output)&&unprocessed.add(*input,*input),"collect PCM pairs");
+    }
+    ljeq::EqMetrics metrics;
+    check(audible.verdict(curve,&metrics)==ljeq::EqEvidence::verified&&metrics.rms_error_db<.75,"real FFT confirms processed PCM");
+    check(unprocessed.verdict(curve)==ljeq::EqEvidence::no_effect,"raw PCM cannot pass as processed");
+}
 }
 int main(){
-    try{responses();storage_and_export();listening();verification();measured_comparison();}
+    try{responses();storage_and_export();listening();verification();verify_pcm(48000);verify_pcm(192000);measured_comparison();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"filters, listening aids and audio check passed\n";return 0;
 }

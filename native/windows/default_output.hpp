@@ -143,6 +143,12 @@ inline std::string playback_guid(IMMDevice* device){
     PropVariantClear(&value);
     return result;
 }
+struct AppActivity {
+    std::shared_ptr<const ljeq::AppModes> rules;
+    std::wstring endpoint;
+    ULONGLONG at=0;
+    int mode=ljeq::AppModes::uncertain;
+};
 // A loopback client only reads the system mix. Audible filtering on this same
 // device is performed in-place by the linked endpoint effect, never by replay.
 class DefaultOutput {
@@ -153,6 +159,8 @@ class DefaultOutput {
     using Inventory=ljeq::outputs::Inventory;
     std::atomic<std::shared_ptr<const Inventory>> available;
     std::atomic<ULONGLONG> last_scan{0};
+    std::atomic<std::shared_ptr<const ljeq::AppModes>> rules;
+    std::atomic<std::shared_ptr<const AppActivity>> activity;
     std::atomic<bool> clear_peak{false};
     // Separate from both the WASAPI packet loop and the UI dispatcher.
     // Publish only immutable changes. No COM object crosses apartments.
@@ -163,6 +171,7 @@ class DefaultOutput {
         render_outputs::Scanner scanner(true);
         ljeq::outputs::FollowPlayback follow;
         std::shared_ptr<const Inventory> previous;
+        ULONGLONG next_activity=0;
         while(!token.stop_requested()){
             const auto now=GetTickCount64();
             auto list=scanner.read(now);
@@ -172,6 +181,16 @@ class DefaultOutput {
                 available.store(previous);
             }
             last_scan.store(now);
+            // Opt-in, at most once a second on the existing inventory thread.
+            if(now>=next_activity){
+                next_activity=now+1000;
+                if(auto current=rules.load()){
+                    const auto& endpoint=previous->primary;
+                    const auto mode=previous->partial||endpoint.empty()?ljeq::AppModes::uncertain:
+                        scanner.playing_mode(endpoint,*current);
+                    activity.store(std::make_shared<const AppActivity>(AppActivity{current,endpoint,now,mode}));
+                }
+            }
             if(WaitForSingleObject(stop.get(),analysis_enabled.load()?200:500)!=WAIT_TIMEOUT)break;
         }
     }
@@ -334,6 +353,10 @@ class DefaultOutput {
         }
     }
 public:
+    void watch_apps(std::shared_ptr<const ljeq::AppModes> value){
+        rules.store(std::move(value));activity.store(nullptr);
+    }
+    std::shared_ptr<const AppActivity> playing() const noexcept {return activity.load();}
     ~DefaultOutput(){stop();}
     bool start(){
         if(active.load(std::memory_order_acquire))return true;
@@ -344,7 +367,7 @@ public:
         catch(const std::system_error&){active.store(false,std::memory_order_release);return false;}
         return true;
     }
-    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}available.store(nullptr);publish({});}
+    void stop(){if(worker.joinable()){worker.request_stop();worker.join();}activity.store(nullptr);available.store(nullptr);publish({});}
     void pin_default(bool pinned) noexcept {default_only.store(pinned);}
     void reset_peak() noexcept {clear_peak.store(true);}
     std::shared_ptr<const Inventory> outputs()const noexcept{return available.load();}

@@ -12,6 +12,9 @@
 #include <ljeq/lookahead_limiter.hpp>
 #include <ljeq/intersample_guard.hpp>
 #include <ljeq/dynamic_eq.hpp>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace ljeq {
 constexpr std::size_t max_bands=LJEQ_MAX_BANDS, max_channels=2;
@@ -38,6 +41,7 @@ struct Stereo {
         return (mode==Channels::stereo||mode==Channels::mono||mode==Channels::left||mode==Channels::right||mode==Channels::swap)&&balance>=-100&&balance<=100&&width>=0&&width<=150;
     }
     double route(std::size_t ch,std::size_t outputs,double l,double r) const noexcept {
+        if(mode==Channels::stereo&&width==100&&balance==0)return ch==0?l:r;
         double a=0,other=0;
         switch(mode){
             case Channels::stereo:a=ch==0?l:r;other=ch==0?r:l;break;
@@ -107,10 +111,13 @@ inline bool prepare(const Settings& s,double rate,Prepared& out) noexcept {
 // No allocation, locks, I/O, or coefficient calculation in process(). Float PCM in/out, double DSP.
 class Engine {
     struct FilterState {
-        std::array<std::array<double,max_stages>,max_channels> z1{},z2{};
+        // Adjacent L/R states keep linked stereo in two double lanes, including
+        // the checkpoint replay path. Independent and M/S edits keep one lane.
+        std::array<std::array<double,max_channels>,max_stages> z1{},z2{};
         void copy_prefix(const FilterState& source,std::size_t ch,std::size_t count) noexcept {
-            std::copy_n(source.z1[ch].begin(),count,z1[ch].begin());
-            std::copy_n(source.z2[ch].begin(),count,z2[ch].begin());
+            for(std::size_t i=0;i<count;++i){
+                z1[i][ch]=source.z1[i][ch];z2[i][ch]=source.z2[i][ch];
+            }
         }
     };
     struct Bank : FilterState {
@@ -134,10 +141,26 @@ class Engine {
             const bool secondary=ch==1&&p.domain!=EqDomain::linked;
             const auto& stages=secondary?p.second:p.stages;
             const auto& active=secondary?secondary_stages:primary;
-            for(unsigned j=0;j<active.size;++j){const auto i=active.index[j];const auto& c=stages[i];double y=c.b0*x+z1[ch][i];z1[ch][i]=c.b1*x-c.a1*y+z2[ch][i];z2[ch][i]=c.b2*x-c.a2*y;x=y;}
+            for(unsigned j=0;j<active.size;++j){const auto i=active.index[j];const auto& c=stages[i];double y=c.b0*x+z1[i][ch];z1[i][ch]=c.b1*x-c.a1*y+z2[i][ch];z2[i][ch]=c.b2*x-c.a2*y;x=y;}
             return x;
         }
         void filter_pair(double l,double r,std::size_t channels,double& first,double& second) noexcept {
+#if defined(_M_X64) || defined(__SSE2__)
+            if(channels==2&&p.domain==EqDomain::linked){
+                // Keep the same operation order as filter(), with no horizontal
+                // reductions or cross-channel dependencies.
+                auto x=_mm_set_pd(r,l);
+                for(unsigned j=0;j<primary.size;++j){
+                    const auto i=primary.index[j];const auto& c=p.stages[i];
+                    const auto y=_mm_add_pd(_mm_mul_pd(_mm_set1_pd(c.b0),x),_mm_loadu_pd(z1[i].data()));
+                    const auto u=_mm_sub_pd(_mm_mul_pd(_mm_set1_pd(c.b1),x),_mm_mul_pd(_mm_set1_pd(c.a1),y));
+                    _mm_storeu_pd(z1[i].data(),_mm_add_pd(u,_mm_loadu_pd(z2[i].data())));
+                    _mm_storeu_pd(z2[i].data(),_mm_sub_pd(_mm_mul_pd(_mm_set1_pd(c.b2),x),_mm_mul_pd(_mm_set1_pd(c.a2),y)));
+                    x=y;
+                }
+                first=_mm_cvtsd_f64(x);second=_mm_cvtsd_f64(_mm_unpackhi_pd(x,x));return;
+            }
+#endif
             if(p.domain==EqDomain::mid_side){
                 first=filter((l+r)*.5,0);second=filter((l-r)*.5,1);
             }else {
@@ -253,8 +276,7 @@ class Engine {
             // kept advancing while the edited cascade caught up. Replaying
             // only 40 ms would truncate a long, unchanged bass resonance.
             const auto keep=1-replay_channel;
-            next.z1[keep]=current.z1[keep];
-            next.z2[keep]=current.z2[keep];
+            next.copy_prefix(current,keep,max_stages);
         }
     }
 public:

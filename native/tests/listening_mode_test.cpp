@@ -1,4 +1,5 @@
 #include <ljeq/listening_mode.hpp>
+#include <ljeq/app_modes.hpp>
 #include <ljeq/direct_effect.hpp>
 #include <cmath>
 #include <iostream>
@@ -26,7 +27,28 @@ double measure(const ljeq_settings_v1& s,unsigned rate,double hz,unsigned channe
     }
     return 10*std::log10(output/input);
 }
+void test_app_modes(){
+    AppModes rules;
+    check(rules.assign("Game.EXE",1)&&rules.assign("video player.exe",2),"assign by basename");
+    check(rules.find("GAME.exe")==1&&rules.find("player.exe")==AppModes::idle,"exact executable");
+    check(!rules.assign("../Game.exe",0)&&!rules.assign("x.exe\n",1)&&!rules.assign("x.exe",4),"reject invalid mapping");
+    AppModes copy;
+    check(copy.decode(rules.encode())&&copy.encode()==rules.encode(),"read back");
+    check(!copy.decode(rules.encode()+"2\tGAME.EXE\n")&&copy.find("game.exe")==1,"atomic parse");
+    check(!copy.decode(rules.encode()+"2\ttruncated.exe"),"reject truncated lines");
+    check(rules.assign("game.exe",0)&&rules.rules.size()==2&&rules.find("game.exe")==0,"reassign");
+    check(AppModes::merge(1,2)==AppModes::uncertain&&AppModes::merge(1,1)==1,"no guessing between modes");
+    AppModeGate gate;
+    check(!gate.observe(1,0,0)&&!gate.observe(1,1000,0)&&gate.observe(1,2000,0)==1,"wait for playback");
+    gate.manual(1);
+    check(!gate.observe(1,4000,3)&&!gate.observe(1,5000,3),"manual choice wins");
+    check(!gate.observe(2,6000,3)&&!gate.observe(-2,7000,3)&&!gate.observe(2,8000,3),"conflicting sessions");
+    check(!gate.observe(2,11000,3)&&!gate.observe(2,12000,3)&&gate.observe(2,13000,3)==2,"stale samples reset gate");
+    for(unsigned t:{14000u,15000u,16000u})check(!gate.observe(-1,t,3),"ignore short pause");
+    check(gate.observe(-1,17000,3)==3,"return to manual choice after pause");
+}
 int main(){
+    test_app_modes();
     unsigned cases=0,measurements=0;
     for(unsigned mode=1;mode<listening_modes.size();++mode){
         for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){

@@ -16,6 +16,16 @@ Los botones de las esquinas superiores permiten ocultar y recuperar la barra izq
 
 El selector ofrece **12, 16, 18, 24, 28 y 31 bandas**. Studio intenta conservar la respuesta al redistribuir los filtros. Con **Edición → Bloquear banda** o el menú del nodo, proteges frecuencia, ganancia, Q, pendiente, tipo y estado. El bloqueo sigue al filtro cuando cambia de posición. Si faltan espacios para los filtros protegidos, la curva se conserva. **Ctrl+Z** deshace el cambio. Los bloqueos se guardan por canal y perfil.
 
+### Escucha y rendimiento en la versión 10.4
+
+- **Herramientas → Verificar curva de Windows** compara la entrada con la salida en 16 bandas. Con música de espectro amplio, una sola salida y EQ estéreo estática, muestra cuántas bandas tienen señal y el error RMS en dB al descontar el volumen general. Requiere 40 pares de espectros y 8 bandas útiles. La lectura se reinicia al cambiar de perfil o de salida. Una curva plana no permite confirmar el efecto.
+- **Audio → Modo de escucha → Asignar aplicación a este modo** vincula hasta 16 nombres de ejecutable con Música, Juego, Películas o Voz. Después de dos segundos de actividad se cambia el modo de toda la salida predeterminada. Si dos aplicaciones piden modos distintos se conserva la selección. Tras tres segundos sin sesiones asignadas se recupera el último modo manual. Para desactivar la función, elimina las asignaciones en el mismo menú. Sin reglas, Studio omite esta consulta.
+- **Archivo → Importar AutoEQ** acepta archivos locales de filtros PK, LSC y HSC compatibles, o GraphicEQ. Para GraphicEQ se aproxima la curva con 31 bandas y se rechaza si el error estimado de forma supera 3 dB. Revisa el preamp y los filtros antes de aplicar. Puedes deshacer con **Ctrl+Z**.
+- **Herramientas → Medir sala** usa la salida predeterminada y el micrófono durante ocho segundos tras pulsar **Medir**. Reproduce música por los altavoces y sitúa el micrófono en el punto de escucha. Studio propone hasta tres recortes de graves de 3 dB como máximo por banda. La estimación incluye la respuesta del micrófono. La captura se procesa en memoria. Puedes cancelar o descartar la propuesta.
+- **Audio → Fase lineal** es opcional y requiere Equalizer APO vinculado en mezcla final, estéreo enlazado, imagen neutra y filtros estáticos. El FIR añade 4096 muestras a 48 kHz, unos 85 ms. El gráfico descuenta el retardo fijo. Los filtros muy estrechos pueden diferir de la curva objetivo. Para juegos, conserva la fase mínima. **Archivo → Salir de LJ-EQ** restaura la fase mínima. Minimizar a la bandeja mantiene el filtro.
+- **Audio → APO propio · Limitador True Peak 4×** permite ajustar el techo de −12 a 0 dB y la liberación de 10 a 1000 ms. Se guarda un borrador por dispositivo. En una prueba nativa con CAPX verificado puedes confirmar el envío para el siguiente inicio del flujo. Al activarlo añade 31 muestras. El cálculo utiliza el interpolador del medidor 4×. La ruta con Equalizer APO mantiene sus propios controles de nivel.
+- El motor x64 procesa los dos canales en paralelo en doble precisión. Al minimizar, Studio libera las superficies de la ventana y detiene el análisis visual. Mantiene la gestión de perfiles y de la ruta de audio.
+
 ### Medición y escucha en la versión 10.3
 
 - **Ver → True Peak y LUFS** muestra el máximo estimado con sobremuestreo 4× en dBTP y la sonoridad momentánea, de corto plazo e integrada. Pulsa **CLIP** para reiniciar el máximo. Las lecturas sin señal suficiente quedan vacías.
@@ -31,10 +41,12 @@ La [definición de uso personal](docs/PERSONAL-USE.md) fija las prioridades y lo
 
 ## Versiones
 
-- **Código actual:** 0.6.5 (consulta [native/VERSION](native/VERSION)). Candidato de desarrollo.
+- El código actual corresponde a la **v10.4.0** según [native/VERSION](native/VERSION).
 - **Descarga pública anterior:** [Studio 0.6.0 ZIP](downloads/windows/LJ-EQ-Studio-0.6.0-x64.zip). Se conserva como archivo histórico; no representa una promesa de soporte ni un canal de publicación activa.
 
 ## Construir en Windows
+
+`.\Crear-native-installer.cmd --verify-only` compila los componentes y los ejecutables internos de prueba en `native-audit-build`, y ejecuta CTest. Omite el ejecutable de Studio, el empaquetado y la instalación. No requiere NSIS.
 
 Antes de reinstalar, guarda una copia de `%LOCALAPPDATA%\LJ-EQ` y del paquete anterior. Usa **Archivo → Salir de LJ-EQ**. Cerrar la ventana puede dejar el proceso en la bandeja. El instalador exige una carpeta vacía para la primera instalación y confirmación para reemplazar los archivos de una instalación registrada. Las instalaciones silenciosas de reemplazo se rechazan.
 
@@ -47,6 +59,8 @@ Abre Developer PowerShell de Visual Studio con CMake y SDK de Windows. El script
 El script compila Studio, ejecuta las pruebas y genera el instalador personal sin firma en `native-packages`. El modo normal comprueba la salida sin cambiarla y abre el asistente de instalación con UAC, incluso si falta el APO o no hay dispositivos conectados. Studio vuelve a detectar las salidas al arrancar. La sustitución de una instalación anterior requiere confirmación. Si usas una versión que controla otro motor, conserva su instalador y tus perfiles para poder volver a ella.
 
 Con `.\Crear-native-installer.cmd --build-only` solo se genera el instalador. El modo especial `--apo-usb` exige verificar el registro del par firmado y la salida antes de abrir el asistente.
+
+`.\Firmar-actualizacion-privada.ps1 -CheckOnly` comprueba la identidad de firma privada de Studio, la confianza local y SignTool sin crear certificados. El modo opcional `--sign-private` del script de instalación exige esa identidad, ejecuta las pruebas y verifica la firma de la copia privada. La firma privada de Studio no habilita el controlador de audio ni acredita la confianza en otros equipos.
 
 ## Audio de Windows con LJ-EQ Native y Equalizer APO
 

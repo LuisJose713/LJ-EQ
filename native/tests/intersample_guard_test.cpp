@@ -6,8 +6,44 @@
 #include <array>
 using namespace ljeq;
 void check(bool b){if(!b)throw std::runtime_error("intersample guard regression");}
+void check_ceiling(const ljeq_settings_v1& s,unsigned rate,double db,double release){
+    DirectEffect effect;
+    check(effect.lock(rate,2,128,s)==LJEQ_OK);
+    check(effect.configure_intersample(db,release)==LJEQ_OK);
+    const double cap=std::pow(10.,db/20.);
+    std::array<float,256> in{},out{};
+    OversampledPeak meter;OversampledPeak::Peaks p{};
+    // Repeated ++-- is below the ceiling at sample times, but has a
+    // reconstructed peak above it. The stereo gain must track both channels.
+    for(unsigned i=0;i<128;++i){
+        in[2*i]=float((i%4<2?.9:-.9)*cap);in[2*i+1]=-.5f*in[2*i];
+    }
+    check(meter.measure(in,128,2,p)&&p.left>cap*1.2);
+    meter.reset();
+    for(unsigned block=0;block<64;++block){
+        if(block==5)in.fill(0);
+        if(block>5&&block<62)for(unsigned i=0;i<128;++i){
+            const unsigned n=block*128+i;
+            in[2*i]=n%127==0?9.f:float(.85*cap*std::sin(n*.1));
+            in[2*i+1]=n%371==0?-12.f:float(.85*cap*std::cos(n*.17));
+        }
+        if(block>=62)in.fill(0);
+        check(effect.process(in,out,128).status==LJEQ_OK&&meter.measure(out,128,2,p));
+        check(std::max(p.left,p.right)<=cap+1e-7);
+        if(block<5){
+            check(p.left>.55*cap);
+            for(unsigned i=0;i<128;++i)check(out[2*i+1]==-.5f*out[2*i]);
+        }
+    }
+    check(effect.reset()==LJEQ_OK);
+    in.fill(0);in[0]=float(8.*cap);
+    check(effect.process(in,out,128).status==LJEQ_OK);
+    check(out[62]>.6*cap&&out[62]<=cap);
+}
 int main(){
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
+    for(unsigned rate:{44100u,192000u})for(double release:{10.,1000.})
+        for(double db:{-12.,-3.,-.1,0.})check_ceiling(s,rate,db,release);
     const double cap=std::pow(10.,-.05);
     for(unsigned rate:{44100u,48000u,96000u,192000u})for(unsigned ch:{1u,2u}){
         DirectEffect effect;check(effect.lock(rate,ch,512,s)==LJEQ_OK);
@@ -20,6 +56,11 @@ int main(){
         for(unsigned i=0;i<31;++i)check(out[i*ch]==0);
         check(out[31*ch]==.1f);
         check(effect.reset()==LJEQ_OK&&effect.latency_frames(delay)==LJEQ_OK&&delay==31);
+        // An ordinary plateau has no intersample overshoot in steady state.
+        // Summing the magnitudes of the taps used to attenuate even this case.
+        in.fill(.65f);
+        check(effect.process(in,out,512).status==LJEQ_OK&&out[511*ch]==.65f);
+        check(effect.reset()==LJEQ_OK);
         OversampledPeak meter;OversampledPeak::Peaks p{};
         double max=0,min_gain=1;
         for(unsigned k=0;k<100;++k){

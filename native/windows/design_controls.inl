@@ -544,6 +544,18 @@ std::vector<studio_ui::popup::Item> listening_items(const App& a){
         items.push_back(divider_entry());
         items.push_back(entry(L"Restaurar curva del modo",reset_listening_cmd));
     }
+    items.push_back(divider_entry());
+    items.push_back(entry(L"Asignar aplicación a este modo…",app_assign_cmd,false,!a.session_path.empty()));
+    if(a.app_modes){
+        auto remove=entry(L"Quitar asignación",0);
+        unsigned i=0;
+        for(const auto& rule:a.app_modes->rules){
+            wchar_t name[256]{};
+            MultiByteToWideChar(CP_UTF8,0,rule.name.c_str(),-1,name,int(std::size(name)));
+            remove.children.push_back(entry(name,app_remove_base+i++,false,true,ljeq::listening_modes[rule.mode].name));
+        }
+        items.push_back(std::move(remove));
+    }
     return items;
 }
 std::wstring shortcut_text(const App& a,UINT command){
@@ -570,6 +582,7 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
     case 0:
         with(entry(L"Guardar preset",save_id),shortcut_text(a,save_id));
         with(entry(L"Cargar preset\u2026",load_id),shortcut_text(a,load_id));
+        items.push_back(entry(L"Importar AutoEQ…",autoeq_cmd));
         with(entry(L"Exportar coeficientes C++\u2026",export_cmd),L"Ctrl+E");
         items.push_back(entry(L"Volver al preset original",revert_cmd,false,a.active_preset!=0||!a.saved_name.empty()||a.history.can_undo()));
         items.push_back(divider_entry());
@@ -623,12 +636,15 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         with(entry(L"Bypass",bypass_id,s.bypass!=0),shortcut_text(a,bypass_id).empty()?std::wstring(L"B"):shortcut_text(a,bypass_id));
         with(entry(L"Delta \u00B7 o\u00EDr lo que cambia el EQ",delta_cmd,a.delta),L"D");
         with(entry(L"Solo de banda",solo_id,a.solo),L"S");
+        items.push_back(entry(L"Fase lineal",latency_cmd,a.linear_requested));
         items.push_back(divider_entry());
         append(native(1),{test_id});
         break;
     case 4:{
         items.push_back(entry(L"Corregir observaciones",fix_all_cmd,false,!observations(a).empty()));
         items.push_back(entry(L"Auto preamp",headroom_id));
+        items.push_back(entry(L"Verificar curva de Windows",eq_check_cmd));
+        items.push_back(entry(L"Medir sala…",room_measure_cmd));
         items.push_back(entry(a.capture_valid?L"Borrar captura de espectro":L"Capturar espectro",capture_cmd));
         items.push_back(divider_entry());
         append(native(2),{undo_cmd,redo_cmd,bypass_id,compare_cmd,ab_level_cmd,store_a_cmd,phase_id});

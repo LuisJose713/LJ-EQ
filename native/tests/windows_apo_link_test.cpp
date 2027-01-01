@@ -19,6 +19,43 @@ struct TempConfig {
     TempConfig(){check(std::filesystem::create_directory(path),"create private fixture");}
     ~TempConfig(){std::error_code ec;std::filesystem::remove_all(path,ec);}
 };
+void linear_response(ljeq::AdvancedProfile p){
+    p.first.count=5;
+    for(unsigned i=1;i<p.first.count;++i)p.first.bands[i].enabled=0;
+    p.first.preamp_db=-8;
+    p.first.bands[0]={1000.,0.,1.,.85,LJEQ_BELL,1};
+    check(!ljeq::linear_phase_compatible(p,32000,2)&&!ljeq::linear_phase_compatible(p,48000,1),
+          "FIR needs a supported stereo mix");
+    p.domain=LJEQ_EQ_MS;
+    check(!ljeq::linear_phase_compatible(p,48000,2),"split banks keep their own filters");
+    p.domain=0;
+    p.dynamic[0]=ljeq::default_dynamic_band();
+    p.dynamic[0].enabled=1;
+    check(!ljeq::linear_phase_compatible(p,48000,2),"dynamic bank is not static");
+    p.dynamic={};
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        p.first.bands[0].gain_db=0;
+        const auto delay=ljeq::linear_phase_delay(rate);
+        const auto flat=ljeq::linear_phase_impulse(p,rate,{},0);
+        const auto null=ljeq::linear_phase_impulse(p,rate,{true,0},0);
+        check(flat.size()==2*delay+1&&null.size()==flat.size()&&
+              std::abs(flat[delay]-std::pow(10.,-8./20.))<1.e-6,"centred FIR and preamp");
+        check(std::all_of(null.begin(),null.end(),[](float x){return x==0;}),"flat FIR Delta null");
+        p.first.bands[0].gain_db=6;
+        for(const auto options:{ljeq::MonitorOptions{},ljeq::MonitorOptions{true,2}}){
+            const auto h=ljeq::linear_phase_impulse(p,rate,options,0);
+            check(h.size()==flat.size(),"FIR length");
+            double at_centre=0;
+            for(unsigned i=0;i<h.size();++i){
+                check(h[i]==h[2*delay-i]&&std::isfinite(h[i]),"exact FIR symmetry");
+                at_centre+=h[i]*std::cos(2*std::numbers::pi*1000*(double(i)-delay)/rate);
+            }
+            const double dry=std::pow(10.,(-8.-options.match_db)/20.);
+            check(std::abs(at_centre-dry*(std::pow(10.,6./20.)-(options.delta?1.:0.)))<.001,
+                  "measured 1 kHz gain and matched Delta");
+        }
+    }
+}
 }
 int main() try {
     {
@@ -64,6 +101,55 @@ int main() try {
               content.find("Device: "+m.guid+"\r\nStage: post-mix")!=content.npos&&
               content.find("Stage: pre-mix")==content.npos&&content.find("Filter 31: ON")!=content.npos&&
               content.find("Preamp: -")!=content.npos,"one stage, all bands and boost headroom");
+        {
+            namespace files=studio_ui::linear_file;
+            linear_response(p);
+            const auto a=box.path/files::names[0],b=box.path/files::names[1];
+            const auto root=read(config);
+            auto submit_fir=[&](const auto& curve,ljeq::MonitorOptions options={}){
+                check(route.submit(m,curve,41,verify,options,true),"submit linear phase");
+                wait([&]{return route.settled();},"settle linear phase");
+            };
+            submit_fir(p);
+            const auto active=read(profile),first=read(a);
+            check(route.linear_active()&&route.needs_restore()&&!route.confirm_plain()&&
+                  active.ends_with(studio_ui::ApoLink::monitor_marker)&&
+                  active.find("If: sampleRate == 48000")!=active.npos&&
+                  active.find("Convolution: LJ-EQ-Studio-FIR-A.wav")!=active.npos&&
+                  active.find("Else:\r\nChannel: all\r\n")!=active.npos&&files::owned(first)&&
+                  !std::filesystem::exists(b),"verified temporary FIR with normal fallback");
+            submit_fir(p);
+            check(read(profile)==active&&!std::filesystem::exists(b),"identical FIR needs no next file");
+            submit_fir(p,{true,2});
+            const auto other=read(profile),second=read(b);
+            check(other.find("Convolution: LJ-EQ-Studio-FIR-B.wav")!=other.npos&&
+                  read(a)==first&&files::owned(second)&&first!=second,"rotate to inactive slot for Delta");
+            auto edited=p;edited.first.bands[0].gain_db=3;
+            check(route.submit(m,edited,41,[](const auto&){return false;},{},true),"queue stale device");
+            wait([&]{return route.settled();},"reject stale device");
+            check(route.failed()&&read(a)==first&&read(b)==second&&read(profile)==other,
+                  "endpoint guard precedes both writes");
+            submit_fir(edited);
+            check(route.linear_active()&&files::owned(read(a))&&read(a)!=first&&read(b)==second,
+                  "further edits reuse the two slots");
+            const auto last=read(profile);
+            write(b,"unrelated audio");
+            submit_fir(p);
+            check(route.observe(m,41)&&route.failed()&&read(b)=="unrelated audio"&&read(profile)==last,
+                  "first tick reports a failed FIR without changing the active or unrelated file");
+            check(route.submit(m,p,41,verify)&&route.confirm_plain()&&!route.needs_restore()&&
+                  !route.linear_active()&&read(profile)==content&&read(config)==root,
+                  "IIR return can run immediately even while FIR retries are throttled");
+            write(profile,active);
+            studio_ui::LinkedOutput restarted(box.path);
+            check(restarted.observe(m,41)&&restarted.needs_restore()&&restarted.submit(m,p,41,verify,{},true)&&
+                  restarted.confirm_plain()&&!restarted.linear_active()&&read(profile)==content,
+                  "startup removes interrupted FIR before resuming a listening option");
+            edited.first.bypass=1;
+            submit_fir(edited);
+            check(route.confirm_plain()&&!route.linear_active()&&read(profile)==studio_ui::LinkedBinding(m).render(edited),
+                  "bypass cannot leave FIR latency behind");
+        }
         const ljeq::MonitorOptions listen{true,0};
         check(route.submit(m,p,42,verify,listen),"delta");
         wait([&]{return route.settled()&&read(profile).find("LJDL")!=std::string::npos;},"delta published");

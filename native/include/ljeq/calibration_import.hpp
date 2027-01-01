@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/api.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <locale>
@@ -9,17 +10,22 @@
 
 namespace ljeq {
 // Control-thread preview only: never changes the active engine or a saved profile.
-// Strict subset of Equalizer APO / AutoEQ / REW Generic text exports (PK only).
-struct CalibrationBand { double hz=1000, gain_db=0, q=1; bool enabled=true; };
+// The legacy preview remains PK-only. AutoEQ opts into representable shelves.
+struct CalibrationBand {
+    double hz=1000,gain_db=0,q=1;
+    bool enabled=true;
+    unsigned kind=LJEQ_BELL;
+    double slope=.85;
+};
 struct CalibrationDraft {
     std::array<CalibrationBand,LJEQ_MAX_BANDS> bands{};
     unsigned count=0;
     double preamp_db=0;
     bool has_preamp=false;
 };
-enum class CalibrationError { ok, size, syntax, unsupported, range, duplicate, too_many, empty };
+enum class CalibrationError { ok, size, syntax, unsupported, range, duplicate, too_many, empty, fit, headroom };
 struct CalibrationResult { CalibrationError error; unsigned line; };
-inline CalibrationResult parse_calibration(std::string_view raw, CalibrationDraft& out) {
+inline CalibrationResult parse_calibration(std::string_view raw, CalibrationDraft& out,bool shelves=false) {
     if(raw.size()>16384)return {CalibrationError::size,0};
     if(raw.starts_with("\xef\xbb\xbf"))raw.remove_prefix(3);
     CalibrationDraft draft{};
@@ -57,9 +63,19 @@ inline CalibrationResult parse_calibration(std::string_view raw, CalibrationDraf
         if(draft.count==draft.bands.size())return {CalibrationError::too_many,line};
         CalibrationBand band{};
         if(!(in>>a>>b)||(a!="ON"&&a!="OFF"))return {CalibrationError::syntax,line};
-        if(b!="PK")return {CalibrationError::unsupported,line};
+        if(shelves&&b=="LSC")band.kind=LJEQ_LOW;
+        else if(shelves&&b=="HSC")band.kind=LJEQ_HIGH;
+        else if(b!="PK")return {CalibrationError::unsupported,line};
         if(!(in>>c>>band.hz>>d>>e>>band.gain_db>>f>>g>>band.q)||(in>>extra)||c!="Fc"||d!="Hz"||e!="Gain"||f!="dB"||g!="Q")return {CalibrationError::syntax,line};
         if(!std::isfinite(band.hz)||band.hz<20||band.hz>20000||!std::isfinite(band.gain_db)||std::abs(band.gain_db)>24||!std::isfinite(band.q)||band.q<.25||band.q>10)return {CalibrationError::range,line};
+        if(band.kind!=LJEQ_BELL){
+            // Convert the shelf's Q to the slope parameter used by prepare().
+            // Reject a resonant shelf outside the editor's actual range.
+            const auto amp=std::pow(10.,band.gain_db/40.);
+            const auto slope=(amp+1/amp)/(amp+1/amp+1/(band.q*band.q)-2);
+            if(!std::isfinite(slope)||slope<.1||slope>1.000001)return {CalibrationError::range,line};
+            band.slope=std::min(1.,slope);
+        }
         band.enabled=a=="ON";
         draft.bands[draft.count++]=band;seen|=bit;
     }

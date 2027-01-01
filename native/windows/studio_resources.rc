@@ -86,8 +86,8 @@ FONT 10, "LJ Manrope", 400, 0, 1
 BEGIN
     LTEXT "LJ-EQ Native · Protección de picos", IDC_STUDIO_HEADING, 0, 0, 370, 32
     LTEXT "PERFIL LOCAL", IDC_SECTION_HEADING, 14, 43, 342, 12
-    LTEXT "Guarda estos valores como borrador. El audio de Windows se mantiene sin cambios.", -1, 14, 58, 342, 25
-    CONTROL "Detectar picos entre muestras con sobremuestreo 4×", IDC_NATIVE_GUARD, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 84, 342, 18
+    LTEXT "Guarda el borrador. Con el APO propio verificado podrás aplicarlo al próximo inicio del flujo.", -1, 14, 58, 342, 25
+    CONTROL "Limitador True Peak 4× · 31 muestras de retardo", IDC_NATIVE_GUARD, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 14, 84, 342, 18
     LTEXT "Techo · −12 a 0 dB", -1, 14, 110, 165, 12
     LTEXT "Liberación · 10 a 1000 ms", -1, 191, 110, 165, 12
     EDITTEXT IDC_NATIVE_CEILING, 14, 124, 165, 18, ES_AUTOHSCROLL | WS_TABSTOP

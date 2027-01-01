@@ -1,6 +1,9 @@
 @echo off
 setlocal DisableDelayedExpansion
 cd /d "%~dp0"
+if not "%~2"=="" exit /b 1
+if /i "%~1"=="--verify-only" goto :verify_only
+if /i "%~1"=="--sign-private" goto :sign_private
 set "LJEQ_BUILD_ONLY="
 set "LJEQ_APO_USB="
 if /i "%~1"=="--build-only" set "LJEQ_BUILD_ONLY=1"
@@ -11,10 +14,9 @@ if defined LJEQ_APO_USB if not exist "native-packages\apo-usb.json" (
   exit /b 1
 )
 if not "%~1"=="" if not defined LJEQ_BUILD_ONLY if not defined LJEQ_APO_USB (
-  echo Usage: Crear-native-installer.cmd [--build-only ^| --apo-usb]
+  echo Usage: Crear-native-installer.cmd [--verify-only ^| --build-only ^| --apo-usb ^| --sign-private]
   exit /b 1
 )
-if not "%~2"=="" exit /b 1
 where cmake >nul 2>&1 || (echo Open Developer PowerShell for Visual Studio first. & exit /b 1)
 where cpack >nul 2>&1 || (echo CPack is required. & exit /b 1)
 where ctest >nul 2>&1 || (echo CTest is required. & exit /b 1)
@@ -156,3 +158,27 @@ if not exist "%~1" exit /b 0
 "%~1" /VERSION >nul 2>&1
 if not errorlevel 1 set "LJEQ_MAKENSIS=%~f1"
 exit /b 0
+
+:sign_private
+rem Signing the pinned private release is opt-in. Never launch Setup here.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Firmar-actualizacion-privada.ps1" -Build
+exit /b %errorlevel%
+
+:verify_only
+rem Build only test dependencies. No Studio binary, NSIS, CPack or deployment.
+where cmake >nul 2>&1 && goto :test_config
+set "LJEQ_VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%LJEQ_VSWHERE%" exit /b 1
+for /f "usebackq delims=" %%V in (`"%LJEQ_VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath`) do set "PATH=%%V\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;%PATH%"
+:test_config
+set "LJEQ_QA=native-audit-build\qa104"
+cmake -S native -B "%LJEQ_QA%" -A x64 -DBUILD_TESTING=ON ^
+  -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=OFF ^
+  -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON ^
+  -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON ^
+  -DLJEQ_WINDOWS_STREAM_TRIAL=ON
+if errorlevel 1 exit /b 1
+cmake --build "%LJEQ_QA%" --config Release --parallel 4 --target ljeq_regression_tests ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_control_pipe_trial
+if errorlevel 1 exit /b 1
+ctest --test-dir "%LJEQ_QA%" -C Release --output-on-failure --no-tests=error
+exit /b %errorlevel%

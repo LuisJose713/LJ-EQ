@@ -232,6 +232,9 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         if(choice)SendMessageW(hwnd,WM_COMMAND,choice,0);
         return true;
     }
+    if(!lp&&(id==app_assign_cmd||(id>=app_remove_base&&id<app_remove_base+ljeq::AppModes::limit))){
+        edit_app_modes(hwnd,a,id);return true;
+    }
     if(!lp&&((id>=listening_base&&id<listening_base+ljeq::listening_modes.size())||id==reset_listening_cmd)){
         const bool reset=id==reset_listening_cmd;
         choose_listening_mode(hwnd,a,reset?a.listening_mode:id-listening_base,reset);
@@ -291,7 +294,24 @@ bool design_command(HWND hwnd,App& a,UINT id,UINT event,LPARAM lp){
         b.kind=kind;b.enabled=1;
         commit_band_edit(hwnd,a,s,true);redraw();return true;
     }
-    if(id==latency_cmd){say(L"El ecualizador trabaja en fase m\u00EDnima, sin latencia a\u00F1adida");return true;}
+    if(id==latency_cmd){
+        if(a.dragging||a.solo||a.audio_probe||a.session.running())return true;
+        if(!a.linear_requested){
+            const auto m=a.monitor.read();
+            if(!can_use_linear(a,m)){
+                say(L"La fase lineal necesita estéreo enlazado, EQ estática y Equalizer APO en mezcla final");return true;
+            }
+            const auto delay=ljeq::linear_phase_delay(m.rate);
+            const auto info=L"El filtro FIR añade "+std::to_wstring(delay)+L" muestras de retardo (unos "+
+                std::to_wstring((1000*delay+m.rate/2)/m.rate)+L" ms). La fase se muestra sin ese retardo. "
+                L"Al salir de Studio se restaura la fase mínima.";
+            if(studio_ui::message(hwnd,L"Fase lineal",info.c_str(),L"Activar",L"Cancelar",true)!=IDYES)return true;
+            const auto current=a.monitor.read();
+            if(current.id!=m.id||current.rate!=m.rate||!can_use_linear(a,current))return true;
+        }
+        a.linear_requested=!a.linear_requested;a.system_dirty=true;
+        submit_system_profile(a);redraw();return true;
+    }
     if(id==band_curves_cmd){a.band_curves=!a.band_curves;a.band_cache_valid=false;redraw();return true;}
     if(id==target_cmd){a.target=(a.target+1)%3;relayout();return true;}
     if(id==smooth_cmd){a.smoothing=(a.smoothing+1)%4;a.envelope_valid=false;relayout();return true;}

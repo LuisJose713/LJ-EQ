@@ -25,8 +25,11 @@ struct LinkedBinding {
         return matches(current)&&matches(monitor.read());
     }
     std::string render(const ljeq::AdvancedProfile& profile,const ljeq::MonitorOptions& options={})const {
+        return render_with_trim(profile,options,ljeq::playback_attenuation(profile,rate));
+    }
+    std::string render_with_trim(const ljeq::AdvancedProfile& profile,
+            const ljeq::MonitorOptions& options,double trim)const {
         const auto where=stage==LinkedStage::pre_mix?ljeq::ApoStage::pre_mix:ljeq::ApoStage::post_mix;
-        const double trim=ljeq::playback_attenuation(profile,rate);
         // Delta needs a stereo output. Never leave a partial profile behind.
         auto text=ljeq::monitored_profile(profile,rate,channels,guid,where,trim,options);
         if(text.empty()&&options.delta){
@@ -35,6 +38,31 @@ struct LinkedBinding {
         }
         if(!text.empty()&&options!=ljeq::MonitorOptions{})text+=ApoLink::monitor_marker;
         return text;
+    }
+    ApoLink::Publication publication(const ljeq::AdvancedProfile& profile,
+            const ljeq::MonitorOptions& options,bool linear)const {
+        const auto trim=ljeq::playback_attenuation(profile,rate);
+        auto text=render_with_trim(profile,options,trim);
+        if(!linear||text.empty()||stage!=LinkedStage::post_mix||
+           !ljeq::linear_phase_compatible(profile,rate,channels))return std::move(text);
+        const auto impulse=ljeq::linear_phase_impulse(profile,rate,options,trim);
+        auto wave=linear_file::wave(rate,impulse);
+        constexpr std::string_view line="Stage: post-mix\r\n";
+        const auto stage_at=text.find(line);
+        if(wave.empty()||stage_at==text.npos)return std::string{};
+        // A changed mix format must not load an impulse for the wrong rate.
+        // Keep the ordinary curve as a fallback inside the same device/stage.
+        if(text.ends_with(ApoLink::monitor_marker))text.resize(text.size()-ApoLink::monitor_marker.size());
+        auto result=text.substr(0,stage_at+line.size());
+        result+=linear_file::marker;
+        result+="If: sampleRate == "+std::to_string(rate)+
+                " and inputChannelCount == 2 and outputChannelCount == 2\r\nChannel: L R\r\nConvolution: ";
+        result+=linear_file::names[0];
+        result+="\r\nChannel: all\r\nElse:\r\n";
+        result.append(text,stage_at+line.size());
+        result+="EndIf:\r\n";
+        result+=ApoLink::monitor_marker;
+        return {std::move(result),std::move(wave)};
     }
 };
 
@@ -74,7 +102,7 @@ class LinkedOutput {
     ULONGLONG next_scan=0;
     bool pending=false,submitted=false,readable=false,installed=false;
     // Queuing a plain curve does not prove it replaced a temporary one.
-    bool temporary=false,last_plain=false;
+    bool temporary=false,last_plain=false,last_fir=false;
     bool interrupted=false,repeat=false;
     bool hook_ready()const {
         return binding&&link.linked()&&
@@ -87,7 +115,7 @@ public:
     bool ready(const DefaultReading& m)const {return matches(m)&&hook_ready();}
     void suspend(){
         if(submitted&&link.linked())link.publish(std::string(ljeq::system_profile_header),true);
-        interrupted=repeat=temporary=last_plain=pending=submitted=false;binding.reset();retry.reset();next_scan=0;
+        interrupted=repeat=temporary=last_plain=last_fir=pending=submitted=false;binding.reset();retry.reset();next_scan=0;
     }
     bool prepare_native(){
         suspend();
@@ -138,6 +166,7 @@ public:
     // The last write failed or keeps failing: the curve is not reaching Windows.
     bool failed(){return retry.exhausted()||link.state()==ApoLink::WriteState::failed;}
     bool applied(){return submitted&&link.state()==ApoLink::WriteState::applied;}
+    bool linear_active()const{return submitted&&link.linear_active();}
     bool needs_restore(){
         if(last_plain&&applied())temporary=false;
         return temporary;
@@ -154,8 +183,8 @@ public:
     }
     template<class Verify>
     bool submit(const DefaultReading& m,const ljeq::AdvancedProfile& profile,ULONGLONG now,Verify verify,
-                const ljeq::MonitorOptions& options={}){
-        if(!ready(m)||!retry.allowed(now))return false;
+                const ljeq::MonitorOptions& options={},bool linear=false){
+        if(!ready(m))return false;
         if(profile.domain&&m.channels!=2){
             if(submitted)link.publish(std::string(ljeq::system_profile_header),true);
             pending=submitted=false;
@@ -164,10 +193,19 @@ public:
         // After a crash publish a plain, verified curve before any new
         // audition. Keep the marker until the guarded write is acknowledged.
         const auto effective=interrupted?ljeq::MonitorOptions{}:options;
-        repeat=interrupted&&effective!=options;
-        link.publish_guarded([dest=*binding,profile,effective]{return dest.render(profile,effective);},
+        const bool can_use_fir=linear&&binding->stage==LinkedStage::post_mix&&
+            ljeq::linear_phase_compatible(profile,m.rate,m.channels);
+        const bool use_fir=can_use_fir&&!interrupted;
+        // A rejected impulse must not delay or exhaust the independent
+        // return to IIR. Consume this transition once. Further failures of
+        // the ordinary profile still use the normal bounded recovery.
+        if(last_fir&&!use_fir)retry.reset();
+        if(!retry.allowed(now))return false;
+        last_fir=use_fir;
+        repeat=interrupted&&(effective!=options||can_use_fir);
+        link.publish_guarded([dest=*binding,profile,effective,use_fir]{return dest.publication(profile,effective,use_fir);},
             [dest=*binding,verify]{return verify(dest);});
-        last_plain=effective==ljeq::MonitorOptions{};
+        last_plain=!use_fir&&effective==ljeq::MonitorOptions{};
         if(!last_plain)temporary=true;
         submitted=pending=true;
         return true;

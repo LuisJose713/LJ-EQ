@@ -19,6 +19,7 @@
 #include <string_view>
 #include <algorithm>
 #include <ljeq/stereo_wire.hpp>
+#include <ljeq/oversampled_peak.hpp>
 #include <cmath>
 #include <numbers>
 #include <array>
@@ -1220,6 +1221,22 @@ bool test(GetFactory get){
     for(unsigned i=0;i<480;++i)x[2*i]=x[2*i+1]=(i%2)?-1.f:1.f;
     for(unsigned i=0;i<60;++i)rt->APOProcess(1,inputs,1,outputs);
     for(float sample:y)ok=std::isfinite(sample)&&std::abs(sample)<=std::pow(10.,-1./20.)+1e-6&&ok;
+    // Sub-ceiling samples can still exceed the requested ceiling at a
+    // fractional sample time. Verify post-APO PCM, including block seams.
+    if(cfg->UnlockForProcess()!=S_OK||advanced->ConfigurePeakGuard(1,-3,100)!=S_OK||
+       cfg->LockForProcess(1,in_desc,1,out_desc)!=S_OK)return false;
+    ok=apo->GetLatency(&latency)==S_OK&&latency==6459&&ok;
+    for(unsigned i=0;i<480;++i){x[2*i]=i%4<2?.65f:-.65f;x[2*i+1]=-.5f*x[2*i];}
+    ljeq::OversampledPeak meter;ljeq::OversampledPeak::Peaks peak{};
+    const double ceiling=std::pow(10.,-3./20.);
+    ok=meter.measure(x,480,2,peak)&&peak.left>ceiling&&ok;
+    meter.reset();
+    for(unsigned i=0;i<4;++i){
+        rt->APOProcess(1,inputs,1,outputs);
+        ok=out.u32BufferFlags==BUFFER_VALID&&out.u32ValidFrameCount==480&&
+            meter.measure(y,480,2,peak)&&peak.left>.5&&peak.left<=ceiling+1e-7&&
+            std::abs(peak.right-.5*peak.left)<1e-6&&ok;
+    }
     ok=cfg->UnlockForProcess()==S_OK&&advanced->ConfigurePeakGuard(0,-1,100)==S_OK&&ok;
     if(cfg->LockForProcess(1,in_desc,1,out_desc)!=S_OK)return false;
     ok=apo->GetLatency(&latency)==S_OK&&latency==0&&ok;

@@ -2,6 +2,18 @@
 # external commands, so tests never request elevation, open Setup or touch PnP.
 cmake_minimum_required(VERSION 3.20)
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../../Crear-native-installer.cmd" script)
+# The non-packaging entry point must bypass all of the normal build setup.
+string(FIND "${script}" "if /i \"%~1\"==\"--verify-only\" goto :verify_only" dispatch)
+string(FIND "${script}" "call :ensure_nsis" nsis)
+string(FIND "${script}" "\n:verify_only" verify)
+if(dispatch LESS 0 OR dispatch GREATER nsis OR verify LESS 0)
+  message(FATAL_ERROR "Missing isolated verify-only path")
+endif()
+string(SUBSTRING "${script}" ${verify} -1 qa)
+if(NOT qa MATCHES "ljeq_regression_tests" OR NOT qa MATCHES "ctest --test-dir" OR
+   qa MATCHES "\n(cpack|start |call |powershell|.*ljeq_editor_preview|.*INSTALLER_CANDIDATE=ON)")
+  message(FATAL_ERROR "Verification must only build and run the tests")
+endif()
 string(FIND "${script}" "if defined LJEQ_BUILD_ONLY (" begin)
 string(FIND "${script}" "\n:ensure_nsis" end)
 if(begin LESS 0 OR NOT end GREATER begin)

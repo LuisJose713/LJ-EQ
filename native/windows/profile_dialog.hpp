@@ -27,7 +27,7 @@ struct State {
     std::vector<Entry> entries;
     std::size_t page=0,page_size=8;
     bool limited=false;
-    HBRUSH background=CreateSolidBrush(chrome::canvas),field=CreateSolidBrush(chrome::line);
+    HBRUSH background=CreateSolidBrush(palette::canvas),field=CreateSolidBrush(chrome::line);
     ~State(){if(background)DeleteObject(background);if(field)DeleteObject(field);}
 };
 inline std::wstring field_text(HWND dlg,int id){
@@ -129,12 +129,12 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
         if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX||msg==WM_CTLCOLORBTN){
             const bool edit=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;auto dc=reinterpret_cast<HDC>(wp);
-            SetTextColor(dc,edit?chrome::ink:palette::muted);SetBkColor(dc,edit?chrome::line:chrome::canvas);
+            SetTextColor(dc,edit?chrome::ink:palette::muted);SetBkColor(dc,edit?chrome::line:palette::canvas);
             return reinterpret_cast<INT_PTR>(edit?s->field:s->background);
         }
         if(msg==WM_DRAWITEM&&lp){
             const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);RECT r=d.rcItem;
-            if(d.CtlType==ODT_BUTTON)return dialog_action(d,d.CtlID==IDOK,false,palette::primary,chrome::canvas)?TRUE:FALSE;
+            if(d.CtlType==ODT_BUTTON)return dialog_action(d,d.CtlID==IDOK,false,palette::primary,palette::canvas)?TRUE:FALSE;
             if(d.CtlType!=ODT_LISTBOX)return FALSE;
             const bool selected=(d.itemState&ODS_SELECTED)!=0;
             chrome::fill(d.hDC,r,selected?palette::active:(d.itemID%2?chrome::line:chrome::canvas));

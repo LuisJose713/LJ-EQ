@@ -233,7 +233,7 @@ struct Worker {
 // ---- The panel, in design units ----------------------------------------------
 using ljeq::design::Rect;
 inline constexpr double panel_width=344,shadow_margin=44,inset=16,header_height=44,
-    row_height=64,footer_height=42,empty_height=96;
+    row_height=64,footer_height=42,empty_height=72;
 inline constexpr unsigned most_rows=6;
 inline constexpr wchar_t panel_class[]=L"LJEQMixerPanel";
 inline constexpr UINT_PTR refresh_timer=1;
@@ -389,21 +389,24 @@ struct Panel {
         }
         g.fill_round(b,16,t.pop);
         g.border(b,16,t.ink.alpha(.1f));
-        g.text(L"MEZCLADOR",{b.x+inset,b.y+13,140,18},{gfx::Face::sans_bold,11.f,1.98f},t.mut);
+        const Rect title{b.x+inset,b.y+13,98,18};
+        const Rect summary{title.right()+8,title.y,b.right()-inset-title.right()-8,title.h};
+        g.text(L"MEZCLADOR",title,{gfx::Face::sans_bold,11.f,1.98f},t.mut);
         const bool trouble=failed||partial;
         const std::wstring status=failed?L"Revisa el nivel: una app cambi\u00F3":
             partial?L"Una salida no respondi\u00F3":count()?std::to_wstring(count())+L" en uso":L"";
-        g.text(status.c_str(),{b.right()-inset-210,b.y+13,210,18},{gfx::Face::mono,11.f,0.f},
+        g.text(status.c_str(),summary,{gfx::Face::mono,11.f,0.f},
                trouble?t.warn:t.mut,gfx::Align::right);
 
         std::vector<std::pair<Rect,HICON>> images;
         const Rect list{b.x+2,b.y+header_height,b.w-4,list_height()};
         if(!count()){
             const bool searching=live&&!scanned;
+            const double top=list.cy()-(searching?10:21);
             g.text(searching?L"Buscando aplicaciones\u2026":L"Ninguna aplicaci\u00F3n est\u00E1 sonando.",
-                   {b.x+inset,list.y+24,b.w-inset*2,20},{gfx::Face::sans,12.5f,0.f},t.text,gfx::Align::center);
+                   {b.x+inset,top,b.w-inset*2,20},{gfx::Face::sans,12.5f,0.f},t.text,gfx::Align::center);
             if(!searching)g.text(L"Reproduce audio y aparecer\u00E1 aqu\u00ED.",
-                   {b.x+inset,list.y+48,b.w-inset*2,18},{gfx::Face::sans,11.5f,0.f},t.mut,gfx::Align::center);
+                   {b.x+inset,top+24,b.w-inset*2,18},{gfx::Face::sans,11.5f,0.f},t.mut,gfx::Align::center);
         }
         g.clip(list);
         const bool outputs=count()&&several_outputs();
@@ -412,7 +415,7 @@ struct Panel {
             const auto r=row_rect(i);
             if(int(i)==hot||int(i)==drag)g.fill_round(r,12,t.ink.alpha(.045f));
             if(int(i)==focus)g.border(r,12,t.acc.alpha(.5f));
-            const Rect face{r.x+8,r.y+10,30,30};
+            const Rect face{r.x+8,r.cy()-15,30,30};
             const auto name=shown_name(row);
             if(const auto image=icon_of(row.app,int(std::lround(face.w*scale))))images.emplace_back(face,image);
             else{
@@ -421,7 +424,8 @@ struct Panel {
                                               face.x+5,face.y+5,1,t.acc,1.6);
                 else g.text(name.substr(0,1).c_str(),face,{gfx::Face::sans_bold,13.f,0.f},t.acc,gfx::Align::center);
             }
-            const Rect line{r.x+48,r.y+9,r.w-48-8-50,20};
+            const Rect volume{r.right()-8-56,r.y+8,56,18};
+            const Rect line{r.x+48,volume.y,volume.x-(r.x+48)-8,volume.h};
             const gfx::Font bold{gfx::Face::sans_bold,12.5f,0.f},caption{gfx::Face::sans,11.f,0.f};
             g.text(name.c_str(),line,bold,t.text);
             if(outputs){
@@ -429,7 +433,7 @@ struct Panel {
                 if(line.w-used>40)g.text(row.output.c_str(),{line.x+used,line.y,line.w-used,line.h},caption,t.mut);
             }
             const std::wstring level=row.mixed?L"Varios":std::to_wstring(row.percent)+L" %";
-            g.text(level.c_str(),{r.right()-8-56,r.y+9,56,20},{gfx::Face::mono,12.f,0.f},
+            g.text(level.c_str(),volume,{gfx::Face::mono,12.f,0.f},
                    row.muted?t.off:t.text,gfx::Align::right);
             const auto bar=track(i);
             const double at=bar.w*row.percent/100.;

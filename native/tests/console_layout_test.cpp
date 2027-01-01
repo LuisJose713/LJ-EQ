@@ -30,7 +30,7 @@ void verify(ConsoleLayout c){
     if(!c.enabled()){
         const auto p=c.panel();
         check(!c.system_usage().w&&!c.band_heading().w&&!c.sidebar_toggle().w&&!c.inspector_toggle().w);
-        check(!c.side().w&&!c.menu_item(0).w&&!c.theme_swatch(0).w&&!c.tool(0).w&&!c.kind(0).w&&!c.channel(0).w&&!c.fall().w);
+        check(!c.side().w&&!c.menu_item(0).w&&!c.tool(0).w&&!c.kind(0).w&&!c.channel(0).w&&!c.fall().w);
         check(p.x==0&&p.y==0&&p.w==c.width&&p.h==c.height);
         std::vector<ConsoleRect> controls{c.view(0),c.view(1),c.history(0),c.history(1)};
         if(!c.graphic){group(p,controls);check(!c.lane(0,16).w);return;}
@@ -62,14 +62,14 @@ void verify(ConsoleLayout c){
     for(unsigned i=0;i<4;++i)head.push_back(c.history(i));
     group(c.header(),head);check(c.profile().w>=150&&!c.menu_item(ConsoleLayout::menu_count).w);
     check(c.two_rows()==(c.content_top()==92));
-    // Dock and theme choice.
+    // The dock only contains navigation controls.
     if(c.sidebar){
         std::vector<ConsoleRect> nav;
         for(unsigned k=0;k<ConsoleLayout::navigation_count;++k)nav.push_back(c.navigation_item(k));
         group(c.dock_pill(),nav);
-        group(c.navigation(),{c.dock_pill(),c.theme_swatch(0),c.theme_swatch(1)});
-    }else check(!c.rail()&&!c.navigation().w&&!c.navigation_item(0).w&&!c.theme_swatch(0).w);
-    check(!c.navigation_item(ConsoleLayout::navigation_count).w&&!c.theme_swatch(2).w);
+        group(c.navigation(),{c.dock_pill()});
+    }else check(!c.rail()&&!c.navigation().w&&!c.navigation_item(0).w);
+    check(!c.navigation_item(ConsoleLayout::navigation_count).w);
     // Output column: readouts above the preamp, never over the meters.
     std::vector<ConsoleRect> output{c.gain_title(),c.headroom_button(),c.preamp(),c.gain(),c.margin_readout(),c.output(),c.route()};
     if(c.meters()){add(output,c.meter());add(output,c.telemetry());check(c.meter().h>=180&&c.meter().w>=120);}
@@ -147,7 +147,31 @@ void check_fader_bank(){
             }
         }
 }
+void check_navigation(){
+    for(const bool advisor:{false,true})for(const bool sidebar:{false,true}){
+        design::Layout l;
+        l.advisor=advisor;l.sidebar=sidebar;
+        check(l.dock().empty()==!sidebar&&l.observations().empty()==!advisor);
+        const unsigned count=advisor?5:4;
+        for(unsigned i=0;i<count;++i){
+            const auto r=l.nav(i);
+            check(r.empty()==!sidebar);
+            if(sidebar)check(l.dock().contains(r.cx(),r.cy())&&(!i||r.y==l.nav(i-1).bottom()+4));
+        }
+        check(l.nav(count).empty());
+        if(sidebar)check(l.dock().bottom()==l.nav(count-1).bottom()+7);
+        l.compact=true;
+        l.W=420;l.H=240;
+        check(l.graph().y-15>l.redo().bottom()&&l.graph().bottom()<=l.H-12);
+        const auto status=l.compact_status();
+        check(status.w>=190&&status.x>l.view_group().right()&&status.right()<l.undo().x);
+        check(l.dock().empty()&&l.nav(0).empty());
+        check(2*design::marker_radius(l.graph().w,31)<l.graph().w/31);
+        check(design::marker_radius(1164,31)==11.);
+    }
+}
 int main(){
+    check_navigation();
     check_fader_bank();
     for(int w:{900,901,991,1099,1100,1200,1263,1264,1280,1366,1440,1600,1920,2560,3840,7680})
         for(int h:{610,611,649,679,680,699,700,739,740,759,760,779,780,839,840,900,1080,1440,2160,4320})

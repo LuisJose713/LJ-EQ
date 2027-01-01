@@ -27,24 +27,45 @@ class HiFiWorkspaceWindow {
     static constexpr const wchar_t* roles[]={L"Frontal L",L"Frontal R",L"Trasero L",L"Trasero R",L"Sub 1",L"Sub 2",L"Master"};
     static constexpr unsigned mode_base=100,role_base=120,band_base=140,minus_id=160,plus_id=161,reset_id=162,save_id=163,load_id=164,param_base=170,type_id=174,enabled_id=175,bypass_id=176;
     unsigned parameter=0;
-    static constexpr int design_w=882,design_h=560;
+    // The last column ends at 860. Match the 18-unit inset of the left rail.
+    static constexpr int design_w=878,design_h=560;
+    static constexpr DWORD window_style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
     int scale=96;
     int px(int n)const noexcept{return MulDiv(n,scale,96);}
-    static int fit(HWND owner,int dpi)noexcept{
+    // Include the native frame only once. During a DPI transition the suggested
+    // bounds identify the destination monitor, even while the owner stays put.
+    RECT fit(HWND owner,int dpi,const RECT* suggested=nullptr)noexcept{
         RECT base{};
         const double design=GetClientRect(owner,&base)?std::min(base.right/1440.,base.bottom/900.):0.;
         const int wanted=std::max(dpi,std::min(static_cast<int>(design*96+.5),dpi*5/2));
+        const auto monitor=suggested?MonitorFromRect(suggested,MONITOR_DEFAULTTONEAREST):
+            MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi{};mi.cbSize=sizeof(mi);
-        if(!GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTONEAREST),&mi))return dpi;
-        const int w=mi.rcWork.right-mi.rcWork.left,h=mi.rcWork.bottom-mi.rcWork.top;
-        return std::max(48,std::min({wanted,(w-24)*96/design_w,(h-MulDiv(56,dpi,96))*96/design_h}));
+        if(!GetMonitorInfoW(monitor,&mi))SystemParametersInfoW(SPI_GETWORKAREA,0,&mi.rcWork,0);
+        const auto work=mi.rcWork;
+        RECT frame{};
+        AdjustWindowRectExForDpi(&frame,window_style,FALSE,WS_EX_CONTROLPARENT,dpi);
+        const int fw=frame.right-frame.left,fh=frame.bottom-frame.top;
+        const int room_w=work.right-work.left-fw,room_h=work.bottom-work.top-fh;
+        scale=std::max(48,std::min({wanted,room_w*96/design_w,room_h*96/design_h}));
+        const int w=px(design_w)+fw,h=px(design_h)+fh;
+        RECT centre{};
+        if(!owner||IsIconic(owner)||!GetWindowRect(owner,&centre))centre=work;
+        const int x=std::clamp<int>(suggested?suggested->left:centre.left+(centre.right-centre.left-w)/2,
+                                    work.left,std::max(work.left,work.right-w));
+        const int y=std::clamp<int>(suggested?suggested->top:centre.top+(centre.bottom-centre.top-h)/2,
+                                    work.top,std::max(work.top,work.bottom-h));
+        return {x,y,x+w,y+h};
+    }
+    void sync_zoom(int dpi)const noexcept{
+        SetPropW(window,chrome::zoom_property,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(MulDiv(scale,100,dpi))));
     }
     void button(unsigned id,const wchar_t* label,int x,int y,int w,int h){
         if(auto existing=GetDlgItem(window,id)){
             place_child_pixels(existing,px(x),px(y),px(x+w)-px(x),px(y+h)-px(y));return;
         }
         CreateWindowExW(0,L"BUTTON",label,WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
-            px(x),px(y),px(w),px(h),window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
+            px(x),px(y),px(x+w)-px(x),px(y+h)-px(y),window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
     }
     void refresh_gain(const ljeq::Settings& s){
         wchar_t label[64]{};
@@ -93,9 +114,9 @@ class HiFiWorkspaceWindow {
         button(bypass_id,L"Bypass inactivo",694,431,166,32);
         button(reset_id,L"Restablecer canal",18,489,210,32);
         button(load_id,L"Recuperar",589,17,124,34);button(save_id,L"Guardar perfil",721,17,139,34);
-        if(gain_slider)place_child_pixels(gain_slider,px(264),px(492),px(680)-px(264),px(521)-px(492));
+        if(gain_slider)place_child_pixels(gain_slider,px(264),px(489),px(680)-px(264),px(521)-px(489));
         if(gain_caption){
-            place_child_pixels(gain_caption,px(686),px(492),px(860)-px(686),px(521)-px(492));
+            place_child_pixels(gain_caption,px(686),px(489),px(860)-px(686),px(521)-px(489));
             const auto font=fonts::ui_font(px(14),FW_SEMIBOLD);
             if(font){
                 SendMessageW(gain_caption,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
@@ -243,7 +264,7 @@ class HiFiWorkspaceWindow {
         SelectObject(dc,old);DeleteObject(f);
         f=fonts::ui_font(px(13));
         old=SelectObject(dc,f);
-        label(L"Editor de perfiles · sin salida física",256,17,301,34,palette::warning,DT_RIGHT);
+        label(L"Editor de perfiles · sin salida física",264,17,309,34,palette::warning,DT_RIGHT);
         label(L"DISTRIBUCIÓN",18,77,211,22,scope::muted);
         label(L"CANAL DE SALIDA",18,200,210,22,scope::muted);
         fill(dc,{px(18),px(190),px(228),px(191)},scope::outline);
@@ -261,9 +282,9 @@ class HiFiWorkspaceWindow {
         swprintf_s(readout,L"Banda %02u    ·    %.1f Hz    ·    %+.1f dB",model.band()+1,selected.hz,selected.gain);
         label(readout,264,363,302,22,palette::selection);
         label(L"Selecciona un parámetro y usa − o +",568,363,292,22,muted,DT_RIGHT);
-        label(L"Preamp de la salida",264,470,400,20,muted);
+        label(L"Preamp de la salida",264,468,400,20,muted);
         fill(dc,{0,px(532),r.right,r.bottom},scope::canvas);
-        label(status.c_str(),18,534,840,24,scope::ink);
+        label(status.c_str(),18,534,design_w-36,24,scope::ink);
         SelectObject(dc,old);DeleteObject(f);
         const auto& dirty=ps.rcPaint;
         if(buffer)BitBlt(screen,dirty.left,dirty.top,dirty.right-dirty.left,dirty.bottom-dirty.top,
@@ -334,12 +355,11 @@ class HiFiWorkspaceWindow {
             self->controls();return 0;
         }
         case WM_DPICHANGED:{
-            const auto r=*reinterpret_cast<const RECT*>(lp);
-            self->scale=fit(h,LOWORD(wp));
-            RECT size{0,0,self->px(design_w),self->px(design_h)};
-            AdjustWindowRectExForDpi(&size,WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN,FALSE,WS_EX_CONTROLPARENT,LOWORD(wp));
-            SetWindowPos(h,nullptr,r.left,r.top,size.right-size.left,size.bottom-size.top,SWP_NOACTIVATE|SWP_NOZORDER);
-            self->arrange();InvalidateRect(h,nullptr,FALSE);return 0;
+            const int dpi=LOWORD(wp)?LOWORD(wp):96;
+            const auto r=self->fit(GetWindow(h,GW_OWNER),dpi,reinterpret_cast<const RECT*>(lp));
+            self->sync_zoom(dpi);
+            SetWindowPos(h,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_NOZORDER);
+            self->arrange();RedrawWindow(h,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);return 0;
         }
         case WM_SHOWWINDOW:if(!wp)self->background_buffer.release();break;
         case WM_ERASEBKGND:return 1;
@@ -418,13 +438,11 @@ public:
         try{if(!model.restore_initial(directory))status=L"Revisa el almacenamiento · perfiles válidos recuperados";}catch(...){status=L"No se pudo recuperar el almacenamiento";}
         WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"LJEQHiFiWorkspace";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-        const auto dpi=GetDpiForWindow(owner);scale=fit(owner,dpi?dpi:96);
-        RECT r{0,0,px(design_w),px(design_h)};
-        constexpr DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
-        AdjustWindowRectExForDpi(&r,style,FALSE,WS_EX_CONTROLPARENT,dpi?dpi:96);
-        auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi multicanal",style,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
+        const auto dpi=GetDpiForWindow(owner);
+        const auto r=fit(owner,dpi?dpi:96);
+        auto h=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"LJ-EQ Studio · Hi-Fi multicanal",window_style,r.left,r.top,r.right-r.left,r.bottom-r.top,owner,nullptr,wc.hInstance,this);
         if(!h)return false;
-        if(dpi&&scale>static_cast<int>(dpi))SetPropW(h,chrome::zoom_property,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(MulDiv(scale,100,dpi))));
+        sync_zoom(dpi?dpi:96);
         install_studio_chrome(h);ShowWindow(h,SW_SHOW);return true;
     }
 };

@@ -50,6 +50,10 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         return dialog_action(d,d.CtlID==IDOK)?TRUE:FALSE;
     }
     if(msg==WM_COMMAND){
+        if(HIWORD(wp)==EN_CHANGE&&IsWindowVisible(GetDlgItem(dlg,IDC_NATIVE_ERROR))){
+            ShowWindow(GetDlgItem(dlg,IDC_NATIVE_ERROR),SW_HIDE);
+            ShowWindow(GetDlgItem(dlg,IDC_NATIVE_SUMMARY),SW_SHOWNA);
+        }
         if(LOWORD(wp)==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
         if(LOWORD(wp)==IDOK){
             auto candidate=s->value;
@@ -57,7 +61,9 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(!dynamic_detail::number(dlg,IDC_NATIVE_CEILING,candidate.ceiling)||
                !dynamic_detail::number(dlg,IDC_NATIVE_RELEASE,candidate.release)||
                !ljeq::windows::valid_advanced(candidate,s->rate)){
-                SetDlgItemTextW(dlg,IDC_NATIVE_ERROR,L"Revisa los límites y los filtros dinámicos.");return TRUE;
+                ShowWindow(GetDlgItem(dlg,IDC_NATIVE_SUMMARY),SW_HIDE);
+                SetDlgItemTextW(dlg,IDC_NATIVE_ERROR,L"Revisa los límites y los filtros dinámicos.");
+                ShowWindow(GetDlgItem(dlg,IDC_NATIVE_ERROR),SW_SHOWNA);return TRUE;
             }
             s->value=candidate;EndDialog(dlg,IDOK);return TRUE;
         }

@@ -50,6 +50,7 @@ inline void paint_plot(const DRAWITEMSTRUCT& d,const State& s){
     }
     c.clear(scope::inset);
     const float x0=38,x1=w-19,y0=12,y1=h-25;
+    const auto grid=current_theme==Theme::porcelana?scope::outline:scope::rule;
     double limit=12;
     for(auto v:s.reference)limit=std::max(limit,std::abs(v));
     if(s.have_edit)for(auto v:s.edited)limit=std::max(limit,std::abs(v));
@@ -58,12 +59,12 @@ inline void paint_plot(const DRAWITEMSTRUCT& d,const State& s){
     for(int i=-1;i<=1;++i){
         const auto yy=y(i*limit);
         wchar_t label[24]{};swprintf_s(label,L"%.0f",i*limit);
-        c.line(x0,yy,x1,yy,i?scope::rule:scope::steel);
+        c.line(x0,yy,x1,yy,i?grid:scope::steel);
         c.label(label,2,yy-9,32,18,scope::muted,Canvas::caption,true);
     }
     for(int hz:{20,100,500,1000,5000,20000}){
         const float x=x0+(x1-x0)*float(std::log10(hz/20.)/3.);
-        c.line(x,y0,x,y1,scope::rule);
+        c.line(x,y0,x,y1,grid);
         wchar_t label[20]{};swprintf_s(label,hz<1000?L"%d":L"%dk",hz<1000?hz:hz/1000);
         c.label(label,x-18,y1+3,36,18,scope::muted,Canvas::caption,true);
     }

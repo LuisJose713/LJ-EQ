@@ -20,6 +20,12 @@ struct Rect {
         return !empty()&&!o.empty()&&x<o.right()&&o.x<right()&&y<o.bottom()&&o.y<bottom();
     }
 };
+// Very narrow graphs keep the original hit targets, even when the painted
+// markers must be smaller to leave their neighbours visible.
+constexpr double marker_radius(double width,unsigned count)noexcept{
+    const double step=width/std::max(1u,count);
+    return std::clamp(step*.42,4.5,11.);
+}
 inline constexpr double base_width=1440,base_height=900;
 // One factor for the whole interface: it fits the design in the client area.
 inline double scale_for(double client_width,double client_height) noexcept {
@@ -35,7 +41,8 @@ struct Layout {
     // Widths of the toolbar captions that change at run time.
     double target_w=113.8,smooth_w=112.8,capture_w=118,observations_w=130.3;
 
-    static constexpr unsigned menu_count=6,swatch_count=4,nav_count=5;
+    static constexpr unsigned menu_count=6,nav_count=5;
+    bool advisor=true;
     constexpr bool bare()const noexcept{return compact||curve_only;}
     constexpr double extra()const noexcept{return W-base_width;}
     // ---- Header -----------------------------------------------------------
@@ -77,19 +84,23 @@ struct Layout {
     constexpr Rect power()const noexcept{return header_right(1318.8,105.3);}
     // ---- Dock ---------------------------------------------------------------
     constexpr bool dock_visible()const noexcept{return sidebar&&!bare();}
-    constexpr Rect dock()const noexcept{return dock_visible()?Rect{12,76,56,240}:Rect{};}
-    constexpr Rect nav(unsigned i)const noexcept{
-        return dock_visible()&&i<nav_count?Rect{19,83+46.*i,42,42}:Rect{};
+    constexpr unsigned visible_nav_count()const noexcept{return advisor?nav_count:nav_count-1;}
+    constexpr Rect dock()const noexcept{
+        return dock_visible()?Rect{12,76,56,10+46.*visible_nav_count()}:Rect{};
     }
-    constexpr Rect swatches()const noexcept{return dock_visible()?Rect{12,328,56,156}:Rect{};}
-    constexpr Rect swatch(unsigned i)const noexcept{
-        return dock_visible()&&i<swatch_count?Rect{25,337+36.*i,30,30}:Rect{};
+    constexpr Rect nav(unsigned i)const noexcept{
+        return dock_visible()&&i<visible_nav_count()?Rect{19,83+46.*i,42,42}:Rect{};
     }
     // ---- Columns --------------------------------------------------------------
     constexpr double left()const noexcept{return dock_visible()?80:12;}
     constexpr double right()const noexcept{return bare()?W-12:W-196;}
     // ---- Toolbar ----------------------------------------------------------
     constexpr Rect view_group()const noexcept{return curve_only?Rect{}:compact?Rect{12,10,123.8,30}:Rect{left(),72,123.8,30};}
+    constexpr Rect compact_status()const noexcept{
+        if(!compact||curve_only)return {};
+        const double x=view_group().right()+5;
+        return {x,10,undo().x-x-5,30};
+    }
     constexpr Rect view(unsigned i)const noexcept{
         const auto g=view_group();
         if(g.empty()||i>1)return {};
@@ -115,7 +126,8 @@ struct Layout {
         double x=t.right()+6;
         const double w[3]={target_w,smooth_w,capture_w};
         for(unsigned k=0;k<i;++k)x+=w[k]+6;
-        return x+w[i]<=observations().x-4?Rect{x,73,w[i],28}:Rect{};
+        const double limit=advisor?observations().x:range_group().x;
+        return x+w[i]<=limit-4?Rect{x,73,w[i],28}:Rect{};
     }
     constexpr Rect range_group()const noexcept{return bare()?Rect{}:Rect{right()-148.2,72,148.2,30};}
     constexpr Rect range(unsigned i)const noexcept{
@@ -124,7 +136,7 @@ struct Layout {
         return {g.x+2+(i?36.2+36.*(i-1):0.),74,i?36.:36.2,26};
     }
     constexpr Rect observations()const noexcept{
-        return bare()?Rect{}:Rect{range_group().x-6-observations_w,73,observations_w,28};
+        return bare()||!advisor?Rect{}:Rect{range_group().x-6-observations_w,73,observations_w,28};
     }
     // ---- Graph column -------------------------------------------------------
     constexpr double panel_shift()const noexcept{return band_panel?0.:188.;}
@@ -132,7 +144,7 @@ struct Layout {
     constexpr Rect graph()const noexcept{
         if(curve_only)return {12,12,W-24,H-24};
         if(graphic)return {};
-        if(compact)return {12,48,W-24,H-60};
+        if(compact)return {12,60,W-24,H-72};
         const double bottom=waterfall_visible()?H-360+panel_shift():H-264+panel_shift();
         return {left(),108,right()-left(),bottom-108};
     }

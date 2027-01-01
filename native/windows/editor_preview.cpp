@@ -698,7 +698,7 @@ struct App : ModeEdits {
     // The drawn analyzer glides towards the last measured one on every frame.
     studio_ui::FrameClock frames;
     std::array<double,241> spectrum_goal{},spectrum_shown{};
-    bool spectrum_goal_valid=false,spectrum_shown_valid=false;
+    bool analyzer_visible=false,spectrum_goal_valid=false,spectrum_shown_valid=false;
     std::chrono::steady_clock::time_point last_frame{};
     ljeq::damage::Key graph_layer_key=0; // still part of the graph, kept by painter
     ULONGLONG painted_sample=0;     // last sample given to the waterfall and meters
@@ -723,7 +723,7 @@ struct App : ModeEdits {
     HWND notch_button{};
     std::array<HWND,5> channel_buttons{};
     std::array<HWND,2> step_buttons{};
-    std::array<HWND,4> theme_buttons{},range_buttons{};
+    std::array<HWND,4> range_buttons{};
     std::array<HWND,3> ab_buttons{};
     HWND level_button{},delta_button{},band_curves_button{},target_button{},smooth_button{},capture_button{},
         hpf_button{},lpf_button{},latency_button{},clip_button{};
@@ -1105,11 +1105,7 @@ void install_tooltips(HWND hwnd,App& a){
         L"Ver salidas, volumen y silencio de las aplicaciones con audio."};
     static_assert(std::size(navigation_help)==console_commands.size());
     for(unsigned i=0;i<console_commands.size();++i)add(a.console_nav[i],navigation_help[i]);
-    add(a.theme_buttons[0],L"Tema Aurora.");
     add(a.listening_picker,L"Modo de escucha. Cada modo guarda sus propios ajustes.");
-    add(a.theme_buttons[1],L"Paleta Porcelana.");
-    add(a.theme_buttons[2],L"Paleta Ultravioleta.");
-    add(a.theme_buttons[3],L"Tema Consola de precisión.");
     for(unsigned i=0;i<a.history_buttons.size();++i){
         constexpr const wchar_t* help[]={L"Deshacer",L"Rehacer",L"Alternar con la referencia A",L"Guardar la referencia A"};
         add(a.history_buttons[i],help[i]);
@@ -1887,8 +1883,6 @@ bool create(HWND hwnd,App& a){
     a.step_buttons={button(L"Banda anterior",prev_band_cmd),button(L"Banda siguiente",next_band_cmd)};
     for(unsigned i=0;i<a.tool_buttons.size();++i)if(i!=1&&!(a.tool_buttons[i]=button(tools[i],tool_ids[i])))return false;
     a.advice_button=button(L"Análisis",tool_advice_cmd);
-    a.theme_buttons={button(L"Paleta Aurora",theme_aurora_cmd),button(L"Paleta Porcelana",theme_porcelana_cmd),
-        button(L"Paleta Ultravioleta",theme_ultra_cmd),button(L"Tema Consola de precisión",theme_consola_cmd)};
     for(unsigned i=0;i<a.menu_buttons.size();++i)if(!(a.menu_buttons[i]=button(menus[i],menu_base+i)))return false;
     if(!(a.listening_picker=button(L"Música",listening_picker_cmd)))return false;
     a.ab_buttons={button(L"Curva A",ab_a_cmd),button(L"Curva B",ab_b_cmd),button(L"Copiar a la otra curva",ab_copy_cmd)};
@@ -1900,7 +1894,6 @@ bool create(HWND hwnd,App& a){
     a.hpf_button=button(L"Pasa altos 12 o 24 dB por octava",hpf_cmd);a.lpf_button=button(L"Pasa bajos 12 o 24 dB por octava",lpf_cmd);
     a.notch_button=button(L"Notch",notch_cmd);
     a.latency_button=button(L"Fase mínima",latency_cmd);a.clip_button=button(L"Reiniciar aviso de saturación",clip_reset_cmd);
-    for(auto h:a.theme_buttons)if(!h)return false;
     for(auto h:a.ab_buttons)if(!h)return false;
     for(auto h:{a.level_button,a.delta_button,a.band_curves_button,a.target_button,a.smooth_button,a.capture_button,
                 a.hpf_button,a.lpf_button,a.notch_button,a.latency_button,a.clip_button,a.step_buttons[0],a.step_buttons[1],a.advice_button})
@@ -1974,7 +1967,7 @@ bool ensure_curve(HWND hwnd,App& a,const ljeq::StudioLayout& layout);
 void observe_reading(App& a){
     a.spectrum_goal_valid=analyzer_target(a,a.spectrum_goal);
     if(!a.spectrum_goal_valid)a.spectrum_shown_valid=false;
-    else if(!a.frozen_spectrum&&a.workspace_view.spectrum&&!a.minimized)a.frames.resume();
+    else if(a.analyzer_visible&&!a.frozen_spectrum&&a.workspace_view.spectrum&&!a.minimized)a.frames.resume();
     if(!a.frames.active())update_envelope(a,.5);
     update_meters(a);
 }
@@ -2443,7 +2436,12 @@ void edit_field(HWND hwnd,App& a,HWND field){
 }
 unsigned hit_band(HWND hwnd,const App& a,double x,double y){
     const auto g=geometry(hwnd);const auto& s=a.model.draft();
-    return ljeq::nearest_band(g,s.bands,s.count,a.selected,x,y,13.);
+    const auto hit=ljeq::nearest_band(g,s.bands,s.count,a.selected,x,y,13.);
+    if(hit<s.count&&a.show_observations&&a.advisor_visible){
+        const auto L=scene_frame(hwnd,a).layout;
+        if(!L.bare()&&Scene::observation_panel(L,observations(a).size()).contains(x,y))return s.count;
+    }
+    return hit;
 }
 void begin_drag(HWND hwnd,App& a,double x,double y,WPARAM modifiers){
     const auto g=geometry(hwnd);if(!g.valid())return;
@@ -2542,7 +2540,7 @@ void spectrum_frame(HWND hwnd,App& a){
     const double interval=std::max(1000./60.,ljeq::display_paint_interval_ms(a.display_hz));
     const auto start=Clock::now();
     if(a.painting){a.frames.finished(interval,0);return;}
-    const bool visible=!a.minimized&&IsWindowVisible(hwnd)&&!IsIconic(hwnd);
+    const bool visible=a.analyzer_visible&&!a.minimized&&IsWindowVisible(hwnd)&&!IsIconic(hwnd);
     if(visible)pull_reading(a);
     if(!visible||!a.spectrum_goal_valid||a.frozen_spectrum||!a.workspace_view.spectrum){
         a.frames.pause();a.last_frame={};a.spectrum_shown_valid=false;

@@ -28,20 +28,19 @@ struct Geometry {
     std::array<int,3> codes{HTMINBUTTON,HTMAXBUTTON,HTCLOSE};
     bool valid=false;
 };
-// Dialogs grow with the main window (see fit_dialog), so everything they
-// paint follows the same factor, in percent.
+// Dialogs can grow with the editor or shrink to fit the work area.
 inline constexpr const wchar_t* zoom_property=L"LJEQ.zoom";
 inline int zoom_of(HWND h) noexcept {
     const auto root=GetAncestor(h,GA_ROOT);
     const auto z=static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(root?root:h,zoom_property)));
-    return z>100?z:100;
+    return z>0?z:100;
 }
 inline int dpi_px(HWND h,int value) noexcept {const auto dpi=GetDpiForWindow(h);return MulDiv(value,dpi?dpi:96,96);}
 inline int px(HWND h,int value) noexcept {return MulDiv(dpi_px(h,value),zoom_of(h),100);}
 // DPI for vector drawing inside a dialog, including its zoom.
 inline unsigned view_dpi(HWND h) noexcept {
     const unsigned raw=GetDpiForWindow(h);
-    return static_cast<unsigned>(MulDiv(static_cast<int>(raw?raw:96),zoom_of(h),100));
+    return static_cast<unsigned>(std::max(1,MulDiv(static_cast<int>(raw?raw:96),zoom_of(h),100)));
 }
 inline bool contains(RECT r,POINT p) noexcept {return PtInRect(&r,p)!=FALSE;}
 inline Geometry geometry(HWND h) noexcept {
@@ -294,25 +293,25 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);
         RECT r{};GetClientRect(h,&r);
-        const int pad=chrome::px(h,20);
+        // The dialog template aligns the heading with the content column.
         const auto accent=caution?scope::warning:scope::signal;
         chrome::fill(dc,r,scope::canvas);
         const int middle=r.bottom/2;
         if(caution){
-            chrome::fill(dc,{pad+chrome::px(h,9),middle-chrome::px(h,12),pad+chrome::px(h,13),middle+chrome::px(h,4)},accent);
-            chrome::fill(dc,{pad+chrome::px(h,9),middle+chrome::px(h,8),pad+chrome::px(h,13),middle+chrome::px(h,12)},accent);
+            chrome::fill(dc,{chrome::px(h,9),middle-chrome::px(h,12),chrome::px(h,13),middle+chrome::px(h,4)},accent);
+            chrome::fill(dc,{chrome::px(h,9),middle+chrome::px(h,8),chrome::px(h,13),middle+chrome::px(h,12)},accent);
         }else{
             // Match the three strokes of the caption mark at dialog scale.
             constexpr int length[]={6,12,8};
             for(int i=0;i<3;++i){
-                const int x=pad+chrome::px(h,3+i*7),dy=chrome::px(h,length[i]);
+                const int x=chrome::px(h,i*7),dy=chrome::px(h,length[i]);
                 chrome::fill(dc,{x,middle-dy,x+chrome::px(h,3),middle+dy},accent);
             }
         }
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=fonts::ui_font(chrome::px(h,21),FW_SEMIBOLD);
         const auto old=font?SelectObject(dc,font):nullptr;
-        r.left=pad+chrome::px(h,42);r.right-=pad;
+        r.left=chrome::px(h,32);
         SetTextColor(dc,caution?accent:scope::ink);SetBkMode(dc,TRANSPARENT);
         DrawTextW(dc,title,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         if(font){SelectObject(dc,old);DeleteObject(font);}
@@ -441,8 +440,9 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
     const auto face=disabled?palette::panel:primary?(pressed?primary_hot:hover_color(d.hwndItem,accent,primary_hot)):
                     pressed?palette::pressed_surface:hover_color(d.hwndItem,chosen?palette::active:palette::inset,palette::hover);
     const bool focused=(d.itemState&ODS_FOCUS)!=0;
-    const auto edge=disabled?palette::rule:pressed?palette::pressed:focused?palette::strong:
-        primary||chosen?accent:hot?palette::pressed:palette::rule;
+    const auto border=current_theme==Theme::porcelana?palette::outline:palette::rule;
+    const auto edge=disabled?border:pressed?palette::pressed:focused?palette::strong:
+        primary||chosen?accent:hot?palette::pressed:border;
     const auto ink=disabled?palette::disabled:primary?palette::on_primary:chosen?accent:palette::ink;
     const bool ring=focused&&!(d.itemState&ODS_NOFOCUSRECT);
     rounded_face(d,backdrop,chosen&&!disabled?blend(backdrop,accent,.16):face,ring?palette::strong:edge,64.f,ring?1.8f:1.f);
@@ -464,7 +464,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
         const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
         const bool opened=combo&&SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
-        const auto border=enabled&&(focus||opened)?palette::primary:palette::outline;
+        const auto border=enabled&&(focus||opened)?palette::primary:(current_theme==Theme::porcelana?palette::steel:palette::outline);
         chrome::fill(dc,r,combo?(opened&&enabled?palette::active:palette::inset):palette::canvas);
         wchar_t label[1024]{};
         RECT text=r;
@@ -507,48 +507,102 @@ inline bool install_studio_field(HWND h,bool combo) noexcept {
 }
 // Text boxes and lists get a hairline in the theme instead of the light
 // system edge, and dark scroll bars where Windows provides them.
-inline void paint_edge(HWND h) noexcept {
+inline int control_line_height(HWND h) noexcept {
+    auto dc=GetDC(h);if(!dc)return 0;
+    auto font=reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));
+    const auto old=font?SelectObject(dc,font):nullptr;
+    TEXTMETRICW metrics{};GetTextMetricsW(dc,&metrics);
+    if(old)SelectObject(dc,old);
+    ReleaseDC(h,dc);
+    return metrics.tmHeight;
+}
+inline void paint_edge(HWND h,bool center) noexcept {
     RECT window{},client{};GetWindowRect(h,&window);GetClientRect(h,&client);
     MapWindowPoints(h,nullptr,reinterpret_cast<POINT*>(&client),2);
     HDC dc=GetWindowDC(h);if(!dc)return;
     const bool focus=GetFocus()==h;
     const int w=window.right-window.left,height=window.bottom-window.top;
     const int thickness=std::max(1,static_cast<int>(client.left-window.left));
+    if(center){
+        const int top=client.top-window.top,bottom=client.bottom-window.top;
+        chrome::fill(dc,{0,0,w,top},palette::panel);
+        chrome::fill(dc,{0,bottom,w,height},palette::panel);
+    }
     for(int i=0;i<thickness;++i){
         const RECT r{i,i,w-i,height-i};
         if(auto b=CreateSolidBrush(i?palette::inset:focus?palette::primary:palette::outline)){FrameRect(dc,&r,b);DeleteObject(b);}
     }
     ReleaseDC(h,dc);
 }
-inline LRESULT CALLBACK studio_edge_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+inline LRESULT CALLBACK studio_edge_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR center){
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(h,studio_edge_proc,id);return DefSubclassProc(h,msg,wp,lp);}
     const auto result=DefSubclassProc(h,msg,wp,lp);
-    if(msg==WM_NCPAINT||msg==WM_PAINT||msg==WM_SETFOCUS||msg==WM_KILLFOCUS)paint_edge(h);
+    if(center&&msg==WM_NCCALCSIZE&&lp){
+        // EM_SETRECT only works on multiline edits. Inset the native client
+        // instead, so the caret, selection and mouse stay on the same line.
+        RECT& r=wp?reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0]:*reinterpret_cast<RECT*>(lp);
+        const int line=control_line_height(h);
+        if(line>0&&r.bottom-r.top>line+2){
+            const int pad=(r.bottom-r.top-line-2)/2;
+            r.top+=pad;r.bottom-=pad;
+        }
+    }
+    if(center&&msg==WM_SETFONT)
+        SetWindowPos(h,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+    if(msg==WM_NCPAINT||msg==WM_PAINT||msg==WM_SETFOCUS||msg==WM_KILLFOCUS)paint_edge(h,center!=0);
     return result;
 }
-inline BOOL CALLBACK install_studio_edge(HWND h,LPARAM) noexcept {
+inline BOOL CALLBACK install_studio_edge(HWND h,LPARAM dialog) noexcept {
     wchar_t cls[32]{};GetClassNameW(h,cls,32);
     const bool edit=_wcsicmp(cls,L"Edit")==0,list=_wcsicmp(cls,L"ListBox")==0;
     if(!edit&&!list)return TRUE;
     const auto style=GetWindowLongPtrW(h,GWL_STYLE),extended=GetWindowLongPtrW(h,GWL_EXSTYLE);
     if((style&WS_VSCROLL)||list)SetWindowTheme(h,L"DarkMode_Explorer",nullptr);
-    if((style&WS_BORDER)||(extended&WS_EX_CLIENTEDGE))SetWindowSubclass(h,studio_edge_proc,3,0);
+    const bool center=dialog&&edit&&!(style&ES_MULTILINE);
+    if(((style&WS_BORDER)||(extended&WS_EX_CLIENTEDGE))&&SetWindowSubclass(h,studio_edge_proc,3,center)&&center)
+        SetWindowPos(h,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
     return TRUE;
 }
 // Custom dials and sliders draw beyond the native thumb's dirty strip.
 // Leave the old frame in place until the entire new control can be painted.
+inline void fit_slider_thumb(HWND h) noexcept {
+    if(!(GetWindowLongPtrW(h,GWL_STYLE)&TBS_FIXEDLENGTH))return;
+    RECT r{};GetClientRect(h,&r);
+    const int length=std::max<int>(1,r.bottom-4);
+    if(SendMessageW(h,TBM_GETTHUMBLENGTH,0,0)!=length)
+        SendMessageW(h,TBM_SETTHUMBLENGTH,length,0);
+}
 inline LRESULT CALLBACK trackbar_paint(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_PAINT&&GetUpdateRect(h,nullptr,FALSE))InvalidateRect(h,nullptr,FALSE);
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,trackbar_paint,id);
-    return DefSubclassProc(h,msg,wp,lp);
+    const auto result=DefSubclassProc(h,msg,wp,lp);
+    if(msg==WM_SIZE)fit_slider_thumb(h);
+    return result;
 }
 inline bool install_trackbar_paint(HWND h) noexcept {
-    return h&&SetWindowSubclass(h,trackbar_paint,1,0)!=FALSE;
+    if(!h||!SetWindowSubclass(h,trackbar_paint,1,0))return false;
+    fit_slider_thumb(h);
+    return true;
 }
-// Dialogs keep the proportion of the main window on large screens: the
-// template layout, its fonts and item heights grow by the same factor.
 namespace dialog_fit {
+struct Placement {int zoom=0,x=0,y=0,width=0,height=0;};
+// The dialog template has already been mapped to physical pixels at its
+// native DPI. Scale only the client. USER32 owns the non-client frame.
+inline Placement placement(RECT work,RECT owner,RECT editor,unsigned dpi,RECT window,RECT client) noexcept {
+    const int frame_w=window.right-window.left-client.right,frame_h=window.bottom-window.top-client.bottom;
+    const int room_w=work.right-work.left-frame_w,room_h=work.bottom-work.top-frame_h;
+    if(client.right<=0||client.bottom<=0||frame_w<0||frame_h<0||room_w<=0||room_h<=0)return {};
+    const double design=std::min(editor.right/1440.,editor.bottom/900.)*96./(dpi?dpi:96);
+    const int preferred=std::clamp(static_cast<int>(design*100+.5),100,250);
+    int zoom=std::min({preferred,int(room_w*100/client.right),int(room_h*100/client.bottom)});
+    if(zoom<=0)return {};
+    if(zoom>=100&&zoom<105)zoom=100;
+    const int w=MulDiv(client.right,zoom,100)+frame_w,h=MulDiv(client.bottom,zoom,100)+frame_h;
+    const int x=std::clamp<int>(owner.left+(owner.right-owner.left-w)/2,work.left,work.right-w);
+    const int y=std::clamp<int>(owner.top+(owner.bottom-owner.top-h)/2,work.top,work.bottom-h);
+    return {zoom,x,y,w,h};
+}
 struct Fonts {std::array<HFONT,4> source{},made{};};
 inline LRESULT CALLBACK release(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data){
     if(msg==WM_NCDESTROY){
@@ -560,13 +614,15 @@ inline LRESULT CALLBACK release(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,
     }
     return DefSubclassProc(h,msg,wp,lp);
 }
-inline HFONT larger(Fonts& fonts,HFONT source,int zoom) noexcept {
+inline HFONT scaled_font(Fonts& fonts,HFONT source,int zoom) noexcept {
     for(unsigned i=0;i<fonts.source.size();++i){
         if(fonts.source[i]==source)return fonts.made[i];
         if(fonts.source[i])continue;
         LOGFONTW description{};
         if(!GetObjectW(source,sizeof(description),&description))return nullptr;
-        description.lfHeight=MulDiv(description.lfHeight,zoom,100);description.lfWidth=0;
+        const auto height=description.lfHeight;
+        description.lfHeight=MulDiv(height,zoom,100);description.lfWidth=0;
+        if(height&&!description.lfHeight)description.lfHeight=height<0?-1:1;
         fonts.source[i]=source;fonts.made[i]=CreateFontIndirectW(&description);
         return fonts.made[i];
     }
@@ -577,30 +633,34 @@ inline void apply(HWND dlg) noexcept {
     if(!GetClassNameW(dlg,cls,32)||lstrcmpW(cls,L"#32770")!=0||GetPropW(dlg,chrome::zoom_property))return;
     const HWND owner=GetWindow(dlg,GW_OWNER);
     const HWND main=owner?GetAncestor(owner,GA_ROOTOWNER):nullptr;
-    RECT base{};
-    if(!main||IsIconic(main)||!GetClientRect(main,&base))return;
-    const unsigned raw=GetDpiForWindow(main),dpi=raw?raw:96;
-    const double design=std::min(base.right/1440.,base.bottom/900.)*96./dpi;
-    int zoom=std::clamp(static_cast<int>(design*100+.5),100,250);
-    RECT window{},client{};
-    GetWindowRect(dlg,&window);GetClientRect(dlg,&client);
+    const HWND anchor=main&&!IsIconic(main)?main:dlg;
+    RECT base{},window{},client{},centre{};
+    if(anchor!=dlg)GetClientRect(anchor,&base);
     MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
-    if(client.right<=0||client.bottom<=0||
-       !GetMonitorInfoW(MonitorFromWindow(main,MONITOR_DEFAULTTONEAREST),&monitor))return;
-    const RECT work=monitor.rcWork;
-    const int frame_w=window.right-window.left-client.right,frame_h=window.bottom-window.top-client.bottom;
-    zoom=std::min({zoom,static_cast<int>((work.right-work.left-frame_w)*100/client.right),
-                   static_cast<int>((work.bottom-work.top-frame_h)*100/client.bottom)});
-    if(zoom<105)return;
+    if(!GetWindowRect(dlg,&window)||!GetClientRect(dlg,&client)||
+       !GetMonitorInfoW(MonitorFromWindow(anchor,MONITOR_DEFAULTTONEAREST),&monitor))return;
+    if(!owner||IsIconic(owner)||!GetWindowRect(owner,&centre))centre=monitor.rcWork;
+    const auto fit=placement(monitor.rcWork,centre,base,GetDpiForWindow(anchor),window,client);
+    const int zoom=fit.zoom;
+    if(!zoom)return;
+    if(zoom==100){
+        SetWindowPos(dlg,nullptr,fit.x,fit.y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        return;
+    }
     auto* fonts=new(std::nothrow) Fonts;
     if(!fonts)return;
     if(!SetWindowSubclass(dlg,release,11,reinterpret_cast<DWORD_PTR>(fonts))){delete fonts;return;}
-    SetPropW(dlg,chrome::zoom_property,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(zoom)));
+    if(!SetPropW(dlg,chrome::zoom_property,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(zoom)))){
+        RemoveWindowSubclass(dlg,release,11);delete fonts;return;
+    }
     const auto grow=[zoom](int v){return MulDiv(v,zoom,100);};
     for(HWND child=GetWindow(dlg,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
-        RECT r{};GetWindowRect(child,&r);MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&r),2);
-        GetClassNameW(child,cls,32);
+        RECT r{};
+        if(!GetWindowRect(child,&r)||!GetClassNameW(child,cls,32))continue;
+        MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&r),2);
         const bool combo=_wcsicmp(cls,L"ComboBox")==0,list=_wcsicmp(cls,L"ListBox")==0;
+        const bool edit=_wcsicmp(cls,L"Edit")==0;
+        const auto margins=edit?SendMessageW(child,EM_GETMARGINS,0,0):0;
         int height=r.bottom-r.top,selection=0,item=0;
         if(combo){
             RECT dropped{};
@@ -610,18 +670,16 @@ inline void apply(HWND dlg) noexcept {
             item=static_cast<int>(SendMessageW(child,CB_GETITEMHEIGHT,0,0));
         }else if(list)item=static_cast<int>(SendMessageW(child,LB_GETITEMHEIGHT,0,0));
         if(const auto source=reinterpret_cast<HFONT>(SendMessageW(child,WM_GETFONT,0,0)))
-            if(const auto font=larger(*fonts,source,zoom))SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
-        SetWindowPos(child,nullptr,grow(r.left),grow(r.top),grow(r.right)-grow(r.left),grow(height),SWP_NOZORDER|SWP_NOACTIVATE);
-        if(combo&&selection>0)SendMessageW(child,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),grow(selection));
-        if(combo&&item>0)SendMessageW(child,CB_SETITEMHEIGHT,0,grow(item));
-        if(list&&item>0)SendMessageW(child,LB_SETITEMHEIGHT,0,std::min(255,grow(item)));
+            if(const auto font=scaled_font(*fonts,source,zoom))SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+        if(edit)SendMessageW(child,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,
+            MAKELPARAM(grow(LOWORD(margins)),grow(HIWORD(margins))));
+        SetWindowPos(child,nullptr,grow(r.left),grow(r.top),grow(r.right)-grow(r.left),
+                     grow(r.top+height)-grow(r.top),SWP_NOZORDER|SWP_NOACTIVATE);
+        if(combo&&selection>0)SendMessageW(child,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),std::max(1,grow(selection)));
+        if(combo&&item>0)SendMessageW(child,CB_SETITEMHEIGHT,0,std::max(1,grow(item)));
+        if(list&&item>0)SendMessageW(child,LB_SETITEMHEIGHT,0,std::clamp(grow(item),1,255));
     }
-    const int w=grow(client.right)+frame_w,h=grow(client.bottom)+frame_h;
-    RECT centre{};
-    if(!owner||!GetWindowRect(owner,&centre))centre=work;
-    const int x=std::clamp<int>((centre.left+centre.right-w)/2,work.left,std::max<int>(work.left,work.right-w));
-    const int y=std::clamp<int>((centre.top+centre.bottom-h)/2,work.top,std::max<int>(work.top,work.bottom-h));
-    SetWindowPos(dlg,nullptr,x,y,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
+    SetWindowPos(dlg,nullptr,fit.x,fit.y,fit.width,fit.height,SWP_NOZORDER|SWP_NOACTIVATE);
 }
 }
 inline void chrome::fit_shown_dialog(HWND h) noexcept {dialog_fit::apply(h);}
@@ -629,7 +687,8 @@ inline bool install_studio_chrome(HWND h) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
     if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))return false;
     EnumChildWindows(h,install_hover,0);
-    EnumChildWindows(h,install_studio_edge,0);
+    wchar_t cls[32]{};
+    EnumChildWindows(h,install_studio_edge,GetClassNameW(h,cls,32)&&!lstrcmpW(cls,L"#32770"));
     auto* state=new(std::nothrow) chrome::State;
     if(!state)return false;
     if(!SetWindowSubclass(h,chrome::proc,1,reinterpret_cast<DWORD_PTR>(state))){delete state;return false;}

@@ -75,10 +75,6 @@ struct ConsoleLayout {
         const auto d=dock_pill();const int pitch=navigation_pitch();
         return {d.x+4,d.y+6+order[index]*pitch,d.w-8,pitch-2};
     }
-    constexpr ConsoleRect theme_swatch(unsigned i)const noexcept{
-        const auto d=dock_pill();
-        return d.w&&i<2?ConsoleRect{d.x+11,d.y+d.h+14+int(i)*36,30,30}:ConsoleRect{};
-    }
 
     // Output column.
     constexpr int side_width()const noexcept{return std::clamp(150+(width-900)/12,150,180);}

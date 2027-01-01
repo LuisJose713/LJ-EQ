@@ -435,6 +435,7 @@ bool wheel_band(HWND hwnd,App& a,double x,double y,int delta){
     const unsigned hit=hit_band(hwnd,a,x,y);
     auto s=a.model.draft();
     if(hit>=s.count)return false;
+    if(locked_band(a,hit))return true;
     a.selected=hit;
     auto& b=s.bands[hit];
     const double factor=std::exp(double(delta)*.0015); // wheel up raises Q

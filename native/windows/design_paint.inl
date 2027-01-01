@@ -232,16 +232,20 @@ struct Scene {
     }
 
     // ---- Header --------------------------------------------------------------
-    void header()const{
+    void header(bool compact_notice)const{
         if(L.curve_only||!need(L.header()))return;
         if(L.compact){
             history();
             const auto& s=a.model.draft();
-            if(L.split_bank(s.count)&&a.selected<s.count){
+            // A short notice fits between the tabs and Undo. Keep the
+            // selected value readable while adjusting a fader.
+            if(compact_notice&&a.band_tracking<0&&!a.dragging){
+                g.text(a.notice,L.compact_status(),sans(11),t.text,gfx::Align::center);
+            }else if(L.split_bank(s.count)&&a.selected<s.count){
                 const auto& b=s.bands[a.selected];
                 const auto text=std::to_wstring(a.selected+1)+L" \u00B7 "+long_hz(b.hz)+L" \u00B7 "+
                     (!b.enabled?std::wstring(L"OFF"):ljeq::fixed_gain(b.kind)?std::wstring(cut_caption(b.kind)):signed_text(b.gain_db)+L" dB");
-                g.text(text.c_str(),{140,10,L.W-224,30},mono(11),t.text,gfx::Align::center);
+                g.text(text.c_str(),L.compact_status(),mono(11),t.text,gfx::Align::center);
             }
             return;
         }
@@ -358,14 +362,13 @@ struct Scene {
 
     // ---- Dock ------------------------------------------------------------------
     void dock()const{
-        if(!need(L.dock().inset(-4))&&!need(L.swatches()))return;
+        if(!L.dock_visible()||!need(L.dock().inset(-4)))return;
         static constexpr const char* icons[]={
             "M2 14c3 0 3-9 6-9s3 9 6 9 2-4 4-4","M3 17l7-7h7M3 3v14h14","M2 10h3l2-6 4 12 3-9 1 3h3",
             "M5 2v16M10 2v16M15 2v16M3 7h4M8 13h4M13 6h4","M4 17v-6M8 17V4M12 17v-9M16 17v-4"};
         constexpr unsigned slot[]={0,2,8,9,7};
-        for(unsigned i=0;i<dsn::Layout::nav_count;++i){
+        for(unsigned i=0;i<L.visible_nav_count();++i){
             const auto r=L.nav(i);
-            if(r.empty()||(console_commands[slot[i]]==advisor_cmd&&!a.advisor_visible))continue;
             const HWND h=a.console_nav[slot[i]];
             const bool current=i==0;
             const bool open=console_commands[slot[i]]==mixer_cmd&&studio_ui::app_mixer_window();
@@ -375,23 +378,6 @@ struct Scene {
             const float k=enabled_of(h)||current?1.f:.3f;
             g.icon(icons[i],r.x+11,r.y+11,1,(current?t.on_acc:open?t.acc:t.mut).fade(k),1.7);
         }
-        constexpr Rgba white{1,1,1,1};
-        for(unsigned i=0;i<dsn::Layout::swatch_count;++i){
-            const auto r=L.swatch(i);
-            if(r.empty())continue;
-            if(i==0)g.diagonal(r,15,{{0.f,hex(0x9d87ff)},{.5f,hex(0x3fd0ff)},{1.f,hex(0x57f0b0)}});
-            else if(i==1)g.diagonal(r,15,{{0.f,white},{.4f,white},{1.f,hex(0x1f57e7)}});
-            else if(i==2)g.diagonal(r,15,{{0.f,hex(0xff6fae)},{.5f,hex(0xb79cff)},{1.f,hex(0x55d6ff)}});
-            else g.diagonal(r,15,{{0.f,hex(0xfbe8c0)},{.5f,hex(0xe9c583)},{1.f,hex(0x9a7a42)}});
-            const bool current=unsigned(studio_ui::current_theme)==swatch_theme(i);
-            if(current)g.ring(r.cx(),r.cy(),14,t.text,2.);
-            else g.ring(r.cx(),r.cy(),14.5,ink(.14f),1.);
-            states(r,15,a.theme_buttons[i]);
-        }
-    }
-    static constexpr unsigned swatch_theme(unsigned i){
-        constexpr unsigned order[]={0,2,3,1};
-        return order[i&3];
     }
 
     // ---- Toolbar -------------------------------------------------------------
@@ -566,43 +552,55 @@ struct Scene {
             g.stroke(across.Get(),t.text.alpha(.22f),1.,true);
         }
         g.unclip();
-        if(bare){nodes(r,plot);return;}
-        // Axis labels.
+        std::array<DRect,LJEQ_MAX_BANDS> handles{};
+        const auto occupied=std::span(handles).first(s.count);
+        const auto readout=nodes(r,plot,occupied);
+        if(bare)return;
+        // Avoid fragments of scale labels peeking out from under a band or
+        // its readout. Only the cached, static layer needs this check.
+        const auto clear=[&](DRect label){
+            if(label.intersects(readout))return false;
+            return std::none_of(occupied.begin(),occupied.end(),[&](DRect node){return label.intersects(node);});
+        };
+        const auto axis=[&](const wchar_t* label,double x,double y,Rgba color,bool right=false){
+            const double width=7.*std::wcslen(label)+2;
+            const DRect box{right?x-width:x,y,width,16};
+            if(clear(box))g.text(label,box,mono(11),color,right?gfx::Align::right:gfx::Align::left);
+        };
         for(double d=std::ceil(lo/step)*step;d<=hi+1e-9;d+=step){
             const double y=Y(d),percent=(y-r.y)/r.h*100.;
             if(percent<=3||percent>=95||!a.workspace_view.gain_labels)continue;
+            if(a.workspace_view.frequencies&&r.bottom()-y<27)continue;
             const std::wstring label=d>0?L"+"+std::to_wstring(int(d)):d<0?L"\u2212"+std::to_wstring(int(-d)):L"0";
-            g.text(label.c_str(),{r.x+4,y-8,40,16},mono(11),t.mut);
+            axis(label.c_str(),r.x+4,y-8,t.mut);
         }
         if(a.show_phase){
             for(int v:{180,90,0,-90,-180}){
                 const double y=PY(v);
                 const std::wstring label=(v>0?L"+":v<0?L"\u2212":L"")+std::to_wstring(std::abs(v))+L"\u00B0";
-                g.text(label.c_str(),{r.right()-64,y-15,60,15},mono(11),t.phase,gfx::Align::right);
+                axis(label.c_str(),r.right()-4,y-15,t.phase,true);
             }
         }else if(a.workspace_view.spectrum&&analyzer){
             for(int v:{-30,-50,-70,-90})
-                g.text((L"\u2212"+std::to_wstring(-v)).c_str(),{r.right()-64,SY(v)-15,60,15},mono(11),t.spec_line,gfx::Align::right);
+                axis((L"\u2212"+std::to_wstring(-v)).c_str(),r.right()-4,SY(v)-15,t.spec_line,true);
         }
         if(a.workspace_view.frequencies){
             static constexpr std::pair<double,const wchar_t*> marks[]={{20,L"20"},{50,L"50"},{100,L"100"},{200,L"200"},
                 {500,L"500"},{1000,L"1k"},{2000,L"2k"},{5000,L"5k"},{10000,L"10k"}};
-            for(const auto& [hz,label]:marks)g.text(label,{X(hz)+5,r.bottom()-18,40,14},mono(11),t.mut);
+            for(const auto& [hz,label]:marks)axis(label,X(hz)+5,r.bottom()-19,t.mut);
         }
-        g.text(a.status_text.c_str(),{r.right()-344,r.y+6,300,15},mono(11),t.mut,gfx::Align::right);
+        axis(a.status_text.c_str(),r.right()-44,r.y+6,t.mut,true);
         if(a.cursor_in_graph){
             const double f=20.*std::pow(1000.,std::clamp((a.cursor_x-r.x)/r.w,0.,1.));
             const auto index=static_cast<unsigned>(std::lround(std::clamp((a.cursor_x-r.x)/r.w,0.,1.)*(n-1)));
             const std::wstring hz=f>=1000?long_hz(f):std::to_wstring(int(std::lround(f)))+L" Hz";
             const std::wstring line=hz+L" \u00B7 "+note_text(f)+L" \u00B7 EQ "+signed_text(a.cached_curve[index])+L" dB";
-            g.text(line.c_str(),{r.right()-444,r.y+21,400,15},mono(11),t.mut,gfx::Align::right);
+            axis(line.c_str(),r.right()-44,r.y+21,t.mut,true);
         }
-        nodes(r,plot);
     }
-    void nodes(const DRect& r,const ljeq::GraphGeometry& plot)const{
+    DRect nodes(const DRect& r,const ljeq::GraphGeometry& plot,std::span<DRect> handles)const{
         const auto& s=a.model.draft();
-        // The markers shrink when there are many for the width of the graph.
-        const double room=std::clamp(r.w/std::max(1u,s.count)*.42,6.5,11.);
+        const double room=dsn::marker_radius(r.w,s.count);
         std::array<ljeq::BandPoint,LJEQ_MAX_BANDS> points{};
         for(unsigned i=0;i<s.count;++i){
             const auto& band=s.bands[i];
@@ -613,6 +611,7 @@ struct Scene {
             const bool selected=i==a.selected;
             const auto [x,y]=points[i];
             const double radius=selected?std::min(15.,room+4):room;
+            handles[i]=DRect{x-radius,y-radius,radius*2,radius*2}.inset(-2);
             const Rgba color=band_color(i);
             const Rgba edge=!b.enabled?t.off:selected?(t.solid_curve?t.acc_hi:t.text):t.solid_curve&&a.uniform_bands?t.acc.alpha(.75f):color;
             if(selected){
@@ -629,7 +628,7 @@ struct Scene {
                    selected?(t.solid_curve?t.on_acc:t.on_text):b.enabled?t.text:t.mut,gfx::Align::center);
         };
         for(unsigned i=0;i<s.count;++i)if(i!=a.selected)draw(i);
-        if(a.selected>=s.count)return;
+        if(a.selected>=s.count)return {};
         draw(a.selected);
         // Readout bubble of the selected band.
         const auto& b=s.bands[a.selected];
@@ -650,6 +649,7 @@ struct Scene {
         g.fill_round(box,14,t.pop);
         g.border(box,14,t.acc.alpha(.45f));
         g.text(text,box,mono(12),t.text,gfx::Align::center);
+        return box;
     }
 
     // ---- Faders view -----------------------------------------------------------
@@ -1037,7 +1037,9 @@ struct Scene {
     static DRect observation_action(const DRect& row){return {row.right()-10-74,row.cy()-14,74,28};}
 
     void all()const{
-        header();
+        const bool compact_notice=L.compact&&!L.curve_only&&a.notice[0]&&!a.notice_warning&&
+            !a.invalid_field&&g.measure(a.notice,sans(11))<=L.compact_status().w;
+        header(compact_notice);
         dock();
         toolbar();
         if(L.graphic)faders();else graph();
@@ -1045,7 +1047,7 @@ struct Scene {
         strip();
         editor();
         output();
-        toast();
+        if(!compact_notice)toast();
         panel();
     }
 };
@@ -1073,7 +1075,6 @@ void paint_backdrop_rows(gfx::Dib& target,const dsn::Layout& L,double scale,int 
         group(L.preset_pill(),18,.04f,.08f);
         group(L.ab_group(),18,.04f,.08f);
         group(L.dock(),27,.035f,.07f);
-        group(L.swatches(),27,.035f,.08f);
         group(L.view_group(),15,.05f,0);
         group(L.range_group(),15,.05f,0);
     }

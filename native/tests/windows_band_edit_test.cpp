@@ -342,6 +342,24 @@ void check_panel_bounds(HWND panel){
     check(!bounds.empty(),"panel has controls");
 }
 void check_dialog(HWND owner,int resource,DLGPROC proc,void* state){
+    if(resource==IDD_PROFILE_PICKER){
+        using studio_ui::dialog_fit::placement;
+        // The resource already includes DPI scaling. The 24 x 60 frame
+        // stays native, even if the client must shrink below 100 percent.
+        constexpr RECT window{0,0,1144,960},client{0,0,1120,900},editor{0,0,2160,1350};
+        const auto compact=placement({-1366,40,0,768},{-1183,54,-183,754},editor,144,window,client);
+        check(compact.zoom==74&&compact.width==853&&compact.height==726&&
+              compact.x==-1110&&compact.y==41,"fit dialog above taskbar on negative-coordinate display");
+        const auto narrow=placement({20,30,720,1480},{0,0,140,200},editor,144,window,client);
+        check(narrow.zoom==60&&narrow.width==696&&narrow.height==600&&
+              narrow.x==20&&narrow.y==30,"width-limited dialog stays inside the work area");
+        constexpr RECT desktop{0,0,3840,2100};
+        const auto native=placement(desktop,desktop,editor,144,window,client);
+        const auto enlarged=placement(desktop,desktop,editor,96,window,client);
+        check(native.zoom==100&&native.width==1144&&native.height==960&&native.x==1348&&native.y==570&&
+              enlarged.zoom==150&&enlarged.width==1704&&enlarged.height==1410,
+              "dialog follows the editor without multiplying the native DPI twice");
+    }
     const auto panel=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(resource),
                                         owner,proc,reinterpret_cast<LPARAM>(state));
     check(panel!=nullptr,"create Studio dialog");
@@ -349,6 +367,57 @@ void check_dialog(HWND owner,int resource,DLGPROC proc,void* state){
     ShowWindow(panel,SW_SHOWNOACTIVATE);
     RedrawWindow(panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
     check_panel_bounds(panel);
+    const auto bounds=[&](int id){
+        RECT r{};check(GetWindowRect(GetDlgItem(panel,id),&r)!=FALSE,"dialog control rectangle");
+        return r;
+    };
+    if(resource==IDD_DYNAMIC){
+        const auto slot=bounds(IDC_DYN_SLOT),toggle=bounds(IDC_DYN_ENABLE);
+        check(std::abs(slot.top+slot.bottom-toggle.top-toggle.bottom)<=6,"dynamic selector and checkbox on the same row");
+        const auto hz=bounds(IDC_DYN_HZ),q=bounds(IDC_DYN_Q);
+        for(int id:studio_ui::dynamic_detail::fields){
+            const auto field=GetDlgItem(panel,id);
+            const auto r=bounds(id);
+            RECT client{};GetClientRect(field,&client);
+            check(r.top==hz.top||r.top==q.top,"dynamic fields aligned in two rows");
+            check(client.bottom>=studio_ui::control_line_height(field),"numeric field fits the edit font");
+        }
+        const auto status=GetDlgItem(panel,IDC_DYN_ERROR);
+        const auto hint=value(status);
+        SetDlgItemTextW(panel,IDC_DYN_HZ,L"abc");
+        SendMessageW(panel,WM_COMMAND,IDOK,0);
+        check(IsWindow(panel)&&!value(status).empty()&&value(status)!=hint,"invalid frequency replaces the hint");
+        SendMessageW(panel,WM_COMMAND,IDC_DYN_CLEAR,0);
+        check(!hint.empty()&&value(status)==hint,"reset restores the processing hint");
+        check_panel_bounds(panel);
+    }
+    if(resource==IDD_TONE||resource==IDD_STEREO){
+        for(int id:resource==IDD_TONE?std::array{IDC_TONE_BASS,IDC_TONE_DETAIL}:std::array{IDC_BALANCE,IDC_WIDTH}){
+            const auto slider=GetDlgItem(panel,id);
+            RECT client{},thumb{};GetClientRect(slider,&client);
+            SendMessageW(slider,TBM_GETTHUMBRECT,0,reinterpret_cast<LPARAM>(&thumb));
+            check(thumb.top<=client.bottom/2&&thumb.bottom>=client.bottom/2,"slider hit area follows its rail");
+        }
+    }
+    if(resource==IDD_STUDIO_MESSAGE){
+        const auto body=GetDlgItem(panel,IDC_MESSAGE_BODY);
+        const auto rows=SendMessageW(body,EM_GETLINECOUNT,0,0);
+        RECT r{};GetClientRect(body,&r);
+        if(rows==1)check(r.bottom<=4*studio_ui::control_line_height(body),"short message fits its content");
+        if(rows>40)check((GetWindowLongPtrW(body,GWL_STYLE)&WS_VSCROLL)!=0,"long diagnostic remains scrollable");
+    }
+#ifdef LJEQ_NATIVE_PREFLIGHT
+    if(resource==IDD_NATIVE_ADVANCED){
+        SetDlgItemTextW(panel,IDC_NATIVE_CEILING,L"25");
+        SendMessageW(panel,WM_COMMAND,IDOK,0);
+        check(IsWindowVisible(GetDlgItem(panel,IDC_NATIVE_ERROR))&&!IsWindowVisible(GetDlgItem(panel,IDC_NATIVE_SUMMARY)),
+              "advanced validation occupies one status row");
+        check_panel_bounds(panel);
+        SetDlgItemTextW(panel,IDC_NATIVE_CEILING,L"-1");
+        check(!IsWindowVisible(GetDlgItem(panel,IDC_NATIVE_ERROR))&&IsWindowVisible(GetDlgItem(panel,IDC_NATIVE_SUMMARY)),
+              "editing restores the advanced summary");
+    }
+#endif
     if(resource==IDD_STEREO)check_resize_background(panel,{IDC_BALANCE,IDC_WIDTH});
 }
 BOOL CALLBACK find_hifi(HWND h,LPARAM output){
@@ -407,6 +476,9 @@ void check_flatten(HWND owner){
     command(6760);command(6760); // Optional metering, same layout.
     command(6614); // Notch
     const auto q=value(GetDlgItem(owner,105));
+    command(6690); // A direct zero-gain command must also leave a fixed-gain filter alone.
+    check(!IsWindowEnabled(gain)&&value(gain)==original&&value(GetDlgItem(owner,105))==q,
+          "fixed-gain filter has no gain operation");
     command(111); // Edit > flatten all bands
     check(value(gain)==L"0"&&value(preamp)==L"0"&&SendMessageW(kind,CB_GETCURSEL,0,0)==LJEQ_NOTCH,
           "flatten keeps the notch position and resets levels");
@@ -431,6 +503,12 @@ void check_live_spectrum(HWND owner){
     SendMessageW(owner,WM_COMMAND,116,0);
     pump(2000);live_frames=0;pump(2000);
     check(live_frames>=4,"the analyzer is animated while it receives sound");
+    SendMessageW(owner,WM_COMMAND,6471,0);
+    pump(350);live_frames=0;pump(600);
+    check(live_frames==0,"faders do not repaint a hidden analyzer during playback");
+    SendMessageW(owner,WM_COMMAND,6470,0);
+    pump(400);live_frames=0;pump(1300);
+    check(live_frames>=3,"the analyzer resumes when returning to the curve");
     SendMessageW(owner,WM_COMMAND,116,0);
     pump(400);live_frames=0;pump(600);
     check(live_frames==0,"no frames without sound");
@@ -597,6 +675,10 @@ void check_secondary_windows(HWND owner){
     check_dialog(owner,IDD_DYNAMIC,studio_ui::dynamic_detail::proc,&dynamics);
     studio_ui::message_detail::State message{L"Test",L"Preview",L"OK",nullptr,false};
     check_dialog(owner,IDD_STUDIO_MESSAGE,studio_ui::message_detail::proc,&message);
+    std::wstring report;
+    for(int i=0;i<48;++i)report+=L"Salida de audio y estado del perfil\r\n";
+    studio_ui::message_detail::State diagnostic{L"Diagnóstico",report.c_str(),L"Aceptar",L"Cancelar",true};
+    check_dialog(owner,IDD_STUDIO_MESSAGE,studio_ui::message_detail::proc,&diagnostic);
     studio_ui::profile_picker::State profile{false,{}};
     check_dialog(owner,IDD_PROFILE_PICKER,studio_ui::profile_picker::proc,&profile);
 #ifdef LJEQ_NATIVE_PREFLIGHT
@@ -877,6 +959,41 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,target_point);
         SendMessageW(window,WM_LBUTTONUP,0,target_point);
         check(std::abs(std::stod(value(hz))-target.hz)<.01,"select filter directly on graph");
+        {
+            const auto command=[&](UINT id){SendMessageW(window,WM_COMMAND,id,0);};
+            const auto wheel=[&](LPARAM node){
+                POINT p{GET_X_LPARAM(node),GET_Y_LPARAM(node)};
+                check(ClientToScreen(window,&p)!=FALSE,"map graph wheel position");
+                SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),MAKELPARAM(p.x,p.y));
+            };
+            command(6762); // Lock band 4, then select band 5.
+            command(6504);
+            wheel(target_point);
+            command(6631); // Next must go to 6 even after hovering over the lock.
+            check(std::stod(value(hz))==reference.draft().bands[5].hz&&IsWindowEnabled(gain),
+                  "wheel over a locked node leaves the previous selection intact");
+            command(400); // Undo the lock.
+            check(std::stod(value(hz))==target.hz&&IsWindowEnabled(gain),"undo restores editable band 4");
+
+            // Put a real node under the top right observations panel. A wheel
+            // message at the very same pixel must work once the panel closes.
+            command(6510);
+            const auto q=GetDlgItem(window,105);
+            const auto old_q=value(q),old_gain=value(gain);
+            SetFocus(gain);SetWindowTextW(gain,L"24");SetFocus(window);
+            command(6681); // +/-6 dB clips the node near the top of the graph.
+            command(6643);UpdateWindow(window);
+            auto graph=view.graph;graph.hi=6;graph.lo=-6;
+            const auto covered=MAKELPARAM(std::lround(graph.node_x(std::stod(value(hz)))*view.scale),
+                                         std::lround(graph.node_y(24)*view.scale));
+            wheel(covered);
+            check(value(q)==old_q,"observations consume the wheel over a hidden node");
+            command(6643);wheel(covered);
+            check(std::stod(value(q))>std::stod(old_q),"closing observations restores node wheel adjustment");
+            command(400);command(400);
+            check(value(q)==old_q&&value(gain)==old_gain,"undo both graph fixture edits");
+            command(6683);command(6503);UpdateWindow(window);
+        }
         SetFocus(gain);
         SetWindowTextW(gain,L"-2");
         SetWindowTextW(gain,L"-6,5");
@@ -995,13 +1112,14 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         std::cerr<<"[editor] themes\n";
         check(studio_ui::current_theme==studio_ui::Theme::aurora,"Aurora is the default theme");
         const auto themed_gain=value(gain),themed_hz=value(hz);
-        SendMessageW(GetDlgItem(window,6651),BM_CLICK,0,0);
+        for(int id=6650;id<=6653;++id)check(!GetDlgItem(window,id),"palette commands have no hidden dock controls");
+        SendMessageW(window,WM_COMMAND,6651,0);
         check(studio_ui::current_theme==studio_ui::Theme::consola&&app_menu(window)&&
               value(gain)==themed_gain&&value(hz)==themed_hz,"gold theme applies without touching the curve");
         SendMessageW(window,WM_COMMAND,6650,0);
         check(studio_ui::current_theme==studio_ui::Theme::aurora,"Aurora restored from the menu command");
         for(unsigned theme:{2u,3u,1u,0u}){
-            SendMessageW(GetDlgItem(window,6650+theme),BM_CLICK,0,0);
+            SendMessageW(window,WM_COMMAND,6650+theme,0);
             check(unsigned(studio_ui::current_theme)==theme&&
                   bool(IsWindowVisible(GetDlgItem(window,6642)))==(theme!=1),"theme and waterfall selection");
             for(int id:{6490,6491,6492})

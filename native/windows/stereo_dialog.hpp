@@ -79,7 +79,8 @@ inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d){
     const int point=(thumb.left+thumb.right)/2;
     const int half=std::max(2,px(h,2));
     RECT rail{x1,cy-half,x2,cy+half};
-    rounded(dc,rail,edge,edge,2*half);
+    const auto rail_color=current_theme==Theme::porcelana?palette::steel:edge;
+    rounded(dc,rail,rail_color,rail_color,2*half);
     const int neutral=tone?x1:id==IDC_BALANCE?(x1+x2)/2:x1+(x2-x1)*2/3;
     RECT active{std::max(x1,std::min(neutral,point)),cy-half,std::min(x2,std::max(neutral,point)),cy+half};
     if(active.right>active.left)rounded(dc,active,accent,accent,2*half);
@@ -89,7 +90,7 @@ inline bool draw_slider(HWND dlg,NMCUSTOMDRAW& d){
     for(int i=0;i<=steps;++i){
         if(i==(tone?0:4))continue;
         const int x=x1+MulDiv(x2-x1,i,steps);
-        fill(dc,{x,cy+half+mark,x+mark,cy+half+px(h,i%2?3:5)},i%2?edge:muted);
+        fill(dc,{x,cy+half+mark,x+mark,cy+half+px(h,i%2?3:5)},i%2?rail_color:muted);
     }
     RECT reference{neutral-mark,cy-px(h,7),neutral+mark,cy+px(h,7)};fill(dc,reference,muted);
     RECT knob{point-radius,cy-radius,point+radius+1,cy+radius+1};

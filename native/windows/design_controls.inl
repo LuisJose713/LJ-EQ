@@ -17,7 +17,7 @@ SceneFrame scene_frame(HWND hwnd,const App& a){
     auto& L=f.layout;
     L.W=r.right/f.scale;L.H=r.bottom/f.scale;
     L.compact=compact;L.curve_only=kept.minimal();L.graphic=compact?kept.graphic:a.graphic;
-    L.sidebar=a.workspace_view.sidebar;L.band_panel=a.workspace_view.band_panel;
+    L.sidebar=a.workspace_view.sidebar;L.band_panel=a.workspace_view.band_panel;L.advisor=a.advisor_visible;
     L.meters=a.workspace_view.meters;
     L.waterfall=a.show_fall&&a.workspace_view.spectrum;
     L.waterfall_available=studio_ui::current_theme!=studio_ui::Theme::consola;
@@ -38,7 +38,6 @@ void update_captions(App& a){
     const auto found=observations(a);
     a.observations_label=found.empty()?std::wstring(L"Todo en orden"):
         found.size()==1?std::wstring(L"1 observaci\u00F3n"):std::to_wstring(found.size())+L" observaciones";
-    a.observations_w=a.painter.measure(a.observations_label.c_str(),sans(12))+39.;
 
     // Level of the reference against the current curve.
     if(a.level_dirty){
@@ -116,7 +115,7 @@ std::uint64_t backdrop_signature(const App& a,const dsn::Layout& L,int w,int h){
     const auto mix=[&](std::uint64_t v){key=(key^v)*1099511628211ull;};
     mix(std::uint64_t(w));mix(std::uint64_t(h));mix(studio_ui::theme_revision);
     mix((L.compact?1u:0u)|(L.curve_only?2u:0u)|(L.graphic?4u:0u)|(L.sidebar?8u:0u)|
-        (L.band_panel?16u:0u)|(L.meters?32u:0u));
+        (L.band_panel?16u:0u)|(L.meters?32u:0u)|(L.advisor?64u:0u));
     (void)a;
     return key;
 }
@@ -400,8 +399,15 @@ void sync_value_fonts(HWND hwnd,App& a){
 // ---- Placement ---------------------------------------------------------------
 void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     update_captions(a);
+    // Keep the painted pill and its native hit target aligned as the number
+    // of findings changes without a full window layout.
+    double label_width=0;
+    for(const auto label:{L"Todo en orden",L"1 observación",L"2 observaciones",L"3 observaciones"})
+        label_width=std::max(label_width,a.painter.measure(label,sans(12)));
+    a.observations_w=label_width+39.;
     const auto f=scene_frame(hwnd,a);
     const auto& L=f.layout;const double s=f.scale;
+    a.analyzer_visible=!L.graphic&&!L.curve_only;
     const auto pixels=[&](const DRect& r){
         return RECT{std::lround(r.x*s),std::lround(r.y*s),std::lround(r.right()*s),std::lround(r.bottom()*s)};
     };
@@ -443,16 +449,15 @@ void place_design(HWND hwnd,App& a,studio_ui::ChildLayoutBatch& moves){
     constexpr unsigned slot[]={0,2,8,9,7};
     for(unsigned i=0;i<a.console_nav.size();++i){
         const auto found=std::find(std::begin(slot),std::end(slot),i);
-        if(found==std::end(slot)||(console_commands[i]==advisor_cmd&&!a.advisor_visible))hide(a.console_nav[i]);
+        if(found==std::end(slot))hide(a.console_nav[i]);
         else put(a.console_nav[i],L.nav(unsigned(found-std::begin(slot))));
     }
-    for(unsigned i=0;i<a.theme_buttons.size();++i)put(a.theme_buttons[i],L.swatch(i));
     for(unsigned i=0;i<2;++i)put(a.view_buttons[i],L.view(i));
     put(a.tool_buttons[0],L.toggle(0));put(a.band_curves_button,L.toggle(1));
     put(a.phase,L.toggle(2));put(a.tool_buttons[3],L.toggle(3));
     hide(a.tool_buttons[2]);
     put(a.target_button,L.tool_text(0));put(a.smooth_button,L.tool_text(1));put(a.capture_button,L.tool_text(2));
-    put(a.advice_button,a.advisor_visible?L.observations():DRect{});
+    put(a.advice_button,L.observations());
     for(unsigned i=0;i<a.range_buttons.size();++i)put(a.range_buttons[i],L.range(i));
 
     for(unsigned i=0;i<a.band_faders.size();++i){
@@ -598,7 +603,8 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         items.push_back(entry(L"A/B \u00B7 Estimar compensaci\u00F3n de nivel",ab_level_cmd,false,a.compare_slot.has_value()));
         items.push_back(divider_entry());
         items.push_back(entry(L"Bloquear banda",lock_band_cmd,locked_band(a,a.selected),!a.solo&&!a.audio_probe));
-        items.push_back(entry(L"Banda a 0 dB",zero_band_cmd,false,!locked_band(a,a.selected)));
+        items.push_back(entry(L"Banda a 0 dB",zero_band_cmd,false,
+            a.selected<s.count&&!locked_band(a,a.selected)&&!ljeq::fixed_gain(s.bands[a.selected].kind)));
         items.push_back(entry(L"Aplanar todas las bandas",flat_id,false,!a.locks[0]&&!a.locks[1]));
         auto bands=entry(L"N\u00FAmero de bandas",0);
         for(unsigned n:band_choices)bands.children.push_back(entry((std::to_wstring(n)+L" bandas").c_str(),band_count_base+n,s.count==n));
@@ -621,7 +627,8 @@ std::vector<studio_ui::popup::Item> header_menu(HWND hwnd,const App& a,unsigned 
         auto themes=entry(L"Paleta",0);
         static constexpr std::pair<const wchar_t*,UINT> list[]={{L"Aurora",theme_aurora_cmd},{L"Porcelana",theme_porcelana_cmd},
             {L"Ultravioleta",theme_ultra_cmd},{L"Consola de precisi\u00F3n",theme_consola_cmd}};
-        for(unsigned i=0;i<4;++i)themes.children.push_back(entry(list[i].first,list[i].second,unsigned(studio_ui::current_theme)==Scene::swatch_theme(i)));
+        for(const auto& [label,command]:list)
+            themes.children.push_back(entry(label,command,command==theme_aurora_cmd+unsigned(studio_ui::current_theme)));
         items.push_back(std::move(themes));
         // Workspace options that already existed.
         for(auto& item:native(3))if(!item.children.empty()&&(item.label.find(L"espacio")!=std::wstring::npos||item.label.find(L"bandas")!=std::wstring::npos))

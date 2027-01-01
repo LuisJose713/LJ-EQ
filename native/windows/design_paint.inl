@@ -249,8 +249,8 @@ struct Scene {
             }
             return;
         }
-        g.ring(30,30,13,t.acc.alpha(.45f),1.);
-        g.icon("M5 16c3 0 3.5-7 6.5-7s3 10 6 10 3-6 5.5-6",16,16,1,t.acc,1.8);
+        const auto logo=L.logo();
+        g.icon(studio_ui::brand::monogram,logo.x,logo.y,logo.w/28.,t.acc,0,true);
         g.text(L"LJ-EQ",{54,14.5,90,18},bold(15,2.1f),t.text);
         g.text(L"STUDIO",{54,32,90,13},sans(11,3.3f),t.mut);
         static constexpr const wchar_t* names[]={L"Archivo",L"Edici\u00F3n",L"Ver",L"Audio",L"Herramientas",L"Ayuda"};

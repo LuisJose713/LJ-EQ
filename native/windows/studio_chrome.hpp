@@ -2,6 +2,7 @@
 #include "studio_theme.hpp"
 #include "studio_render.hpp"
 #include "design_fonts.hpp"
+#include "studio_logo.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -116,12 +117,8 @@ inline void draw(HWND h,const State& state) noexcept {
     fill(dc,g.caption,canvas);
     const int center=(g.caption.top+g.caption.bottom)/2;
     const int logo=g.caption.left+dpi_px(h,10);
-    fill(dc,{logo,center-dpi_px(h,10),logo+dpi_px(h,20),center+dpi_px(h,10)},GetActiveWindow()==h?palette::primary:palette::steel);
-    constexpr int bars[]={3,6,4};
-    for(int i=0;i<3;++i){
-        const int x=logo+dpi_px(h,5+i*4),dy=dpi_px(h,bars[i]);
-        fill(dc,{x,center-dy,x+dpi_px(h,2),center+dy},palette::inset);
-    }
+    const int icon_size=std::min<int>(dpi_px(h,20),g.caption.bottom-g.caption.top);
+    if(icon_size>0)brand::app_icon(dc,logo,center-icon_size/2,icon_size);
     RECT title=g.caption;title.left+=dpi_px(h,40);
     for(const auto& b:g.buttons)if(b.right>b.left)title.right=std::min(title.right,b.left);
     title.right-=dpi_px(h,10);
@@ -301,12 +298,8 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
             chrome::fill(dc,{chrome::px(h,9),middle-chrome::px(h,12),chrome::px(h,13),middle+chrome::px(h,4)},accent);
             chrome::fill(dc,{chrome::px(h,9),middle+chrome::px(h,8),chrome::px(h,13),middle+chrome::px(h,12)},accent);
         }else{
-            // Match the three strokes of the caption mark at dialog scale.
-            constexpr int length[]={6,12,8};
-            for(int i=0;i<3;++i){
-                const int x=chrome::px(h,i*7),dy=chrome::px(h,length[i]);
-                chrome::fill(dc,{x,middle-dy,x+chrome::px(h,3),middle+dy},accent);
-            }
+            const int size=std::min<int>(chrome::px(h,22),r.bottom);
+            if(size>0)brand::heading_mark(dc,middle-size/2,size);
         }
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=fonts::ui_font(chrome::px(h,21),FW_SEMIBOLD);

@@ -139,6 +139,17 @@ BOOL WINAPI fake_notify(DWORD op,PNOTIFYICONDATAW d){
     return TRUE;
 }
 void check_tray(){
+    for(const int size:{16,20,24,32,48,64,128,256}){
+        const auto icon=reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+            MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,size,size,LR_DEFAULTCOLOR));
+        ICONINFO info{};BITMAP pixels{};
+        const bool loaded=icon&&GetIconInfo(icon,&info)&&info.hbmColor&&
+            GetObjectW(info.hbmColor,sizeof(pixels),&pixels)&&pixels.bmWidth==size&&pixels.bmHeight==size;
+        if(info.hbmMask)DeleteObject(info.hbmMask);
+        if(info.hbmColor)DeleteObject(info.hbmColor);
+        if(icon)DestroyIcon(icon);
+        check(loaded,"Studio icon loads for tray, taskbar and large Explorer views");
+    }
     const auto host=CreateWindowExW(0,L"STATIC",L"Studio tray test",WS_OVERLAPPEDWINDOW,
         0,0,400,260,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     check(host!=nullptr,"tray host");

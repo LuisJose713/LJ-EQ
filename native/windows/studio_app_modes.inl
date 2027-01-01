@@ -45,6 +45,8 @@ void automatic_app_tick(HWND hwnd,App& a,const studio_ui::DefaultReading& m,ULON
        a.dial_tracking>=0||a.typing_group||a.menu_loop_active||a.menu_open>=0||GetCapture()||!IsWindowEnabled(hwnd)){
         a.app_mode_gate.suspend();return;
     }
-    if(const auto mode=a.app_mode_gate.observe(signal->mode,signal->at,a.manual_mode);
-       mode&&*mode!=a.listening_mode)choose_listening_mode(hwnd,a,*mode,false,true);
+    if(const auto mode=a.app_mode_gate.observe(signal->mode,signal->at,a.manual_mode)){
+        if(*mode!=a.listening_mode)choose_listening_mode(hwnd,a,*mode,false,true);
+        a.app_mode_gate.complete(signal->mode,*mode==a.listening_mode);
+    }
 }

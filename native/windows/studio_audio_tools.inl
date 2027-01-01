@@ -14,6 +14,9 @@ void propose_correction(HWND hwnd,App& a,bool room){
         }
         const auto m=a.monitor.read();
         const auto rate=a.live_rate,mode=a.listening_mode;
+        const auto output_id=a.output_id;
+        const auto output_guid=a.output_guid;
+        const auto output_channels=a.output_channels;
         const auto valid_device=[&](const studio_ui::DefaultReading& d){
             return d.status==S_OK&&d.endpoint_ready&&!d.alternate&&!d.cable&&!d.id.empty()&&
                 d.id==m.id&&d.id==a.output_id&&d.guid==m.guid&&d.rate==rate&&d.channels==m.channels;
@@ -28,8 +31,13 @@ void propose_correction(HWND hwnd,App& a,bool room){
         if(room?!studio_ui::measure_room(hwnd,rate,original,proposed,m.id):
                 !studio_ui::import_autoeq(hwnd,rate,proposed))return;
         if(!IsWindow(hwnd))return;
+        // The editor and the monitor can rebind on different ticks. Offline
+        // AutoEQ edits are valid if both identities stayed unchanged.
+        const auto current=a.monitor.read();
         if(!available()||a.listening_mode!=mode||a.live_rate!=rate||
-           (room&&!valid_device(a.monitor.read()))||
+           a.output_id!=output_id||a.output_guid!=output_guid||a.output_channels!=output_channels||
+           current.id!=m.id||current.guid!=m.guid||current.rate!=m.rate||current.channels!=m.channels||
+           (room&&!valid_device(current))||
            ljeq::AdvancedProfileCodec::encode(advanced(a),rate)!=before){
             reject(L"Cambió la salida, el modo o la curva. Se descartó la propuesta.");return;
         }

@@ -4,6 +4,9 @@
 #include <commdlg.h>
 
 namespace studio_ui {
+inline bool read_autoeq_bytes(const std::filesystem::path& path,std::string& raw){
+    return read_bounded_bytes<ljeq::autoeq_max_bytes>(path,raw);
+}
 inline bool import_autoeq(HWND owner,unsigned rate,ljeq_settings_v1& out){
     using ljeq::CalibrationError;
     constexpr auto title=L"Importar AutoEQ";
@@ -18,7 +21,7 @@ inline bool import_autoeq(HWND owner,unsigned rate,ljeq_settings_v1& out){
         const auto type=GetDriveTypeW(selected.root_path().c_str());
         std::string bytes;
         if((type!=DRIVE_FIXED&&type!=DRIVE_REMOVABLE&&type!=DRIVE_RAMDISK)||
-           !read_profile_bytes(selected,bytes)){
+           !read_autoeq_bytes(selected,bytes)){
             message(owner,title,L"Elige un archivo de texto local de AutoEQ. No se pudo leer el archivo o supera el tamaño admitido.");
             return false;
         }

@@ -3065,7 +3065,7 @@ void monitor_tick(HWND hwnd,App& a){
     else a.monitor_label=L"Solo medición · Sin EQ";
     visual_changed|=std::wcscmp(previous_monitor_label,a.monitor_label)!=0;
     if(m.id!=a.output_id||rate!=a.live_rate||guid!=a.output_guid||channels!=a.output_channels){
-        a.app_mode_gate.suspend();
+        a.app_mode_gate.rebind();
         visual_changed=true;
         a.eq_check.reset();a.eq_warned=false;a.input_ready_at=now+300;
         clear_comparison(a);a.native_listen_revision=0;a.native_listen_due=0;

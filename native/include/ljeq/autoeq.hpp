@@ -4,6 +4,7 @@
 #include <ljeq/headroom.hpp>
 
 namespace ljeq {
+inline constexpr std::size_t autoeq_max_bytes=16384;
 struct AutoEqCurve {
     ljeq_settings_v1 settings{};
     unsigned source_count=0;
@@ -107,7 +108,7 @@ inline bool fit_points(const std::vector<Point>& points,unsigned rate,AutoEqCurv
 }
 
 inline CalibrationResult import_autoeq_curve(std::string_view raw,unsigned rate,AutoEqCurve& out){
-    if(raw.size()>16384)return {CalibrationError::size,0};
+    if(raw.size()>autoeq_max_bytes)return {CalibrationError::size,0};
     if(raw.starts_with("\xef\xbb\xbf"))raw.remove_prefix(3);
     if(raw.find('\0')!=raw.npos)return {CalibrationError::syntax,0};
     if(rate<44100||rate>192000)return {CalibrationError::range,0};

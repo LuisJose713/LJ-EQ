@@ -1,4 +1,5 @@
 #include "../windows/profile_dialog.hpp"
+#include "../windows/autoeq.hpp"
 #include "../windows/device_profile.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -13,6 +14,22 @@ int main(){
     check(DeleteFileW(name)&&CreateDirectoryW(name,nullptr));
     const std::filesystem::path dir(name),path=dir/L"session.ljeq";
     struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code ec;std::filesystem::remove_all(p,ec);}} cleanup{dir};
+    {
+        // A complete GraphicEQ can exceed the stricter Studio profile limit.
+        const auto file=dir/L"graphic.txt";
+        std::string points="GraphicEQ: ";
+        for(unsigned i=1000;i<2024;++i)points+=std::to_string(i)+" -4.000; ";
+        check(points.size()>ljeq::AdvancedProfileCodec::max_bytes&&points.size()<ljeq::autoeq_max_bytes);
+        points.resize(ljeq::autoeq_max_bytes,' ');
+        {std::ofstream f(file,std::ios::binary);f<<points;}
+        std::string bytes;
+        check(!read_profile_bytes(file,bytes)&&read_autoeq_bytes(file,bytes)&&bytes==points);
+        ljeq::AutoEqCurve curve{};
+        check(ljeq::import_autoeq_curve(bytes,48000,curve).error==ljeq::CalibrationError::ok&&
+              curve.graphic&&curve.source_count==1024&&curve.settings.preamp_db==-4);
+        {std::ofstream f(file,std::ios::binary|std::ios::app);f<<' ';}
+        check(!read_autoeq_bytes(file,bytes)&&bytes==points);
+    }
     ljeq_settings_v1 a{},b{},out{};unsigned selected=0;
     check(ljeq_defaults(&a,sizeof(a))==LJEQ_OK);b=a;b.bands[3].gain_db=24;
     const auto first=ljeq::ProfileCodec::encode(a,0,48000),second=ljeq::ProfileCodec::encode(b,3,48000);

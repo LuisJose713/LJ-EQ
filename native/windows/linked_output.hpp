@@ -103,7 +103,18 @@ class LinkedOutput {
     bool pending=false,submitted=false,readable=false,installed=false;
     // Queuing a plain curve does not prove it replaced a temporary one.
     bool temporary=false,last_plain=false,last_fir=false;
+    // A neutral replacement may outlive its binding. Keep its acknowledgement
+    // distinct from a profile submitted for the next endpoint.
+    bool neutral_sent=false;
     bool interrupted=false,repeat=false;
+    void clear_submission(){
+        if(submitted&&link.linked()){
+            if(last_plain&&link.state()==ApoLink::WriteState::applied)temporary=false;
+            link.publish(std::string(ljeq::system_profile_header),true);
+            neutral_sent=true;
+        }
+        pending=submitted=last_plain=last_fir=false;
+    }
     bool hook_ready()const {
         return binding&&link.linked()&&
             (binding->stage==LinkedStage::post_mix||link.supports_pre_mix());
@@ -114,12 +125,14 @@ public:
     bool matches(const DefaultReading& m)const {return binding&&binding->matches(m);}
     bool ready(const DefaultReading& m)const {return matches(m)&&hook_ready();}
     void suspend(){
-        if(submitted&&link.linked())link.publish(std::string(ljeq::system_profile_header),true);
-        interrupted=repeat=temporary=last_plain=last_fir=pending=submitted=false;binding.reset();retry.reset();next_scan=0;
+        clear_submission();
+        interrupted=repeat=false;binding.reset();retry.reset();next_scan=0;
     }
     bool prepare_native(){
         suspend();
-        return link.prepare_native_handoff();
+        if(!link.prepare_native_handoff())return false;
+        if(link.linked()){neutral_sent=true;temporary=false;}
+        return true;
     }
     // Return true when the editor should resubmit its current, complete curve.
     bool observe(const DefaultReading& m,ULONGLONG now){
@@ -141,7 +154,11 @@ public:
             }
             if(!was_ready){
                 retry.reset();dirty=true;
-                if(!submitted&&link.interrupted_monitoring())interrupted=temporary=true;
+                const bool clearing=neutral_sent&&link.state()==ApoLink::WriteState::pending;
+                if(!submitted&&link.interrupted_monitoring()){
+                    neutral_sent=clearing;
+                    interrupted=temporary=true;
+                }
             }
         }
         if(pending){
@@ -168,26 +185,28 @@ public:
     bool applied(){return submitted&&link.state()==ApoLink::WriteState::applied;}
     bool linear_active()const{return submitted&&link.linear_active();}
     bool needs_restore(){
-        if(last_plain&&applied())temporary=false;
+        // At stop/exit the old device may be gone, so a new guarded
+        // submission is impossible. Check the queued cleanup itself.
+        if(temporary&&neutral_sent)confirm_plain();
+        else if(last_plain&&applied())temporary=false;
         return temporary;
     }
     bool confirm_plain(){
-        if(!submitted||!last_plain||!link.wait_applied(std::chrono::milliseconds(1500)))return false;
+        if((!neutral_sent&&(!submitted||!last_plain))||!link.wait_applied(std::chrono::milliseconds(1500)))return false;
         temporary=interrupted=repeat=false;
         return true;
     }
     // Wait a moment for the last write, used before the window closes.
     bool settled(){
         const auto state=link.state();
-        return !pending||state==ApoLink::WriteState::applied||state==ApoLink::WriteState::failed;
+        return (!pending&&!neutral_sent)||state==ApoLink::WriteState::applied||state==ApoLink::WriteState::failed;
     }
     template<class Verify>
     bool submit(const DefaultReading& m,const ljeq::AdvancedProfile& profile,ULONGLONG now,Verify verify,
                 const ljeq::MonitorOptions& options={},bool linear=false){
         if(!ready(m))return false;
         if(profile.domain&&m.channels!=2){
-            if(submitted)link.publish(std::string(ljeq::system_profile_header),true);
-            pending=submitted=false;
+            clear_submission();
             return false;
         }
         // After a crash publish a plain, verified curve before any new
@@ -205,6 +224,7 @@ public:
         repeat=interrupted&&(effective!=options||can_use_fir);
         link.publish_guarded([dest=*binding,profile,effective,use_fir]{return dest.publication(profile,effective,use_fir);},
             [dest=*binding,verify]{return verify(dest);});
+        neutral_sent=false;
         last_plain=!use_fir&&effective==ljeq::MonitorOptions{};
         if(!last_plain)temporary=true;
         submitted=pending=true;

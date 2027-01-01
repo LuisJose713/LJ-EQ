@@ -62,18 +62,27 @@ public:
 // takes precedence until the current application leaves or another mode wins.
 class AppModeGate {
     int pending=AppModes::uncertain,handled=AppModes::idle;
-    std::uint64_t since=0,last=0;
+    int rejected=AppModes::uncertain;
+    std::uint64_t since=0,last=0,retry_at=0;
 public:
     void suspend() noexcept {pending=AppModes::uncertain;}
-    void manual(int active) noexcept {handled=active;suspend();}
+    // A failed store or an unsupported channel layout is not a mode change.
+    // Allow one delayed retry, then wait for new activity or a format change.
+    void rebind() noexcept {suspend();rejected=AppModes::uncertain;retry_at=0;}
+    void manual(int active) noexcept {handled=active;rebind();}
+    void complete(int active,bool accepted) noexcept {
+        if(accepted){manual(active);return;}
+        retry_at=active==rejected?0:last+10000;
+        rejected=active;
+    }
     std::optional<unsigned> observe(int mode,std::uint64_t stamp,unsigned manual_mode) noexcept {
-        if(mode<AppModes::idle||mode>=int(listening_modes.size())||mode==handled){
-            suspend();return {};
-        }
+        if(mode<AppModes::idle||mode>=int(listening_modes.size())){suspend();return {};}
+        if(rejected!=AppModes::uncertain&&mode!=rejected)rebind();
+        if(mode==handled||(mode==rejected&&(!retry_at||stamp<retry_at))){suspend();return {};}
         if(pending!=mode||stamp<last||stamp-last>1800){pending=mode;since=stamp;}
         last=stamp;
         if(stamp-since<(mode==AppModes::idle?3000u:2000u))return {};
-        handled=mode;suspend();
+        suspend();
         return mode==AppModes::idle?manual_mode:unsigned(mode);
     }
 };

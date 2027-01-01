@@ -44,8 +44,21 @@ void test_app_modes(){
     check(!gate.observe(1,4000,3)&&!gate.observe(1,5000,3),"manual choice wins");
     check(!gate.observe(2,6000,3)&&!gate.observe(-2,7000,3)&&!gate.observe(2,8000,3),"conflicting sessions");
     check(!gate.observe(2,11000,3)&&!gate.observe(2,12000,3)&&gate.observe(2,13000,3)==2,"stale samples reset gate");
+    gate.complete(2,true);
     for(unsigned t:{14000u,15000u,16000u})check(!gate.observe(-1,t,3),"ignore short pause");
     check(gate.observe(-1,17000,3)==3,"return to manual choice after pause");
+    gate.complete(AppModes::idle,false);
+    for(unsigned t=18000;t<30000;t+=1000)check(!gate.observe(-1,t,3),"no immediate retry on failed save");
+    check(gate.observe(-1,30000,3)==3,"one delayed retry to recover the manual mode");
+    gate.complete(AppModes::idle,false);
+    for(unsigned t=31000;t<48000;t+=1000)check(!gate.observe(-1,t,3),"do not keep writing a rejected profile");
+    gate.rebind();
+    check(!gate.observe(-1,48000,3)&&!gate.observe(-1,49000,3)&&!gate.observe(-1,50000,3)&&
+          gate.observe(-1,51000,3)==3,"supported output can retry a rejected mode");
+    gate.complete(AppModes::idle,true);
+    gate.rebind();
+    check(!gate.observe(-1,52000,3)&&!gate.observe(-1,53000,3)&&!gate.observe(-1,54000,3)&&
+          !gate.observe(-1,55000,3),"accepted selection is preserved after rebind");
 }
 int main(){
     test_app_modes();

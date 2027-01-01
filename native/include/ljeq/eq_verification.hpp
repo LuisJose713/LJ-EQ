@@ -43,9 +43,11 @@ private:
     static bool measure(const ljeq_spectrum_v1& s,std::array<double,bands>& out) noexcept {
         const double step=double(s.rate)/s.fft_size;
         for(unsigned b=0;b<bands;++b){
-            auto first=static_cast<unsigned>(std::ceil(edge(b)/step));
-            auto last=static_cast<unsigned>(std::ceil(edge(b+1)/step));
-            first=std::clamp(first,1u,s.bins-1);last=std::clamp(last,first+1,s.bins);
+            const auto first=static_cast<unsigned>(std::ceil(edge(b)/step));
+            const auto last=static_cast<unsigned>(std::ceil(edge(b+1)/step));
+            // At high sample rates a low band can lie between two FFT bins.
+            // Do not borrow the first bin of the next band and count it twice.
+            if(first==last){out[b]=0.;continue;}
             double sum=0;
             for(unsigned k=first;k<last;++k){
                 const double l=s.left[k],r=s.right[k];
@@ -61,7 +63,7 @@ public:
     unsigned count() const noexcept {return observations;}
     // One pair of spectra taken at about the same time. Silence is ignored.
     bool add(const ljeq_spectrum_v1& input,const ljeq_spectrum_v1& output) noexcept {
-        if(!usable(input)||!usable(output)||input.rate!=output.rate)return false;
+        if(!usable(input)||!usable(output)||input.rate!=output.rate||input.fft_size!=output.fft_size)return false;
         std::array<double,bands> x{},y{};
         if(!measure(input,x)||!measure(output,y))return false;
         double loud=0;

@@ -1,5 +1,6 @@
 #pragma once
 #include <ljeq/linear_phase.hpp>
+#include "profile_dialog.hpp"
 #include <bit>
 #include <cstring>
 #include <filesystem>
@@ -43,34 +44,38 @@ inline bool owned(std::string_view data){
 // before the separate atomic profile replacement can name this impulse.
 // Even on failed publication the currently playing file is untouched.
 inline bool prepare(const std::filesystem::path& path,std::string_view wanted,bool active){
+    if(!owned(wanted))return false;
     std::string bytes;
     bytes.reserve(maximum_bytes);
-    const HANDLE file=CreateFileW(path.c_str(),active?GENERIC_READ:GENERIC_READ|GENERIC_WRITE,
-        active?FILE_SHARE_READ:0,nullptr,active?OPEN_EXISTING:OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-    if(file==INVALID_HANDLE_VALUE)return false;
-    const bool existing=active||GetLastError()==ERROR_ALREADY_EXISTS;
-    struct Close { HANDLE file;~Close(){CloseHandle(file);} } close{file};
-    BY_HANDLE_FILE_INFORMATION info{};
-    if(GetFileType(file)!=FILE_TYPE_DISK||!GetFileInformationByHandle(file,&info)||
-       (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
-       info.nNumberOfLinks!=1||info.nFileSizeHigh||info.nFileSizeLow>maximum_bytes)return false;
-    DWORD count=0;
-    const auto read=[&](DWORD length){
-        LARGE_INTEGER zero{};
-        bytes.resize(length);
-        return SetFilePointerEx(file,zero,nullptr,FILE_BEGIN)&&
-            ReadFile(file,bytes.data(),length,&count,nullptr)&&count==length;
-    };
+    // Never truncate a slot in place. An interrupted write would leave a
+    // damaged ownership tag and permanently block the next edit.
+    const HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,
+                                  nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    const bool existing=file!=INVALID_HANDLE_VALUE;
+    if(!existing&&(active||GetLastError()!=ERROR_FILE_NOT_FOUND))return false;
+    struct Close {HANDLE h;~Close(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}} close{file};
     if(existing){
-        if(!read(info.nFileSizeLow))return false;
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(GetFileType(file)!=FILE_TYPE_DISK||!GetFileInformationByHandle(file,&info)||
+           (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+           info.nNumberOfLinks!=1||info.nFileSizeHigh||info.nFileSizeLow>maximum_bytes)return false;
+        bytes.resize(info.nFileSizeLow);
+        DWORD count=0;
+        if(!ReadFile(file,bytes.data(),info.nFileSizeLow,&count,nullptr)||count!=info.nFileSizeLow)return false;
         if(bytes==wanted)return true;
         if(active||!owned(bytes))return false;
     }
-    LARGE_INTEGER zero{};
-    const auto size=static_cast<DWORD>(wanted.size());
-    return SetFilePointerEx(file,zero,nullptr,FILE_BEGIN)&&
-           WriteFile(file,wanted.data(),size,&count,nullptr)&&count==size&&
-           SetEndOfFile(file)&&FlushFileBuffers(file)&&read(size)&&bytes==wanted;
+    // Verify the staged data through its original handle before committing.
+    // If the slot was missing, never overwrite a file that appeared meanwhile.
+    bytes.resize(wanted.size());
+    // Windows cannot replace an open destination. Deny changes to the
+    // verified old file until immediately before the same-directory rename.
+    const auto unlock=[&]() noexcept {
+        if(!existing)return true;
+        close.h=INVALID_HANDLE_VALUE;
+        return CloseHandle(file)!=FALSE;
+    };
+    return save_bounded_bytes<maximum_bytes>(path,wanted,existing,unlock,std::span<char>(bytes));
 }
 inline bool stage(const std::filesystem::path& dir,std::string_view previous,
                   std::string& profile,std::string_view impulse){

@@ -133,6 +133,19 @@ int main() try {
             check(route.linear_active()&&files::owned(read(a))&&read(a)!=first&&read(b)==second,
                   "further edits reuse the two slots");
             const auto last=read(profile);
+            {
+                // Permit writes but deny replacement. A failed rename must
+                // leave the inactive slot untouched and usable on retry.
+                const HANDLE held=CreateFileW(b.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                    nullptr,OPEN_EXISTING,0,nullptr);
+                check(held!=INVALID_HANDLE_VALUE,"hold inactive impulse");
+                const bool changed=files::prepare(b,first,false);
+                CloseHandle(held);
+                check(!changed&&read(b)==second&&read(profile)==last,"failed FIR commit preserves both files");
+                check(files::prepare(b,first,false)&&read(b)==first,"retry uses the intact slot");
+                check(!files::prepare(b,std::string_view(first).substr(0,first.size()-1),false)&&read(b)==first,
+                      "a partial impulse cannot replace a verified slot");
+            }
             write(b,"unrelated audio");
             submit_fir(p);
             check(route.observe(m,41)&&route.failed()&&read(b)=="unrelated audio"&&read(profile)==last,
@@ -149,6 +162,34 @@ int main() try {
             submit_fir(edited);
             check(route.confirm_plain()&&!route.linear_active()&&read(profile)==studio_ui::LinkedBinding(m).render(edited),
                   "bypass cannot leave FIR latency behind");
+            submit_fir(p);
+            const auto before_disconnect=read(profile);
+            check(route.linear_active()&&route.needs_restore(),"FIR active before disconnect");
+            {
+                struct ReadLock {
+                    HANDLE h;
+                    ~ReadLock(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+                } held{CreateFileW(profile.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr)};
+                check(held.h!=INVALID_HANDLE_VALUE,"block neutral profile replacement");
+                route.suspend();
+                route.suspend(); // consecutive ticks with no monitor
+                wait([&]{return route.settled();},"blocked cleanup settles");
+                check(route.failed()&&route.needs_restore()&&!route.confirm_plain()&&read(profile)==before_disconnect,
+                      "failed disconnect cleanup must not authorize exit with FIR still present");
+            }
+            auto moved=m;moved.rate=96000;
+            check(route.observe(moved,42)&&route.ready(moved)&&route.needs_restore(),
+                  "binding a new format alone cannot confirm cleanup");
+            check(route.submit(moved,p,42,[&](const auto& dest){return dest.matches(moved);})&&
+                  route.confirm_plain()&&!route.needs_restore()&&read(profile)==studio_ui::LinkedBinding(moved).render(p),
+                  "verified replacement on the new format retires the old FIR");
+            check(route.observe(m,43)&&route.ready(m),"return to original mix");
+            submit_fir(p);
+            check(route.linear_active(),"reactivate FIR before clean disconnect");
+            route.suspend();
+            check(route.confirm_plain()&&!route.needs_restore()&&read(profile)==header,
+                  "verified neutral cleanup is sufficient without a live binding");
+            check(route.observe(m,44)&&route.ready(m),"reconnect after cleanup");
         }
         const ljeq::MonitorOptions listen{true,0};
         check(route.submit(m,p,42,verify,listen),"delta");

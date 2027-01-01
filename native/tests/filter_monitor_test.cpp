@@ -216,10 +216,28 @@ void verification(){
     silence->end_frame=same->end_frame;
     check(feed(*silence,10)==Verdict::waiting,"silent output cannot keep a verdict alive");
 }
+void sparse_verification(){
+    // The live IN and OUT taps use 2048 points. At 192 kHz, 93.75 Hz
+    // separates bins. A single low bin must not vote for two bands.
+    auto spectrum=std::make_unique<ljeq_spectrum_v1>();
+    spectrum->rate=192000;spectrum->fft_size=2048;spectrum->bins=1025;
+    for(unsigned bin:{1u,2u,3u,4u,5u,7u,10u})
+        spectrum->left[bin]=spectrum->right[bin]=.025f;
+    ljeq::EqCheck check_audio;
+    for(unsigned i=0;i<ljeq::EqCheck::required;++i)check(check_audio.add(*spectrum,*spectrum),"sparse spectra");
+    std::array<double,512> curve{};
+    for(unsigned i=0;i<curve.size();++i)curve[i]=double(i)/20.-12.;
+    ljeq::EqMetrics detail;
+    const auto verdict=check_audio.verdict(curve,&detail);
+    check(detail.bands==7&&verdict==ljeq::EqEvidence::unclear,"seven distinct FFT bins cannot verify eight bands");
+    auto different=std::make_unique<ljeq_spectrum_v1>(*spectrum);
+    different->fft_size=1024;different->bins=513;
+    check(!check_audio.add(*spectrum,*different),"different FFT grids cannot vote as a pair");
+}
 // Independent PCM path: compare the editor response with measured spectra
 // from the streaming engine. No analytical response is fed to the output tap.
-void verify_pcm(unsigned rate){
-    constexpr unsigned n=8192,block=64;
+void verify_pcm(unsigned rate,unsigned n=8192){
+    constexpr unsigned block=64;
     auto settings=flat();
     settings.bands[0]={180,8,.85,1,LJEQ_BELL,1};
     settings.bands[1]={3000,-8,.85,1,LJEQ_BELL,1};
@@ -261,7 +279,7 @@ void verify_pcm(unsigned rate){
 }
 }
 int main(){
-    try{responses();storage_and_export();listening();verification();verify_pcm(48000);verify_pcm(192000);measured_comparison();}
+    try{responses();storage_and_export();listening();verification();sparse_verification();verify_pcm(48000);verify_pcm(192000);verify_pcm(192000,2048);measured_comparison();}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"filters, listening aids and audio check passed\n";return 0;
 }

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <string>
 #include <atomic>
+#include <span>
 #include <ljeq/advanced_profile.hpp>
 namespace studio_ui {
 inline std::filesystem::path profiles_directory(){
@@ -198,8 +199,10 @@ inline std::filesystem::path choose_profile(HWND owner,bool save){
         return result==IDOK?state.result:std::filesystem::path{};
     }catch(...){return {};}
 }
-inline bool save_profile(const std::filesystem::path& path,std::string_view raw,bool replace=true){
-    if(path.empty()||raw.empty()||raw.size()>ljeq::AdvancedProfileCodec::max_bytes)return false;
+template<std::size_t limit,class BeforeCommit>
+inline bool save_bounded_bytes(const std::filesystem::path& path,std::string_view raw,bool replace,
+                               BeforeCommit before_commit,std::span<char> readback={}){
+    if(path.empty()||raw.empty()||raw.size()>limit||(!readback.empty()&&readback.size()!=raw.size()))return false;
     // Create a unique same-directory file atomically, with no reopen window.
     // Never follow a destination reparse point or replace a directory.
     const auto attr=GetFileAttributesW(path.c_str());
@@ -211,18 +214,29 @@ inline bool save_profile(const std::filesystem::path& path,std::string_view raw,
     HANDLE f=INVALID_HANDLE_VALUE;
     for(unsigned attempt=0;attempt<8;++attempt){
         temp=dir/(L".LJQ-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(++serial)+L".tmp");
-        f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        f=CreateFileW(temp.c_str(),GENERIC_WRITE|(readback.empty()?0:GENERIC_READ),0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f!=INVALID_HANDLE_VALUE)break;
         const auto e=GetLastError();if(e!=ERROR_FILE_EXISTS&&e!=ERROR_ALREADY_EXISTS)return false;
     }
     if(f==INVALID_HANDLE_VALUE)return false;
     DWORD bytes=0;
     bool ok=WriteFile(f,raw.data(),static_cast<DWORD>(raw.size()),&bytes,nullptr)&&bytes==raw.size()&&FlushFileBuffers(f);
+    if(ok&&!readback.empty()){
+        LARGE_INTEGER zero{};
+        ok=SetFilePointerEx(f,zero,nullptr,FILE_BEGIN)&&
+            ReadFile(f,readback.data(),static_cast<DWORD>(readback.size()),&bytes,nullptr)&&bytes==readback.size()&&
+            std::string_view(readback.data(),bytes)==raw;
+    }
     if(!CloseHandle(f))ok=false;
+    if(ok)ok=before_commit();
     if(ok)ok=MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|(replace?MOVEFILE_REPLACE_EXISTING:0))!=0;
     if(!ok)DeleteFileW(temp.c_str());return ok;
 }
-inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw,bool allow_empty=false){
+inline bool save_profile(const std::filesystem::path& path,std::string_view raw,bool replace=true){
+    return save_bounded_bytes<ljeq::AdvancedProfileCodec::max_bytes>(path,raw,replace,[]() noexcept {return true;});
+}
+template<std::size_t limit>
+inline bool read_bounded_bytes(const std::filesystem::path& path,std::string& raw,bool allow_empty=false){
     // Read a bounded regular file through one handle. Do not follow links,
     // named pipes or a writer replacing the file while we read.
     HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
@@ -231,10 +245,13 @@ inline bool read_profile_bytes(const std::filesystem::path& path,std::string& ra
     BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
     if(GetFileType(f)!=FILE_TYPE_DISK||!GetFileInformationByHandle(f,&info)||
        (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
-       !GetFileSizeEx(f,&size)||size.QuadPart<0||(!allow_empty&&!size.QuadPart)||size.QuadPart>ljeq::AdvancedProfileCodec::max_bytes)return false;
-    std::array<char,ljeq::AdvancedProfileCodec::max_bytes> bytes{};DWORD n=0;
+       !GetFileSizeEx(f,&size)||size.QuadPart<0||(!allow_empty&&!size.QuadPart)||size.QuadPart>limit)return false;
+    std::array<char,limit> bytes{};DWORD n=0;
     if(!ReadFile(f,bytes.data(),static_cast<DWORD>(size.QuadPart),&n,nullptr)||n!=size.QuadPart)return false;
     raw.assign(bytes.data(),n);return true;
+}
+inline bool read_profile_bytes(const std::filesystem::path& path,std::string& raw,bool allow_empty=false){
+    return read_bounded_bytes<ljeq::AdvancedProfileCodec::max_bytes>(path,raw,allow_empty);
 }
 inline bool load_advanced_profile(const std::filesystem::path& path,unsigned rate,ljeq::AdvancedProfile& profile){
     std::string raw;return read_profile_bytes(path,raw)&&ljeq::AdvancedProfileCodec::decode(raw,rate,profile);

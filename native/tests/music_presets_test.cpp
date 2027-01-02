@@ -44,7 +44,7 @@ void verify_rendered_curves(){
         ljeq_settings_v1 s{};
         check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
         EditorModel model;
-        check(model.bind(rate,s)&&model.new_flat_layout(16));
+        check(model.bind(rate,s)&&model.new_flat_layout(LJEQ_MAX_BANDS));
         for(unsigned preset:{1u,2u,5u}){ // Rock, Metal y Jazz
             check(apply_music_preset(model,preset));
             std::array<double,601> curve{},phase{};
@@ -78,6 +78,20 @@ int main(){
             check(apply_music_preset(model,p));const auto& v=model.draft();check(v.count==n&&v.mode==LJEQ_SWAP&&v.balance==10&&v.width==120);
             check(v.preamp_db>=-24&&v.preamp_db<=0);std::array<double,601> curve{};check(model.curve(curve));
             for(double d:curve)check(std::isfinite(d));
+            if(p){
+                check(*std::max_element(curve.begin(),curve.end())<=-.999);
+                if(rate==48000&&(n==12||n==31)){
+                    auto active=v;active.preamp_db=0;
+                    Headroom reference{};
+                    check(estimate_headroom(active,rate,reference)&&!reference.limited);
+                    check(std::abs(v.preamp_db-reference.preamp_db)<.001);
+                    // A disabled EQ must be safe to re-enable, with routing intact.
+                    active.bypass=1;
+                    EditorModel muted;
+                    check(muted.bind(rate,active)&&apply_music_preset(muted,p));
+                    check(muted.draft().bypass&&muted.draft().preamp_db==v.preamp_db);
+                }
+            }
             for(unsigned i=0;i<n;++i){check(v.bands[i].enabled&&v.bands[i].gain_db>=-12&&v.bands[i].gain_db<=12);if(i)check(v.bands[i].hz>v.bands[i-1].hz);if(n==5)check(v.bands[i].gain_db==music_presets[p].gain[i]);}
             if(p==0){check(v.preamp_db==0);for(double d:curve)check(std::abs(d)<1e-12);}++cases;
         }

@@ -1,6 +1,7 @@
 #pragma once
 #include <ljeq/direct_effect.hpp>
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -22,18 +23,30 @@ private:
     std::thread thread;
     std::atomic<bool> stopping{false};
     void run(DirectEffect& effect,bool spectrum,bool loudness) {
+        Snapshot current{};
         ljeq_spectrum_v1 fft{};ljeq_loudness_v1 loud{};
+        unsigned idle_ms=2;
         while(!stopping.load(std::memory_order_relaxed)){
+            bool changed=false;
             // Bound FFT work per iteration so loudness cannot starve.
             if(spectrum)for(unsigned i=0;i<8&&!stopping.load(std::memory_order_relaxed);++i){
                 auto rc=effect.spectrum_poll(fft);if(rc==LJEQ_BUSY)break;
-                {std::lock_guard guard(mutex);latest.spectrum_status=rc;if(rc==LJEQ_OK){latest.spectrum=fft;++latest.spectra;}}
+                current.spectrum_status=rc;changed=true;
+                if(rc==LJEQ_OK){current.spectrum=fft;++current.spectra;}
                 if(rc!=LJEQ_OK)break;
             }
             if(loudness&&!stopping.load(std::memory_order_relaxed)){
-                auto rc=effect.loudness_poll(loud);if(rc!=LJEQ_BUSY){std::lock_guard guard(mutex);latest.loudness_status=rc;if(rc==LJEQ_OK){latest.loudness=loud;++latest.loudness_updates;}}
+                auto rc=effect.loudness_poll(loud);
+                if(rc!=LJEQ_BUSY){current.loudness_status=rc;changed=true;if(rc==LJEQ_OK){current.loudness=loud;++current.loudness_updates;}}
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            // Publish one coherent snapshot per iteration, not one lock per
+            // FFT. Counts and last measurements remain exact; the audio producer
+            // never touches this mutex. Publish a final partial batch on stop.
+            if(changed){std::lock_guard guard(mutex);latest=current;}
+            // Back off when both queues are empty. The 32k-frame spectrum
+            // queue holds over 170 ms even at the highest supported rate.
+            idle_ms=changed?2:std::min(10u,idle_ms+2);
+            if(!stopping.load(std::memory_order_relaxed))std::this_thread::sleep_for(std::chrono::milliseconds(idle_ms));
         }
     }
 public:

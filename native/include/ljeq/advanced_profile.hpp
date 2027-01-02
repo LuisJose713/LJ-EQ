@@ -5,7 +5,7 @@
 namespace ljeq {
 // Separate versioned stereo document; linked EQ retains its exact v4 format.
 // Never interpret a split document as a single-channel legacy profile.
-using DynamicBands=std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS>;
+using DynamicBands=std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>;
 inline ljeq_dynamic_band_v1 default_dynamic_band(double hz=1000,double q=1) noexcept {
     return {sizeof(ljeq_dynamic_band_v1),0,hz,q,-30,-6,10,100};
 }
@@ -17,6 +17,8 @@ struct AdvancedProfile {
     ljeq_settings_v1 first{},second{};
     unsigned first_selected=0,second_selected=0,active=0;
     DynamicBands dynamic{};
+    std::array<uint32_t,2> locks{}; // Canonical L/R or M/S order, independent of the active tab.
+    bool has_locks()const noexcept {return locks[0]||locks[1];}
     bool has_dynamic()const noexcept {for(const auto& b:dynamic)if(b.struct_size)return true;return false;}
     bool dynamic_enabled()const noexcept {for(const auto& b:dynamic)if(b.struct_size&&b.enabled&&b.range_db<0)return true;return false;}
 };
@@ -59,7 +61,7 @@ struct AdvancedProfileCodec {
         if(!ProfileCodec::decode(rows[3],rate,p.first,p.first_selected)||!ProfileCodec::decode(rows[4],rate,p.second,p.second_selected)||!neutral(p.first)||!neutral(p.second))return false;
         out=p;return true;
     }
-    static std::string encode(const AdvancedProfile& p,unsigned rate){
+    static std::string encode_payload(const AdvancedProfile& p,unsigned rate){
         const auto base=encode_static(p,rate);if(base.empty())return {};
         if(!p.has_dynamic())return base;
         std::string body="LJEQ-DYNAMIC/1|"+base+"|";
@@ -74,14 +76,32 @@ struct AdvancedProfileCodec {
         body+=fields.str();body+='|';body+=std::to_string(checksum(body));
         return body.size()<=max_bytes?body:std::string{};
     }
-    static bool decode(std::string_view raw,unsigned rate,AdvancedProfile& out){
+    static bool valid_locks(const AdvancedProfile& p) noexcept {
+        static_assert(LJEQ_MAX_BANDS<32);
+        return !(p.locks[0]>>p.first.count)&&!(p.locks[1]>>(p.domain?p.second.count:0));
+    }
+    static std::string encode(const AdvancedProfile& p,unsigned rate){
+        auto base=encode_payload(p,rate);
+        if(base.empty()||!p.has_locks())return base;
+        if(!valid_locks(p))return {};
+        auto body="LJEQ-LOCK/1|"+std::to_string(p.locks[0])+"|"+std::to_string(p.locks[1])+"|"+base+"|";
+        body+=std::to_string(checksum(body));
+        return body.size()<=max_bytes?body:std::string{};
+    }
+    // Split and dynamic documents already carry a checksum of the whole file.
+    // Keep ordinary interchange encoding and existing backup bytes unchanged.
+    static std::string encode_for_storage(const AdvancedProfile& p,unsigned rate){
+        if(p.domain||p.has_dynamic()||p.has_locks())return encode(p,rate);
+        return p.active?std::string{}:ProfileCodec::encode(p.first,p.first_selected,rate,true);
+    }
+    static bool decode_payload(std::string_view raw,unsigned rate,AdvancedProfile& out){
         if(raw.empty()||raw.size()>max_bytes)return false;
         if(!raw.starts_with("LJEQ-DYNAMIC/"))return decode_static(raw,rate,out);
         std::array<std::string_view,4> sections{};unsigned n=0;
         if(!ProfileCodec::split(raw,'|',sections,n)||n!=4||sections[0]!="LJEQ-DYNAMIC/1")return false;
         uint32_t crc=0;if(!ProfileCodec::number(sections[3],crc)||crc!=checksum(raw.substr(0,raw.size()-sections[3].size())))return false;
         AdvancedProfile p{};if(!decode_static(sections[1],rate,p))return false;
-        std::array<std::string_view,LJEQ_MAX_BANDS> rows{};unsigned count=0;
+        std::array<std::string_view,LJEQ_DYNAMIC_SLOTS> rows{};unsigned count=0;
         if(sections[2].empty()||!ProfileCodec::split(sections[2],';',rows,count))return false;
         for(unsigned i=0;i<count;++i){
             std::array<std::string_view,8> v{};unsigned size=0,slot=0;
@@ -91,6 +111,27 @@ struct AdvancedProfileCodec {
             DynamicEq::PreparedBand prepared{};if(!DynamicEq::prepare(rate,slot,b,prepared))return false;
             p.dynamic[slot]=b;
         }
+        out=p;return true;
+    }
+    static bool decode(std::string_view raw,unsigned rate,AdvancedProfile& out){
+        if(!raw.starts_with("LJEQ-LOCK/"))return decode_payload(raw,rate,out);
+        constexpr std::string_view magic_lock="LJEQ-LOCK/1|";
+        if(raw.size()>max_bytes||!raw.starts_with(magic_lock))return false;
+        const auto end=raw.rfind('|');
+        uint32_t crc=0;
+        if(end<magic_lock.size()||!ProfileCodec::number(raw.substr(end+1),crc)||
+           crc!=checksum(raw.substr(0,end+1)))return false;
+        raw=raw.substr(magic_lock.size(),end-magic_lock.size());
+        std::array<uint32_t,2> masks{};
+        for(auto& mask:masks){
+            const auto split=raw.find('|');
+            if(split==raw.npos||!ProfileCodec::number(raw.substr(0,split),mask))return false;
+            raw.remove_prefix(split+1);
+        }
+        AdvancedProfile p{};
+        if(!decode_payload(raw,rate,p))return false;
+        p.locks=masks;
+        if(!p.has_locks()||!valid_locks(p))return false;
         out=p;return true;
     }
 };

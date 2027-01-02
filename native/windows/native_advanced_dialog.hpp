@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_chrome.hpp"
 #include "apo_advanced_property.hpp"
 #include "dynamic_dialog.hpp"
 #include "profile_dialog.hpp"
@@ -19,6 +20,13 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
         auto* s=reinterpret_cast<State*>(lp);if(!s)return FALSE;
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
         BOOL dark=TRUE;DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
+        studio_ui::install_studio_chrome(dlg);
+        studio_heading(dlg,IDC_STUDIO_HEADING);
+        for(int id:{IDC_NATIVE_CEILING,IDC_NATIVE_RELEASE}){
+            const int pad=px(dlg,7);
+            SendDlgItemMessageW(dlg,id,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(pad,pad));
+        }
+        install_studio_field(GetDlgItem(dlg,IDC_NATIVE_GUARD),false);
         CheckDlgButton(dlg,IDC_NATIVE_GUARD,s->value.peak_guard?BST_CHECKED:BST_UNCHECKED);
         wchar_t value[64]{};
         swprintf_s(value,L"%.12g",s->value.ceiling);SetDlgItemTextW(dlg,IDC_NATIVE_CEILING,value);
@@ -33,19 +41,19 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_ERASEBKGND){RECT r{};GetClientRect(dlg,&r);FillRect(reinterpret_cast<HDC>(wp),&r,s->background);return TRUE;}
     if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORBTN){
         const auto dc=reinterpret_cast<HDC>(wp);const bool edit=msg==WM_CTLCOLOREDIT;
-        SetBkColor(dc,edit?panel:bg);SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_NATIVE_ERROR?RGB(245,184,104):fg);
+        SetBkColor(dc,edit?panel:bg);SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_SECTION_HEADING?accent:GetDlgCtrlID(reinterpret_cast<HWND>(lp))==IDC_NATIVE_ERROR?palette::warning:fg);
         return reinterpret_cast<INT_PTR>(edit?s->field:s->background);
     }
     if(msg==WM_DRAWITEM&&lp){
         const auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
         if(d.CtlType!=ODT_BUTTON||(d.CtlID!=IDOK&&d.CtlID!=IDCANCEL))return FALSE;
-        fill(d.hDC,d.rcItem,bg);const bool primary=d.CtlID==IDOK;
-        rounded(d.hDC,d.rcItem,primary?accent:panel,primary?accent:edge,px(d.hwndItem,8));
-        wchar_t label[64]{};GetWindowTextW(d.hwndItem,label,64);
-        text(d.hDC,d.rcItem,label,primary?bg:fg,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-        if(d.itemState&ODS_FOCUS){RECT r=d.rcItem;InflateRect(&r,-4,-4);DrawFocusRect(d.hDC,&r);}return TRUE;
+        return dialog_action(d,d.CtlID==IDOK)?TRUE:FALSE;
     }
     if(msg==WM_COMMAND){
+        if(HIWORD(wp)==EN_CHANGE&&IsWindowVisible(GetDlgItem(dlg,IDC_NATIVE_ERROR))){
+            ShowWindow(GetDlgItem(dlg,IDC_NATIVE_ERROR),SW_HIDE);
+            ShowWindow(GetDlgItem(dlg,IDC_NATIVE_SUMMARY),SW_SHOWNA);
+        }
         if(LOWORD(wp)==IDCANCEL){EndDialog(dlg,IDCANCEL);return TRUE;}
         if(LOWORD(wp)==IDOK){
             auto candidate=s->value;
@@ -53,7 +61,9 @@ inline INT_PTR CALLBACK proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
             if(!dynamic_detail::number(dlg,IDC_NATIVE_CEILING,candidate.ceiling)||
                !dynamic_detail::number(dlg,IDC_NATIVE_RELEASE,candidate.release)||
                !ljeq::windows::valid_advanced(candidate,s->rate)){
-                SetDlgItemTextW(dlg,IDC_NATIVE_ERROR,L"Revisa los límites y los filtros dinámicos.");return TRUE;
+                ShowWindow(GetDlgItem(dlg,IDC_NATIVE_SUMMARY),SW_HIDE);
+                SetDlgItemTextW(dlg,IDC_NATIVE_ERROR,L"Revisa los límites y los filtros dinámicos.");
+                ShowWindow(GetDlgItem(dlg,IDC_NATIVE_ERROR),SW_SHOWNA);return TRUE;
             }
             s->value=candidate;EndDialog(dlg,IDOK);return TRUE;
         }

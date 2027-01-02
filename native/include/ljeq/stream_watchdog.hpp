@@ -1,6 +1,18 @@
 #pragma once
 #include <cstdint>
 namespace ljeq {
+// WaitForMultipleObjects returns the lowest ready index. Rotate priority
+// after a serviced event so a continuously signaled capture cannot starve render.
+class StreamEventOrder {
+    unsigned first_=0;
+public:
+    constexpr unsigned first()const noexcept{return first_;}
+    constexpr unsigned second()const noexcept{return first_^1u;}
+    constexpr unsigned service(unsigned wait_index)noexcept{
+        const unsigned endpoint=first_^wait_index;
+        first_=endpoint^1u;return endpoint;
+    }
+};
 // Single worker; monotonic milliseconds from the host. A fault is latched
 // until the entire route is destroyed and the user explicitly starts again.
 enum class StreamFault { none, capture_stalled, render_stalled, excessive_underrun, overflow, device_lost, clock_regressed };

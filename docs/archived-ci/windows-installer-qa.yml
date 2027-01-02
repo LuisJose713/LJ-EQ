@@ -1,17 +1,25 @@
 name: Windows installer isolated QA
+# The owner builds the installer locally. Run isolated packaging QA only on explicit request.
 on:
-  push:
-    paths:
-      - '.github/workflows/windows-installer-qa.yml'
-      - 'native/VERSION'
-      - 'native/windows/native_advanced_dialog.hpp'
-      - 'native/windows/studio_resources.*'
-      - 'native/CMakeLists.txt'
-      - 'native/windows/install-external-apo.ps1'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  external-apo-download:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Verify official external APO download without executing it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & native/windows/install-external-apo.ps1 -VerifyOnly
+          if ($LASTEXITCODE -ne 0) { throw 'Official external dependency download or hash verification failed.' }
   installer-qa:
     runs-on: windows-2025
     timeout-minutes: 30

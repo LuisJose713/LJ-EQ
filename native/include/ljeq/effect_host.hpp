@@ -49,6 +49,16 @@ public:
     int32_t configure_loudness(uint32_t enabled) noexcept {return effect.configure_loudness(enabled);}
     int32_t loudness_poll(ljeq_loudness_v1& out) noexcept {return effect.loudness_poll(out);}
     int32_t enable_latest_control() noexcept {return effect.enable_latest_control();}
+#if defined(LJEQ_STATIC_API)
+    int32_t solo_native(unsigned slot,uint64_t base) noexcept {return effect.solo_native(slot,base);}
+    int32_t monitor_native(uint64_t base,bool delta,unsigned cut) noexcept {return effect.monitor_native(base,delta,cut);}
+    int32_t preview_native(const ljeq_settings_v1* curve,uint64_t base) noexcept {return effect.preview_native(curve,base);}
+    int32_t bind_native(uint64_t revision,RoomMix room={}) noexcept {return effect.bind_native(revision,room);}
+    int32_t submit_native(uint32_t domain,const ljeq_settings_v1& a,const ljeq_settings_v1& b,
+                          const std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS>& bands,uint64_t revision,RoomMix room={}) noexcept {
+        return effect.submit_native(domain,a,b,bands,revision,room);
+    }
+#endif
     int32_t submit(const ljeq_settings_v1& s,uint64_t revision=0) noexcept {return effect.submit(s,revision);}
     int32_t submit_split(uint32_t domain,const ljeq_settings_v1& first,const ljeq_settings_v1& second,uint64_t revision=0) noexcept {return effect.submit_split(domain,first,second,revision);}
     int32_t processed_revision(uint64_t& revision) const noexcept{return effect.processed_revision(revision);}

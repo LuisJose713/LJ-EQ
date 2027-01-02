@@ -1,66 +1,101 @@
-#include "../windows/route_dialog.hpp"
+#include "../windows/default_output.hpp"
 #include <iostream>
 #include <stdexcept>
 
 namespace {
-using studio_ui::live_detail::EndpointList;
-constexpr UINT exercise=WM_APP+1;
-
 void check(bool ok,const char* message){
     if(!ok)throw std::runtime_error(message);
 }
-
-INT_PTR CALLBACK test_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp){
-    if(msg==WM_INITDIALOG){
-        const auto handled=studio_ui::route_proc(dlg,msg,wp,lp);
-        PostMessageW(dlg,exercise,0,0);
-        return handled;
-    }
-    if(msg!=exercise)return studio_ui::route_proc(dlg,msg,wp,lp);
-    try{
-        auto& route=*reinterpret_cast<studio_ui::RouteDialog*>(GetWindowLongPtrW(dlg,DWLP_USER));
-        const ljeq::WaveFormat stereo{ljeq::SampleType::ieee_float,48000,2,32,32,8};
-        const ljeq::Endpoint cable{L"capture",L"CABLE Output",ljeq::Flow::capture,stereo,true};
-        const ljeq::Endpoint phones{L"phones",L"Audífonos",ljeq::Flow::render,stereo,true};
-        auto other=phones;other.id=L"other";other.mix->rate=44100;
-        auto input=GetDlgItem(dlg,IDC_ROUTE_INPUT),output=GetDlgItem(dlg,IDC_ROUTE_OUTPUT);
-        auto start=GetDlgItem(dlg,IDOK);
-        check(input&&output&&start,"missing route controls");
-
-        studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,{});
-        studio_ui::set_endpoints(dlg,IDC_ROUTE_OUTPUT,route.outputs,EndpointList{{phones,other}});
-        SendMessageW(dlg,WM_COMMAND,IDOK,0);
-        check(IsWindow(dlg)&&!IsWindowEnabled(start),"empty input must keep the dialog open");
-        check(GetWindowTextLengthW(GetDlgItem(dlg,IDC_ROUTE_STATUS))>0,"missing diagnostic");
-
-        auto unsupported=cable;unsupported.mix.reset();
-        studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,EndpointList{{unsupported}});
-        SendMessageW(output,CB_SETCURSEL,0,0);
-        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
-        check(SendMessageW(input,CB_GETCOUNT,0,0)==1&&!IsWindowEnabled(start),"unsupported device should stay visible");
-
-        studio_ui::set_endpoints(dlg,IDC_ROUTE_INPUT,route.inputs,EndpointList{{cable}});
-        SendMessageW(output,CB_SETCURSEL,1,0);
-        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
-        check(!IsWindowEnabled(start),"mismatched rates should block start");
-
-        SendMessageW(output,CB_SETCURSEL,0,0);
-        studio_ui::set_endpoints(dlg,IDC_ROUTE_OUTPUT,route.outputs,EndpointList{{other,phones}});
-        check(SendMessageW(output,CB_GETCURSEL,0,0)==1,"refresh should preserve endpoint ID");
-        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_ROUTE_OUTPUT,CBN_SELCHANGE),0);
-        check(IsWindowEnabled(start),"valid selection should enable start");
-        SendMessageW(dlg,WM_COMMAND,IDOK,0);
-    }catch(const std::exception& e){
-        std::cerr<<e.what()<<'\n';
-        EndDialog(dlg,IDABORT);
-    }
-    return TRUE;
 }
-}
-
 int main(){
-    studio_ui::RouteDialog route;
-    auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_AUDIO_ROUTE),nullptr,test_proc,reinterpret_cast<LPARAM>(&route));
-    if(result!=IDOK||route.input.id!=L"capture"||route.output.id!=L"phones")return 1;
-    std::cout<<"OK: native device dialog, empty list, format mismatch, refresh and explicit selection\n";
+    try{
+        studio_ui::DefaultReading current;
+        current.id=L"{0.0.0.00000000}.{00000000-1111-2222-3333-a44444444444}";
+        current.guid="{00000000-1111-2222-3333-A44444444444}";
+        current.rate=48000;current.channels=2;current.endpoint_ready=true;
+        current.native=ljeq::deployment::NativePresence::present;
+        current.effect=studio_ui::EndpointEffect::enabled;current.isolated_native=true;
+        const studio_ui::NativeScanBinding binding(current);
+        current.status=E_FAIL; // A loopback error alone doesn't change playback.
+        check(binding.matches(current)&&current.native_trial_possible(),"meter error preserves native session");
+        auto changed=current;
+        changed.alternate=true;
+        check(!binding.matches(changed)&&!changed.native_trial_possible(),"an application output cannot inherit default CAPX permission");
+        check(!studio_ui::NativeScanBinding(changed).matches(current),"an alternate scan cannot become default permission");
+        changed=current;
+        using studio_ui::render_outputs::form_factor;
+        using ljeq::outputs::Kind;
+        check(form_factor(Speakers)==Kind::speakers&&form_factor(Headphones)==Kind::phones&&
+              form_factor(Headset)==Kind::headset&&form_factor(DigitalAudioDisplayDevice)==Kind::display&&
+              form_factor(SPDIF)==Kind::digital&&form_factor(UnknownFormFactor)==Kind::unknown,
+              "Windows output form factors");
+        Microsoft::WRL::ComPtr<studio_ui::render_outputs::Changes> events;
+        events.Attach(new studio_ui::render_outputs::Changes);
+        check(events->dirty.exchange(false),"initial render scan");
+        events->OnDefaultDeviceChanged(eCapture,eMultimedia,L"mic");
+        check(!events->dirty.load(),"capture default does not switch render monitor");
+        events->OnDefaultDeviceChanged(eRender,eMultimedia,nullptr);
+        check(events->dirty.exchange(false),"no default event triggers discovery");
+        events->OnDeviceAdded(L"headset");
+        check(events->dirty.exchange(false),"connected output");
+        events->OnDeviceStateChanged(L"headset",DEVICE_STATE_UNPLUGGED);
+        check(events->dirty.exchange(false),"unplugged output");
+        events->OnDeviceRemoved(L"headset");
+        check(events->dirty.exchange(false),"removed output");
+        events->OnPropertyValueChanged(L"headset",PKEY_AudioEndpoint_FormFactor);
+        check(events->dirty.exchange(false),"driver changed device type");
+        {
+            // Smoke-test the real read-only collection and subscription
+            // lifecycle. Hosted Windows runners can have no audio service.
+            studio_ui::live_detail::Apartment apartment;
+            check(SUCCEEDED(apartment.hr),"initialize discovery apartment");
+            studio_ui::render_outputs::Scanner scanner(true);
+            auto list=scanner.read(GetTickCount64());
+            ljeq::outputs::FollowPlayback follow;
+            follow.update(list,GetTickCount64());
+            for(const auto& device:list.devices)
+                check(!device.id.empty()&&list.find(device.id)==&device,"unique render endpoint identity");
+            check(list.selected.empty()||list.find(list.selected),"monitor must belong to the current inventory");
+            check(list.partial||list.primary.empty()||list.find(list.primary),"default must belong to a complete inventory");
+        }
+        changed.rate=96000;check(!binding.matches(changed),"expire old format on same endpoint");
+        changed=current;changed.channels=1;check(!binding.matches(changed),"expire channel change");
+        changed=current;changed.guid.clear();check(!binding.matches(changed)&&!changed.native_trial_possible(),"missing endpoint GUID");
+        changed=current;changed.guid[1]='1';check(!changed.native_trial_possible(),"other output's registry inventory");
+        changed=current;changed.id[3]=L'1';check(!changed.native_trial_possible(),"capture endpoint");
+        changed=current;changed.external=studio_ui::LinkedStage::post_mix;
+        check(!changed.native_trial_possible()&&!changed.linked_output(),"conflicting route evidence admits neither engine");
+        changed.native=ljeq::deployment::NativePresence::absent_in_inspected_slots;
+        check(!changed.native_trial_possible()&&!changed.linked_output(),"stale native isolation is not permission to publish");
+        changed=current;changed.isolated_native=false;check(!binding.matches(changed)&&!changed.native_trial_possible(),"mixed effects");
+        changed=current;changed.native=ljeq::deployment::NativePresence::unknown;
+        check(!binding.matches(changed)&&!changed.native_trial_possible(),"unknown inventory");
+        for(auto effect:{studio_ui::EndpointEffect::disabled,studio_ui::EndpointEffect::unknown}){
+            changed=current;changed.effect=effect;
+            check(!binding.matches(changed)&&!changed.native_trial_possible(),"changed external effect");
+        }
+        changed=current;changed.cable=true;
+        check(!binding.matches(changed)&&!changed.native_trial_possible(),"virtual output");
+        changed=current;changed.endpoint_ready=false;
+        check(!binding.matches(changed)&&!changed.native_trial_possible(),"missing mix");
+        using studio_ui::live_detail::StopSignal;
+        using studio_ui::live_detail::Event;
+        std::stop_source source;
+        StopSignal signal(source.get_token());
+        check(signal.get()&&WaitForSingleObject(signal.get(),0)==WAIT_TIMEOUT,"stop event starts clear");
+        Event capture,render;
+        check(capture.value&&render.value,"test stream events");
+        check(SetEvent(capture.value)&&SetEvent(render.value),"signal both stream events");
+        check(source.request_stop(),"request cancellation");
+        const HANDLE handles[]={signal.get(),capture.value,render.value};
+        check(WaitForMultipleObjects(3,handles,FALSE,0)==WAIT_OBJECT_0,"stop wins over both audio events");
+        check(WaitForSingleObject(signal.get(),0)==WAIT_OBJECT_0,"stop remains signaled");
+        StopSignal already_stopped(source.get_token());
+        check(already_stopped.get()&&WaitForSingleObject(already_stopped.get(),0)==WAIT_OBJECT_0,"pre-cancelled token signals on registration");
+        std::stop_source concurrent;
+        StopSignal wake(concurrent.get_token());
+        std::jthread stopper([&]{concurrent.request_stop();});
+        check(wake.get()&&WaitForSingleObject(wake.get(),5000)==WAIT_OBJECT_0,"cross-thread cancellation wakes wait");
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    return 0;
 }

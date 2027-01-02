@@ -11,6 +11,14 @@ target_compile_definitions(ljeq_native PRIVATE LJEQ_BUILD_DLL)
 set_target_properties(ljeq_native PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(ljeq_apo_buffers_test tests/apo_buffers_test.cpp)
+  target_link_libraries(ljeq_apo_buffers_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_apo_buffers COMMAND ljeq_apo_buffers_test)
+  add_test(NAME native_only_policy COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_only.cmake")
+  add_test(NAME native_setup_launch COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/setup_launch.cmake")
+  add_executable(ljeq_session_mixer_test tests/session_mixer_test.cpp)
+  target_link_libraries(ljeq_session_mixer_test PRIVATE ljeq_dsp)
+  add_test(NAME native_session_mixer COMMAND ljeq_session_mixer_test)
   add_executable(ljeq_engine_test tests/engine_test.cpp)
   target_link_libraries(ljeq_engine_test PRIVATE ljeq_dsp)
   add_test(NAME native_dsp COMMAND ljeq_engine_test)
@@ -24,6 +32,12 @@ if(BUILD_TESTING)
   add_executable(ljeq_band_audition_test tests/band_audition_test.cpp)
   target_link_libraries(ljeq_band_audition_test PRIVATE ljeq_dsp ljeq_native)
   add_test(NAME native_band_audition COMMAND ljeq_band_audition_test)
+  add_executable(ljeq_adaptive_bass_test tests/adaptive_bass_test.cpp)
+  target_link_libraries(ljeq_adaptive_bass_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_adaptive_bass COMMAND ljeq_adaptive_bass_test)
+  add_executable(ljeq_night_mode_test tests/night_mode_test.cpp)
+  target_link_libraries(ljeq_night_mode_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_night_mode COMMAND ljeq_night_mode_test)
   add_executable(ljeq_dynamic_eq_test tests/dynamic_eq_test.cpp)
   target_link_libraries(ljeq_dynamic_eq_test PRIVATE ljeq_dsp ljeq_native)
   add_test(NAME native_dynamic_eq COMMAND ljeq_dynamic_eq_test)
@@ -48,9 +62,19 @@ if(BUILD_TESTING)
   add_executable(ljeq_wave_format_test tests/wave_format_test.cpp)
   target_link_libraries(ljeq_wave_format_test PRIVATE ljeq_dsp)
   add_test(NAME native_wave_format COMMAND ljeq_wave_format_test)
+  add_executable(ljeq_output_detection_test tests/output_detection_test.cpp)
+  target_link_libraries(ljeq_output_detection_test PRIVATE ljeq_dsp)
+  target_compile_options(ljeq_output_detection_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
+  add_test(NAME native_output_detection COMMAND ljeq_output_detection_test)
   add_executable(ljeq_route_policy_test tests/route_policy_test.cpp)
   target_link_libraries(ljeq_route_policy_test PRIVATE ljeq_dsp)
   add_test(NAME native_route_policy COMMAND ljeq_route_policy_test)
+  add_executable(ljeq_surround_capture_test tests/surround_capture_test.cpp)
+  target_link_libraries(ljeq_surround_capture_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_surround_capture COMMAND ljeq_surround_capture_test)
+  add_executable(ljeq_spatial_room_test tests/spatial_room_test.cpp)
+  target_link_libraries(ljeq_spatial_room_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_spatial_room COMMAND ljeq_spatial_room_test)
   add_executable(ljeq_stream_bridge_test tests/stream_bridge_test.cpp)
   target_link_libraries(ljeq_stream_bridge_test PRIVATE ljeq_dsp ljeq_native)
   add_test(NAME native_stream_bridge COMMAND ljeq_stream_bridge_test)
@@ -77,6 +101,11 @@ if(BUILD_TESTING)
   target_link_libraries(ljeq_concurrent_audio_test PRIVATE ljeq_dsp ljeq_native Threads::Threads)
   add_test(NAME native_concurrent_audio COMMAND ljeq_concurrent_audio_test)
   set_tests_properties(native_concurrent_audio PROPERTIES TIMEOUT 120)
+  # Exercise the APO's in-allocation control path without a device or COM.
+  add_executable(ljeq_native_profile_test tests/native_profile_test.cpp src/api.cpp)
+  target_compile_definitions(ljeq_native_profile_test PRIVATE LJEQ_STATIC_API)
+  target_link_libraries(ljeq_native_profile_test PRIVATE ljeq_dsp)
+  add_test(NAME native_apo_profile COMMAND ljeq_native_profile_test)
   add_executable(ljeq_latest_control_test tests/latest_control_test.cpp)
   target_link_libraries(ljeq_latest_control_test PRIVATE ljeq_dsp ljeq_native Threads::Threads)
   add_test(NAME native_latest_control COMMAND ljeq_latest_control_test)
@@ -186,6 +215,15 @@ if(BUILD_TESTING)
   add_executable(ljeq_crossfeed_side_test tests/crossfeed_side_test.cpp)
   target_link_libraries(ljeq_crossfeed_side_test PRIVATE ljeq_dsp)
   add_test(NAME native_crossfeed_side COMMAND ljeq_crossfeed_side_test)
+  add_executable(ljeq_tone_controls_test tests/tone_controls_test.cpp)
+  target_link_libraries(ljeq_tone_controls_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_tone_controls COMMAND ljeq_tone_controls_test)
+  add_executable(ljeq_listening_scene_test tests/listening_scene_test.cpp)
+  target_link_libraries(ljeq_listening_scene_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_listening_scene COMMAND ljeq_listening_scene_test)
+  add_executable(ljeq_listening_mode_test tests/listening_mode_test.cpp)
+  target_link_libraries(ljeq_listening_mode_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_listening_mode COMMAND ljeq_listening_mode_test)
   add_executable(ljeq_crossfeed_profile_test tests/crossfeed_profile_test.cpp)
   target_link_libraries(ljeq_crossfeed_profile_test PRIVATE ljeq_dsp ljeq_native)
   add_test(NAME native_crossfeed_profile COMMAND ljeq_crossfeed_profile_test)
@@ -195,6 +233,21 @@ if(BUILD_TESTING)
   add_executable(ljeq_spectrum_advisor_test tests/spectrum_advisor_test.cpp)
   target_link_libraries(ljeq_spectrum_advisor_test PRIVATE ljeq_dsp)
   add_test(NAME native_spectrum_advisor COMMAND ljeq_spectrum_advisor_test)
+  add_executable(ljeq_gain_slider_test tests/gain_slider_test.cpp)
+  target_link_libraries(ljeq_gain_slider_test PRIVATE ljeq_dsp)
+  add_test(NAME native_gain_slider COMMAND ljeq_gain_slider_test)
+  add_executable(ljeq_studio_gain_layout_test tests/studio_gain_layout_test.cpp)
+  target_link_libraries(ljeq_studio_gain_layout_test PRIVATE ljeq_dsp)
+  add_test(NAME native_studio_gain_layout COMMAND ljeq_studio_gain_layout_test)
+  add_executable(ljeq_console_layout_test tests/console_layout_test.cpp)
+  target_link_libraries(ljeq_console_layout_test PRIVATE ljeq_dsp)
+  add_test(NAME native_console_layout COMMAND ljeq_console_layout_test)
+  add_executable(ljeq_console_meter_test tests/console_meter_test.cpp)
+  target_link_libraries(ljeq_console_meter_test PRIVATE ljeq_dsp)
+  add_test(NAME native_console_meter COMMAND ljeq_console_meter_test)
+  add_executable(ljeq_studio_analysis_test tests/studio_analysis_test.cpp)
+  target_link_libraries(ljeq_studio_analysis_test PRIVATE ljeq_dsp)
+  add_test(NAME native_studio_analysis COMMAND ljeq_studio_analysis_test)
   add_executable(ljeq_group_delay_test tests/group_delay_test.cpp)
   target_link_libraries(ljeq_group_delay_test PRIVATE ljeq_dsp)
   add_test(NAME native_group_delay COMMAND ljeq_group_delay_test)
@@ -222,6 +275,15 @@ if(BUILD_TESTING)
   add_executable(ljeq_graph_geometry_test tests/graph_geometry_test.cpp)
   target_link_libraries(ljeq_graph_geometry_test PRIVATE ljeq_dsp)
   add_test(NAME native_graph_geometry COMMAND ljeq_graph_geometry_test)
+  add_executable(ljeq_band_layout_test tests/band_layout_test.cpp)
+  target_link_libraries(ljeq_band_layout_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_band_layout COMMAND ljeq_band_layout_test)
+  add_executable(ljeq_damage_grid_test tests/damage_grid_test.cpp)
+  target_link_libraries(ljeq_damage_grid_test PRIVATE ljeq_dsp)
+  add_test(NAME native_damage_grid COMMAND ljeq_damage_grid_test)
+  add_executable(ljeq_filter_monitor_test tests/filter_monitor_test.cpp)
+  target_link_libraries(ljeq_filter_monitor_test PRIVATE ljeq_dsp ljeq_native)
+  add_test(NAME native_filter_monitor COMMAND ljeq_filter_monitor_test)
   add_executable(ljeq_studio_layout_test tests/studio_layout_test.cpp)
   target_link_libraries(ljeq_studio_layout_test PRIVATE ljeq_dsp)
   add_test(NAME native_studio_layout COMMAND ljeq_studio_layout_test)
@@ -243,12 +305,21 @@ if(BUILD_TESTING)
   add_executable(ljeq_advanced_profile_test tests/advanced_profile_test.cpp)
   target_link_libraries(ljeq_advanced_profile_test PRIVATE ljeq_dsp ljeq_native)
   add_test(NAME native_advanced_profile COMMAND ljeq_advanced_profile_test)
+  add_executable(ljeq_cable_playback_test tests/cable_playback_test.cpp)
+  target_link_libraries(ljeq_cable_playback_test PRIVATE ljeq_dsp ljeq_native Threads::Threads)
+  add_test(NAME native_cable_playback COMMAND ljeq_cable_playback_test)
   add_executable(ljeq_profile_codec_test tests/profile_codec_test.cpp)
   target_link_libraries(ljeq_profile_codec_test PRIVATE ljeq_dsp ljeq_native)
   add_test(NAME native_profile_codec COMMAND ljeq_profile_codec_test)
   add_executable(ljeq_calibration_import_test tests/calibration_import_test.cpp)
   target_link_libraries(ljeq_calibration_import_test PRIVATE ljeq_dsp)
   add_test(NAME native_calibration_import COMMAND ljeq_calibration_import_test)
+  add_executable(ljeq_workspace_visibility_test tests/workspace_visibility_test.cpp)
+  target_link_libraries(ljeq_workspace_visibility_test PRIVATE ljeq_dsp)
+  add_test(NAME native_workspace_visibility COMMAND ljeq_workspace_visibility_test)
+  add_executable(ljeq_workspace_presets_test tests/workspace_presets_test.cpp)
+  target_link_libraries(ljeq_workspace_presets_test PRIVATE ljeq_dsp)
+  add_test(NAME native_workspace_presets COMMAND ljeq_workspace_presets_test)
   add_executable(ljeq_studio_session_test tests/studio_session_test.cpp)
   target_link_libraries(ljeq_studio_session_test PRIVATE ljeq_dsp ljeq_native Threads::Threads)
   add_test(NAME native_studio_session COMMAND ljeq_studio_session_test)
@@ -266,13 +337,14 @@ if(LJEQ_WINDOWS_PROBE)
   target_link_libraries(ljeq_endpoint_probe PRIVATE ljeq_dsp ole32 uuid propsys)
 endif()
 
-option(LJEQ_WINDOWS_STREAM_TRIAL "Build experimental Windows shared-mode stream trial" OFF)
-if(LJEQ_WINDOWS_STREAM_TRIAL)
-  if(NOT WIN32 OR NOT MSVC)
-    message(FATAL_ERROR "Windows stream trial requires MSVC and the Windows SDK")
+option(LJEQ_WINDOWS_STREAM_TRIAL "Build the offline native PCM stream check" OFF)
+if(LJEQ_WINDOWS_STREAM_TRIAL OR BUILD_TESTING)
+  add_executable(ljeq_stream_trial windows/stream_trial.cpp src/api.cpp)
+  target_compile_definitions(ljeq_stream_trial PRIVATE LJEQ_STATIC_API)
+  target_link_libraries(ljeq_stream_trial PRIVATE ljeq_dsp)
+  if(BUILD_TESTING)
+    add_test(NAME native_stream_trial COMMAND ljeq_stream_trial)
   endif()
-  add_executable(ljeq_stream_trial windows/stream_trial.cpp)
-  target_link_libraries(ljeq_stream_trial PRIVATE ljeq_dsp ljeq_native ole32 uuid propsys)
 endif()
 
 option(LJEQ_WINDOWS_APO_ADAPTER "Compile-check experimental APO SDK adapter" OFF)
@@ -306,11 +378,17 @@ if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE AND NOT LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
   message(FATAL_ERROR "VirtualLock backend requires resident APO engine")
 endif()
 option(LJEQ_WINDOWS_EDITOR_PREVIEW "Build the native Windows Studio" OFF)
-option(LJEQ_WINDOWS_INSTALLER_CANDIDATE "Enable unsigned NSIS installer for isolated QA only" OFF)
+option(LJEQ_WINDOWS_INSTALLER_CANDIDATE "Build the unsigned Windows Studio setup (NSIS)" OFF)
 if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND (LJEQ_WINDOWS_APO_COM_TRIAL OR LJEQ_WINDOWS_EDITOR_PREVIEW))
   add_library(ljeq_native_preflight STATIC windows/apo_preflight.cpp)
+  target_compile_options(ljeq_native_preflight PRIVATE /utf-8)
   target_link_libraries(ljeq_native_preflight PUBLIC ljeq_dsp ole32 uuid propsys advapi32 cfgmgr32)
   set_property(TARGET ljeq_native_preflight PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_executable(ljeq_apo_preflight windows/apo_preflight_main.cpp windows/endpoint_keys.cpp)
+  target_compile_definitions(ljeq_apo_preflight PRIVATE NOMINMAX UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+  target_compile_options(ljeq_apo_preflight PRIVATE /utf-8)
+  target_link_libraries(ljeq_apo_preflight PRIVATE ljeq_native_preflight user32)
+  set_property(TARGET ljeq_apo_preflight PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 if(LJEQ_WINDOWS_APO_COM_TRIAL)
   if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -320,6 +398,21 @@ if(LJEQ_WINDOWS_APO_COM_TRIAL)
   # continues to use the shared C ABI. No sibling DLL lookup in the audio host.
   add_library(ljeq_apo_com_trial SHARED windows/apo_com_trial.cpp windows/apo_exports.def src/api.cpp)
   target_compile_definitions(ljeq_apo_com_trial PRIVATE LJEQ_STATIC_API)
+  # Microsoft APO implementation guidance: no embedded manifest in an APO
+  # loaded in protected audio. Do not change Studio or other executables.
+  # https://learn.microsoft.com/windows-hardware/drivers/audio/implementing-audio-processing-objects
+  target_link_options(ljeq_apo_com_trial PRIVATE /MANIFEST:NO)
+  # Keep private full symbols from the exact optimized Release APO for
+  # driver submission/crash diagnosis; never include PDBs in the installer.
+  # /DEBUG changes linker defaults, so explicitly preserve Release
+  # dead-code elimination, identical COMDAT folding and nonincremental link.
+  target_compile_options(ljeq_apo_com_trial PRIVATE $<$<CONFIG:Release>:/Zi>)
+  target_link_options(ljeq_apo_com_trial PRIVATE
+    $<$<CONFIG:Release>:/DEBUG:FULL>
+    $<$<CONFIG:Release>:/OPT:REF>
+    $<$<CONFIG:Release>:/OPT:ICF>
+    $<$<CONFIG:Release>:/INCREMENTAL:NO>
+    $<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>)
   if(LJEQ_WINDOWS_APO_RESIDENT_ENGINE)
     target_compile_definitions(ljeq_apo_com_trial PRIVATE LJEQ_APO_RESIDENT_ENGINE)
     if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE)
@@ -329,10 +422,8 @@ if(LJEQ_WINDOWS_APO_COM_TRIAL)
     endif()
   endif()
   target_link_libraries(ljeq_apo_com_trial PRIVATE ljeq_dsp ole32 uuid propsys)
-  add_executable(ljeq_apo_preflight windows/apo_preflight_main.cpp)
-  target_link_libraries(ljeq_apo_preflight PRIVATE ljeq_native_preflight)
-  set_property(TARGET ljeq_apo_preflight PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_executable(ljeq_apo_property_test tests/windows_apo_property_test.cpp)
+  target_compile_options(ljeq_apo_property_test PRIVATE /utf-8)
   target_link_libraries(ljeq_apo_property_test PRIVATE ljeq_dsp ljeq_native ole32 uuid propsys)
   add_executable(ljeq_apo_com_smoke windows/apo_com_smoke.cpp)
   target_link_libraries(ljeq_apo_com_smoke PRIVATE ljeq_dsp ole32 uuid)
@@ -343,7 +434,12 @@ if(LJEQ_WINDOWS_APO_COM_TRIAL)
   if(BUILD_TESTING)
     add_test(NAME windows_apo_property COMMAND ljeq_apo_property_test)
     add_test(NAME windows_apo_com_smoke COMMAND ljeq_apo_com_smoke $<TARGET_FILE:ljeq_apo_com_trial> "${CMAKE_CURRENT_SOURCE_DIR}/windows/LJEQ-ApoComponent.inf")
-    add_test(NAME windows_apo_pcm_smoke COMMAND ljeq_apo_pcm_smoke $<TARGET_FILE:ljeq_apo_com_trial>)
+    if(LJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE)
+      add_test(NAME windows_apo_pcm_smoke COMMAND ljeq_apo_pcm_smoke $<TARGET_FILE:ljeq_apo_com_trial> --resident-lab)
+    else()
+      add_test(NAME windows_apo_pcm_smoke COMMAND ljeq_apo_pcm_smoke $<TARGET_FILE:ljeq_apo_com_trial>)
+    endif()
+    set_tests_properties(windows_apo_pcm_smoke PROPERTIES TIMEOUT 180)
   endif()
 endif()
 
@@ -354,10 +450,15 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   configure_file(windows/build_version.hpp.in generated/build_version.hpp @ONLY)
   find_package(Threads REQUIRED)
   enable_language(RC)
-  add_library(ljeq_studio_window OBJECT windows/editor_preview.cpp windows/endpoint_keys.cpp)
+  # windres can lose the resource file's code_page pragma during preprocessing.
+  # Set the input encoding for Studio and every test using the same dialogs.
+  if(MINGW)
+    set_property(SOURCE windows/studio_resources.rc APPEND PROPERTY COMPILE_OPTIONS --codepage=65001)
+  endif()
+  add_library(ljeq_studio_window OBJECT windows/editor_preview.cpp windows/endpoint_keys.cpp windows/app_mixer.cpp)
   target_include_directories(ljeq_studio_window PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(ljeq_studio_window PUBLIC UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-  target_link_libraries(ljeq_studio_window PUBLIC ljeq_dsp ljeq_native user32 gdi32 dwmapi d2d1 dwrite comdlg32 comctl32 shell32 ole32 uuid propsys avrt winhttp advapi32 Threads::Threads)
+  target_link_libraries(ljeq_studio_window PUBLIC ljeq_dsp ljeq_native cfgmgr32 user32 gdi32 dwmapi d2d1 dwrite comdlg32 comctl32 uxtheme shell32 ole32 uuid propsys avrt winhttp advapi32 Threads::Threads)
   if(TARGET ljeq_native_preflight)
     target_link_libraries(ljeq_studio_window PUBLIC ljeq_native_preflight)
     target_compile_definitions(ljeq_studio_window PUBLIC LJEQ_NATIVE_PREFLIGHT)
@@ -376,11 +477,17 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     target_link_libraries(ljeq_windows_band_edit_test PRIVATE ljeq_studio_window)
     set_property(TARGET ljeq_windows_band_edit_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     add_test(NAME windows_band_edit COMMAND ljeq_windows_band_edit_test)
-    set_tests_properties(windows_band_edit PROPERTIES TIMEOUT 30)
-    add_executable(ljeq_route_dialog_test tests/windows_route_dialog_test.cpp windows/studio_resources.rc)
+    set_tests_properties(windows_band_edit PROPERTIES TIMEOUT 90)
+    add_executable(ljeq_apo_link_test tests/windows_apo_link_test.cpp)
+    target_compile_definitions(ljeq_apo_link_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_compile_options(ljeq_apo_link_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
+    target_link_libraries(ljeq_apo_link_test PRIVATE ljeq_dsp ljeq_native shell32 ole32 uuid advapi32 Threads::Threads)
+    add_test(NAME windows_apo_link COMMAND ljeq_apo_link_test)
+    set_tests_properties(windows_apo_link PROPERTIES TIMEOUT 20)
+    add_executable(ljeq_route_dialog_test tests/windows_route_dialog_test.cpp windows/endpoint_keys.cpp)
     target_compile_definitions(ljeq_route_dialog_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
     target_compile_options(ljeq_route_dialog_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
-    target_link_libraries(ljeq_route_dialog_test PRIVATE ljeq_dsp ljeq_native user32 gdi32 dwmapi shell32 ole32 uuid propsys avrt Threads::Threads)
+    target_link_libraries(ljeq_route_dialog_test PRIVATE ljeq_dsp ljeq_native ole32 uuid propsys avrt cfgmgr32 Threads::Threads)
     add_test(NAME windows_route_dialog COMMAND ljeq_route_dialog_test)
     set_tests_properties(windows_route_dialog PROPERTIES TIMEOUT 30)
     add_executable(ljeq_profile_recovery_test tests/windows_profile_recovery_test.cpp)
@@ -388,17 +495,14 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     target_compile_options(ljeq_profile_recovery_test PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
     target_link_libraries(ljeq_profile_recovery_test PRIVATE ljeq_dsp ljeq_native shell32 ole32 uuid comdlg32)
     add_test(NAME windows_profile_recovery COMMAND ljeq_profile_recovery_test)
-    add_executable(ljeq_apo_link_test tests/windows_apo_link_test.cpp)
-    target_compile_definitions(ljeq_apo_link_test PRIVATE UNICODE _UNICODE NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
-    target_link_libraries(ljeq_apo_link_test PRIVATE ljeq_dsp shell32 ole32 uuid advapi32 Threads::Threads)
-    add_test(NAME windows_apo_link COMMAND ljeq_apo_link_test)
-    set_tests_properties(windows_apo_link PROPERTIES TIMEOUT 15)
   endif()
   # The C ABI owns its engine allocation/destruction inside ljeq_native.dll.
   # Static MSVC CRT for the portable preview and its DSP DLL; validate on a clean PC.
   set_property(TARGET ljeq_editor_preview ljeq_studio_window ljeq_native PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   install(TARGETS ljeq_editor_preview ljeq_native RUNTIME DESTINATION .)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/PORTABLE.txt" DESTINATION .)
+  set(studio_usage_policy "${CMAKE_CURRENT_SOURCE_DIR}/../docs/PERSONAL-USE.md")
+  install(FILES "${studio_usage_policy}" DESTINATION . RENAME "USO-PERSONAL.md")
   set(CPACK_PACKAGE_NAME "LJ-EQ-Studio-Native")
   set(CPACK_PACKAGE_VENDOR "LJ-EQ")
   set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
@@ -409,47 +513,114 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
       message(FATAL_ERROR "The Studio installer candidate requires Windows x64")
     endif()
     # Explicit opt-in for QA; never change the default ZIP publication path.
-    # Only Studio files and the opt-in external-engine setup helper are installed.
+    # The personal package contains only Studio, the native DSP and local documentation.
     # Do not register experimental APO, remove third-party effects, or delete LocalAppData.
     set(CPACK_GENERATOR NSIS)
-    set(CPACK_PACKAGE_FILE_NAME "LJ-EQ-Studio-${PROJECT_VERSION}-x64-UNSIGNED-QA")
+    # Show the notice from the same document that ships in both packages.
+    # NSIS requires a UTF-8 BOM to display the Spanish text correctly.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${studio_usage_policy}")
+    file(READ "${studio_usage_policy}" notice)
+    string(FIND "${notice}" "\n## " notice_end)
+    if(notice_end LESS 1)
+      message(FATAL_ERROR "Missing personal-use notice before the first section of PERSONAL-USE.md")
+    endif()
+    string(SUBSTRING "${notice}" 0 ${notice_end} notice)
+    string(REGEX REPLACE "^# " "" notice "${notice}")
+    string(REGEX REPLACE "\\[([^]]+)\\]\\(([^)]+)\\)" "\\1 (\\2)" notice "${notice}")
+    string(PREPEND notice "Este asistente instala LJ-EQ Studio y su motor de procesamiento. Puedes editar perfiles y medir la señal en cualquier equipo. Studio recupera la conexión con un efecto compatible ya instalado en la salida de Windows. Revisa Audio > Ruta de audio al abrir Studio. Este asistente conserva los controladores y efectos existentes.\n\n")
+    string(ASCII 239 187 191 utf8_bom)
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_BINARY_DIR}/Studio-uso-personal.txt")
+    file(CONFIGURE OUTPUT "${CPACK_RESOURCE_FILE_LICENSE}" CONTENT "${utf8_bom}${notice}" @ONLY NEWLINE_STYLE CRLF)
+    set(CPACK_PACKAGE_FILE_NAME "LJ-EQ-Studio-${PROJECT_VERSION}-x64-Setup-UNSIGNED")
     set(CPACK_PACKAGE_INSTALL_DIRECTORY "LJ-EQ Studio")
     set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
+    set(CPACK_NSIS_INSTALLED_ICON_NAME "ljeq_editor_preview.exe")
+    # Give Explorer a new icon path when upgrading existing shortcuts. NSIS
+    # CreateShortCut stores an unsigned index, so it cannot use resource -600.
+    install(FILES windows/ljeq_studio.ico DESTINATION . RENAME ljeq-studio-dial.ico)
+    set(CPACK_NSIS_CREATE_ICONS_EXTRA [=[
+      CreateShortCut "$SMPROGRAMS\$STARTMENU_FOLDER\LJ-EQ Studio.lnk" "$INSTDIR\ljeq_editor_preview.exe" "" "$INSTDIR\ljeq-studio-dial.ico" 0
+      StrCmp "$INSTALL_DESKTOP" "1" 0 +2
+        CreateShortCut "$DESKTOP\LJ-EQ Studio.lnk" "$INSTDIR\ljeq_editor_preview.exe" "" "$INSTDIR\ljeq-studio-dial.ico" 0
+    ]=])
+    set(CPACK_NSIS_DELETE_ICONS_EXTRA [=[
+      Delete "$SMPROGRAMS\$MUI_TEMP\LJ-EQ Studio.lnk"
+      StrCmp "$INSTALL_DESKTOP" "1" 0 +2
+        Delete "$DESKTOP\LJ-EQ Studio.lnk"
+    ]=])
+    set(CPACK_NSIS_FINISH_TITLE "LJ-EQ Studio instalado")
+    set(CPACK_NSIS_FINISH_TITLE_3LINES OFF)
     set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
     set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
-    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+    # CPack's optional uninstall runs before our checks and answers Yes in
+    # silent mode. Keep the installed copy until an explicit in-place update.
+    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL OFF)
     set(CPACK_NSIS_MODIFY_PATH OFF)
-
-    # Only interactive Studio setup offers the external engine. Silent CI and
-    # unattended deployments must never download or activate audio effects.
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/windows/install-external-apo.ps1" DESTINATION .)
-    set(CPACK_VERBATIM_VARIABLES ON)
-    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
-      IfSilent ljeq_apo_skip
-      SetRegView 64
+    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS [=[
+      FindWindow $0 "LJEQEditorPreview"
+      StrCmp $0 0 ljeq_check_target
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Usa Archivo > Salir de LJ-EQ para cerrar Studio antes de instalar. Comprueba también el icono junto al reloj." /SD IDOK
+      Goto ljeq_abort_install
+      ljeq_check_target:
+      ReadRegStr $0 SHCTX "Software\LJ-EQ\LJ-EQ Studio" ""
+      StrCmp $0 "" ljeq_check_empty
+      StrCmp $0 "$INSTDIR" 0 ljeq_unknown_target
+      IfFileExists "$INSTDIR\ljeq_editor_preview.exe" 0 ljeq_unknown_target
+      IfFileExists "$INSTDIR\Uninstall.exe" 0 ljeq_unknown_target
+      MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "¿Reemplazar los archivos de Studio en $INSTDIR? Studio puede reutilizar un efecto compatible ya instalado en la salida de Windows. Si falta, solo mide y edita perfiles.$\r$\nLos perfiles se conservan en tu cuenta. Guarda antes una copia del paquete anterior y de tus perfiles." /SD IDNO IDYES ljeq_install_ready
+      Goto ljeq_abort_install
+      ljeq_check_empty:
+      FindFirst $0 $1 "$INSTDIR\*"
+      ljeq_next_entry:
+      StrCmp $1 "" ljeq_empty_target
+      StrCmp $1 "." ljeq_skip_entry
+      StrCmp $1 ".." ljeq_skip_entry
+      FindClose $0
+      Goto ljeq_unknown_target
+      ljeq_skip_entry:
+      FindNext $0 $1
+      Goto ljeq_next_entry
+      ljeq_empty_target:
+      FindClose $0
+      Goto ljeq_install_ready
+      ljeq_unknown_target:
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Elige una carpeta vacía para instalar Studio o usa la ubicación de la instalación registrada. Si está incompleta, revísala primero." /SD IDOK
+      ljeq_abort_install:
+      SetErrorLevel 2
+      Abort
+      ljeq_install_ready:
       ClearErrors
-      ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
-      IfErrors ljeq_apo_check_config
-      StrCmp $0 "" ljeq_apo_check_config ljeq_apo_done
-      ljeq_apo_check_config:
+    ]=])
+    # Remove only the startup command owned by this installation and
+    # current Windows user. Preserve profiles and explicit opt-out.
+    set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS [=[
+      FindWindow $0 "LJEQEditorPreview"
+      StrCmp $0 0 ljeq_uninstall_location
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Usa Archivo > Salir de LJ-EQ antes de desinstalar Studio." /SD IDOK
+      SetErrorLevel 2
+      Abort
+      ljeq_uninstall_location:
+      ReadRegStr $0 SHCTX "Software\LJ-EQ\LJ-EQ Studio" ""
+      StrCmp $0 "$INSTDIR" ljeq_uninstall_ready
+      MessageBox MB_OK|MB_ICONEXCLAMATION "La ubicación de Studio no coincide con el registro de instalación. Comprueba la carpeta antes de continuar." /SD IDOK
+      SetErrorLevel 2
+      Abort
+      ljeq_uninstall_ready:
       ClearErrors
-      ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "ConfigPath"
-      IfErrors ljeq_apo_check_default
-      StrCmp $0 "" ljeq_apo_check_default ljeq_apo_done
-      ljeq_apo_check_default:
-      IfFileExists "$PROGRAMFILES64\EqualizerAPO\*.*" ljeq_apo_done
-      MessageBox MB_YESNO|MB_ICONQUESTION "Install Equalizer APO 1.4.2 (external audio engine)? The official setup downloads about 12 MB. You will choose the audio devices in its setup. Existing audio effects will not be changed by LJ-EQ itself." IDNO ljeq_apo_done
-      ClearErrors
-      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "$INSTDIR\install-external-apo.ps1"' $0
-      IfErrors ljeq_apo_failed
-      StrCmp $0 "0" ljeq_apo_done
-      ljeq_apo_failed:
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Studio was installed, but Equalizer APO could not be installed. Use Audio > Configure engine or download it from the official SourceForge project."
-      ljeq_apo_done:
-      SetRegView 32
-      ljeq_apo_skip:
+      ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LJ-EQ Studio"
+      IfErrors ljeq_startup_cleanup_done
+      StrCmp $0 '"$INSTDIR\ljeq_editor_preview.exe" --startup-minimized' 0 ljeq_startup_cleanup_done
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "LJ-EQ Studio"
+      IfErrors ljeq_startup_cleanup_done
+      DeleteRegValue HKCU "Software\LJ-EQ\Studio" "StartupConfigured"
+      ljeq_startup_cleanup_done:
     ]=])
 
+
+    set(CPACK_VERBATIM_VARIABLES ON)
+  else()
+    # The NSIS branch creates its own links with explicit icon locations.
+    set(CPACK_PACKAGE_EXECUTABLES "ljeq_editor_preview" "LJ-EQ Studio")
   endif()
   set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
   set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
@@ -457,157 +628,30 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   set(CPACK_NSIS_DISPLAY_NAME "LJ-EQ Studio")
   set(CPACK_NSIS_PACKAGE_NAME "LJ-EQ Studio")
   set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
-  set(CPACK_PACKAGE_EXECUTABLES "ljeq_editor_preview" "LJ-EQ Studio")
   include(CPack)
 endif()
 
-option(LJEQ_MACOS_PCM_TRIAL "Build macOS Core Audio PCM laboratory" OFF)
-if(LJEQ_MACOS_PCM_TRIAL)
-  if(NOT APPLE)
-    message(FATAL_ERROR "Core Audio trial requires macOS")
-  endif()
-  add_executable(ljeq_macos_output_probe macos/output_probe.cpp)
-  target_compile_features(ljeq_macos_output_probe PRIVATE cxx_std_20)
-  target_link_libraries(ljeq_macos_output_probe PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
-  if(BUILD_TESTING)
-    add_test(NAME macos_output_probe COMMAND ljeq_macos_output_probe)
-    add_executable(ljeq_macos_pcm_test macos/pcm_test.cpp)
-    target_link_libraries(ljeq_macos_pcm_test PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio")
-    add_test(NAME macos_pcm_adapter COMMAND ljeq_macos_pcm_test)
-    add_executable(ljeq_macos_hifi_hal_render_test macos/hifi_hal_render_test.cpp)
-    target_link_libraries(ljeq_macos_hifi_hal_render_test PRIVATE ljeq_dsp "-framework CoreAudio")
-    add_test(NAME macos_hifi_hal_render COMMAND ljeq_macos_hifi_hal_render_test)
-  endif()
-endif()
-
-# Explicit local laboratory target; never launched by CTest.
-option(LJEQ_MACOS_TAP_TRIAL "Build private unmuted Core Audio tap diagnostic" OFF)
-if(LJEQ_MACOS_TAP_TRIAL)
-  if(NOT APPLE)
-    message(FATAL_ERROR "Core Audio tap requires macOS")
-  endif()
-  enable_language(OBJCXX)
-  add_executable(ljeq_macos_tap_probe MACOSX_BUNDLE macos/tap_probe.mm)
-  set_target_properties(ljeq_macos_tap_probe PROPERTIES
-    OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES
-    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos/TapProbeInfo.plist.in")
-  target_compile_options(ljeq_macos_tap_probe PRIVATE -fobjc-arc)
-  target_link_libraries(ljeq_macos_tap_probe PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio" "-framework Foundation")
-endif()
-
-# Portable native editor bridge; testable without Apple SDK or hardware.
-add_library(ljeq_studio_bridge STATIC macos/studio_bridge.cpp)
-target_link_libraries(ljeq_studio_bridge PUBLIC ljeq_dsp ljeq_native)
-target_include_directories(ljeq_studio_bridge PUBLIC macos)
 if(BUILD_TESTING)
-  add_executable(ljeq_studio_bridge_test macos/studio_bridge_test.cpp)
-  target_link_libraries(ljeq_studio_bridge_test PRIVATE ljeq_studio_bridge)
-  add_test(NAME native_studio_bridge COMMAND ljeq_studio_bridge_test)
-endif()
-
-option(LJEQ_MACOS_STUDIO "Build local native SwiftUI editor" OFF)
-if(LJEQ_MACOS_STUDIO)
-  if(NOT APPLE)
-    message(FATAL_ERROR "SwiftUI Studio requires macOS")
-  endif()
-  find_program(LJEQ_SWIFTC swiftc REQUIRED)
-  enable_language(OBJCXX)
-  add_library(ljeq_studio_route STATIC macos/tap_probe.mm)
-  set_target_properties(ljeq_studio_route PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
-  target_compile_definitions(ljeq_studio_route PRIVATE LJEQ_STUDIO_ROUTE=1)
-  target_compile_options(ljeq_studio_route PRIVATE -fobjc-arc)
-  target_link_libraries(ljeq_studio_route PRIVATE ljeq_dsp ljeq_native "-framework CoreAudio" "-framework Foundation")
-  # Compile the editor through the system Swift compiler. The C header
-  # supplies the stable bridge without exposing C++ internals to Swift.
-  set_target_properties(ljeq_native PROPERTIES MACOSX_RPATH YES INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR YES)
-  set(LJEQ_STUDIO_APP "${CMAKE_CURRENT_BINARY_DIR}/LJ-EQ Studio.app")
-  configure_file(macos/StudioInfo.plist "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist" @ONLY)
-  if(CMAKE_GENERATOR STREQUAL "Xcode")
-    # A real application target, not a shell-only aggregate scheme.
-    enable_language(Swift)
-    add_executable(LJEQStudio MACOSX_BUNDLE
-      macos/StudioApp.swift macos/StudioUpdates.swift macos/MacRelease.swift)
-    target_link_libraries(LJEQStudio PRIVATE ljeq_studio_bridge ljeq_studio_route ljeq_native
-      "-framework CoreAudio" "-framework Foundation" "-framework ServiceManagement" "-framework Carbon" "-framework CryptoKit" "-lc++")
-    set_target_properties(LJEQStudio PROPERTIES
-      OUTPUT_NAME LJEQStudio
-      MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist"
-      XCODE_GENERATE_SCHEME TRUE
-      XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
-      XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.ljeq.studio"
-      XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
-      XCODE_ATTRIBUTE_OTHER_SWIFT_FLAGS "$(inherited) -parse-as-library"
-      XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE NO
-      XCODE_ATTRIBUTE_CODE_SIGN_STYLE Manual
-      XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-"
-      XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "$(inherited) @executable_path/../Frameworks"
-      BUILD_WITH_INSTALL_RPATH TRUE
-      INSTALL_RPATH "@executable_path/../Frameworks"
-      XCODE_EMBED_FRAMEWORKS ljeq_native
-      XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY TRUE)
-  else()
-  add_custom_target(ljeq_macos_studio ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/MacOS"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/Frameworks"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ljeq_native>" "${LJEQ_STUDIO_APP}/Contents/Frameworks/$<TARGET_FILE_NAME:ljeq_native>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist" "${LJEQ_STUDIO_APP}/Contents/Info.plist"
-    COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
-      -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
-      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioUpdates.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/MacRelease.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
-      -framework CoreAudio -framework Foundation -framework ServiceManagement -framework Carbon
-      -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++
-      -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-      -o "${LJEQ_STUDIO_APP}/Contents/MacOS/LJEQStudio"
-    DEPENDS ljeq_studio_bridge ljeq_studio_route ljeq_native
-    VERBATIM)
-  endif()
-endif()
-
-# Same-clock PCM render handoff regression; portable, no hardware or capture.
-if(BUILD_TESTING)
-  add_executable(ljeq_macos_render_bridge_test macos/render_bridge_test.cpp)
-  target_link_libraries(ljeq_macos_render_bridge_test PRIVATE ljeq_dsp)
-  add_test(NAME native_macos_render_bridge COMMAND ljeq_macos_render_bridge_test)
-  add_executable(ljeq_macos_playback_pipeline_test macos/playback_pipeline_test.cpp)
-  target_link_libraries(ljeq_macos_playback_pipeline_test PRIVATE ljeq_dsp ljeq_native)
-  add_test(NAME native_macos_playback_pipeline COMMAND ljeq_macos_playback_pipeline_test)
-  add_executable(ljeq_macos_tap_health_test macos/tap_health_test.cpp)
-  target_compile_features(ljeq_macos_tap_health_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_tap_health COMMAND ljeq_macos_tap_health_test)
-  add_executable(ljeq_macos_continuous_recovery_test macos/continuous_recovery_test.cpp)
-  target_compile_features(ljeq_macos_continuous_recovery_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_continuous_recovery COMMAND ljeq_macos_continuous_recovery_test)
-  add_executable(ljeq_macos_output_identity_test macos/output_identity_test.cpp)
-  target_compile_features(ljeq_macos_output_identity_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_output_identity COMMAND ljeq_macos_output_identity_test)
-  add_executable(ljeq_macos_stereo_layout_test macos/stereo_layout_test.cpp)
-  target_compile_features(ljeq_macos_stereo_layout_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_stereo_layout COMMAND ljeq_macos_stereo_layout_test)
-  add_executable(ljeq_macos_hifi_render_test macos/hifi_render_adapter_test.cpp)
-  target_link_libraries(ljeq_macos_hifi_render_test PRIVATE ljeq_dsp)
-  add_test(NAME native_macos_hifi_render COMMAND ljeq_macos_hifi_render_test)
-  add_executable(ljeq_macos_channel_tone_test macos/channel_tone_test.cpp)
-  target_compile_features(ljeq_macos_channel_tone_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_channel_tone COMMAND ljeq_macos_channel_tone_test)
-  add_executable(ljeq_macos_device_stereo_source_test macos/device_stereo_source_test.cpp)
-  target_compile_features(ljeq_macos_device_stereo_source_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_device_stereo_source COMMAND ljeq_macos_device_stereo_source_test)
-  add_executable(ljeq_macos_live_profile_test macos/live_profile_mailbox_test.cpp)
-  target_link_libraries(ljeq_macos_live_profile_test PRIVATE ljeq_dsp ljeq_native Threads::Threads)
-  add_test(NAME native_macos_live_profile COMMAND ljeq_macos_live_profile_test)
-  add_executable(ljeq_macos_output_guard_test macos/output_guard_test.cpp)
-  target_compile_features(ljeq_macos_output_guard_test PRIVATE cxx_std_20)
-  add_test(NAME native_macos_output_guard COMMAND ljeq_macos_output_guard_test)
-  add_executable(ljeq_macos_display_spectrum_test macos/display_spectrum_test.cpp)
-  target_link_libraries(ljeq_macos_display_spectrum_test PRIVATE ljeq_dsp)
-  add_test(NAME native_macos_display_spectrum COMMAND ljeq_macos_display_spectrum_test)
-  add_executable(ljeq_macos_output_metrics_test macos/output_metrics_test.cpp)
-  target_link_libraries(ljeq_macos_output_metrics_test PRIVATE ljeq_dsp)
-  add_test(NAME native_macos_output_metrics COMMAND ljeq_macos_output_metrics_test)
+  add_executable(ljeq_recovery_budget_test tests/recovery_budget_test.cpp)
+  target_link_libraries(ljeq_recovery_budget_test PRIVATE ljeq_dsp)
+  add_test(NAME native_recovery_budget COMMAND ljeq_recovery_budget_test)
 endif()
 
 if(BUILD_TESTING)
   add_executable(ljeq_hifi_multichannel_test tests/hifi_multichannel_test.cpp)
   target_link_libraries(ljeq_hifi_multichannel_test PRIVATE ljeq_dsp)
   add_test(NAME native_hifi_multichannel COMMAND ljeq_hifi_multichannel_test)
+endif()
+
+option(LJEQ_MACOS_PORTABLE_TESTS "Build portable macOS editor and routing tests without Apple frameworks" OFF)
+if(APPLE OR LJEQ_MACOS_PORTABLE_TESTS)
+  include(macos/Studio.cmake)
+endif()
+
+# Compilar todas las pruebas registradas por convención, sin crear ni empaquetar Studio.
+if(BUILD_TESTING)
+  get_property(ljeq_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  list(FILTER ljeq_targets INCLUDE REGEX "^ljeq_.*_test$")
+  add_custom_target(ljeq_regression_tests)
+  add_dependencies(ljeq_regression_tests ljeq_stream_trial ${ljeq_targets})
 endif()

@@ -34,5 +34,15 @@ int main(){
     a=worker.snapshot();check((a.loudness.flags&LJEQ_LOUD_LOSS)&&!(a.loudness.flags&(LJEQ_LOUD_I_READY|LJEQ_LOUD_R_READY)));
     worker.stop();effect.unlock();
     check(worker.start(effect,true,true));wait_for([&]{auto v=worker.snapshot();return v.spectrum_status==LJEQ_INVALID&&v.loudness_status==LJEQ_INVALID;});worker.stop();
-    std::cout<<"OK: concurrent FFT/LUFS worker, 192000 frames, restart, loss and invalid engine status\n";
+    // Repeated complete lifetimes for leak/invalid-access instrumentation.
+    // Observe snapshots while processing; never reset a live effect.
+    for(unsigned cycle=0;cycle<16;++cycle){
+        check(effect.lock(rate,2,8192,s)==LJEQ_OK&&effect.configure_spectrum(1024)==LJEQ_OK&&effect.configure_loudness(1)==LJEQ_OK);
+        check(worker.start(effect,true,true));
+        check(effect.process(x,y,8192).status==LJEQ_OK&&x==y);
+        wait_for([&]{auto v=worker.snapshot();return v.spectra==8&&v.spectrum.end_frame==8192&&v.loudness.end_frame==8192;});
+        worker.stop();auto v=worker.snapshot();check(v.spectra==8&&v.spectrum.dropped_frames==0&&v.loudness.dropped_frames==0);
+        effect.unlock();
+    }
+    std::cout<<"OK: concurrent FFT/LUFS worker, 192000 frames, 16 repeated lifetimes, restart, loss and invalid engine status\n";
 }

@@ -11,6 +11,10 @@ int main(void){
     CHECK(ljeq_create(48000,3,&s,&e)==LJEQ_INVALID && e==0);
     s.abi_version=1;CHECK(ljeq_create(48000,2,&s,&e)==LJEQ_INVALID && e==0);s.abi_version=LJEQ_ABI_VERSION;
     CHECK(ljeq_create(48000,2,&s,&e)==LJEQ_OK && e!=0);
+    CHECK(ljeq_check_format(e,48000,2)==LJEQ_OK);
+    CHECK(ljeq_check_format(e,44100,2)==LJEQ_INVALID);
+    CHECK(ljeq_check_format(e,48000,1)==LJEQ_INVALID);
+    CHECK(ljeq_check_format(0,48000,2)==LJEQ_INVALID);
     float x[]={.25f,-.5f};CHECK(ljeq_process(e,x,1)==LJEQ_OK && x[0]==.25f && x[1]==-.5f);
     CHECK(ljeq_process(e,x,LJEQ_MAX_BLOCK_FRAMES+1)==LJEQ_INVALID);
     CHECK(ljeq_process(e,0,1)==LJEQ_INVALID);

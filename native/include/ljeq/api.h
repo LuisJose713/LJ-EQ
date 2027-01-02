@@ -15,11 +15,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define LJEQ_ABI_VERSION 2u
-#define LJEQ_MAX_BANDS 16u
+#define LJEQ_ABI_VERSION 3u
+#define LJEQ_MAX_BANDS 31u
+#define LJEQ_DYNAMIC_SLOTS 16u
 /* Per-band gain range; positive gain requires sufficient headroom. */
 #define LJEQ_MAX_BAND_GAIN_DB 24.0
-/* ABI 2 expands settings storage; rebuild all DLL clients together.
+/* ABI 3 expands settings storage; rebuild all DLL clients together.
    The historical settings type name is retained for source compatibility. */
 #define LJEQ_MAX_BLOCK_FRAMES 8192u
 #define LJEQ_OK 0
@@ -30,6 +31,13 @@ extern "C" {
 #define LJEQ_LOW 0u
 #define LJEQ_BELL 1u
 #define LJEQ_HIGH 2u
+/* Additive filter kinds. HPF, LPF and notch use frequency and Q, no gain. */
+#define LJEQ_HPF 3u
+#define LJEQ_LPF 4u
+#define LJEQ_NOTCH 5u
+#define LJEQ_HPF24 6u
+#define LJEQ_LPF24 7u
+#define LJEQ_LAST_FILTER LJEQ_LPF24
 #define LJEQ_STEREO 0u
 #define LJEQ_MONO 1u
 #define LJEQ_LEFT 2u
@@ -108,6 +116,9 @@ LJEQ_API int32_t ljeq_defaults(ljeq_settings_v1* settings, uint32_t bytes);
 /* Create/destroy outside the audio callback; quiesce producer and consumer before destroy. */
 LJEQ_API int32_t ljeq_create(uint32_t rate, uint32_t channels, const ljeq_settings_v1* settings, ljeq_engine** out);
 LJEQ_API void ljeq_destroy(ljeq_engine* engine);
+/* Check the immutable interleaved PCM layout before binding a bridge.
+   Returns LJEQ_OK on an exact match, LJEQ_INVALID otherwise. */
+LJEQ_API int32_t ljeq_check_format(const ljeq_engine* engine, uint32_t rate, uint32_t channels);
 /* Optional linked sample-peak limiter. Configure only while audio/control are quiescent.
    enabled=0/1; ceiling -12..0 dBFS, release 10..1000 ms. No lookahead/true-peak. */
 LJEQ_API int32_t ljeq_configure_limiter(ljeq_engine* engine, uint32_t enabled, double ceiling_db, double release_ms);
@@ -143,6 +154,22 @@ LJEQ_API int32_t ljeq_enable_latest_control(ljeq_engine* engine);
    transition. As with create(), output is null on failure. */
 LJEQ_API int32_t ljeq_create_split(uint32_t rate, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, ljeq_engine** out);
 LJEQ_API int32_t ljeq_submit_split(ljeq_engine* engine, uint32_t domain, const ljeq_settings_v1* first, const ljeq_settings_v1* second, uint64_t revision);
+/* Desktop playback mode. The complete profile is validated and prepared on
+   the control thread. Mono requires domain=0. A zero dynamic struct_size
+   denotes an empty slot. Bypass affects the static filter bank and preamp.
+   Do not mix single-bank submissions with this mode. One producer, strictly
+   increasing nonzero revisions; only the newest pending profile is retained. */
+typedef struct ljeq_playback_v1 {
+    uint32_t struct_size, domain;
+    ljeq_settings_v1 first, second;
+    ljeq_dynamic_band_v1 dynamic_bands[LJEQ_DYNAMIC_SLOTS];
+} ljeq_playback_v1;
+LJEQ_API int32_t ljeq_create_playback(uint32_t rate, uint32_t channels, const ljeq_playback_v1* profile, uint64_t revision, ljeq_engine** out);
+LJEQ_API int32_t ljeq_submit_playback(ljeq_engine* engine, const ljeq_playback_v1* profile, uint64_t revision);
+/* Nonnegative playback attenuation in dB, applied to active banks only.
+   Submitted with the filter revision, independent of the saved preamp. */
+LJEQ_API int32_t ljeq_create_playback_trimmed(uint32_t rate,uint32_t channels,const ljeq_playback_v1* profile,uint64_t revision,double trim_db,ljeq_engine** out);
+LJEQ_API int32_t ljeq_submit_playback_trimmed(ljeq_engine* engine,const ljeq_playback_v1* profile,uint64_t revision,double trim_db);
 /* Most recent revision whose DSP transition has completed on a nonempty PCM
    block. Zero before processing, or for untagged settings. Does not confirm
    physical playback or compensate for any enabled lookahead delay. */
@@ -159,6 +186,9 @@ LJEQ_API int32_t ljeq_meter_read_v3(ljeq_engine* engine, ljeq_meter_v3* out, uin
 LJEQ_API int32_t ljeq_configure_spectrum(ljeq_engine* engine, uint32_t fft_size);
 /* Single analysis worker, never the audio callback. BUSY leaves output unchanged. */
 LJEQ_API int32_t ljeq_spectrum_poll(ljeq_engine* engine, ljeq_spectrum_v1* out, uint32_t bytes);
+/* Same single consumer as spectrum_poll. Skip queued and partial FFT windows
+   while hidden. Audio, sample clock, loss counters and loudness continue. */
+LJEQ_API int32_t ljeq_spectrum_discard_pending(ljeq_engine* engine);
 /* 0 disables, 1 starts a fresh session. Quiesce audio/control/analysis. */
 LJEQ_API int32_t ljeq_configure_loudness(ljeq_engine* engine, uint32_t enabled);
 /* Single worker only. BUSY leaves output unchanged. Any loss invalidates I/LRA

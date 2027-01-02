@@ -4,7 +4,7 @@
 #include <stdexcept>
 void check(bool v){if(!v)throw std::runtime_error("macOS PCM regression");}
 int main(){
-    static_assert(LJEQ_MAX_BANDS==16);
+    static_assert(LJEQ_MAX_BANDS==31&&LJEQ_DYNAMIC_SLOTS==16);
     ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
     for(double rate:{44100.,48000.,96000.})for(bool planar:{false,true}){
         AudioStreamBasicDescription f{};

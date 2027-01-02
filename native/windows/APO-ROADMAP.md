@@ -1,7 +1,26 @@
 # Native APO development gates
 
-The current stable Studio path continues to use Equalizer APO or the explicit
-virtual cable. LJ-EQ Native Audio Engine is currently validated in a local COM host; its DLL is not installed or registered as a system effect.
+Current Studio uses the LJ-EQ DSP. Third-party audio routes described in
+older progress entries below have been retired. The ordinary editor installer
+does not register a system effect. The optional [signed USB procedure](../../README.md#primera-instalación-del-apo-propio-en-usb-audio-20)
+uses the independently returned component and extension, with device and
+driver-store checks. Its automated tests simulate PnP operations. A real
+signed return, recovery and measured playback still require physical validation.
+
+## Live native profile in the lab
+
+Use Studio and the test DLL from the same revision. The editor writes a single
+endpoint-bound CAPX profile with the channel mode, both curves and 16 global
+dynamic slots. An explicit empty bank clears earlier dynamics. The new DLL
+also reads older static profiles and uses their separate advanced settings
+at format lock. Peak protection stays fixed for the stream lifetime.
+
+The control worker validates and prepares whole edits outside the PCM path.
+The audio callback takes only the newest complete revision. Both fades start
+on the same sample after filter warmup. Reset retains the latest valid edit,
+clears DSP history and waits for PCM before acknowledging it. The portable
+`native_apo_profile` and Windows COM fixtures exercise the signal path.
+A successful property write alone cannot establish real playback.
 
 ## Local COM effect
 - Explicit DLL loading and SDK PCM negotiation.
@@ -205,3 +224,175 @@ of completed measurements or certification.
   OEM effects, weaken Windows security, or remove a working backend to meet
   a release date. Report hardware/signing blockers rather than treating them
   as passed.
+
+## Native-first preference with a safe external fallback
+The owner requires native APO when operational, with Equalizer APO as fallback. Runtime selection now has a tested data-only policy: require native authorization and current processing evidence; on failure select the already usable external route only once the native stage is known neutral or absent; otherwise leave playback unchanged. This prevents an unverified handoff from stacking two EQ curves. Studio continues its existing automatic external profile link/retry path, and identifies that route as its current fallback. The policy does not install the native APO, prove runtime health, or perform a live handoff. Signed native integration, endpoint-specific evidence and neutralization/readback must exist before wiring native selection to a physical endpoint. The owner builds the Studio EXE locally; automatic CI remains code validation only.
+
+## Preparación privada de firma (desarrollo)
+`Preparar-APO-privado.ps1` comprueba herramientas SDK/WDK de Microsoft, valida el motor y firma una copia DLL antes de generar y firmar el catálogo. La clave se genera en CurrentUser\My del propietario, no exportable, y puede reutilizarse con `-CertificateThumbprint`. No ejecutarlo en CI. Guarda el paquete y resultados de SignTool en LocalAppData, sin instalar certificados de confianza, modificar políticas o registrar drivers. El catálogo de desarrollo no implica PETrust ni aceptación por Windows; incluso si una comprobación local pasa, falta el INF de extensión compatible, la autorización de despliegue y la prueba física. No se incluye en el EXE de Studio. Microsoft: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/test-signing y https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-signatureattributes-section .
+
+## Offline full OEM backup review
+`python native/windows/plan_oem_apo.py <backup.zip> <exact hardware ID> --backup` reviews all matching INF files in the backup without extraction. Multiple candidate extensions, duplicate extension IDs and other references to the composite endpoint effect property block the plan. The result is always non-installable and does not prove current driver state. Windows does not guarantee the relative order of extension INFs: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/using-an-extension-inf-file . No OEM files or actual hardware IDs are stored in the repo.
+
+For an OEM source shared by several models or render references, the backup review withholds the general diff. `review_oem_live.py` can produce a private `scoped_review_patch` after checking the pinned INF, exact render endpoint, model, MEDIA link, rechecked FX slots and ordered SFX/MFX/EFX lists. It proposes redirecting just the selected model row to separate install sections and a single topology to a copy of the OEM settings. It retains the original effects, appends LJ-EQ to that copy's EFX chain and proposes its CAPX association and user and volatile stores. The proposal assumes the vendor can support a separate group. That assumption, the reference's physical scope and the device-instance coverage still require OEM validation. The diff may contain private OEM text. Keep it local. It is never supplied to Windows, and it does not resolve legacy overlap, protected audio, signing or Studio's isolated-only admission.
+
+### Default-endpoint write admission
+The isolated Studio native route checks the read-only endpoint guard before resolving the current default multimedia render endpoint. After mix-format validation it resolves the default again and verifies the exact CAPX endpoint identity and active state before passing the original verified device to the property publisher. A mismatch terminates authorization rather than writing to a previously selected output. This is a best-effort race reduction, not an atomic Windows endpoint/write transaction. No driver registration, fallback policy or production authorization is changed. Hardware validation remains required.
+
+## 0.7 — Native band-control latency (laboratory)
+Reduce the static CAPX write interval from 70 to 30 ms, keep the 250 ms
+transient retry and three-attempt budget, and wait on the exact remaining
+control deadline instead of periodic 10 ms polling. Coalesce static edits
+that arrive while endpoint/format verification is running, before the
+property write. A blocked-resolver fixture checks that the newer band edit
+is the first confirmed revision. The existing 20 ms DSP crossfade and
+endpoint validation are unchanged. Stored revision is not audible latency;
+measure physical host delivery before any installed activation. No driver,
+installer, external APO timing or stable tag changes. Windows CI pending.
+
+## Native control latency evidence
+Session-local worker counters distinguish confirmed static writes from
+superseded tickets and record last/maximum accepted-submit-to-verified-store
+microseconds, plus resolver and commit durations for the final successful
+attempt. Coalescing may occur during a resolver call, so these durations
+are not additive. No audio-callback instrumentation, timer or persistent log.
+A warmed isolated DSP fixture records frames to the completed band-edit
+revision at 44.1/48/96/192 kHz, bounded by history replay, existing crossfade
+and block rounding. Neither measurement includes physical notification,
+endpoint buffering or audible output. CI pending.
+
+## Native resident-host adaptive history catch-up
+The opt-in resident APO latest-control path budgets four to eight historical
+frames per live frame by the actual linked/split cascade sizes. The bound
+remains four full 16-band cascades per channel per live frame; full 16-band
+stereo stays at four. Ordinary Studio/cable builds retain the default four.
+The complete 40 ms history and 20 ms smooth crossfade are preserved. The
+8-band linked example has a theoretical ~25.7 ms warmed PCM completion
+instead of ~33.3 ms, before endpoint and notification delays. Exact-frame,
+reference-waveform and block-partition tests cover 5/8/12/16 bands, linked,
+L/R and M/S across four rates. This bounds stage evaluations, not actual
+CPU time or physical host deadlines; CI and real device evidence required.
+
+## Final native preflight identity and format validation
+Revalidate the exact active default render endpoint after CAPX inspection,
+including blocked/malformed-store outcomes. For an initially supported mix,
+read the current mix again without initializing another stream; reject a
+changed format or endpoint as exit 5. Perform this check after the isolated
+lab guard, not before it. Reject incomplete success HRESULTs for endpoint
+and mix discovery. This is best-effort read-only evidence, not an atomic
+installation/authorization check. No writes, driver changes or audio-path
+changes. Windows CI and physical validation pending.
+
+
+## Private-use native deployment: signing decision and remaining gates (2026-12-17)
+
+The owner needs a personal Windows equalizer, not retail Windows Update distribution. Microsoft documents that test-only attestation can process PETrust and DRM levels, requires an EV certificate for submission, and does not establish Windows Certification or hardware compatibility. HLK/WHCP remains the recommended certification route for a final certified product. Do not assume that a PETrust request in the INF, self-signed development catalog, or ordinary successful Authenticode verification proves protected-audio acceptance.
+
+Official references:
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-attestation
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-signatureattributes-section
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-validate
+
+Acceptance order (all steps must be evidenced separately):
+1. Freeze the exact tested source and build identity; validate x64 lab DLL and INF using the existing developer scripts. The current private self-signed package is development-only and not accepted as a production signing result.
+2. For a personal test, obtain authorized Hardware Dev Center access and eligible EV submission identity; request the applicable signing attributes through the documented attestation path, if eligible. No credentials, key export, submission, certificate purchase or security-policy changes in CI. A returned signed package is still only a test candidate.
+3. Retain independently reviewed SHA-256 pins of the returned INF, CAT and DLL, plus submission identity, signature evidence and source provenance. Run verify-apo-package.ps1 with ExpectedInfSha256, ExpectedCatalogSha256 and ExpectedDllSha256 from that retained record; do not regenerate expected pins from the candidate being checked. Review the returned Microsoft signature separately. The verifier does not authorize deployment or certify PETrust.
+4. Independently review the exact active hardware, OEM extension authorization, ordered effect chains, endpoint topology and CAPX provisioning. Preparar-integracion-native.ps1 saves original and rechecked preflight reports and INF-SHA256SUMS.txt. Incomplete inventory, shared-group impact, legacy overlap and missing authorized extension remain blockers. Never modify or replace an OEM-signed INF in place.
+5. Prove protected-audio loading, real PCM effect execution, neutralization, restart, reconnect, latency and rollback on the intended device with existing Windows protections intact. Only then wire native-first fallback and automate installation on supported hardware. No claim of universal support from synthetic Actions tests.
+
+Evidence checkpoint: Actions #172 (50101059529) succeeded at 6ad7eef37ce213973e3be6d4618a92af7217d6b42e36e563ed94ae9db254cd69. It covers the accumulated native COM/PCM, CAPX, routing, OEM evidence, PDB generation, CAB round-trip/path checks, unsigned-vs-returned PE payload synthetic comparison, and PowerShell parsing including the new signing entry point. It does NOT run EV signing, real WDK packaging on the owner's machine, submit to Microsoft, install a driver or demonstrate real audible processing. The external route remains the working fallback.
+
+### Owner handoff — stop at the first missing prerequisite
+
+Official account requirements (checked 2026-12-17): https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/register-for-the-hardware-program and https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-reqs . Registration currently requires organization verification, an authorized legal contact, Microsoft Entra ID and a valid EV certificate associated with the account. Individual submissions may use a registered Authenticode certificate under the signing requirements; the attestation walkthrough recommends EV signing. Do not assume the owner is eligible as an individual or use an employer's identity without authorization. No certificate purchase or account creation is authorized by this roadmap.
+
+On the owner's Windows development PC, after verifying the prerequisites and with a clean tracked checkout of the qualified SHA:
+
+1. Run `Preparar-envio-APO.ps1` from Developer PowerShell. It discovers existing verified WDK tools; use `-InstallMissingTools` only if the owner explicitly wants development dependencies installed. The script rebuilds/tests, generates INF/CAT and an unsigned CAB with PDB, and produces a private STATUS.txt with source and artifact hashes. Keep the original unsigned component DLL, PDB and report. Do not publish them.
+2. If an eligible signing identity is available and independently reviewed, run `Firmar-envio-APO.ps1` with `-UnsignedCab`, `-ExpectedCabSha256`, `-CertificateThumbprint`, `-ExpectedCertificateSha256` and a new `-OutputDirectory`. Use retained pins, not hashes freshly calculated from an unreviewed candidate. The private key stays in the owner's provider. This is a local signature only; it does not establish EV/account eligibility.
+3. The authorized account holder reviews and submits the signed CAB in Hardware Partner Center for the appropriate test signing offering. Preserve the submission record and returned files. Do not claim PETrust from submission status or the INF request alone.
+4. Review the returned three-member component and run `native/windows/verify-apo-package.ps1` with trusted SignTool and InfVerif, the three independently retained returned member SHA256 pins, plus `-TestedUnsignedDll` and `-ExpectedUnsignedDllSha256` referencing the original tested binary. The PE comparison permits only checksum, security directory, terminal certificate table and zero alignment changes; any other transformation stops review. This is deliberately narrower than a general Authenticode verifier.
+5. The above produces evidence, not deployment authorization. A compatible, authorized OEM extension and CAPX provisioning still need independent review. Real hardware acceptance and rollback must follow before native-first or installer integration.
+
+If the owner cannot obtain eligible signing access, stop the Microsoft submission workstream, not all personal development. Retain the current functioning external engine. Do not generate endless helper revisions or repeated CI solely to simulate progress toward activation.
+
+### Personal-use priority — local development before commercial signing
+
+Luis has confirmed that LJ-EQ is exclusively for his own PC(s). No distribution, Windows Update publication, WHCP product certification or paid signing purchase is a project requirement. Keep the optional Microsoft submission tooling, but do not treat it as the first gate for private engineering tests.
+
+- **Standalone COM/PCM lab:** use `Validar-apo-propio.ps1` and `Comprobar-APO-local.ps1` to exercise the exact native engine and inspect the device. No EV certificate, OEM changes, or Windows protected-audio policy changes are needed for the standalone COM/PCM host. Passing these tests is not evidence that audiodg loads the APO.
+- **Private test-signed PnP development:** Microsoft documents local test certificates and separate test-machine trust provisioning. The existing `Preparar-APO-privado.ps1` reuses the owner's nonexportable test identity. The previous failure of production-policy SignTool checks with an untrusted self-signed root is expected and does not establish a DSP defect. This route may be investigated on an explicitly authorized disposable VM or spare test machine, with separately reviewed OEM-compatible registration and recoverable snapshot. No automatic certificate installation, security-policy changes, driver staging or registration on the owner's daily-use PC. No claims of compatibility with ordinary Windows audio until a real controlled test is completed.
+- **Protected audio:** Microsoft separately requires the Protected Media Path signing policy for user-mode components. A local test certificate is not PETrust. The APO may fail to enter a protected graph; Windows can disable system effects after repeated failures. Do not assume a personal-use exception, repeatedly force loading, or disable the protected audio environment.
+- **Optional no-APO engineering route:** the existing `ljeq_stream_trial` processes a specifically selected virtual-cable capture endpoint through the native DSP into a physical render endpoint, after explicit START confirmation. It does not install anything and requires an already installed compatible virtual cable. Useful for independent DSP listening tests; not a transparent system-wide replacement, not proof of protected/exclusive/offloaded audio support, and not the final product architecture. No automatic default-device change.
+- **Daily-use acceptance:** preserve current Windows protections and the known-working external route. Only switch to the native system APO after its required signatures, OEM compatibility, exact endpoint registration and physical processing are confirmed. Keep the native installer last.
+
+Microsoft references:
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/install/introduction-to-test-signing
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/install/installing-test-signed-driver-packages
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+
+Next action with actual hardware: run the existing read-only local check; record the exact result. A disposable test environment and separately authorized deployment review are needed for an installed private test. No further synthetic CI is required solely to revisit the already-qualified signing helpers.
+
+
+### USB Audio 2.0 isolated-device integration review (2026-12-17)
+
+Actions #176 (50130367098) passed at c77bef9486f763377bc013731608d11e6361994455cc5fcfaf7203a1340c1319. The owner also compiled the local preflight, enumerated three active render devices and provided the exact USB device's PnP inventory and original inbox INF text. The standalone local COM and PCM fixtures passed (2 CTest cases, all 16 bands, 60 format/alias/block cases). These are separate from installed audio graph execution.
+
+A USB headset using Microsoft's inbox `usbaudio2.inf` is the preferred device-specific review candidate instead of modifying the complex Realtek OEM chain. The observed headset has two legacy external EQ references, no known native CLSID, no CAPX store, no detected software components and no installed extension listed by PnPUtil. The driver uses a shared `msft_topo` interface, generic `MSEP\0` / `MSFX\0` associations and separate wave registration for both render and capture. The observed default render mix is compatible. None of this establishes that all effects are absent or that capture shares no affected configuration. The owner's audio-protection override is nonzero; existing lab admission must continue to block. Do not change it or treat it as deployment authorization.
+
+USB review design, not a deployable INF:
+- Preserve the Microsoft base INF, service, driver binary, generic USB matching rules and original endpoint properties. Do not alter the shared inbox INF or copy the Realtek-specific template.
+- A future independently authorized extension must match the exact USB device/interface hardware ID, not the USB audio class. Use the existing verified KSCATEGORY_AUDIO reference string only after confirming its scope; a shared interface is not a single endpoint.
+- Microsoft documents FX association matching by the hardware-side KS pin category. A specific FX store can take precedence over inbox MSFX; it is not automatically merged. Never use a wildcard association for this review. Require actual hardware-side render pin category evidence and review all render/capture siblings (including disabled endpoints); preserve the inbox properties and verify that no capture association is affected. Friendly name, default device or a headset form factor alone is insufficient.
+- Review the separate component identity, EFX registration, CAPX context and user-store provisioning against the component INF and SDK documentation. Use no inferred processing mode, no unverified category GUID, no legacy slot replacement and no installable extension while evidence is missing.
+- Before an installed test, require independently authorized test environment, compatible signed packages, rollback baseline for the selected device and a plan for preserving the working external EQ. Do not attempt to run both EQs in series or change the daily-use PC's protected-audio policy. Confirm real audio and capture isolation separately. Keep Realtek unchanged.
+
+References:
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/usb-2-0-audio-drivers
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/pin-category-property
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/windows-11-apis-for-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-ddinstall-interfaces-section
+
+Retain the owner's actual endpoint, hardware ID and full INF privately, not in the repository. Do not ask for the already supplied inventory again. No source/runtime changes, package generation, deployment or CI rerun is needed for this evidence checkpoint.
+
+
+### USB connector category evidence — owner local inventory
+
+The owner built and ran `--list-topology` at 663d177; 36 of 36 endpoint identity/state rows were inspected. Some historical or unavailable endpoints did not expose parent or connector data, so this is not a complete hardware topology proof.
+
+The two active USB headset render/capture endpoints have the same exact PnP immediate parent and connected adapter topology identifier. Their connected adapter parts have different local identifiers and different pin-category GUIDs: KSNODETYPE_SPEAKER (render) versus KSNODETYPE_HEADSET (capture). Both endpoint association property values are wildcard GUIDs; they are not suitable render-only selectors. Microsoft's documented IPart::GetSubType contract explicitly returns the driver-assigned pin category for a connector, so this evidence is stronger than a guessed endpoint name or form factor. Local IDs are not assumed to be KS pin factory indices. No direct KS property request was performed.
+
+Design implication: review a category-specific SPEAKER association for this device's exact hardware ID and shared topology, never a generic USB class or wildcard association. Preserve existing MSFX/MSEP semantics; independently confirm the category at the hardware end of the intended path and scope to all matching pins before treating this as an installable configuration. Unavailable historical siblings, current external EQ references, absent CAPX provisioning and enabled protected-audio override remain unresolved. Do not interpret different categories as proof that capture is unaffected after installation.
+
+No more repeated inventory or standalone DSP compilation is required solely to establish these observed categories. The next gating decision is an authorized isolated deployment environment and applicable signature/extension provisioning, not weakening the existing admission policy. Retain the detailed owner report privately. Actions #177 is pending at the inspected revision; local compilation of the new topology CLI succeeded.
+
+References:
+- https://learn.microsoft.com/en-us/windows/win32/api/devicetopology/nf-devicetopology-ipart-getsubtype
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/pin-category-property
+
+
+### USB extension design artifact
+
+Actions #177 (50133354041) completed successfully. `USB-ApoExtension.inf.review` is a deliberately non-installable, entirely commented design for the two-package USB render route. It binds the existing component identity and EFX CLSID to the candidate speaker-only FX association and preserves the reviewed inbox SFX/MFX mode and display declarations, since a more specific FX store is selected rather than merged. CAPX user-store provisioning is explicitly unresolved: neither an empty key nor a fabricated static endpoint-bound profile is evidence of access. The template has no owner hardware ID, assigned extension ID or catalog and is not part of any packaging target. No code, audio configuration, trust policy, or deployment changes. References: Microsoft implementing audio processing objects, componentized installation, composite endpoint effect CLSID, and Windows 11 CAPX settings framework. A signed compatible extension and component, isolated test authorization and physical acceptance remain necessary.
+
+### CAPX provisioning design — documented empty user store
+
+Microsoft's Windows 11 APO settings documentation (section Reuse of the WM SFX and MFX APOs) explicitly illustrates context association plus empty User subkey creation. The USB review now records this as the candidate declaration, scoped to SPEAKER and the existing LJ-EQ context. No static profile, advanced data or arbitrary seed is necessary in the design; these packets are endpoint-bound. This resolves the proposed empty-store syntax, not successful provisioning on this USB device. The same reference moves the inbox CAPX association from the root into its context and forbids mixing legacy and CAPX custom property declarations on one endpoint. Validate actual selection and root registration metadata compatibility for this EFX extension before emitting any installable INF. The documented IMMDevice::Activate/IAudioSystemEffectsPropertyStore::OpenUserPropertyStore route already matches the editor's API; access by the installed desktop app and host, including any applicable restricted capability and app identity requirements, remains an independent acceptance gate. Do not work around it with registry/ACL changes. Source: https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/windows-11-apis-for-audio-processing-objects . This is a review-only edit, no runtime or CI change. Next concrete gate: owner-approved isolated Windows test environment and applicable signing authority; do not keep requesting the same local diagnostics or manufacture evidence of deployment.
+
+### EFX streaming and desktop app capability decision
+
+The reviewed USB design now proposes EFX DEFAULT streaming explicitly, only for a verified software endpoint mix. Microsoft documents DEFAULT as the sole EFX streaming mode; a hardware-side mix can make an EFX discovery-only instead. The candidate retains registration metadata at FX\\0 but follows the documented CAPX migration pattern of moving association into the context. It is still a completely commented review artifact, not an installable INF. The USB/EFX combination is not tested on a provisioned host.
+
+A separate desktop-access prerequisite is documented by Microsoft: the app package manifest declares restricted audioDeviceConfiguration capability. The existing NSIS desktop installer and runtime have no demonstrated package identity. A candidate, if required by actual CAPX access testing, is a separately signed identity package with external location (sparse MSIX), retaining NSIS, existing executable paths and current UI. Do not install a package, claim capability entitlement, add a privileged broker, modify the stable executable manifest, or assume that package identity alone grants access. In a separately authorized lab, confirm package identity, non-admin read/write of only our context, absence of capture context and correct audio-graph execution. The CAPX access result on an unprovisioned endpoint cannot determine whether an identity package is needed for the daily-use app.
+
+References:
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/pkey-efx-processingmodes-supported-for-streaming
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/windows-11-apis-for-audio-processing-objects
+- https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-iaudiosystemeffectspropertystore
+- https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/grant-identity-to-nonpackaged-apps
+
+Stop at the first missing deployment prerequisite. The owner needs an isolated Windows environment with usable USB passthrough or a spare test PC, plus the applicable signing/trust authority. The known nonzero protection override and self-signed production-policy failure are not resolved by further offline tests. Keep the existing working engine and do not repeat the same hardware checks. No runtime changes or CI rerun for this review.

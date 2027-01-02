@@ -4,9 +4,10 @@
 <key>CFBundleIdentifier</key><string>com.ljeq.studio</string>
 <key>CFBundleExecutable</key><string>LJEQStudio</string>
 <key>CFBundleName</key><string>LJ-EQ Studio</string>
+<key>CFBundleIconFile</key><string>Studio.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>
 <key>LSMinimumSystemVersion</key><string>14.2</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>LJ-EQ procesa el audio del sistema en memoria cuando inicias voluntariamente la prueba de ecualización.</string>

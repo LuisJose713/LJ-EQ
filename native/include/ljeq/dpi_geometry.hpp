@@ -8,6 +8,12 @@ inline unsigned response_samples(double pixels) noexcept {
     if(!std::isfinite(pixels)||pixels<=0)return 601;
     return static_cast<unsigned>(std::clamp(std::ceil(pixels/128.)*128.+1.,601.,4096.));
 }
+// While dragging the window, remap the existing log-frequency samples
+// to the new rectangle. The final paint restores full physical resolution.
+inline unsigned curve_samples_for_frame(double pixels,bool resizing,bool valid,unsigned cached) noexcept {
+    if(resizing&&valid&&cached>=601&&cached<=4096)return cached;
+    return response_samples(pixels);
+}
 // Display refresh is a presentation hint only. Do not derive DSP, audio
 // analysis or timer periods from it. Bound interactive paint requests to 240
 // per second; the compositor, workload and OS determine actual frame rate.

@@ -1,0 +1,714 @@
+name: Windows native APO - tests only
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-apo-tests.yml'
+      - 'native/windows/APO-ROADMAP.md'
+      - 'native/windows/apo_*'
+      - 'native/windows/review-apo-rollback.ps1'
+      - 'native/windows/plan_oem_apo.py'
+      - 'native/windows/test_plan_oem_apo.py'
+      - 'native/windows/studio_native_route.hpp'
+      - 'native/windows/default_output.hpp'
+      - 'native/windows/profile_dialog.hpp'
+      - 'native/windows/editor_preview.cpp'
+      - 'native/windows/design_*'
+      - 'native/windows/studio_*.inl'
+      - 'native/windows/linear_phase_file.hpp'
+      - 'native/windows/linked_output.hpp'
+      - 'native/windows/render_outputs.hpp'
+      - 'native/windows/autoeq.hpp'
+      - 'native/windows/room_measurement.hpp'
+      - 'native/VERSION'
+      - 'Firmar-actualizacion-privada.ps1'
+      - 'native/windows/hifi_workspace_window.hpp'
+      - 'native/windows/route_dialog.hpp'
+      - 'native/windows/live_route.hpp'
+      - 'native/windows/stream_trial.cpp'
+      - 'native/windows/studio_resources.rc'
+      - 'native/windows/dependency_install.hpp'
+      - 'native/windows/install-external-apo.ps1'
+      - 'native/windows/install-vb-cable.ps1'
+      - 'Crear-native-installer.cmd'
+      - 'native/windows/build_version.hpp.in'
+      - 'native/windows/studio_render.hpp'
+      - 'native/windows/studio_chrome.hpp'
+      - 'native/windows/studio_theme.hpp'
+      - 'native/windows/gain_fader_paint.hpp'
+      - 'native/windows/precision_dial_control.hpp'
+      - 'native/windows/native_preflight.hpp'
+      - 'native/CMakeLists.txt'
+      - 'Validar-apo-propio.ps1'
+      - 'Comprobar-APO-local.ps1'
+      - 'Comprobar-APO-local.cmd'
+      - 'Preparar-APO-privado.ps1'
+      - 'Preparar-integracion-native.ps1'
+      - 'Preparar-extension-USB.ps1'
+      - 'native/windows/USB-ApoExtension.inf.template'
+      - 'native/windows/ensure-wdk-tools.ps1'
+      - 'native/windows/*apo-package.ps1'
+      - 'native/windows/prepare-apo-submission.ps1'
+      - 'Preparar-envio-APO.ps1'
+      - 'Firmar-envio-APO.ps1'
+      - 'native/src/**'
+      - 'native/include/**'
+      - 'native/tests/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-apo-tests.yml'
+      - 'native/**'
+      - 'Validar-apo-propio.ps1'
+      - 'Comprobar-APO-local.*'
+      - 'Preparar-APO-privado.ps1'
+      - 'Preparar-integracion-native.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-apo-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows-apo:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - name: Test installer dependency policy offline without installing drivers
+        shell: powershell
+        run: ./native/tests/windows_dependencies_test.ps1
+      - name: Configure native APO and test harnesses only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Checkout SHA mismatch' }
+          cmake -S native -B apo-qa -A x64 -DBUILD_TESTING=ON -DLJEQ_WINDOWS_EDITOR_PREVIEW=ON -DLJEQ_WINDOWS_INSTALLER_CANDIDATE=OFF -DLJEQ_WINDOWS_APO_COM_TRIAL=ON -DLJEQ_WINDOWS_APO_RESIDENT_ENGINE=ON -DLJEQ_WINDOWS_APO_VIRTUALLOCK_ENGINE=ON -DLJEQ_WINDOWS_CONTROL_PIPE_TRIAL=ON -DLJEQ_WINDOWS_STREAM_TRIAL=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+      - name: Compile native APO, Studio objects and test executables (no Studio EXE)
+        shell: pwsh
+        run: |
+          cmake --build apo-qa --config Release --parallel --target ljeq_regression_tests ljeq_apo_preflight ljeq_apo_com_trial ljeq_apo_com_smoke ljeq_apo_pcm_smoke ljeq_control_pipe_trial ljeq_stream_trial
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $pdb = Get-Item -LiteralPath 'apo-qa/Release/ljeq_apo_com_trial.pdb'
+          if ($pdb.PSIsContainer -or $pdb.Length -le 0) { throw 'Missing Release APO symbols' }
+          $dll = (Resolve-Path 'apo-qa/Release/ljeq_apo_com_trial.dll').Path
+          $hashes = Get-FileHash -LiteralPath @($dll,$pdb.FullName) -Algorithm SHA256
+          $hashes | Format-Table -AutoSize
+          $hashes | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ljeq-tested-build.json') -Encoding UTF8
+      - name: Verify DSP, IPC, CAPX, editor and routing policy
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^(native_|windows_(apo_com_smoke|apo_property|control_ipc|band_edit|profile_recovery|apo_link|route_dialog)$)' -E '^native_.*budget$'
+          if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+      - name: Verify deterministic recovery and filter transition budgets
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --output-on-failure --no-tests=error -R '^native_(recovery|transition)_budget$'
+          if ($LASTEXITCODE -ne 0) { throw 'Recovery or transition regression' }
+      - name: Record synthetic DSP performance and verify signal invariants
+        shell: pwsh
+        run: |
+          ctest --test-dir apo-qa -C Release --verbose --no-tests=error -R '^native_(realtime|full_dsp|live_analysis)_budget$'
+          if ($LASTEXITCODE -ne 0) { throw 'DSP performance harness functional regression' }
+          Write-Output 'Timing statistics on hosted CI are informational, not hardware latency or CPU certification.'
+      - name: Verify all 16 bands through native system APO on synthetic PCM
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path apo-qa/Release/ljeq_apo_com_trial.dll).Path
+          & apo-qa/Release/ljeq_apo_pcm_smoke.exe $dll --resident-lab
+          if ($LASTEXITCODE -ne 0) { throw 'Native APO PCM test failed' }
+          $pins = @(Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'ljeq-tested-build.json') -Raw | ConvertFrom-Json)
+          if ($pins.Count -ne 2) { throw 'Missing tested artifact hashes' }
+          foreach ($pin in $pins) {
+            if ((Get-FileHash -LiteralPath $pin.Path -Algorithm SHA256).Hash -ine $pin.Hash) { throw 'Tested APO artifact changed' }
+          }
+          Write-Output 'Synthetic host only: no hardware activation, driver install or physical playback certification.'
+      - name: Verify local diagnostic entry points without changing runner audio
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_apo_preflight.exe --invalid-option
+          if ($LASTEXITCODE -ne 64) { throw 'Unexpected diagnostic argument handling' }
+          foreach ($script in @('Firmar-actualizacion-privada.ps1','Validar-apo-propio.ps1','Comprobar-APO-local.ps1','Preparar-APO-privado.ps1','Preparar-integracion-native.ps1','native/windows/ensure-wdk-tools.ps1','native/windows/build-apo-package.ps1','native/windows/verify-apo-package.ps1','native/windows/review-apo-rollback.ps1','native/windows/prepare-apo-submission.ps1','Preparar-envio-APO.ps1','Firmar-envio-APO.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell script: $script $errors" }
+          }
+          # Pure fixture: sourcing never downloads; stub discovery and installer.
+          . ./native/windows/ensure-wdk-tools.ps1
+          $oids = [Security.Cryptography.OidCollection]::new()
+          [void]$oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.1'))
+          $server = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids,$false)
+          [void]$oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
+          $code = [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids,$false)
+          if (-not (Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@($code)}))) { throw 'Code signing EKU missed' }
+          if ((Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@()})) -or
+              (Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@($server)})) -or
+              (Test-LjeqCodeSigningUsage ([pscustomobject]@{Extensions=@($code,$code)}))) { throw 'Invalid signing usage accepted' }
+          $rootFailure = @(
+            'SignTool Error: A certificate chain processed, but terminated in a root'
+            '        certificate which is not trusted by the trust provider.'
+          ) -join [Environment]::NewLine
+          if (-not (Test-LjeqUntrustedRoot 1 $rootFailure)) { throw 'Wrapped SignTool diagnostic regression' }
+          if (-not (Test-LjeqUntrustedRoot 1 ($rootFailure -replace '\r?\n',' '))) { throw 'Indented continuation regression' }
+          if (Test-LjeqUntrustedRoot 1 ($rootFailure + ' hash mismatch')) { throw 'Corrupt file accepted' }
+          if (Test-LjeqUntrustedRoot 1 ($rootFailure + ' revoked')) { throw 'Revocation accepted' }
+          if (Test-LjeqUntrustedRoot 2 $rootFailure) { throw 'Warning exit accepted' }
+          if (Test-LjeqUntrustedRoot 1 'Unknown signature error') { throw 'Unrelated error accepted' }
+          $nugetArgs = @(Get-LjeqNuGetVerifyArguments 'test.nupkg')
+          if ($nugetArgs[0] -ne 'verify' -or $nugetArgs[1] -ne '-Signatures' -or $nugetArgs[2] -ne 'test.nupkg' -or $nugetArgs[3] -ne '-CertificateFingerprint' -or ($nugetArgs[4].Split(';').Count -ne 3) -or $nugetArgs -notcontains '-NonInteractive') { throw 'Standalone NuGet signature command regression' }
+          if ($nugetArgs -contains '-AllowUntrustedRoot') { throw 'Trust policy bypass' }
+          $ms = 'CN=Windows Internal Build Tools CodeSign, O=Microsoft Corporation, C=US'
+          if (-not (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $true 0)) { throw 'Strict independent verification regression' }
+          foreach ($bad in @('NotTrusted','HashMismatch','NotSigned')) {
+            if (Test-LjeqInf2CatFallback $bad $ms 'Authenticode' $true $true 0) { throw 'Rejected status accepted' }
+          }
+          foreach ($code in @(1,2)) {
+            if (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $true $code) { throw 'Failed or warning verifier accepted' }
+          }
+          if (Test-LjeqInf2CatFallback 'UnknownError' 'CN=Other' 'Authenticode' $true $true 0) { throw 'Foreign publisher accepted' }
+          if (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Catalog' $true $true 0) { throw 'Ambiguous signature accepted' }
+          if (Test-LjeqInf2CatFallback 'UnknownError' $ms 'Authenticode' $true $false 0) { throw 'Untrusted verifier accepted' }
+          if (-not (Test-LjeqToolFamily 'tools\10.0.26100.6584\subdir\x64\infverif.exe' 1 0 1 0)) { throw 'Versioned WDK detection regression' }
+          if (Test-LjeqToolFamily 'bin\10.0.28000.0\x64\inf2cat.exe' 10 26100 10 26100) { throw 'Foreign kit family accepted' }
+          if (-not (Test-LjeqToolFamily 'tools\x64\infverif.exe' 1 0 10 26100)) { throw 'Product-version fallback regression' }
+          if (Test-LjeqToolFamily 'tools\x64\infverif.exe' 1 0 1 0) { throw 'Unknown kit accepted' }
+          function Get-LjeqToolEvidence([string]$Name) { return }
+          $script:installedKits = @()
+          $script:sdkReady = $false
+          $script:wdkReady = $false
+          function Get-LjeqKitState {
+            [pscustomobject]@{SdkReady=$script:sdkReady; SignTool='sign'; InfVerif=if($script:wdkReady){'verif'}; Inf2Cat=if($script:wdkReady){'cat'}}
+          }
+          function Install-LjeqMicrosoftKit([string]$Kit) {
+            $script:installedKits += $Kit
+            if ($Kit -eq 'SDK') {$script:sdkReady=$true} else {$script:wdkReady=$true}
+          }
+          $state = Ensure-LjeqKitTools
+          if (($script:installedKits -join ',') -ne 'SDK,WDK' -or -not $state.Inf2Cat) { throw 'Kit order regression' }
+          $script:installedKits = @()
+          $null = Ensure-LjeqKitTools
+          if ($script:installedKits.Count) { throw 'Unnecessary reinstall' }
+          $script:wdkReady = $false
+          $null = Ensure-LjeqKitTools
+          if (($script:installedKits -join ',') -ne 'WDK') { throw 'Existing SDK was not reused' }
+          $script:sdkReady = $false
+          $script:installedKits = @()
+          function Install-LjeqMicrosoftKit([string]$Kit) { $script:installedKits += $Kit }
+          $failed = $false
+          try { $null = Ensure-LjeqKitTools } catch { $failed = $true }
+          if (-not $failed -or ($script:installedKits -join ',') -ne 'SDK') { throw 'Missing SDK must block WDK' }
+          exit 0
+      - name: Verify signed APO INF declaration policy without signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/verify-apo-package.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid package verifier: $errors" }
+          $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ApoInfDeclarations'},$false))
+          if ($helper.Count -ne 1) { throw 'Missing unique INF declaration helper' }
+          . ([scriptblock]::Create($helper[0].Extent.Text))
+          foreach ($helperName in @('Get-ApoPeLayout','Assert-ApoSignedPayload')) {
+            $peHelper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $helperName},$false))
+            if ($peHelper.Count -ne 1) { throw "Missing PE comparison helper: $helperName" }
+            . ([scriptblock]::Create($peHelper[0].Extent.Text))
+          }
+          $unsigned = [IO.File]::ReadAllBytes((Resolve-Path 'apo-qa/Release/ljeq_apo_com_trial.dll').Path)
+          $layout = Get-ApoPeLayout $unsigned $false
+          $aligned = [int]([Math]::Ceiling($unsigned.Length/8.0)*8)
+          $returned = New-Object byte[] ($aligned+16)
+          [Array]::Copy($unsigned,$returned,$unsigned.Length)
+          [Array]::Copy([BitConverter]::GetBytes([uint32]$aligned),0,$returned,$layout.Security,4)
+          [Array]::Copy([BitConverter]::GetBytes([uint32]16),0,$returned,($layout.Security+4),4)
+          $returned[$layout.Checksum] = $returned[$layout.Checksum] -bxor 1
+          # Mock certificate bytes are deliberately not a valid signature.
+          Assert-ApoSignedPayload $unsigned $returned
+          $changed = [byte[]]($returned.Clone())
+          $changed[($unsigned.Length-1)] = $changed[($unsigned.Length-1)] -bxor 1
+          $failure=$null
+          try { Assert-ApoSignedPayload $unsigned $changed } catch { $failure=$_.Exception.Message }
+          if ($failure -ne 'Returned APO payload differs from tested binary.') { throw "Changed PE payload accepted: $failure" }
+          $name = 'LJEQ-ApoComponent.cat'
+          $original = @(Get-Content -LiteralPath 'native/windows/LJEQ-ApoComponent.inf')
+          Assert-ApoInfDeclarations $original $name
+          function Assert-Invalid([string[]]$Lines,[string]$Expected) {
+            $failure = $null
+            try { Assert-ApoInfDeclarations $Lines $name } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$Expected*") { throw "Unexpected INF policy result: $failure" }
+          }
+          Assert-Invalid ($original -replace '^CatalogFile=.*','CatalogFile=other.cat') 'Catalog mismatch'
+          Assert-Invalid ($original -replace '^CatalogFile=.*','CatalogFile.NTamd64=LJEQ-ApoComponent.cat') 'Ambiguous catalog directive'
+          Assert-Invalid ($original + @('[Version]','CatalogFile=LJEQ-ApoComponent.cat')) 'Catalog mismatch'
+          Assert-Invalid ($original -replace '^PETrust=true$','PETrust=false') 'Expected one explicit PETrust'
+          Assert-Invalid ($original -replace '^ljeq_apo_com_trial\.dll=SignatureAttributes\.PETrust$','other.dll=SignatureAttributes.PETrust') 'Expected one explicit PETrust'
+          Assert-Invalid ($original + @('[SignatureAttributes.PETrust]','PETrust=true')) 'Expected one explicit PETrust'
+          Assert-Invalid ($original | Where-Object { $_ -ne 'PETrust=true' }) 'Expected one explicit PETrust'
+          $templateHelper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ApoComponentTemplate'},$false))
+          if ($templateHelper.Count -ne 1) { throw 'Missing unique template helper' }
+          . ([scriptblock]::Create($templateHelper[0].Extent.Text))
+          Assert-ApoComponentTemplate $original $original
+          Assert-ApoComponentTemplate ($original -replace '^DriverVer=.*','DriverVer=12/17/2026,0.6.6.0') $original
+          function Assert-TemplateRejected([string[]]$Lines,[string]$Expected) {
+            $failure = $null
+            try { Assert-ApoComponentTemplate $Lines $original } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$Expected*") { throw "Unexpected template policy result: $failure" }
+          }
+          Assert-TemplateRejected ($original -replace '^Class=AudioProcessingObject$','Class=Extension') 'Component INF differs'
+          Assert-TemplateRejected ($original -replace '^DriverVer=.*','DriverVer=invalid') 'Invalid component DriverVer'
+          Assert-TemplateRejected ($original + @('[Other]','AddReg=Foreign')) 'Component INF differs'
+          $hashHelper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-ReviewedPackageHashes'},$false))
+          if ($hashHelper.Count -ne 1) { throw 'Missing unique reviewed hash helper' }
+          . ([scriptblock]::Create($hashHelper[0].Extent.Text))
+          $pins = @{'LJEQ-ApoComponent.inf'=('A'*64);'LJEQ-ApoComponent.cat'=('B'*64);'ljeq_apo_com_trial.dll'=('C'*64)}
+          Assert-ReviewedPackageHashes $pins ($pins.Clone())
+          foreach ($filename in @($pins.Keys)) {
+            $changed = $pins.Clone()
+            $changed[$filename] = 'D'*64
+            $rejected = $false
+            try { Assert-ReviewedPackageHashes $changed $pins } catch {
+              $rejected = $_.Exception.Message -like 'Reviewed package SHA256 mismatch:*'
+            }
+            if (-not $rejected) { throw "Changed reviewed package member accepted: $filename" }
+          }
+          $missing = $pins.Clone()
+          $missing.Remove('LJEQ-ApoComponent.cat')
+          $rejected = $false
+          try { Assert-ReviewedPackageHashes $pins $missing } catch {
+            $rejected = $_.Exception.Message -eq 'Unexpected reviewed package hash count.'
+          }
+          if (-not $rejected) { throw 'Incomplete reviewed package accepted' }
+          # Exercise both verifier modes without key creation or touching audio.
+          foreach ($helperName in @('Test-ApoUsbPairRequested','Assert-ApoUsbTemplate','Get-ReviewedUsbPairFiles')) {
+            $fn = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $helperName},$false))
+            if ($fn.Count -ne 1) { throw "Missing USB verifier helper: $helperName" }
+            . ([scriptblock]::Create($fn[0].Extent.Text))
+          }
+          function Assert-UsbRejected([scriptblock]$Action,[string]$Expected) {
+            $failure = $null
+            try { $null = & $Action } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$Expected*") { throw "Unexpected USB result: $failure ($Expected)" }
+          }
+          $options = @{UsbExtensionDirectory='dir';ExpectedUsbHardwareId='id';ExpectedUsbInfSha256='inf';ExpectedUsbCatalogSha256='cat'}
+          if ((Test-ApoUsbPairRequested @{}) -or -not (Test-ApoUsbPairRequested $options)) { throw 'Wrong verifier mode' }
+          foreach ($key in @($options.Keys)) {
+            $partial=$options.Clone()
+            $partial.Remove($key)
+            Assert-UsbRejected { Test-ApoUsbPairRequested $partial } 'Incomplete USB'
+          }
+          $template = @(Get-Content -LiteralPath 'native/windows/USB-ApoExtension.inf.template')
+          $hardware = 'USB\VID_ABCD&PID_5678&REV_0001&MI_00'
+          $stamp = @($original | Where-Object { $_ -cmatch '^DriverVer=' })[0].Substring(10)
+          $usbLines = @($template | ForEach-Object { $_.Replace('@EXACT_HARDWARE_ID@',$hardware).Replace('@DRIVER_VERSION@',$stamp) })
+          Assert-ApoUsbTemplate $usbLines $template $hardware.ToLowerInvariant() $original
+          Assert-UsbRejected { Assert-ApoUsbTemplate $usbLines $template 'USB\Class_01' $original } 'Expected one exact'
+          Assert-UsbRejected { Assert-ApoUsbTemplate $usbLines $template $hardware.Replace('MI_00','MI_01') $original } 'USB INF differs'
+          Assert-UsbRejected { Assert-ApoUsbTemplate ($usbLines + 'DelReg=Other') $template $hardware $original } 'USB INF differs'
+          Assert-UsbRejected { Assert-ApoUsbTemplate ($usbLines -replace 'KSNODETYPE_SPEAKER','KSNODETYPE_HEADSET') $template $hardware $original } 'USB INF differs'
+          Assert-UsbRejected { Assert-ApoUsbTemplate ($usbLines -replace '^DriverVer=.*','DriverVer=02/30/2026,1.0.0.0') $template $hardware $original } 'Invalid or mismatched'
+          Assert-UsbRejected { Assert-ApoUsbTemplate $usbLines $template $hardware ($original -replace '^DriverVer=.*','DriverVer=01/01/2026,65535.0.0.0') } 'Invalid or mismatched'
+          $usbDir = Join-Path $env:RUNNER_TEMP ('usb-check-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $usbDir | Out-Null
+          try {
+            $infPath = Join-Path $usbDir 'LJEQ-UsbRenderExtension.inf'
+            $catPath = Join-Path $usbDir 'ljeq-usbrenderextension.cat'
+            [IO.File]::WriteAllLines($infPath,[string[]]$usbLines)
+            [IO.File]::WriteAllText($catPath,'synthetic catalog for inventory checks only')
+            $infHash = (Get-FileHash -LiteralPath $infPath -Algorithm SHA256).Hash
+            $catHash = (Get-FileHash -LiteralPath $catPath -Algorithm SHA256).Hash
+            $pair = Get-ReviewedUsbPairFiles $usbDir $infHash $catHash
+            if ($pair.Inf.FullName -ine $infPath -or $pair.Catalog.FullName -ine $catPath) { throw 'Wrong USB files' }
+            Assert-UsbRejected { Get-ReviewedUsbPairFiles $usbDir $catHash $catHash } 'USB package SHA256 mismatch'
+            [IO.File]::AppendAllText($catPath,'changed')
+            Assert-UsbRejected { Get-ReviewedUsbPairFiles $usbDir $infHash $catHash } 'USB package SHA256 mismatch'
+            [IO.File]::WriteAllText((Join-Path $usbDir 'other.inf'),'extra')
+            Assert-UsbRejected { Get-ReviewedUsbPairFiles $usbDir $infHash $catHash } 'Unexpected USB package inventory'
+          } finally {
+            Remove-Item -LiteralPath $usbDir -Recurse -Force
+          }
+
+      - name: Verify integration review INF copies without device access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-integracion-native.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid integration review: $errors" }
+          foreach ($name in @('Get-ReviewInfHash','Assert-ReviewInfCopies','Assert-StablePreflight','Get-ReviewArtifactHash','Get-CombinedSubmissionPins','Get-UsbSubmissionId')) {
+            $helper = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
+            if ($helper.Count -ne 1) { throw "Missing review helper: $name" }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $usbId = 'USB\VID_1234&PID_5678&REV_0001&MI_00'
+          $usbMedia = [pscustomobject]@{Inf='usbaudio2.inf';InstanceId='USB\VID_1234&PID_5678&MI_00\synthetic';HardwareIds=@('USB\Class_01',$usbId)}
+          if ((Get-UsbSubmissionId $usbMedia) -cne $usbId) { throw 'Exact USB identity lost' }
+          foreach ($ids in @(@('USB\Class_01'),@($usbId,$usbId),@($usbId.Replace('MI_00','MI_01')))) {
+            $usbMedia.HardwareIds = $ids
+            $rejected=$false
+            try { $null = Get-UsbSubmissionId $usbMedia } catch { $rejected=$true }
+            if (-not $rejected) { throw 'Broad, ambiguous or mismatched USB identity accepted' }
+          }
+          $first = [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}','Stored profile revision: 1')}
+          $same = [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}','Stored profile revision: 2')}
+          Assert-StablePreflight $first $same
+          foreach ($changed in @(
+            [pscustomobject]@{Endpoint='other';Code=3;Lines=$same.Lines},
+            [pscustomobject]@{Endpoint='synthetic';Code=4;Lines=$same.Lines},
+            [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 96000 Hz, 2 channels, 32 bits','FX slot 15: {A}','FX slot 15: {B}')},
+            [pscustomobject]@{Endpoint='synthetic';Code=3;Lines=@('Mix: 48000 Hz, 2 channels, 32 bits','FX slot 15: {B}','FX slot 15: {A}')}
+          )) {
+            $rejected = $false
+            try { Assert-StablePreflight $first $changed } catch { $rejected = $_.Exception.Message -like '*changed*' }
+            if (-not $rejected) { throw 'Changed routing evidence accepted' }
+          }
+          $root = Join-Path $env:RUNNER_TEMP ('ljeq-inf-' + [guid]::NewGuid().ToString('N'))
+          $original = Join-Path $root 'original'
+          $copy = Join-Path $root 'copy'
+          New-Item -ItemType Directory -Path $original,$copy -Force | Out-Null
+          try {
+            $source = Join-Path $original 'oem1.inf'
+            $snapshot = Join-Path $copy 'oem1.inf'
+            [IO.File]::WriteAllText($source,'synthetic INF')
+            Copy-Item -LiteralPath $source -Destination $snapshot
+            $pins = @{'oem1.inf'=(Get-ReviewInfHash $source)}
+            Assert-ReviewInfCopies $original $copy $pins
+            foreach ($target in @($source,$snapshot)) {
+              [IO.File]::WriteAllText($target,'changed INF')
+              $rejected = $false
+              try { Assert-ReviewInfCopies $original $copy $pins } catch {
+                $rejected = $_.Exception.Message -like 'INF cambio durante la revision:*'
+              }
+              if (-not $rejected) { throw "Changed INF accepted: $target" }
+              [IO.File]::WriteAllText($target,'synthetic INF')
+            }
+            [IO.File]::WriteAllText((Join-Path $copy 'oem2.inf'),'extra INF')
+            $rejected = $false
+            try { Assert-ReviewInfCopies $original $copy $pins } catch {
+              $rejected = $_.Exception.Message -eq 'Inventario INF cambio durante la revision.'
+            }
+            if (-not $rejected) { throw 'Unexpected INF accepted' }
+            $component = Join-Path $root 'component'
+            New-Item -ItemType Directory -Path $component | Out-Null
+            foreach ($name in @('LJEQ-ApoComponent.inf','LJEQ-ApoComponent.cat','ljeq_apo_com_trial.dll','ljeq_apo_com_trial.pdb')) {
+              [IO.File]::WriteAllText((Join-Path $component $name),'synthetic only')
+            }
+            $dll = Join-Path $component 'ljeq_apo_com_trial.dll'
+            $pdb = Join-Path $component 'ljeq_apo_com_trial.pdb'
+            $dllHash = Get-ReviewArtifactHash $dll 50MB
+            $pdbHash = Get-ReviewArtifactHash $pdb 256MB
+            $pins = Get-CombinedSubmissionPins $component $pdb $dllHash $pdbHash
+            if ($pins.Count -ne 4 -or $pins.Dll -ne $dllHash -or $pins.Pdb -ne $pdbHash) { throw 'Combined review pin regression' }
+            foreach ($target in @($dll,$pdb)) {
+              [IO.File]::WriteAllText($target,'changed')
+              $rejected = $false
+              try { $null = Get-CombinedSubmissionPins $component $pdb $dllHash $pdbHash } catch { $rejected = $_.Exception.Message -like 'Submission differs*' }
+              if (-not $rejected) { throw 'Changed tested artifact accepted' }
+              [IO.File]::WriteAllText($target,'synthetic only')
+            }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+      - name: Verify local diagnostic artifact evidence without device access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Comprobar-APO-local.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw 'Invalid local QA script' }
+          foreach ($helperName in @('Get-LocalApoEvidence','Assert-LocalApoEvidence')) {
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $helperName},$false))
+            if ($helper.Count -ne 1) { throw "Missing evidence helper: $helperName" }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $root=Join-Path $env:RUNNER_TEMP ('ljeq-local-evidence-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            foreach ($name in @('ljeq_apo_preflight.exe','ljeq_apo_com_trial.dll','ljeq_apo_com_trial.pdb')) {
+              [IO.File]::WriteAllText((Join-Path $root $name),'synthetic only')
+            }
+            $before=Get-LocalApoEvidence $root
+            Assert-LocalApoEvidence $before (Get-LocalApoEvidence $root)
+            [IO.File]::AppendAllText((Join-Path $root 'ljeq_apo_com_trial.dll'),'changed')
+            $failed=$false
+            try { Assert-LocalApoEvidence $before (Get-LocalApoEvidence $root) } catch {
+              $failed=$_.Exception.Message -like '*ljeq_apo_com_trial.dll*'
+            }
+            if (-not $failed) { throw 'Changed artifact accepted' }
+            Remove-Item -LiteralPath (Join-Path $root 'ljeq_apo_com_trial.pdb')
+            $failed=$false
+            try { $null=Get-LocalApoEvidence $root } catch { $failed=$true }
+            if (-not $failed) { throw 'Missing symbols accepted' }
+          } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+      - name: Verify submission tool discovery without provisioning
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-envio-APO.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw 'Invalid submission orchestrator' }
+          $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Resolve-SubmissionTools'},$false))
+          if ($helper.Count -ne 1) { throw 'Missing unique submission resolver' }
+          . ([scriptblock]::Create($helper[0].Extent.Text))
+          $root=Join-Path $env:RUNNER_TEMP ('ljeq-tool-fixture-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            foreach ($name in @('infverif.exe','inf2cat.exe')) { [IO.File]::WriteAllText((Join-Path $root $name),'synthetic') }
+            $script:provisionCount=0
+            $script:missingTool=$false
+            $script:trustedTool=$true
+            function Find-LjeqKitTool([string]$Name) {
+              if (-not $script:missingTool) { Join-Path $root $Name }
+            }
+            function Test-LjeqInstalledTool([string]$Path,[bool]$Strict) { return $script:trustedTool }
+            function Ensure-LjeqKitTools {
+              $script:provisionCount++
+              [pscustomobject]@{InfVerif=(Join-Path $root 'infverif.exe');Inf2Cat=(Join-Path $root 'inf2cat.exe')}
+            }
+            $resolved=Resolve-SubmissionTools '' '' $false
+            if ($resolved.InfVerif -ne (Join-Path $root 'infverif.exe') -or $script:provisionCount) { throw 'Discovery regression' }
+            function Assert-ToolRejected([string]$A,[string]$B,[bool]$Install,[string]$Expected) {
+              $failure=$null
+              try { $null=Resolve-SubmissionTools $A $B $Install } catch { $failure=$_.Exception.Message }
+              if ($failure -notlike "$Expected*") { throw "Unexpected resolver result: $failure" }
+            }
+            Assert-ToolRejected 'one.exe' '' $false 'Provide both'
+            Assert-ToolRejected 'one.exe' 'two.exe' $true 'Choose explicit'
+            $script:missingTool=$true
+            Assert-ToolRejected '' '' $false 'Missing verified tool'
+            if ($script:provisionCount) { throw 'Unexpected provisioning' }
+            $resolved=Resolve-SubmissionTools '' '' $true
+            if (-not $resolved.Inf2Cat -or $script:provisionCount -ne 1) { throw 'Explicit provisioning regression' }
+            $script:trustedTool=$false
+            Assert-ToolRejected (Join-Path $root 'infverif.exe') (Join-Path $root 'inf2cat.exe') $false 'Untrusted or incompatible tool'
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+      - name: Verify USB extension candidate scope without device access
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-extension-USB.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid USB extension script: $errors" }
+          foreach ($name in @('Render-UsbExtension','Get-UsbReviewMedia')) {
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
+            if ($helper.Count -ne 1) { throw 'Missing review helper' }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          $template=Get-Content -LiteralPath 'native/windows/USB-ApoExtension.inf.template' -Raw
+          $id='USB\VID_1234&PID_5678&REV_0001&MI_00'
+          $inf=Render-UsbExtension $template $id '12/17/2026,0.6.5.0'
+          if (-not $inf.Contains($id) -or $inf.Contains('@EXACT_HARDWARE_ID@') -or $inf -match 'KSNODETYPE_ANY|KSNODETYPE_HEADSET|USB\\Class_|DisableProtectedAudioDG|HKLM|HKCR|DelReg') { throw 'Unsafe USB extension scope' }
+          $media=[pscustomobject]@{Inf='usbaudio2.inf';InstanceId='USB\VID_1234&PID_5678&MI_00\synthetic';HardwareIds=@($id);InfSection='test';DriverVersion='1.0'}
+          if ((Get-UsbReviewMedia $media $id) -ne $media.InstanceId) { throw 'Review identity mismatch' }
+          foreach ($bad in @('USB\Class_01','USB\VID_1234&PID_5678&MI_00','USB\VID_1234&PID_5678&REV_0001&MI_00,extra')) {
+            $failed=$false
+            try { $null=Render-UsbExtension $template $bad '12/17/2026,0.6.5.0' } catch { $failed=$true }
+            if (-not $failed) { throw 'Broad or injected ID accepted' }
+          }
+          $media.Inf='oem99.inf'
+          $failed=$false
+          try { $null=Get-UsbReviewMedia $media $id } catch { $failed=$true }
+          if (-not $failed) { throw 'Non-inbox driver accepted' }
+      - name: Verify unsigned CAB preparation with synthetic members
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('ljeq-cab-' + [guid]::NewGuid().ToString('N'))
+          $inputDir = Join-Path $root 'input'
+          New-Item -ItemType Directory -Path $inputDir -Force | Out-Null
+          try {
+            $names = @('LJEQ-ApoComponent.inf','LJEQ-ApoComponent.cat','ljeq_apo_com_trial.dll','ljeq_apo_com_trial.pdb')
+            $hashes = @{}
+            foreach ($name in $names) {
+              $file = Join-Path $inputDir $name
+              [IO.File]::WriteAllText($file,"Synthetic fixture: $name")
+              $hashes[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            }
+            $symbols = Join-Path $root 'ljeq_apo_com_trial.pdb'
+            Move-Item -LiteralPath (Join-Path $inputDir 'ljeq_apo_com_trial.pdb') -Destination $symbols
+            $argsForCab = @{
+              PackageDirectory=$inputDir;SymbolsFile=$symbols;OutputDirectory=(Join-Path $root 'output')
+              ExpectedInfSha256=$hashes[$names[0]];ExpectedCatalogSha256=$hashes[$names[1]]
+              ExpectedDllSha256=$hashes[$names[2]];ExpectedPdbSha256=$hashes[$names[3]]
+            }
+            & ./native/windows/prepare-apo-submission.ps1 @argsForCab
+            if (-not (Test-Path -LiteralPath (Join-Path $argsForCab.OutputDirectory 'STATUS.txt'))) { throw 'Missing CAB evidence' }
+            $tokens=$null; $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/prepare-apo-submission.ps1').Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw 'Invalid CAB preparation script' }
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-CabMemberPaths'},$false))
+            if ($helper.Count -ne 1) { throw 'Missing unique CAB path verifier' }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+            $cab=Join-Path $argsForCab.OutputDirectory 'LJEQ-APO-submission.cab'
+            Assert-CabMemberPaths $cab $names
+            $bytes=[IO.File]::ReadAllBytes($cab)
+            $nameStart=[BitConverter]::ToUInt32($bytes,16)+16
+            $bad=Join-Path $root 'bad.cab'
+            foreach ($variant in @('rooted','traversal','chained','count','truncated')) {
+              $changed=[byte[]]($bytes.Clone())
+              switch ($variant) {
+                'rooted' { $changed[$nameStart]=92 }
+                'traversal' { $changed[$nameStart]=46; $changed[$nameStart+1]=46; $changed[$nameStart+2]=92 }
+                'chained' { $changed[30]=$changed[30] -bor 1 }
+                'count' { $changed[28]=0; $changed[29]=0 }
+                'truncated' { $changed=[byte[]]($changed[0..20]) }
+              }
+              [IO.File]::WriteAllBytes($bad,$changed)
+              $rejected=$false
+              try { Assert-CabMemberPaths $bad $names } catch { $rejected=$true }
+              if (-not $rejected) { throw "Invalid CAB accepted: $variant" }
+            }
+            $paired = $argsForCab.Clone()
+            $paired.OutputDirectory = Join-Path $root 'paired'
+            $paired.UsbExtensionDirectory = (New-Item -ItemType Directory -Path (Join-Path $root 'usb')).FullName
+            $usbNames = @('LJEQ-UsbRenderExtension.inf','LJEQ-UsbRenderExtension.cat')
+            foreach ($name in $usbNames) {
+              $file = Join-Path $paired.UsbExtensionDirectory $name
+              [IO.File]::WriteAllText($file,"Synthetic fixture: $name")
+              $hashes[$name] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            }
+            $paired.ExpectedUsbInfSha256 = $hashes[$usbNames[0]]
+            $rejected=$false
+            try { & ./native/windows/prepare-apo-submission.ps1 @paired } catch { $rejected=$_.Exception.Message -like 'Paired review requires*' }
+            if (-not $rejected) { throw 'Incomplete USB pins accepted' }
+            $paired.ExpectedUsbCatalogSha256 = $hashes[$usbNames[1]]
+            & ./native/windows/prepare-apo-submission.ps1 @paired
+            $pairedCab = Join-Path $paired.OutputDirectory 'LJEQ-APO-submission.cab'
+            Assert-CabMemberPaths $pairedCab $names $usbNames
+            # Exercise private staging in isolation. No key, signing or certificate store.
+            $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'Preparar-APO-privado.ps1').Path,[ref]$tokens,[ref]$errors)
+            $copyHelper = @($scriptAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Copy-ReviewedUsbExtension'},$false))
+            if ($errors.Count -or $copyHelper.Count -ne 1) { throw 'Invalid USB copy helper' }
+            . ([scriptblock]::Create($copyHelper[0].Extent.Text))
+            $review = [pscustomobject]@{Directory=$paired.UsbExtensionDirectory;Inf=$paired.ExpectedUsbInfSha256;Catalog=$paired.ExpectedUsbCatalogSha256}
+            $privateCopy = Join-Path $root 'private-usb'
+            Copy-ReviewedUsbExtension $review $privateCopy
+            [IO.File]::AppendAllText((Join-Path $privateCopy $usbNames[1]),'isolated change')
+            foreach ($name in $usbNames) {
+              if ((Get-FileHash -LiteralPath (Join-Path $review.Directory $name) -Algorithm SHA256).Hash -ne $hashes[$name]) { throw 'USB original modified' }
+            }
+            foreach ($field in @('Inf','Catalog')) {
+              $badReview = $review.PSObject.Copy()
+              $badReview.$field = '0' * 64
+              $rejected = $false
+              try { Copy-ReviewedUsbExtension $badReview (Join-Path $root "wrong-$field") } catch { $rejected = $_.Exception.Message -like 'Cambio el archivo USB*' }
+              if (-not $rejected) { throw "USB copy accepted a stale $field" }
+            }
+            $rejected=$false
+            try { Assert-CabMemberPaths $pairedCab ($names + $usbNames) } catch { $rejected=$true }
+            if (-not $rejected) { throw 'Wrong USB folder accepted' }
+            $paired.OutputDirectory = Join-Path $root 'changed-usb'
+            [IO.File]::WriteAllText((Join-Path $paired.UsbExtensionDirectory $usbNames[1]),'changed catalog')
+            $rejected=$false
+            try { & ./native/windows/prepare-apo-submission.ps1 @paired } catch { $rejected=$_.Exception.Message -eq 'Submission source hash mismatch.' }
+            if (-not $rejected) { throw 'Changed USB catalog accepted' }
+            $argsForCab.OutputDirectory = Join-Path $root 'rejected'
+            [IO.File]::WriteAllText($symbols,'changed fixture')
+            $rejected = $false
+            try { & ./native/windows/prepare-apo-submission.ps1 @argsForCab } catch {
+              $rejected = $_.Exception.Message -eq 'Submission source hash mismatch.'
+            }
+            if (-not $rejected) { throw 'Changed PDB accepted' }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+      - name: Verify rollback baseline integrity with synthetic files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'native/windows/review-apo-rollback.ps1').Path,[ref]$tokens,[ref]$errors)
+          if ($errors.Count) { throw "Invalid rollback script: $errors" }
+          # Exercise nested FX traversal with in-memory keys only.
+          # Never run endpoint discovery or access the registry on the runner.
+          foreach ($name in @('Read-FxTreeNode','Get-FxTreeSnapshot')) {
+            $helper=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$false))
+            if ($helper.Count -ne 1) { throw 'Missing FX traversal helper' }
+            . ([scriptblock]::Create($helper[0].Extent.Text))
+          }
+          function New-FakeFxKey([hashtable]$Values,[hashtable]$Children) {
+            $key=[pscustomobject]@{Entries=$Values;Children=$Children}
+            $key | Add-Member ScriptMethod GetValueNames { @($this.Entries.Keys) }
+            $key | Add-Member ScriptMethod GetSubKeyNames { @($this.Children.Keys) }
+            $key | Add-Member ScriptMethod GetValueKind { param($name) $this.Entries[$name].Kind }
+            $key | Add-Member ScriptMethod GetValue { param($name,$fallback,$options) return ,($this.Entries[$name].Data) }
+            $key | Add-Member ScriptMethod OpenSubKey { param($name,$writable) if ($writable) { throw 'Write requested' }; $this.Children[$name] }
+            $key | Add-Member ScriptMethod Dispose {}
+            return $key
+          }
+          $empty=New-FakeFxKey @{} @{}
+          $leaf=New-FakeFxKey @{Gain=@{Kind='DWord';Data=7};Modes=@{Kind='MultiString';Data=[string[]]@('a','b')}} @{}
+          $root=New-FakeFxKey @{RootValue=@{Kind='String';Data='original'}} @{z=$empty;a=(New-FakeFxKey @{} @{nested=$leaf})}
+          $tree=Get-FxTreeSnapshot $root
+          if ($tree.Count -ne 4 -or ($tree.Path -join '|') -cne '|a|a\nested|z' -or $tree[3].Values.Count -ne 0 -or $tree[2].Values[0].Value -cne '7' -or ($tree[2].Values[1].Value -join ',') -cne 'a,b') { throw 'Nested FX evidence incomplete' }
+          $firstTree=$tree | ConvertTo-Json -Depth 8 -Compress
+          if ((Get-FxTreeSnapshot $root | ConvertTo-Json -Depth 8 -Compress) -cne $firstTree) { throw 'Unstable FX serialization' }
+          $leaf.Entries.Gain.Data=8
+          if ((Get-FxTreeSnapshot $root | ConvertTo-Json -Depth 8 -Compress) -ceq $firstTree) { throw 'Nested change not captured' }
+          $root.Children['missing']=$null
+          $failed=$false
+          try { $null=Get-FxTreeSnapshot $root } catch { $failed=$_.Exception.Message -like '*inaccessible*' }
+          if (-not $failed) { throw 'Inaccessible subkey accepted' }
+          $deep=$empty
+          for ($i=0;$i -lt 13;$i++) { $deep=New-FakeFxKey @{} @{child=$deep} }
+          $failed=$false
+          try { $null=Get-FxTreeSnapshot $deep } catch { $failed=$_.Exception.Message -like '*exceeds bound*' }
+          if (-not $failed) { throw 'Excessive FX depth accepted' }
+          # Exercise the hash helper and file comparison branch as before.
+          $hashAst = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-BaselineHash'},$false))
+          if ($hashAst.Count -ne 1) { throw 'Missing unique baseline hash helper' }
+          . ([scriptblock]::Create($hashAst[0].Extent.Text))
+          if ((Get-BaselineHash ([Text.Encoding]::UTF8.GetBytes('abc'))) -cne 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD') { throw 'SHA256 known vector failed' }
+          $branch = @($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -ceq '$PSCmdlet.ParameterSetName -eq ''Capture'''},$false))
+          if ($branch.Count -ne 1 -or $null -eq $branch[0].ElseClause) { throw 'Missing unique comparison branch' }
+          $body = $branch[0].ElseClause.Extent.Text
+          $compare = [scriptblock]::Create($body.Substring(1,$body.Length-2))
+          $limit = 4MB
+          $first = '{"synthetic":true}'
+          $CompareWith = Join-Path $env:RUNNER_TEMP ('ljeq-baseline-' + [guid]::NewGuid().ToString('N') + '.json')
+          $bytes = [Text.Encoding]::UTF8.GetBytes($first)
+          $ExpectedSha256 = Get-BaselineHash $bytes
+          function Assert-Rejected([string]$ExpectedMessage) {
+            $failure = $null
+            try { $null = & $compare } catch { $failure = $_.Exception.Message }
+            if ($failure -notlike "$ExpectedMessage*") { throw "Unexpected comparison result: $failure" }
+          }
+          try {
+            [IO.File]::WriteAllBytes($CompareWith,$bytes)
+            & $compare
+            $originalHash = $ExpectedSha256
+            $ExpectedSha256 = '0' * 64
+            Assert-Rejected 'Baseline SHA256 mismatch'
+            $ExpectedSha256 = $originalHash
+            [IO.File]::WriteAllBytes($CompareWith,[byte[]]@(1,2,3))
+            Assert-Rejected 'Baseline SHA256 mismatch'
+            $ExpectedSha256 = Get-BaselineHash ([byte[]]@(1,2,3))
+            Assert-Rejected 'Baseline differs'
+            [IO.File]::WriteAllBytes($CompareWith,[byte[]]@())
+            Assert-Rejected 'Invalid baseline file'
+            [IO.File]::WriteAllBytes($CompareWith,(New-Object byte[] ($limit+1)))
+            Assert-Rejected 'Invalid baseline file'
+          } finally {
+            if (Test-Path -LiteralPath $CompareWith) { Remove-Item -LiteralPath $CompareWith -Force }
+          }
+      - name: Verify read-only OEM backup planning
+        shell: pwsh
+        run: |
+          python native/windows/test_plan_oem_apo.py
+          if ($LASTEXITCODE -ne 0) { throw 'OEM backup planning regression' }
+      - name: Exercise 30 minutes of synthetic WASAPI bridge PCM offline
+        shell: pwsh
+        run: |
+          & apo-qa/Release/ljeq_cable_playback_test.exe --soak
+          if ($LASTEXITCODE -ne 0) { throw 'Cable PCM continuity regression' }
+      - name: Confirm no distributable EXE or package
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath apo-qa/Release/ljeq_editor_preview.exe) { throw 'Unexpected Studio executable' }
+          Write-Output 'No Studio EXE, installer, release or uploaded binary. Test executables are temporary on the runner.'

@@ -22,6 +22,13 @@ int main(){
     check(bridge.stats().missing_frames==64);check(bridge.push({},16,true));check(bridge.pull(output,16)==LJEQ_OK);
     check(!bridge.push({},1));check(bridge.pull({},1)==LJEQ_INVALID);
     WaveFormat invalid=out;invalid.rate=44100;StreamBridge<2> mismatch(e.get(),in,invalid);check(!mismatch.ready());
+    // Matching the two endpoints is insufficient if the engine has a
+    // different interleaved layout or was prepared for a different clock.
+    const WaveFormat mono{SampleType::ieee_float,48000,1,32,32,4};
+    auto wrong_channels=std::make_unique<StreamBridge<1>>(e.get(),mono,mono);
+    check(!wrong_channels->ready()&&!wrong_channels->push({},1,true)&&wrong_channels->pull(output,1)==LJEQ_INVALID);
+    auto wrong_rate=std::make_unique<StreamBridge<2,true>>(e.get(),invalid,invalid,960);
+    check(!wrong_rate->ready()&&!wrong_rate->push({},1,true)&&wrong_rate->pull(output,1)==LJEQ_INVALID);
     unsigned cases=0;for(unsigned bits:{16u,24u,32u})for(unsigned valid:{16u,24u,32u})if(valid<=bits){
         WaveFormat f{SampleType::pcm_integer,48000,2,static_cast<uint16_t>(bits),static_cast<uint16_t>(valid),static_cast<uint16_t>(2*bits/8)};
         float x[]={-1,.5f,1,0},y[4]{};uint8_t bytes[16]{};check(encode_wave_pcm(f,x,bytes,2)&&decode_wave_pcm(f,bytes,y,2));check(y[0]==-1&&y[1]==.5f&&std::abs(y[2]-1)<.00004&&y[3]==0);++cases;

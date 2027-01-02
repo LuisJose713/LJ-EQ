@@ -14,13 +14,13 @@ std::complex<double> shelf(CrossfeedPlan p,double fs,double hz){
 }
 int main(){
     unsigned checks=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("crossfeed");++checks;};
-    std::array<Band,16> bands{};for(auto& b:bands)b={1000,2,1};
+    std::array<Band,LJEQ_MAX_BANDS> bands{};for(auto& b:bands)b={1000,2,1};
     CrossfeedPlan p{99,99,99,99,99};
     check(!plan_crossfeed(std::span<const Band>(bands),1,p)&&p.slot==99);
     bands[3]={600,0,0};check(!plan_crossfeed(std::span<const Band>(bands),1,p)&&p.slot==99);
     bands[4]={700,0,1};bands[5]={1400,0,1};
-    check(plan_crossfeed(std::span<const Band>(bands),1,p)&&p.slot==4&&p.count==16);
-    for(unsigned n=5;n<16;++n)for(unsigned level=1;level<=3;++level){
+    check(plan_crossfeed(std::span<const Band>(bands),1,p)&&p.slot==4&&p.count==LJEQ_MAX_BANDS);
+    for(unsigned n=5;n<LJEQ_MAX_BANDS;++n)for(unsigned level=1;level<=3;++level){
         check(plan_crossfeed(std::span<const Band>(bands.data(),n),level,p)&&p.slot==n&&p.count==n+1&&p.gain_db==-3.*level);
     }
     for(unsigned bad:{0u,4u,~0u}){const auto before=p;check(!plan_crossfeed(std::span<const Band>(bands),bad,p)&&p.slot==before.slot&&p.gain_db==before.gain_db);}

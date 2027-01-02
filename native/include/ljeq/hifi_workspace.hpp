@@ -19,7 +19,8 @@ class Workspace {
     }
 public:
     Workspace(){for(unsigned i=0;i<6;++i)drafts[i]=defaults(static_cast<Mode>(i));}
-    enum class Field : unsigned { gain,hz,q,kind,enabled,preamp,bypass };
+    enum class Field : unsigned { gain,hz,q,kind,enabled,preamp,bypass,slope };
+    Config snapshot()const noexcept{return drafts[layout];}
     std::uint64_t selection_epoch()const noexcept{return epoch;}
     unsigned mode()const noexcept{return layout;}
     unsigned target()const noexcept{return role;}
@@ -34,7 +35,6 @@ public:
     }
     bool select_band(unsigned value)noexcept{if(value>=16)return false;if(band()!=value){selections[layout][role]=value;advance();}return true;}
     ljeq::Settings inspect()const noexcept{return curve();}
-    Config snapshot()const noexcept{return drafts[layout];}
     // Field-only edits merge into the latest selected curve. The selection
     // token invalidates delayed callbacks after navigation, reset or load.
     bool edit(std::uint64_t token,Field field,double value)noexcept{
@@ -44,6 +44,7 @@ public:
         case Field::gain:b.gain=value;break;
         case Field::hz:b.hz=value;break;
         case Field::q:b.q=value;break;
+        case Field::slope:if(b.kind==Kind::bell)return false;b.slope=value;break;
         case Field::kind:if(value!=0&&value!=1&&value!=2)return false;b.kind=static_cast<ljeq::Kind>(static_cast<unsigned>(value));break;
         case Field::enabled:if(value!=0&&value!=1)return false;b.enabled=value!=0;break;
         case Field::preamp:next.preamp=value;break;

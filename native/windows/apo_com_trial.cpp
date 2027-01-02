@@ -69,7 +69,7 @@ class Trial final:public IAudioProcessingObject,public IAudioProcessingObjectRT,
     unsigned processing_rate=0;
     bool peak_guard=false;
     double guard_ceiling=-1.,guard_release=100.;
-    std::array<ljeq_dynamic_band_v1,LJEQ_MAX_BANDS> dynamic_bands{};
+    std::array<ljeq_dynamic_band_v1,LJEQ_DYNAMIC_SLOTS> dynamic_bands{};
     // Only non-RT lifecycle and control callbacks take this mutex.
     std::mutex control_gate;
 public:
@@ -163,7 +163,7 @@ public:
     HRESULT STDMETHODCALLTYPE SetDynamicBand(UINT32 slot,const ljeq_dynamic_band_v1* band) override {
         std::lock_guard guard(control_gate);
         if(!initialized||system_host)return E_UNEXPECTED;
-        if(!band||slot>=LJEQ_MAX_BANDS)return E_INVALIDARG;
+        if(!band||slot>=LJEQ_DYNAMIC_SLOTS)return E_INVALIDARG;
         ljeq::DynamicEq::PreparedBand validated{};
         if(!ljeq::DynamicEq::prepare(locked?processing_rate:44100,slot,*band,validated))return E_INVALIDARG;
         if(locked){
@@ -220,42 +220,83 @@ public:
            !ljeq::windows::ApoAdapter::describe(out[0],b)||
            !ljeq::EffectHost::compatible(a,b))return E_INVALIDARG;
 
+        ljeq::wire::NativeProfile startup{};
         if(system_host){
             // Re-read at every quiescent lock. An unavailable, unprovisioned,
             // malformed or format-incompatible store must not prevent normal
             // playback. Missing profiles intentionally start flat.
             ljeq_settings_v1 flat{};if(ljeq_defaults(&flat,sizeof(flat))!=LJEQ_OK)return E_FAIL;
-            settings=second=flat;domain=0;startup_sequence=0;
+            settings=second=flat;domain=0;startup_sequence=0;dynamic_bands={};
             if(context.capx){
-                ljeq::wire::StereoMessage candidate{};
-                if(ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,a.format.rate,a.format.channels,candidate)==S_OK){
-                    settings=candidate.first;second=candidate.second;domain=candidate.domain;startup_sequence=candidate.sequence;
+                if(ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,a.format.rate,a.format.channels,startup)==S_OK){
+                    auto render=startup;render.prepare_render();
+                    settings=render.first;second=render.second;domain=render.domain;startup_sequence=startup.sequence;
                 }
             }
         }
-        const auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
+        // System host only: one bounded, non-RT retry with a neutral profile.
+        // A failed optional profile must not leave partially configured DSP
+        // state or advance its accepted revision. Never retry invalid host
+        // descriptors (already rejected above), or change the local COM trial.
+        const auto neutral_retry=[&]() -> HRESULT {
+            adapter.unlock();
+            ljeq_settings_v1 flat{};
+            const auto rc=ljeq_defaults(&flat,sizeof(flat));
+            if(rc!=LJEQ_OK)return result(rc);
+            settings=second=flat;domain=0;startup_sequence=0;startup={};dynamic_bands={};
+            return adapter.lock(ni,in,no,out,settings);
+        };
+        auto hr=domain?adapter.lock_split(ni,in,no,out,domain,settings,second):adapter.lock(ni,in,no,out,settings);
+        if(FAILED(hr)&&system_host&&startup_sequence)hr=neutral_retry();
         if(FAILED(hr))return hr;
-        // Advanced settings are latched at format lock. No change to delay
-        // or dynamic topology is attempted from a live property notification.
+        // Latency and legacy advanced settings are latched at format lock.
+        // New snapshots carry their own dynamic bank, never a delay change.
         ljeq::windows::AdvancedProfile advanced{};
         // A missing or corrupt static profile means a genuinely flat startup.
         // Do not activate stale advanced settings from an earlier profile.
         if(system_host&&context.capx&&startup_sequence){
             ljeq::windows::AdvancedProfile candidate{};
             if(ljeq::windows::startup_advanced(context.endpoint.Get(),context.endpoint_id,a.format.rate,candidate)==S_OK)advanced=candidate;
+            // CAPX stores static and advanced settings separately. Recheck
+            // the exact static snapshot after reading advanced settings;
+            // a concurrent edit or endpoint loss must not start a mixed
+            // configuration. This is best-effort, not an atomic snapshot.
+            ljeq::wire::NativeProfile current{};
+            ljeq::wire::NativeBytes expected{},actual{};
+            std::array<char16_t,ljeq::wire::endpoint_limit> key{};
+            if(context.endpoint_id.size()>key.size()){adapter.unlock();return E_INVALIDARG;}
+            std::copy(context.endpoint_id.begin(),context.endpoint_id.end(),key.begin());
+            const std::u16string_view id{key.data(),context.endpoint_id.size()};
+            const auto n=ljeq::wire::encode_native(id,startup,expected);
+            const auto status=ljeq::windows::startup_endpoint_profile(context.endpoint.Get(),context.endpoint_id,
+                a.format.rate,a.format.channels,current);
+            const auto size=status==S_OK?ljeq::wire::encode_native(id,current,actual):0;
+            if(!n||size!=n||!std::equal(expected.begin(),expected.begin()+n,actual.begin())){
+                advanced={};
+                hr=neutral_retry();
+                if(FAILED(hr))return hr;
+            }
         }
-        if(system_host?advanced.peak_guard:peak_guard){
-            const auto rc=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
+        // Keep the original bytes for the ownership recheck above.
+        startup.prepare_render();
+        int32_t advanced_status=LJEQ_OK;
+        if(system_host?advanced.peak_guard:peak_guard)
+            advanced_status=adapter.configure_peak_guard(system_host?advanced.ceiling:guard_ceiling,system_host?advanced.release:guard_release);
+        if(system_host)dynamic_bands=advanced.bands;
+        const auto& configured_bands=startup.dynamic?*startup.dynamic:dynamic_bands;
+        for(unsigned i=0;advanced_status==LJEQ_OK&&i<configured_bands.size();++i)if(configured_bands[i].struct_size)
+            advanced_status=adapter.configure_dynamic(i,configured_bands[i]);
+        if(advanced_status!=LJEQ_OK){
+            if(!system_host){adapter.unlock();return result(advanced_status);}
+            // Discard all partially applied advanced effects, including
+            // latency-changing protection, before reporting a successful lock.
+            hr=neutral_retry();
+            if(FAILED(hr))return hr;
+        }
+        if(system_host){
+            const auto rc=adapter.bind_native(startup_sequence,startup.room);
             if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
-        }
-        const auto& configured_bands=system_host?advanced.bands:dynamic_bands;
-        for(unsigned i=0;i<configured_bands.size();++i)if(configured_bands[i].struct_size){
-            const auto rc=adapter.configure_dynamic(i,configured_bands[i]);
-            if(rc!=LJEQ_OK){adapter.unlock();return result(rc);}
-        }
-        if(system_host&&adapter.enable_latest_control()!=LJEQ_OK){adapter.unlock();return E_FAIL;}
-        const auto sequence=system_host?startup_sequence:control.accepted_sequence();
-        if(sequence){
+        }else if(const auto sequence=control.accepted_sequence()){
             const auto tagged=domain?adapter.submit_split(domain,settings,second,sequence):adapter.submit(settings,sequence);
             if(tagged!=LJEQ_OK){adapter.unlock();return result(tagged);}
         }
@@ -308,27 +349,50 @@ public:
         *out=d;*count=1;return S_OK;
     }
     void STDMETHODCALLTYPE HandleNotification(APO_NOTIFICATION* notification) override {
-        if(!ljeq::windows::profile_notification(notification))return;
+        const bool preview=ljeq::windows::preview_notification(notification);
+        if(!preview&&!ljeq::windows::profile_notification(notification))return;
         std::lock_guard guard(control_gate);
         if(!system_host||!locked||!context.capx||context.discovery_only)return;
         const auto& p=notification->audioSystemEffectsPropertyChange;
         LPWSTR raw=nullptr;
         const auto hr=p.endpoint->GetId(&raw);
         struct FreeId{LPWSTR p;~FreeId(){CoTaskMemFree(p);}} free_id{raw};
-        if(FAILED(hr)||!raw||CompareStringOrdinal(raw,-1,context.endpoint_id.c_str(),-1,TRUE)!=CSTR_EQUAL)return;
+        // A partial COM result or stale/inactive device must not admit a
+        // live update. Match the same canonical ID used by the CAPX packet.
+        if(hr!=S_OK||!raw||context.endpoint_id!=raw)return;
+        DWORD state=0;
+        if(p.endpoint->GetState(&state)!=S_OK||state!=DEVICE_STATE_ACTIVE)return;
+        Microsoft::WRL::ComPtr<IMMEndpoint> direction;
+        if(p.endpoint->QueryInterface(IID_PPV_ARGS(direction.GetAddressOf()))!=S_OK||!direction)return;
+        EDataFlow flow=eAll;
+        if(direction->GetDataFlow(&flow)!=S_OK||flow!=eRender)return;
         const auto size=context.endpoint_id.size();
         if(!size||size>ljeq::wire::endpoint_limit)return;
         std::array<char16_t,ljeq::wire::endpoint_limit> id{};
         for(std::size_t i=0;i<size;++i)id[i]=static_cast<char16_t>(context.endpoint_id[i]);
-        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](const ljeq::wire::StereoMessage& candidate){
-            const auto rc=candidate.domain?adapter.submit_split(candidate.domain,candidate.first,candidate.second,candidate.sequence):
-                adapter.submit(candidate.first,candidate.sequence);
+        if(preview){
+            ljeq::wire::PreviewRequest temp{};
+            if(ljeq::windows::read_preview_property(p.propertyStore,{id.data(),size},temp)!=S_OK||
+               temp.sequence!=startup_sequence||temp.rate!=processing_rate||temp.channels!=channels)return;
+            switch(temp.action){
+                case ljeq::wire::PreviewAction::solo:(void)adapter.solo_native(temp.slot,temp.sequence);break;
+                case ljeq::wire::PreviewAction::delta:(void)adapter.monitor_native(temp.sequence,true,temp.slot);break;
+                case ljeq::wire::PreviewAction::match:(void)adapter.monitor_native(temp.sequence,false,temp.slot);break;
+                case ljeq::wire::PreviewAction::tone:(void)adapter.preview_native(&temp.curve,temp.sequence);break;
+                case ljeq::wire::PreviewAction::cancel:(void)adapter.preview_native(nullptr,temp.sequence);break;
+            }
+            return;
+        }
+        (void)ljeq::windows::refresh_profile(p.propertyStore,{id.data(),size},processing_rate,channels,startup_sequence,[&](ljeq::wire::NativeProfile candidate){
+            candidate.prepare_render();
+            const auto& bands=candidate.dynamic?*candidate.dynamic:dynamic_bands;
+            const auto rc=adapter.submit_native(candidate.domain,candidate.first,candidate.second,bands,candidate.sequence,candidate.room);
             if(rc==LJEQ_OK){settings=candidate.first;second=candidate.second;domain=candidate.domain;}
             return rc;
         });
     }
     void STDMETHODCALLTYPE APOProcess(UINT32 ni,APO_CONNECTION_PROPERTY** in,UINT32 no,APO_CONNECTION_PROPERTY** out) override {
-        // Adapter returns invalid/zero output for an unlocked host with valid v1 descriptors.
+        // Adapter returns invalid/zero output for an unlocked host with recognized connection properties.
         const ScopedRealtimeFloatMode float_mode;
         adapter.process(ni,in,no,out);
     }

@@ -12,6 +12,15 @@ int main(){
     candidate=original;candidate.alive=false;check(!ContinuousRecovery::accepts(original,candidate));
     candidate=original;candidate.rate=0;check(!ContinuousRecovery::accepts(original,candidate));
     ContinuousRecovery p;
+    check(!p.matches_output(original)&&!p.bind_output(candidate));
+    check(p.bind_output(original)&&p.matches_output(original));
+    // An output change during the first unmuted check must not transfer
+    // consent to a different device, even if HAL reuses the same numeric ID.
+    candidate=original;candidate.uid="new-device";
+    check(!p.bind_output(candidate)&&!p.matches_output(candidate));
+    candidate=original;candidate.id=8;candidate.stream=9;candidate.rate=96000;
+    check(p.matches_output(candidate)&&p.bind_output(candidate));
+    check(!original.matches(candidate)); // fresh preflight still required
     check(!p.begin(false,TapFault::output_changed,true,false));
     check(!p.begin(true,TapFault::output_changed,false,false));
     check(!p.begin(true,TapFault::output_changed,true,true));

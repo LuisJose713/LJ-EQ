@@ -48,6 +48,10 @@ int ljstudio_vocal_intensity(LJStudio*,uint32_t mode,uint32_t selected,uint32_t 
 // Prepare a reversible crossfeed profile from linked stereo; never starts audio.
 int ljstudio_crossfeed(LJStudio*,uint32_t level,uint32_t selected,uint32_t* side_selected);
 uint32_t ljstudio_count(const LJStudio*);
+uint32_t ljstudio_profile_capacity(void);
+int ljstudio_resize(LJStudio*,uint32_t count);
+int ljstudio_locked(const LJStudio*,uint32_t index);
+int ljstudio_set_locked(LJStudio*,uint32_t index,uint32_t locked);
 uint32_t ljstudio_selected(const LJStudio*);
 int ljstudio_select_band(LJStudio*,uint32_t index);
 // UI dial kinds: 0 frequency, 1 gain, 2 Q, 3 shelf slope.

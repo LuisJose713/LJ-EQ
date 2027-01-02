@@ -298,7 +298,7 @@ OutputIdentity inspect_output(unsigned channels=2){
     return result.valid()?result:OutputIdentity{};
     }
 }
-int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* verified_output=nullptr,LiveControl* control=nullptr,const OutputIdentity* recovery_anchor=nullptr){
+int run(unsigned attempt,bool output_check,bool audible,OutputIdentity* verified_output,LiveControl* control,ljeq::macos::ContinuousRecovery& recovery){
     const auto stopping=[&]{return control&&(control->stop.load()||shutdown_requested.load());};
     if(stopping())return 3;
     Route route;
@@ -319,7 +319,7 @@ int run(unsigned attempt,bool output_check,bool audible=false,OutputIdentity* ve
             if(control)control->failure.store(3);
             std::cerr<<"Output changed after silent preflight; audible test cancelled.\n";return 1;
         }
-        if(recovery_anchor&&!ljeq::macos::ContinuousRecovery::accepts(*recovery_anchor,identity)){if(control)control->failure.store(3);return 1;}
+        if(!recovery.bind_output(identity)){if(control)control->failure.store(3);return 1;}
         outputUID=[NSString stringWithUTF8String:identity.uid.c_str()];
         if(!outputUID)return 1;
     }else if(audible)return 1;
@@ -719,7 +719,7 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
             @autoreleasepool {
                 int result=1;
                 try{
-                    OutputIdentity verified{},anchor{};
+                    OutputIdentity verified{};
                     ljeq::macos::ContinuousRecovery recovery;
                     const auto stopping=[&]{return control->stop.load()||shutdown_requested.load();};
                     if(@available(macOS 14.2,*)){
@@ -727,14 +727,13 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
                             // A fresh preflight is required for every generation.
                             for(unsigned attempt=1;attempt<=3;++attempt){
                                 control->failure.store(0);
-                                result=run(attempt,true,false,&verified,control.get(),anchor.valid()?&anchor:nullptr);
+                                result=run(attempt,true,false,&verified,control.get(),recovery);
                                 if(result!=2||stopping())break;
                                 for(unsigned wait=0;wait<10*attempt&&!stopping();++wait)
                                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                             }
                             if(result==0&&!stopping()){
-                                if(!anchor.valid())anchor=verified;
-                                result=run(1,true,true,&verified,control.get(),&anchor);
+                                result=run(1,true,true,&verified,control.get(),recovery);
                             }
                             if(stopping()){result=ljeq::macos::stopped_route_result(result);break;}
                             if(result!=4||!recovery.begin(control->reconnect_same_device,ljeq::macos::TapFault::output_changed,!route_poisoned.load(),stopping())){if(result==4)result=1;break;}
@@ -746,7 +745,7 @@ static LJRoute* start_route(const char* bytes,uint32_t size,uint32_t seconds,uin
                             using Clock=std::chrono::steady_clock;
                             const auto deadline=Clock::now()+std::chrono::milliseconds(ljeq::macos::ContinuousRecovery::wait_ms);
                             while(!stopping()&&Clock::now()<deadline){
-                                if(ljeq::macos::ContinuousRecovery::accepts(anchor,inspect_output())){found=true;break;}
+                                if(recovery.matches_output(inspect_output())){found=true;break;}
                                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                             }
                             if(stopping()){result=3;break;}
@@ -987,9 +986,10 @@ int main(int argc,char** argv){
         if(@available(macOS 14.2,*)){
             try{
                 OutputIdentity verified{};
+                ljeq::macos::ContinuousRecovery recovery;
                 for(unsigned attempt=1;attempt<=3;++attempt){
-                    const auto result=run(attempt,output_check,false,&verified);
-                    if(result==0&&audible)return run(1,true,true,&verified);
+                    const auto result=run(attempt,output_check,false,&verified,nullptr,recovery);
+                    if(result==0&&audible)return run(1,true,true,&verified,nullptr,recovery);
                     if(result!=2)return result;
                     std::cerr<<"Rebuilding private tap after recoverable fault, attempt "<<attempt+1<<" of 3.\n";
                     std::this_thread::sleep_for(std::chrono::milliseconds(500u<<attempt));

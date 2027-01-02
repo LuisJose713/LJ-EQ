@@ -97,7 +97,47 @@ static void check_session_and_preamp(){
     check(ljstudio_reset(s)&&ljstudio_auto_preamp(s,48000,&result)&&!result.limited&&result.preamp_db==-1);
     check(!ljstudio_auto_preamp(s,48000,nullptr)&&!ljstudio_auto_preamp(s,384000,&result));
 }
+static void check_extended_editor(){
+    std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> editor(ljstudio_create(),ljstudio_destroy);
+    auto* s=editor.get();
+    check(s&&ljstudio_count(s)==16&&ljstudio_profile_capacity()==16384);
+    check(!ljstudio_resize(s,11)&&!ljstudio_resize(s,32)&&!ljstudio_can_undo(s));
+    check(ljstudio_resize(s,12)&&ljstudio_count(s)==12);
+    LJDynamicBand dynamics{};
+    check(ljstudio_dynamic_get(s,15,&dynamics)&&!ljstudio_dynamic_get(s,16,&dynamics));
+    dynamics.enabled=1;
+    check(ljstudio_dynamic_set(s,15,dynamics));
+    check(ljstudio_resize(s,31)&&ljstudio_count(s)==31);
+    LJBand b{};
+    check(ljstudio_get(s,30,&b)&&b.hz==20000&&!ljstudio_get(s,31,&b));
+    b.kind=7;b.q=.707;b.gain=0;
+    check(ljstudio_set(s,30,b)&&ljstudio_select_band(s,30));
+    check(ljstudio_set_locked(s,30,1)&&ljstudio_locked(s,30));
+    check(!ljstudio_set_locked(s,31,1)&&!ljstudio_set_locked(s,30,2)&&!ljstudio_set(s,30,b));
+    check(ljstudio_preset(s,0,1)&&ljstudio_get(s,30,&b)&&b.kind==7&&b.hz==20000);
+    check(ljstudio_set_domain(s,1)&&ljstudio_select_domain(s,1)&&ljstudio_locked(s,30));
+    check(ljstudio_set_locked(s,30,0)&&ljstudio_set_preamp(s,-8));
+    check(ljstudio_select_domain(s,0)&&ljstudio_locked(s,30));
+    check(ljstudio_resize(s,20)&&ljstudio_count(s)==20&&ljstudio_locked(s,ljstudio_selected(s)));
+    check(ljstudio_get(s,ljstudio_selected(s),&b)&&b.kind==7&&b.hz==20000);
+    check(ljstudio_select_domain(s,1)&&ljstudio_count(s)==20&&!ljstudio_locked(s,19));
+    check(ljstudio_undo(s)&&ljstudio_count(s)==31&&ljstudio_selected(s)==30&&ljstudio_locked(s,30));
+    check(ljstudio_redo(s)&&ljstudio_count(s)==20);
+    std::array<char,16384> bytes{};
+    const auto n=ljstudio_export(s,bytes.data(),bytes.size());
+    check(n&&ljstudio_reset(s)&&ljstudio_import(s,bytes.data(),n)&&ljstudio_count(s)==20);
+    check(ljstudio_dynamic_get(s,15,&dynamics)&&dynamics.enabled);
+    check(ljstudio_select_domain(s,0)&&ljstudio_locked(s,ljstudio_selected(s)));
+    check(ljstudio_set_domain(s,0)&&ljstudio_export(s,bytes.data(),bytes.size()));
+    check(ljstudio_resize(s,24)&&ljstudio_count(s)==24);
+    check(ljstudio_reset(s)&&ljstudio_resize(s,31));
+    for(unsigned i=0;i<31;++i)check(ljstudio_set_locked(s,i,1));
+    ljstudio_clear_history(s);
+    check(!ljstudio_resize(s,12)&&ljstudio_count(s)==31&&!ljstudio_can_undo(s));
+    check(ljstudio_locked(s,30)&&!ljstudio_vocal_preset(s,1,2));
+}
 int main(){
+    check_extended_editor();
     check_session_and_preamp();
     check_graph_editing();
     std::unique_ptr<LJStudio,decltype(&ljstudio_destroy)> a(ljstudio_create(),ljstudio_destroy),b(ljstudio_create(),ljstudio_destroy);
@@ -186,6 +226,9 @@ int main(){
     check(ljhifi_edit(hifi.get(),token,0,-5)&&ljhifi_edit(hifi.get(),token,1,100)&&ljhifi_edit(hifi.get(),token,2,2));
     check(ljhifi_edit(hifi.get(),token,5,-4)&&ljhifi_edit(hifi.get(),token,6,1));
     check(ljhifi_get(hifi.get(),0,&got)&&got.gain==-5&&got.hz==100&&got.q==2);
+    check(ljhifi_edit(hifi.get(),token,3,0)&&ljhifi_edit(hifi.get(),token,7,.42));
+    check(ljhifi_get(hifi.get(),0,&got)&&got.slope==.42&&!ljhifi_edit(hifi.get(),token,7,0));
+    check(ljhifi_edit(hifi.get(),token,3,1)&&!ljhifi_edit(hifi.get(),token,7,.7));
     check(ljhifi_select_role(hifi.get(),0)&&ljhifi_preamp(hifi.get())==0&&!ljhifi_bypass(hifi.get()));
     check(ljhifi_select_role(hifi.get(),5)&&!ljhifi_edit(hifi.get(),token,0,3));
     check(ljhifi_preamp(hifi.get())==-4&&ljhifi_bypass(hifi.get()));

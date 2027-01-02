@@ -1,73 +1,194 @@
 LJ-EQ Studio para Windows x64
 La versión exacta aparece en Studio y en el nombre del paquete.
 
-Extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja ljeq_native.dll en
-la misma carpeta. Los perfiles están en %LOCALAPPDATA%\LJ-EQ\Profiles.
+Uso personal en todos tus PC propios, sin cuentas, activación ni caducidad.
+Consulta USO-PERSONAL.md. Cada PC conserva su configuración local.
+Al probar un preset nuevo, baja primero el volumen de escucha. El preamp
+se calcula con la curva combinada y algunos presets pueden sonar más fuertes.
+
+Instalación permanente (Windows x64)
+Desde el repositorio, ejecuta Crear-native-installer.cmd con Visual Studio,
+CMake y SDK de Windows. Si falta NSIS, el script lo instala con WinGet y
+localiza makensis sin reabrir la consola. Puede requerir Internet y UAC.
+NSIS no es necesario para ejecutar Studio. Usa Archivo > Salir de LJ-EQ antes de ejecutar el Setup generado
+en native-packages. Acepta UAC y conserva la ruta predeterminada:
+C:\Program Files\LJ-EQ Studio. Abre LJ-EQ Studio desde Inicio.
+Windows registra la aplicación y su desinstalador en Aplicaciones instaladas.
+El acceso directo al escritorio es opcional. El Setup local no está firmado.
+Setup incluye solo Studio, el DSP de LJ-EQ y la documentación.
+Para escuchar los cambios, la salida debe tener un efecto compatible.
+El modo normal abre Setup aunque falte el APO o esté desconectada la salida.
+La comprobación de audio es informativa. Studio detecta las salidas al abrirse.
+Studio no registra su APO propio ni reemplaza motores existentes automáticamente.
+
+Modo portátil: extrae todo el ZIP y abre ljeq_editor_preview.exe. Deja
+ljeq_native.dll en la misma carpeta. Los perfiles de ambos modos están
+en %LOCALAPPDATA%\LJ-EQ\Profiles y no se borran al desinstalar Studio.
+Para abrir Studio al iniciar sesión, activa Configuración > Iniciar con
+Windows · minimizado.
+
+Cerrar la ventana sin detener el audio
+
+La X y Alt+F4 dejan Studio en segundo plano. El monitor y
+la sesión nativa siguen activos. Abre la
+ventana desde el icono junto al reloj o el acceso directo. Si Windows
+no puede mostrar el icono, Studio permanece en la barra de tareas.
+
+Para cerrar el proceso usa Archivo > Salir de LJ-EQ o el menú del icono.
+Antes de cerrar una versión antigua, selecciona la salida física en
+Windows a volumen bajo y revisa la salida de tus aplicaciones. Esta
+versión no redirige la señal desde dispositivos virtuales.
 
 Escuchar por la salida predeterminada de Windows
 
 1. Selecciona tus audífonos, altavoces o DAC como salida de Windows. Abre
-   Studio y reproduce música. El nombre de la salida aparece abajo. Si la
-   cambias, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
+   Studio y reproduce música. El nombre de la salida aparece junto a los
+   controles de audio. La barra inferior muestra batería, CPU y RAM. Consulta
+   Audio > Estado del audio y edición para los mensajes detallados. Si cambias
+   la salida, Studio sigue el dispositivo nuevo. Los medidores leen la mezcla
    compartida mono o estéreo entre 44,1 y 192 kHz.
-2. Para oír el ecualizador en esa misma salida, si aún no tienes el motor,
-   abre Audio y configura el motor externo Equalizer APO. En el Selector de dispositivos de Equalizer APO
-   selecciona la salida física que utilizas y sigue las indicaciones de
-   reinicio. En Windows, activa las mejoras de audio para esa salida.
-3. Studio intenta vincular el motor automáticamente. Agrega una
-   referencia a LJ-EQ-Studio.txt en la configuración existente. Si aparece
-   un error de escritura, revisa el permiso para modificar la carpeta config
-   de Equalizer APO. Habilita también en el Selector cualquier otra salida
-   a la que quieras cambiar mientras escuchas.
-   Si el estado indica APO no registrado, solo pre-mix o mejoras desactivadas,
-   pulsa Configurar motor para abrir directamente el Selector de dispositivos.
-   El medidor puede no estar disponible en algunos formatos; esto no impide
-   por sí solo que Equalizer APO procese las bandas.
-4. En TIDAL selecciona la salida del sistema y desactiva el modo exclusivo.
-   Mueve una banda mientras suena la música. Studio envía filtros paramétricos independientes,
-   el preamplificador y los controles estéreo durante el arrastre. «Solo
-   medición» significa que los medidores están activos y falta vincular el EQ.
+2. Si Equalizer APO ya está instalado y activo en la salida, Studio
+   recupera el vínculo anterior. Si aparece Falta vincular, usa
+   Audio > Ruta de audio > Vincular. Se conserva el archivo original
+   de configuración en una copia antes de añadir la referencia a LJ-EQ.
+   Curva enviada indica que Studio verificó el perfil en disco. Comprueba
+   la diferencia al bajar el preamplificador 12 dB y luego restáuralo.
+   Este respaldo aplica la curva estática con margen para los realces.
+   El limitador, la dinámica y el espacio requieren el motor propio.
+   La prueba nativa solo se habilita al confirmar una salida aislada.
+3. La prueba de señal procesa PCM en memoria y no envía audio al equipo.
+4. Con la prueba del APO propio activa, EQ enlazado y acceso temporal
+   de Windows, Solo aísla una banda durante cinco segundos de audio.
+   Pulsa Volver para cancelar. Bass Boost y Fidelidad usan el mismo
+   canal temporal para escuchar los ajustes antes de guardarlos.
+5. En estéreo, Audio > Espacio para audífonos ofrece Estudio, Amplio y
+   Sala. Apagado conserva la señal sin reflexiones. La mezcla se guarda
+   junto con la curva del dispositivo y queda suspendida en bypass.
+   El efecto parte de dos canales. La entrada 5.1 sigue pendiente.
 
-Ruta con VB-CABLE y el motor nativo de Studio
+Graves adaptativos
 
-1. En Ruta de audio elige CABLE Output como entrada y tus audífonos como
-   salida. Ambos deben tener la misma frecuencia y el mismo número de canales.
-   Si necesitas un punto de partida, usa estéreo a 48 000 Hz.
-2. Desactiva «Escuchar este dispositivo» en CABLE Output. Baja el volumen
-   físico, pulsa Iniciar con cable y elige CABLE Input como salida de Windows.
-3. Esta ruta usa el limitador del motor de Studio. Al detenerla, vuelve a
-   seleccionar tus audífonos como salida de Windows. Al usar la ruta directa,
-   los filtros se ejecutan en Equalizer APO.
+En Audio > Graves adaptativos elige Suave, Equilibrado o Firme. Empieza
+con Equilibrado. Los dos detectores enlazados en estéreo actúan a 42 y
+85 Hz cuando el grave se mantiene fuerte. Conservan la curva y el preamp.
+El ajuste inicial es Desactivado. Para quitarlo vuelve a elegir Desactivado.
+El bypass de los filtros estáticos deja la dinámica activa.
+En la prueba nativa, Audio > Bypass de efectos omite la EQ, el preamplificador,
+la dinámica, el balance, la anchura y el espacio de ambos canales. Conserva
+la protección de picos y su latencia. Verifica el estado guardado en Audio >
+Estado del audio y edición. Desmarca la opción para recuperar los efectos.
+
+La prueba PCM y el APO propio procesan los ajustes de dinámica.
+El modo usa las bandas dinámicas 11 y 12. Si tienes ajustes propios en
+ellas, se conservan. Si editas una de estas dos bandas manualmente, la
+pareja pasa a ser personalizada y se controla desde Configuración > EQ
+dinámica. Puedes deshacer el cambio con el historial.
 
 Motor propio (laboratorio)
 
 El diagnóstico nativo es de solo lectura. Guardar un borrador de efectos
 avanzados no modifica el audio de Windows. El APO propio no se instala con
 el EXE de Studio; requiere paquete firmado, integración OEM y pruebas reales.
-No desactives el motor externo que ya funciona ni las protecciones de Windows.
+Conserva la versión anterior y las protecciones de Windows.
+
+Distribución de altavoces en Hi-Fi
+
+Cada configuración 2.0, 2.1, 2.2, 4.0, 4.1 o 4.2 mantiene su propio perfil.
+Selecciona Master o el altavoz para editar su curva. Cambiar entre perfiles
+de Hi-Fi conserva la ecualización estéreo de Windows. La vista calcula la
+respuesta a 48 kHz y guarda borradores locales sin abrir salidas físicas.
+
+Escenas de escucha
+
+En Audio > Escenas de escucha elige Hip-hop profundo, Cine y diálogos,
+Voz cercana o Escena amplia y una intensidad (Suave, Media o Intensa).
+También están al final del selector de perfiles. Cada escena sustituye la
+curva estática y permite editar el centro (Mid) y los laterales (Side).
+Escena amplia concentra la ampliación en medios y agudos. Usa una señal
+estéreo. Una grabación mono no adquiere canales adicionales.
+
+Se calcula un preamp común para los dos canales con 1 dB de margen
+estimado y se conserva una atenuación previa mayor. Cambiar de intensidad
+reconstruye los filtros. Puedes guardar el resultado como perfil o deshacer
+cada cambio desde Herramientas. Para aplicarlo, usa EQ enlazado o M/S,
+balance centrado, amplitud al 100 %, sin bypass ni dinámica activa.
 
 Edición y actualizaciones
 
-Los puntos del gráfico permiten cambiar frecuencia y ganancia con el ratón.
-También puedes escribir los valores mientras suena el audio. Deshacer,
-Rehacer y Comparar A/B están sobre las bandas. Studio guarda la última curva
-para la próxima sesión. Prueba señal genera una señal interna para los medidores.
+Pasa el cursor por la línea entre dos puntos para ver la frecuencia y la
+ganancia conjunta del EQ y el preamplificador debajo de la gráfica. Esta
+lectura muestra la respuesta de los filtros. El nivel de la música aparece
+en los medidores. La vista de solo curva y puntos conserva su diseño limpio.
 
-Studio comprueba al abrirse y cada seis horas si hay una versión nueva con
-un ZIP disponible. Pulsa Nueva versión para leer los cambios y descargarla.
-Cierra Studio y extrae la nueva versión completa antes de abrirla. Para
-comprobarlo en cualquier momento, usa el botón inferior o el menú del título.
+Si al realzar una banda baja el volumen general, abre Herramientas >
+LJ Intelligence · Analizar perfil. El informe muestra qué bandas aportan
+más al realce combinado en su frecuencia máxima y cuánta atenuación añade
+la protección. El preamp efectivo incluye esa atenuación. La curva mantiene
+los ajustes del editor. La estimación no mide el volumen en tus audífonos.
 
-Equalizer APO: https://sourceforge.net/projects/equalizerapo/
-VB-CABLE: https://vb-audio.com/Cable/
+Guarda la referencia A, edita B y abre Herramientas > A/B · Estimar
+compensación de nivel. El informe compara las dos curvas con y sin la
+protección automática del motor nativo.
+Estima la energía con ruido rosa entre 20 Hz y 20 kHz. La diferencia real
+depende de la música. Solo sugiere bajar el perfil de mayor nivel cuando
+el preamp lo permite. La comparación no cambia los ajustes.
+
+Al arrastrar un punto verás su frecuencia y ganancia junto al cursor.
+En todas las vistas, arrastra hacia arriba o abajo para cambiar la ganancia.
+El movimiento lateral se ignora. Para afinar la frecuencia sin cambiar la
+ganancia, mantén Ctrl al iniciar el arrastre y mueve el punto a los lados.
+Puedes moverlo hasta un semitono por gesto. El punto se detiene antes de
+la banda vecina. Las flechas izquierda y derecha respetan esa separación.
+Para cambios mayores usa el campo de frecuencia o la perilla del inspector.
+Haz doble clic en un punto para devolver su ganancia a 0 dB.
+
+En la consola amplia, arrastra las perillas verticalmente. Si empiezas con
+Mayús, el ajuste es más fino hasta soltar el ratón. También puedes escribir
+los valores mientras suena el audio. Cada arrastre se deshace en un paso
+desde Herramientas. Studio guarda la última curva para la próxima sesión.
+Prueba señal genera una señal interna para los medidores.
+
+En equipos nuevos la búsqueda de versiones es manual. Puedes iniciarla con
+el botón inferior o desde el menú. Si activas las consultas automáticas en
+Configuración, se hacen al abrir Studio y cada seis horas. Se respeta la
+preferencia guardada. La descarga se abre en el navegador con tu aprobación.
+Comprueba el SHA-256 con una fuente de confianza y la firma si corresponde.
+Si no puedes verificar el paquete, conserva la versión anterior. Antes de
+cambiar de versión, guarda una copia de tus perfiles y del paquete anterior,
+usa Archivo > Salir de LJ-EQ y extrae cada ZIP en una carpeta nueva.
+
 Proyecto: https://github.com/LuisJose713/LJ-EQ
 
 Ganancia por banda: -24 a +24 dB; escala de respuesta: +/-36 dB.
 Las ganancias positivas se acumulan. Baja Preamp y el volumen de escucha
-antes de usar realces extremos. La ruta APO externa no comparte el limitador
-interno de LJ-EQ; verifica que no se produzca saturacion.
+antes de usar realces extremos. Comprueba el nivel al cambiar la curva.
 
 Auto Preamp calcula el pico estimado de la respuesta combinada y ajusta
 el preamp con 1 dB de margen. Es una accion manual de un clic, no un limitador
 ni una compensacion continua; vuelve a pulsarla tras editar las bandas.
 Si -24 dB no bastan, muestra una advertencia y reduce los realces.
+
+Volumen por aplicación
+En Audio > Volumen por aplicación, cada fila controla las sesiones activas de
+una aplicación en una salida. Puedes ajustar de 0 a 100 % o silenciar sin
+perder el nivel. Los cambios se aplican inmediatamente en Windows. Cerrar el
+panel conserva los niveles y detiene la búsqueda de sesiones.
+
+El panel incluye las salidas activas. La propia salida de LJ-EQ se
+omite para evitar silenciar la mezcla completa. Si varias sesiones de una
+aplicación tienen niveles diferentes, se indica «Varios». Mover el control
+las ajusta al mismo porcentaje. El modo exclusivo queda fuera del mezclador
+de sesiones de Windows.
+
+Escucha de graves y fidelidad
+En Audio > Bass Boost y fidelidad, ajusta los porcentajes sobre la curva
+estéreo enlazada. Aplicar guarda los cambios en un paso que puedes deshacer.
+En la prueba nativa, si Windows permite editar el almacén CAPX volátil,
+cada cambio solicita cinco segundos de escucha. Original permite comparar.
+Cancelar pide restaurar la curva guardada. Si se pierde la comunicación,
+el motor vuelve a ella al terminar los cinco segundos de audio.
+
+Al reiniciar, Studio recupera los porcentajes desde los datos auxiliares
+.tone de la sesión si reproducen exactamente la curva guardada. Los perfiles
+exportados conservan los filtros. Si editas manualmente la curva o el
+preamplificador, esa curva pasa a ser la nueva base para proteger tus ajustes.

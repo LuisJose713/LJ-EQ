@@ -4,6 +4,13 @@
 using namespace ljeq;
 void check(bool ok){if(!ok)throw std::runtime_error("watchdog regression");}
 int main(){
+    StreamEventOrder order;
+    for(unsigned i=0;i<1000;++i){check(order.first()==i%2&&order.second()==1-i%2);check(order.service(0)==i%2);}
+    check(order.service(1)==1&&order.first()==0); // only render ready
+    check(order.service(1)==1&&order.first()==0); // render again, keep capture priority
+    check(order.service(0)==0&&order.first()==1);
+    check(order.service(1)==0&&order.first()==1); // only capture ready
+
     StreamWatchdog good(100,2000,24000);
     for(std::uint64_t t=110;t<100000;t+=10){good.captured(t,480);good.rendered(t,480);check(good.check(t)==StreamFault::none);}
     StreamWatchdog capture(0,2000,24000);capture.rendered(1000,480);capture.captured(1999,0);check(capture.check(2000)==StreamFault::capture_stalled);capture.captured(2001,480);check(capture.status()==StreamFault::capture_stalled);

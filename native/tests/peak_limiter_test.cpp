@@ -5,9 +5,65 @@
 #include <stdexcept>
 #include <limits>
 #include <memory>
+#include <numbers>
 using namespace ljeq;
 void check(bool ok){if(!ok)throw std::runtime_error("peak limiter regression");}
+// Measure steady modulation separately from attenuation. The full-scale
+// reference is the same sine at unity amplitude. Test non-integer periods,
+// off-grid crests and an unequal, inverted right channel.
+void sustained_bass(){
+    double worst=0;
+    for(unsigned rate:{44100u,48000u,88200u,96000u,176400u,192000u}){
+        for(double hz:{20.,31.5,42.,50.,62.,80.,98.,130.,160.,200.}){
+            PeakLimiter lim;
+            check(lim.configure(rate,true,0.,100.));
+            double energy=0,error=0;
+            for(unsigned i=0;i<rate/2;++i){
+                const double x=std::sin(2*std::numbers::pi*hz*i/rate+.123);
+                double l=x*1.6,r=-.4*x;
+                lim.process(l,r);
+                check(std::abs(l)<=1.+1e-12&&std::abs(r+.25*l)<1e-12);
+                if(i<rate/4)continue;
+                energy+=x*x;
+                error+=(l-x)*(l-x);
+            }
+            const double residual=std::sqrt(error/energy);
+            check(residual<.00015);
+            worst=std::max(worst,residual);
+            // After the last crest, recovery may wait at most one bass
+            // half-cycle plus jitter. No permanent attenuation.
+            for(unsigned i=0;i<rate/4;++i){
+                double l=.1,r=-.05;
+                lim.process(l,r);
+                check(l<=.1&&r==-.5*l);
+            }
+            check(lim.current_gain()>.95);
+        }
+    }
+    std::cout<<"60 sustained bass cases, worst normalized RMS error "<<worst<<"\n";
+}
+void transient_after_bass(){
+    PeakLimiter lim;
+    check(lim.configure(48000,true,0.,100.));
+    auto pulse=[&](double x){
+        double r=-.5*x;
+        lim.process(x,r);
+        check(r==-.5*x&&std::abs(x)<=1.);
+        return x;
+    };
+    check(pulse(2.)==1.);
+    for(int i=0;i<479;++i)pulse(0.);
+    check(pulse(2.)==1.);
+    for(int i=0;i<120;++i)check(pulse(.5)==.25);
+    // A louder transient must interrupt the hold immediately, then
+    // recover normally even though the bass hold had time remaining.
+    check(pulse(4.)==1.);
+    check(pulse(.5)>.125);
+    check(lim.configure(48000,true,0.,100.)&&pulse(.5)==.5);
+}
 int main(){
+    sustained_bass();
+    transient_after_bass();
     constexpr double db=-1.;const auto cap=std::pow(10.,db/20.);
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         PeakLimiter lim;check(lim.configure(rate,true,db,100));

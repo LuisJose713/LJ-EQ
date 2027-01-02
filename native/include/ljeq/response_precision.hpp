@@ -34,7 +34,12 @@ inline bool evaluate_biquad(const Coeff& c,ResponsePoint p,bool phase,ResponseVa
     response_detail::polynomial(c.b0,c.b1,c.b2,p,nr,ni);
     response_detail::polynomial(1.,c.a1,c.a2,p,dr,di);
     const double n=std::hypot(nr,ni),d=std::hypot(dr,di);
-    if(!(n>0&&d>0)||!std::isfinite(n)||!std::isfinite(d))return false;
+    if(!(d>0)||!std::isfinite(n)||!std::isfinite(d))return false;
+    // A genuine notch can land exactly on a sample of the display grid.
+    if(n==0){
+        if(c.b0==0&&c.b1==0&&c.b2==0)return false;
+        out={-300.,0.};return true;
+    }
     const ResponseValue next{20*std::log10(n/d),phase?std::atan2(ni,nr)-std::atan2(di,dr):0.};
     if(!std::isfinite(next.db)||!std::isfinite(next.phase))return false;
     out=next;return true;

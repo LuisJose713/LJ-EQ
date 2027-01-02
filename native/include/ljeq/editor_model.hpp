@@ -6,6 +6,21 @@
 #include <span>
 namespace ljeq {
 // UI-thread only. OK means queued, not necessarily audible.
+inline constexpr unsigned studio_min_bands=12;
+// Nominal one-third-octave centres, ordered from 20 Hz to 20 kHz.
+inline constexpr std::array<double,31> third_octave{
+    20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,
+    800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000};
+// Keep the layout and filter parameters. A cut or notch ignores gain, so
+// it must be switched off to obtain unity without bypassing the whole EQ.
+inline void flatten_static_eq(ljeq_settings_v1& s) noexcept {
+    for(unsigned i=0;i<s.count;++i){
+        auto& b=s.bands[i];
+        b.gain_db=0;
+        if(fixed_gain(b.kind))b.enabled=0;
+    }
+    s.preamp_db=0;s.bypass=0;s.mode=LJEQ_STEREO;s.width=100;s.balance=0;
+}
 class EditorModel {
     ljeq_settings_v1 desired{},accepted{};
     unsigned rate=0;
@@ -15,7 +30,7 @@ public:
         if(s.abi_version!=LJEQ_ABI_VERSION||s.struct_size!=sizeof(s)||s.reserved||s.count<5||s.count>LJEQ_MAX_BANDS||s.mode>LJEQ_SWAP||s.width>150||s.balance< -100||s.balance>100||s.bypass>1)return false;
         Settings v{};v.count=s.count;v.preamp=s.preamp_db;v.bypass=s.bypass!=0;
         v.stereo={static_cast<Channels>(s.mode),s.balance,static_cast<int>(s.width)};
-        for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_HIGH||b.enabled>1)return false;v.bands[i]={static_cast<Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
+        for(unsigned i=0;i<s.count;++i){const auto& b=s.bands[i];if(b.kind>LJEQ_LAST_FILTER||b.enabled>1)return false;v.bands[i]={static_cast<Kind>(b.kind),b.hz,b.gain_db,b.q,b.slope,b.enabled!=0};}
         return prepare(v,fs,p);
     }
     // Initial settings must match the host's initial settings.
@@ -23,6 +38,7 @@ public:
         Prepared p{};if(!coefficients(initial,fs,p))return false;
         rate=fs;desired=accepted=initial;pending=false;return true;
     }
+    unsigned sample_rate() const noexcept {return rate;}
     const ljeq_settings_v1& draft() const noexcept {return desired;}
     const ljeq_settings_v1& queued() const noexcept {return accepted;}
     bool dirty() const noexcept {return pending;}
@@ -56,7 +72,7 @@ public:
         if(!rate||count<5||count>LJEQ_MAX_BANDS)return false;
         auto s=desired;s.count=count;
         for(unsigned i=0;i<LJEQ_MAX_BANDS;++i)s.bands[i]={1000,0,1,.85,LJEQ_BELL,1};
-        for(unsigned i=0;i<count;++i)s.bands[i]={40*std::pow(400.,double(i)/(count-1)),0,1,.85,i==0?LJEQ_LOW:i==count-1?LJEQ_HIGH:LJEQ_BELL,1};
+        for(unsigned i=0;i<count;++i)s.bands[i]={count==31?third_octave[i]:40*std::pow(400.,double(i)/(count-1)),0,count>16?std::sqrt(double(count)/16.):1.,.85,i==0?LJEQ_LOW:i==count-1?LJEQ_HIGH:LJEQ_BELL,1};
         return edit(s);
     }
     void discard() noexcept {desired=accepted;pending=false;}

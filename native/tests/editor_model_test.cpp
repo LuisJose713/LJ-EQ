@@ -1,3 +1,4 @@
+#include <ljeq/band_preview.hpp>
 #include <ljeq/editor_model.hpp>
 #include <iostream>
 #include <stdexcept>
@@ -7,6 +8,42 @@ using namespace ljeq;
 void check(bool b){if(!b)throw std::runtime_error("editor model regression");}
 
 namespace {
+void check_band_preview(){
+    for(unsigned rate:{44100u,48000u,96000u,192000u}){
+        ljeq_settings_v1 settings{};
+        check(ljeq_defaults(&settings,sizeof(settings))==LJEQ_OK);
+        settings.preamp_db=-7;
+        for(unsigned i=0;i<settings.count;++i){
+            settings.bands[i].enabled=1;settings.bands[i].gain_db=i%2?3.5:-1.8;
+        }
+        EditorModel source;
+        check(source.bind(rate,settings));
+        std::array<double,321> combined{},one{},sum{};
+        check(source.curve(combined));
+        sum.fill(settings.preamp_db);
+        for(unsigned i=0;i<settings.count;++i){
+            check(band_preview(source,i,one));
+            for(unsigned k=0;k<one.size();++k)sum[k]+=one[k];
+        }
+        for(unsigned k=0;k<sum.size();++k)check(std::abs(sum[k]-combined[k])<1e-9);
+        check(!source.dirty()&&source.draft().preamp_db==settings.preamp_db);
+        check(!band_preview(source,settings.count,one));
+        settings.bands[1].enabled=0;
+        check(source.edit(settings)&&!band_preview(source,1,one)&&band_preview(source,0,one));
+        std::vector<BandTrace> traces;
+        check(active_band_previews(source,traces)&&traces.size()==settings.count-1);
+        check(traces.front()==one&&band_preview(source,2,one)&&traces[1]==one);
+        sum.fill(settings.preamp_db);
+        for(const auto& trace:traces)
+            for(unsigned k=0;k<trace.size();++k)sum[k]+=trace[k];
+        check(source.curve(combined));
+        for(unsigned k=0;k<sum.size();++k)check(std::abs(sum[k]-combined[k])<1e-9);
+        check(source.dirty()&&source.queued().bands[1].enabled&&!source.draft().bands[1].enabled);
+        settings.bypass=1;
+        check(source.edit(settings)&&!band_preview(source,0,one));
+        check(active_band_previews(source,traces)&&traces.empty());
+    }
+}
 void check_cached_curve(){
     EditorCurveCache cache;
     EditorModel model;
@@ -65,6 +102,7 @@ void check_cached_curve(){
 }
 }
 int main(){
+    check_band_preview();
     check_cached_curve();
     for(unsigned rate:{44100u,48000u,96000u,192000u}){
         ljeq_settings_v1 s{};check(ljeq_defaults(&s,sizeof(s))==LJEQ_OK);
@@ -76,7 +114,7 @@ int main(){
         check(m.draft().bands[2].gain_db==7&&m.draft().bands[2].q==2&&m.draft().preamp_db==-5);
         check(m.resize_bands(16)&&m.draft().count==16);
         for(unsigned i=12;i<16;++i)check(m.draft().bands[i].gain_db==0&&m.draft().bands[i].hz>=20&&m.draft().bands[i].hz<=20000);
-        check(!m.resize_bands(4)&&!m.resize_bands(17)&&m.new_flat_layout(16));
+        check(!m.resize_bands(4)&&!m.resize_bands(LJEQ_MAX_BANDS+1)&&m.new_flat_layout(16));
         check(!m.new_flat_layout(LJEQ_MAX_BANDS+1));auto v=m.draft();v.bands[3].kind=LJEQ_BELL;v.bands[3].hz=2000;v.bands[3].gain_db=6;v.preamp_db=-3;
         std::array<double,301> phase{};
         check(m.edit(v)&&m.curve(db,phase)&&std::abs(db[200]-3)<1e-8);

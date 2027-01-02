@@ -16,7 +16,7 @@ class EditorCurveCache {
         Coeff filter{};
         bool valid=false,has_phase=false;
     };
-    std::array<Row,max_bands> rows{};
+    std::array<Row,max_stages> rows{};
     std::unique_ptr<ResponsePoint[]> grid;
     std::unique_ptr<ResponseValue[]> samples;
     std::size_t size=0;
@@ -26,7 +26,7 @@ class EditorCurveCache {
         if(n==size&&fs==rate)return true;
         if(n!=size){
             auto points=std::unique_ptr<ResponsePoint[]>(new(std::nothrow) ResponsePoint[n]);
-            auto values=std::unique_ptr<ResponseValue[]>(new(std::nothrow) ResponseValue[n*max_bands]);
+            auto values=std::unique_ptr<ResponseValue[]>(new(std::nothrow) ResponseValue[n*max_stages]);
             if(!points||!values)return false;
             grid=std::move(points);
             samples=std::move(values);
@@ -48,7 +48,7 @@ public:
     }
     bool render(const Prepared& p,std::span<double> db,std::span<double> phase) noexcept {
         if(db.size()<2||db.size()>4096||(!phase.empty()&&phase.size()!=db.size())||
-           p.count>max_bands||!(p.rate>=44100&&p.rate<=192000)||!prepare_grid(db.size(),p.rate))return false;
+           p.count>max_stages||!(p.rate>=44100&&p.rate<=192000)||!prepare_grid(db.size(),p.rate))return false;
         const bool show_phase=!phase.empty();
         // Sumar siempre en el orden original evita acumular errores al arrastrar.
         std::fill(db.begin(),db.end(),20*std::log10(p.gain));

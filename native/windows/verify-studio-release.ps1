@@ -5,7 +5,8 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$PublisherCertificateSha256,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$InstallerSha256
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$InstallerSha256,
+    [switch]$PrivatePersonalRelease
 )
 $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Installer
@@ -21,7 +22,7 @@ $sig = Get-AuthenticodeSignature -LiteralPath $path
 if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {
     throw "Authenticode verification failed: $($sig.Status)"
 }
-if (-not $sig.TimeStamperCertificate) { throw 'A trusted timestamp is required for release.' }
+if (-not $sig.TimeStamperCertificate -and -not $PrivatePersonalRelease) { throw 'A trusted timestamp is required for release.' }
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
     $publisher = [BitConverter]::ToString($sha.ComputeHash($sig.SignerCertificate.RawData)).Replace('-', '')
@@ -37,6 +38,7 @@ if ($after -ine $before) { throw 'Installer changed during verification.' }
     PublisherCertificateSha256 = $publisher
     Publisher = $sig.SignerCertificate.Subject
     AuthenticodeStatus = $sig.Status.ToString()
-    Timestamped = $true
+    Timestamped = [bool]$sig.TimeStamperCertificate
+    PrivatePersonalRelease = [bool]$PrivatePersonalRelease
 }
 Write-Output 'Read-only release verification passed. Install/upgrade/rollback and device compatibility remain separate acceptance tests.'

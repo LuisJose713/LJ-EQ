@@ -306,7 +306,7 @@ inline LRESULT CALLBACK heading_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PT
             chrome::fill(dc,{chrome::px(h,9),middle+chrome::px(h,8),chrome::px(h,13),middle+chrome::px(h,12)},accent);
         }else{
             const int size=std::min<int>(chrome::px(h,22),r.bottom);
-            if(size>0)brand::heading_mark(dc,middle-size/2,size);
+            if(size>0)brand::app_icon(dc,0,middle-size/2,size);
         }
         wchar_t title[256]{};GetWindowTextW(h,title,256);
         const auto font=fonts::ui_font(chrome::px(h,21),FW_SEMIBOLD);

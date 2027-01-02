@@ -249,8 +249,7 @@ struct Scene {
             }
             return;
         }
-        const auto logo=L.logo(),brand=L.brand();
-        studio_ui::brand::mark(g,logo.x,logo.y,logo.w,t);
+        const auto brand=L.brand();
         g.text(L"LJ-EQ",{brand.x,brand.y-1,brand.w,18},bold(16,1.6f),t.text);
         g.text(L"STUDIO",{brand.x,brand.y+17,brand.w,13},semi(10,3.7f),t.mut);
         g.vline(brand.right()+6,brand.y+2,brand.bottom()-2,ink(.12f));
@@ -1131,4 +1130,12 @@ void paint_backdrop(gfx::Dib& target,const dsn::Layout& L,double scale){
     }catch(const std::exception&){}
     paint_backdrop_rows(target,L,scale,done,height);
     for(auto& h:helpers)h.join();
+    // The dial never changes during playback. Composite it once on the
+    // finished backdrop before Direct2D reads the DIB's pixels.
+    const auto logo=L.logo();
+    if(!logo.empty()){
+        studio_ui::brand::app_icon(target.dc(),std::lround(logo.x*scale),
+            std::lround(logo.y*scale),std::lround(logo.w*scale));
+        GdiFlush();
+    }
 }

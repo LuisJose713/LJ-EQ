@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         env:
           GIT_DEFAULT_HASH: sha256
         with:
@@ -43,8 +43,7 @@ jobs:
         run: cmake --build macos-qa --parallel 3 -- -k
       - name: Run synthetic regressions (no physical audio or performance certification)
         run: |
-          ctest --test-dir macos-qa --output-on-failure --no-tests=error \
-            -E '^(macos_output_probe|native_.*budget)$'
+          ctest --test-dir macos-qa --output-on-failure --no-tests=error -E '^macos_output_probe$'
       - name: Compile and run Swift release logic tests
         run: |
           xcrun swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
@@ -58,11 +57,13 @@ jobs:
           codesign --force --sign - "$app/Contents/Frameworks/libljeq_native.dylib"
           codesign --force --sign - "$app"
           bash native/macos/verify_bundle.sh "$app" "$(cat native/VERSION)"
+      - name: Exercise local update and rollback in a temporary directory
+        run: bash native/macos/install_local_test.sh "macos-qa/LJ-EQ Studio.app" "$(cat native/VERSION)"
       - name: Check independent Xcode build and embedded libraries
         run: bash Abrir-Xcode-macos.sh --build
       - name: Record validation limits and remove temporary build
         if: always()
         run: |
           echo 'CI only: no capture, playback, hardware activation, distribution signing, notarization, packaging or artifact upload.'
-          echo 'Hardware output probe and timing budgets require local validation.'
+          echo 'Timing reflects this runner. The physical output probe and listening require local validation.'
           rm -rf macos-qa native-macos-xcode-build

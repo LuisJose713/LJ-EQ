@@ -21,7 +21,9 @@ private final class NoUpdateRedirect: NSObject, URLSessionTaskDelegate {
     private var nextCheck: TimeInterval = 0
     private var worker: Task<Void,Never>?
     private let base = URL(string:"https://raw.githubusercontent.com/LuisJose713/LJ-EQ/development/macos-native/downloads/macos/")!
-    init() { automatic = UserDefaults.standard.object(forKey:"LJEQ.AutoUpdates") as? Bool ?? true }
+    // Personal builds have no published release channel. Respect an existing
+    // preference, and leave the network idle until the user enables checks.
+    init() { automatic = UserDefaults.standard.object(forKey:"LJEQ.AutoUpdates") as? Bool ?? false }
     func tick() {
         guard automatic,!checking,ProcessInfo.processInfo.systemUptime >= nextCheck else { return }
         start()

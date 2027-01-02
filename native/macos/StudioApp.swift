@@ -106,9 +106,9 @@ private extension LJBand {
     private var sessionDirty = false
     private let sessionURL: URL?
     private var backupURL: URL? { sessionURL?.appendingPathExtension("bak") }
-    init() {
+    init(sessionDirectory: URL? = nil) {
         engine = ljstudio_create()
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("LJ-EQ", isDirectory: true)
+        let directory = sessionDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("LJ-EQ", isDirectory: true)
         sessionURL = directory?.appendingPathComponent("LastSession.ljeq")
         if let directory {
             do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
@@ -544,7 +544,7 @@ private extension LJBand {
         guard route == nil, let engine, domain == 0, !bypass, bands.indices.contains(selection) else { return }
         var slot: UInt32 = 0
         guard ljstudio_crossfeed(engine,level,UInt32(selection),&slot) != 0 else {
-            status = "Crossfeed requiere estéreo enlazado activo, sin dinámica y una banda libre o neutra · EQ sin cambios"
+            status = "Crossfeed requiere estéreo enlazado activo, sin dinámica ni bloqueos y una banda libre o neutra"
             return
         }
         editEpoch &+= 1; profileTitle = "Crossfeed"
@@ -564,7 +564,7 @@ private extension LJBand {
         alert.addButton(withTitle:"Aplicar"); alert.addButton(withTitle:"Cancelar")
         guard alert.runModal() == .alertFirstButtonReturn, route == nil, bands.indices.contains(selection) else { return }
         let ok = natural ? ljstudio_vocal_intensity(engine,mode,UInt32(selection),intensity) : ljstudio_vocal_preset(engine,mode,UInt32(selection))
-        guard ok != 0 else { return }
+        guard ok != 0 else { status = "No se pudo aplicar el perfil de voz. Comprueba los bloqueos de ambas curvas."; return }
         editEpoch &+= 1; profileTitle = natural ? name : (focus ? "Enfocar voz" : "Atenuar voz")
         refresh(); saveSession(); status = natural ? "Perfil natural Mid/Side · medios suavizados · no separa instrumentos" : "Perfil Mid/Side aplicado · aislamiento aproximado del centro"
     }
@@ -631,16 +631,16 @@ private extension LJBand {
         }
         guard success != 0 else { throw CocoaError(.fileReadCorruptFile) }
     }
-    private func readBounded(_ url: URL) throws -> Data {
+    private func readBounded(_ url: URL, allowEmpty: Bool = false) throws -> Data {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true,
-              let size = info.fileSize, size > 0, size <= profileCapacity else {
+              let size = info.fileSize, (allowEmpty || size > 0), size <= profileCapacity else {
             throw CocoaError(.fileReadCorruptFile)
         }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: profileCapacity + 1) ?? Data()
-        guard data.count == size, !data.isEmpty, data.count <= profileCapacity else { throw CocoaError(.fileReadCorruptFile) }
+        guard data.count == size, data.count <= profileCapacity else { throw CocoaError(.fileReadCorruptFile) }
         return data
     }
     private func validated(_ data: Data) -> Bool {
@@ -672,7 +672,7 @@ private extension LJBand {
             if exists(url) {
                 // Archive only a bounded regular file, never a link or an
                 // oversized file. Preserve the original if archiving fails.
-                let damaged = try readBounded(url)
+                let damaged = try readBounded(url, allowEmpty: true)
                 let archive = url.appendingPathExtension("damaged-" + UUID().uuidString)
                 try damaged.write(to: archive, options: .withoutOverwriting)
             }
@@ -703,15 +703,17 @@ private extension LJBand {
             if exists(url) {
                 let previous = try readBounded(url)
                 guard validated(previous) else { throw CocoaError(.fileReadCorruptFile) }
-                if previous == next {
-                    if !exists(backup) { try previous.write(to: backup, options: .atomic) }
-                    sessionDirty = false; return
-                }
                 if exists(backup) {
-                    let prior = try readBounded(backup)
-                    guard validated(prior) else { throw CocoaError(.fileReadCorruptFile) }
+                    let prior = try readBounded(backup, allowEmpty: true)
+                    if !validated(prior) {
+                        let archive = backup.appendingPathExtension("damaged-" + UUID().uuidString)
+                        try prior.write(to: archive, options: .withoutOverwriting)
+                    } else if previous == next {
+                        sessionDirty = false; return
+                    }
                 }
                 try previous.write(to: backup, options: .atomic)
+                if previous == next { sessionDirty = false; return }
             } else if !exists(backup) {
                 try next.write(to: backup, options: .atomic)
             } else {
@@ -2311,7 +2313,6 @@ struct StudioView: View {
     @Published private(set) var enabled = false
     @Published private(set) var approvalRequired = false
     @Published private(set) var status = "Inicio con macOS"
-    private let configured = "LJEQ.LoginItemConfigured.v1"
     func refresh() {
         let state = SMAppService.mainApp.status
         enabled = state == .enabled
@@ -2326,16 +2327,8 @@ struct StudioView: View {
             } else if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
                 try SMAppService.mainApp.unregister()
             }
-            UserDefaults.standard.set(true,forKey:configured)
             refresh()
         } catch { refresh(); status = "No se pudo cambiar el inicio automático" }
-    }
-    func initializeOnce() {
-        refresh()
-        guard !UserDefaults.standard.bool(forKey:configured) else { return }
-        // Do not override later approval/disable choices in System Settings.
-        UserDefaults.standard.set(true,forKey:configured)
-        if SMAppService.mainApp.status == .notRegistered { setEnabled(true) }
     }
 }
 @MainActor final class StudioAppDelegate: NSObject, NSApplicationDelegate {
@@ -2354,8 +2347,10 @@ struct StudioView: View {
         // A fresh manual activation runs a new unmuted preflight.
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(systemWillSleep(_:)),name:NSWorkspace.willSleepNotification,object:nil)
         inspectLaunchEvent()
+        // Preserve the system's actual choice. Only the explicit menu action
+        // may register Studio as a login item, never opening a test build.
+        StudioStartup.shared.refresh()
         if launchedAtLogin {
-            StudioStartup.shared.refresh()
             // SwiftUI may create the main window after this delegate callback.
             // Minimize once, not on subsequent manual Dock activation.
             Task { @MainActor in
@@ -2367,7 +2362,7 @@ struct StudioView: View {
                     try? await Task.sleep(nanoseconds:100_000_000)
                 }
             }
-        } else { StudioStartup.shared.initializeOnce() }
+        }
     }
     @objc private func systemWillSleep(_ notification:Notification) {
         ljroute_request_shutdown()
@@ -2397,6 +2392,7 @@ struct StudioView: View {
         return .terminateLater
     }
 }
+#if !LJEQ_MODEL_TEST
 @main struct LJStudioApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var delegate
     var body: some Scene {
@@ -2405,3 +2401,4 @@ struct StudioView: View {
             .windowResizability(.contentMinSize)
     }
 }
+#endif

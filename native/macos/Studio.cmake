@@ -92,6 +92,27 @@ if(LJEQ_MACOS_STUDIO)
       XCODE_EMBED_FRAMEWORKS ljeq_native
       XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY TRUE)
   else()
+  set(studio_swift_sources
+    "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioUpdates.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/macos/MacRelease.swift")
+  set(studio_swift_flags -swift-version 5 -parse-as-library -target arm64-apple-macos14.2
+    -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
+    ${studio_swift_sources} "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
+    -framework CoreAudio -framework Foundation -framework ServiceManagement -framework Carbon
+    -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++)
+  if(BUILD_TESTING)
+    set(model_test "${CMAKE_CURRENT_BINARY_DIR}/ljeq_macos_editor_test")
+    add_custom_command(OUTPUT "${model_test}"
+      COMMAND "${LJEQ_SWIFTC}" ${studio_swift_flags} -D LJEQ_MODEL_TEST
+        "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioModelTest.swift"
+        -Xlinker -rpath -Xlinker @executable_path -o "${model_test}"
+      DEPENDS ljeq_studio_bridge ljeq_studio_route ljeq_native ${studio_swift_sources}
+        macos/StudioModelTest.swift macos/studio_bridge.h macos/studio_route.h
+      VERBATIM)
+    add_custom_target(ljeq_macos_editor_checks ALL DEPENDS "${model_test}")
+    add_test(NAME macos_swift_editor COMMAND "${model_test}")
+  endif()
   add_custom_target(ljeq_macos_studio ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/Resources"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${studio_icon}" "${LJEQ_STUDIO_APP}/Contents/Resources/Studio.icns"
@@ -99,11 +120,7 @@ if(LJEQ_MACOS_STUDIO)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LJEQ_STUDIO_APP}/Contents/Frameworks"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ljeq_native>" "${LJEQ_STUDIO_APP}/Contents/Frameworks/$<TARGET_FILE_NAME:ljeq_native>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/StudioInfo.plist" "${LJEQ_STUDIO_APP}/Contents/Info.plist"
-    COMMAND "${LJEQ_SWIFTC}" -swift-version 5 -O -parse-as-library -target arm64-apple-macos14.2
-      -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/macos/studio_bridge.h"
-      "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioApp.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/StudioUpdates.swift" "${CMAKE_CURRENT_SOURCE_DIR}/macos/MacRelease.swift" "$<TARGET_FILE:ljeq_studio_bridge>" "$<TARGET_FILE:ljeq_studio_route>"
-      -framework CoreAudio -framework Foundation -framework ServiceManagement -framework Carbon
-      -L "$<TARGET_FILE_DIR:ljeq_native>" -lljeq_native -lc++
+    COMMAND "${LJEQ_SWIFTC}" ${studio_swift_flags} -O
       -Xlinker -rpath -Xlinker @executable_path/../Frameworks
       -o "${LJEQ_STUDIO_APP}/Contents/MacOS/LJEQStudio"
     DEPENDS ljeq_studio_bridge ljeq_studio_route ljeq_native ljeq_studio_icon

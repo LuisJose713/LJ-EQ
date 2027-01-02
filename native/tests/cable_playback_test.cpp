@@ -391,7 +391,7 @@ void stress(){
     CablePlayback player;
     REQUIRE(player.start(48000,2,flat()));
     std::atomic<bool> done{false};
-    std::jthread writer([&]{
+    std::thread writer([&]{
         auto p=flat();
         for(unsigned n=0;n<10000;++n){
             p.domain=n%3;p.first.preamp_db=-double(n%20);

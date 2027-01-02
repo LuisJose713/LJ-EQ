@@ -40,7 +40,7 @@ jobs:
             -DBUILD_TESTING=ON -DLJEQ_MACOS_PCM_TRIAL=ON \
             -DLJEQ_MACOS_TAP_TRIAL=ON -DLJEQ_MACOS_STUDIO=ON
       - name: Compile and link SwiftUI, Core Audio, DSP and test targets
-        run: cmake --build macos-qa --parallel 3
+        run: cmake --build macos-qa --parallel 3 -- -k
       - name: Run synthetic regressions (no physical audio or performance certification)
         run: |
           ctest --test-dir macos-qa --output-on-failure --no-tests=error \

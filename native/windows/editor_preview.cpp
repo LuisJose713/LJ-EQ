@@ -4733,7 +4733,7 @@ int studio_ui::run_editor(HINSTANCE instance,int show,const std::filesystem::pat
     if(auto menu=GetSystemMenu(hwnd,FALSE)){AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f30,L"Deshacer cambio");AppendMenuW(menu,MF_STRING,0x1f40,L"Rehacer cambio");AppendMenuW(menu,MF_STRING,0x1f50,L"Guardar referencia A");AppendMenuW(menu,MF_STRING,0x1f60,L"Comparar A/B");AppendMenuW(menu,MF_SEPARATOR,0,nullptr);AppendMenuW(menu,MF_STRING,0x1f20,L"Configurar audio Windows / TIDAL...");AppendMenuW(menu,MF_STRING,0x1f10,L"Buscar actualizaciones...");}
     install_main_menu(hwnd,app);
     layout(hwnd,app);
-    studio_ui::install_studio_chrome(hwnd);
+    studio_ui::install_studio_chrome(hwnd,app.menu_buttons.front());
     ShowWindow(hwnd,login_start?SW_SHOWMINNOACTIVE:show);if(!login_start)UpdateWindow(hwnd);MSG msg{};BOOL result;
     while((result=GetMessageW(&msg,nullptr,0,0))>0){
         const bool main_message=msg.hwnd==hwnd||IsChild(hwnd,msg.hwnd);

@@ -535,7 +535,19 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
     set(CPACK_PACKAGE_INSTALL_DIRECTORY "LJ-EQ Studio")
     set(CPACK_NSIS_INSTALL_ROOT "$PROGRAMFILES64")
     set(CPACK_NSIS_INSTALLED_ICON_NAME "ljeq_editor_preview.exe")
-    set(CPACK_CREATE_DESKTOP_LINKS "ljeq_editor_preview")
+    # Give Explorer a new icon path when upgrading existing shortcuts. NSIS
+    # CreateShortCut stores an unsigned index, so it cannot use resource -600.
+    install(FILES windows/ljeq_studio.ico DESTINATION . RENAME ljeq-studio-wave.ico)
+    set(CPACK_NSIS_CREATE_ICONS_EXTRA [=[
+      CreateShortCut "$SMPROGRAMS\$STARTMENU_FOLDER\LJ-EQ Studio.lnk" "$INSTDIR\ljeq_editor_preview.exe" "" "$INSTDIR\ljeq-studio-wave.ico" 0
+      StrCmp "$INSTALL_DESKTOP" "1" 0 +2
+        CreateShortCut "$DESKTOP\LJ-EQ Studio.lnk" "$INSTDIR\ljeq_editor_preview.exe" "" "$INSTDIR\ljeq-studio-wave.ico" 0
+    ]=])
+    set(CPACK_NSIS_DELETE_ICONS_EXTRA [=[
+      Delete "$SMPROGRAMS\$MUI_TEMP\LJ-EQ Studio.lnk"
+      StrCmp "$INSTALL_DESKTOP" "1" 0 +2
+        Delete "$DESKTOP\LJ-EQ Studio.lnk"
+    ]=])
     set(CPACK_NSIS_FINISH_TITLE "LJ-EQ Studio instalado")
     set(CPACK_NSIS_FINISH_TITLE_3LINES OFF)
     set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/windows/ljeq_studio.ico")
@@ -606,6 +618,9 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
 
 
     set(CPACK_VERBATIM_VARIABLES ON)
+  else()
+    # The NSIS branch creates its own links with explicit icon locations.
+    set(CPACK_PACKAGE_EXECUTABLES "ljeq_editor_preview" "LJ-EQ Studio")
   endif()
   set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
   set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
@@ -613,7 +628,6 @@ if(LJEQ_WINDOWS_EDITOR_PREVIEW)
   set(CPACK_NSIS_DISPLAY_NAME "LJ-EQ Studio")
   set(CPACK_NSIS_PACKAGE_NAME "LJ-EQ Studio")
   set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
-  set(CPACK_PACKAGE_EXECUTABLES "ljeq_editor_preview" "LJ-EQ Studio")
   include(CPack)
 endif()
 

@@ -19,6 +19,7 @@
 #include <ljeq/music_presets.hpp>
 #include <ljeq/precision_dial.hpp>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <ljeq/studio_layout.hpp>
 #include <chrono>
 #include <cmath>
@@ -139,7 +140,16 @@ BOOL WINAPI fake_notify(DWORD op,PNOTIFYICONDATAW d){
     return TRUE;
 }
 void check_tray(){
-    for(const int size:{16,20,24,32,48,64,128,256}){
+    // Ask the shell to resolve the same explicit icon location as a Windows shortcut.
+    wchar_t module[32768]{};
+    HICON large_icon{},small_icon{};
+    const auto length=GetModuleFileNameW(nullptr,module,static_cast<DWORD>(std::size(module)));
+    const bool extracted=length&&length<std::size(module)&&
+        ExtractIconExW(module,-IDI_STUDIO_LOGO,&large_icon,&small_icon,1)>0&&large_icon&&small_icon;
+    if(large_icon)DestroyIcon(large_icon);
+    if(small_icon)DestroyIcon(small_icon);
+    check(extracted,"Studio shortcut resolves both shell icons by resource ID");
+    for(const int size:{16,20,24,28,32,40,48,64,96,128,256}){
         const auto icon=reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
             MAKEINTRESOURCEW(IDI_STUDIO_LOGO),IMAGE_ICON,size,size,LR_DEFAULTCOLOR));
         ICONINFO info{};BITMAP pixels{};
@@ -841,6 +851,8 @@ void CALLBACK exercise(HWND,UINT,UINT_PTR timer,DWORD){
         RECT full_bounds{0,0,MulDiv(1100,initial_dpi,96),MulDiv(720,initial_dpi,96)};
         AdjustWindowRectExForDpi(&full_bounds,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,TRUE,WS_EX_CONTROLPARENT,initial_dpi);
         SetWindowPos(window,nullptr,0,0,full_bounds.right-full_bounds.left,full_bounds.bottom-full_bounds.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        check(value(window)==L"LJ-EQ Studio"&&GetClassLongPtrW(window,GCLP_HICON)&&GetClassLongPtrW(window,GCLP_HICONSM),
+              "custom header preserves title and both shell icons");
         check_child_layout(window);
         {
             studio_ui::HoverState motion{true,true,0,1000};

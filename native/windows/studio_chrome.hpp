@@ -15,7 +15,11 @@
 namespace studio_ui {
 namespace chrome {
 inline const COLORREF &canvas=palette::inset,&ink=palette::ink,&muted=palette::muted,&hover=palette::hover,&line=palette::panel;
-struct State {int hot=HTNOWHERE,pressed=HTNOWHERE;bool tracking=false;};
+struct State {
+    int hot=HTNOWHERE,pressed=HTNOWHERE;
+    bool tracking=false;
+    HWND header_control=nullptr;
+};
 // USER32 can issue these legacy theme redraw messages independently of
 // WM_NCPAINT. They are undocumented compatibility notifications; keep them
 // local to our custom caption and never depend on them for normal painting.
@@ -114,24 +118,27 @@ inline void draw(HWND h,const State& state) noexcept {
         fill(dc,RECT{g.client.left,g.client.top-1,g.client.right,g.client.top},palette::rule);
     }
     IntersectClipRect(dc,g.caption.left,g.caption.top,g.caption.right,g.caption.bottom);
-    fill(dc,g.caption,canvas);
-    const int center=(g.caption.top+g.caption.bottom)/2;
-    const int logo=g.caption.left+dpi_px(h,10);
-    const int icon_size=std::min<int>(dpi_px(h,20),g.caption.bottom-g.caption.top);
-    if(icon_size>0)brand::app_icon(dc,logo,center-icon_size/2,icon_size);
-    RECT title=g.caption;title.left+=dpi_px(h,40);
-    for(const auto& b:g.buttons)if(b.right>b.left)title.right=std::min(title.right,b.left);
-    title.right-=dpi_px(h,10);
-    wchar_t text[256]{};GetWindowTextW(h,text,256);
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,GetActiveWindow()==h?ink:muted);
-    HFONT font=fonts::ui_font(dpi_px(h,13),FW_SEMIBOLD);
-    if(font)SelectObject(dc,font);
-    DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+    // The full editor already has a wordmark. In compact mode the header
+    // disappears. Keep the real window title and class icons for the shell.
+    const bool branded=state.header_control&&IsWindowVisible(state.header_control);
+    const auto surface=branded?palette::canvas:canvas;
+    fill(dc,g.caption,surface);
+    HFONT font=nullptr;
+    if(!branded){
+        RECT title=g.caption;title.left+=dpi_px(h,12);
+        for(const auto& b:g.buttons)if(b.right>b.left)title.right=std::min(title.right,b.left);
+        title.right-=dpi_px(h,10);
+        wchar_t text[256]{};GetWindowTextW(h,text,256);
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,GetActiveWindow()==h?ink:muted);
+        font=fonts::ui_font(dpi_px(h,13),FW_SEMIBOLD);
+        if(font)SelectObject(dc,font);
+        DrawTextW(dc,text,-1,&title,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+    }
     for(unsigned i=0;i<3;++i){
         const auto b=g.buttons[i];if(b.right<=b.left)continue;
         const bool selected=state.hot==g.codes[i]&&(state.pressed==HTNOWHERE||state.pressed==g.codes[i]);
         const bool down=selected&&state.pressed==g.codes[i];
-        const auto face=selected?(i==2?(down?RGB(118,34,45):RGB(148,46,58)):(down?palette::pressed_surface:hover)):canvas;
+        const auto face=selected?(i==2?(down?RGB(118,34,45):RGB(148,46,58)):(down?palette::pressed_surface:hover)):surface;
         if(selected)fill(dc,b,face);
         const int x=(b.left+b.right)/2,y=(b.top+b.bottom)/2,d=dpi_px(h,5);
         HPEN pen=CreatePen(PS_SOLID,std::max(1,dpi_px(h,1)),selected?(i==2?scope::ink:ink):muted);
@@ -438,7 +445,7 @@ inline bool dialog_action(const DRAWITEMSTRUCT& d,bool primary,bool chosen=false
         primary||chosen?accent:hot?palette::pressed:border;
     const auto ink=disabled?palette::disabled:primary?palette::on_primary:chosen?accent:palette::ink;
     const bool ring=focused&&!(d.itemState&ODS_NOFOCUSRECT);
-    rounded_face(d,backdrop,chosen&&!disabled?blend(backdrop,accent,.16):face,ring?palette::strong:edge,64.f,ring?1.8f:1.f);
+    rounded_face(d,backdrop,chosen&&!disabled?blend(backdrop,accent,.16):face,ring?palette::strong:edge,9.f,ring?1.8f:1.f);
     const auto font=reinterpret_cast<HFONT>(SendMessageW(d.hwndItem,WM_GETFONT,0,0));
     auto old=font?SelectObject(dc,font):nullptr;
     if(pressed&&!disabled)OffsetRect(&r,0,chrome::px(d.hwndItem,1));
@@ -458,11 +465,11 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
         const bool combo=type==1,enabled=IsWindowEnabled(h)!=FALSE,focus=GetFocus()==h;
         const bool opened=combo&&SendMessageW(h,CB_GETDROPPEDSTATE,0,0)!=0;
         const auto border=enabled&&(focus||opened)?palette::primary:(current_theme==Theme::porcelana?palette::steel:palette::outline);
-        chrome::fill(dc,r,combo?(opened&&enabled?palette::active:palette::inset):palette::canvas);
         wchar_t label[1024]{};
         RECT text=r;
         if(combo){
-            auto b=CreateSolidBrush(border);if(b){FrameRect(dc,&r,b);DeleteObject(b);}
+            DRAWITEMSTRUCT face{};face.hwndItem=h;face.hDC=dc;face.rcItem=r;
+            rounded_face(face,palette::canvas,opened&&enabled?palette::active:palette::inset,border,7.f);
             const auto index=SendMessageW(h,CB_GETCURSEL,0,0);
             if(index>=0){const auto length=SendMessageW(h,CB_GETLBTEXTLEN,index,0);if(length>=0&&length<1024)SendMessageW(h,CB_GETLBTEXT,index,reinterpret_cast<LPARAM>(label));}
             const int x=r.right-chrome::px(h,13),y=(r.top+r.bottom)/2,d=chrome::px(h,4);
@@ -470,6 +477,7 @@ inline LRESULT CALLBACK studio_field_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UI
             if(auto p=CreatePen(PS_SOLID,std::max(1,chrome::px(h,1)),enabled?(opened?palette::primary:chrome::muted):palette::disabled)){auto old=SelectObject(dc,p);MoveToEx(dc,x-d,y-direction*d/2,nullptr);LineTo(dc,x,y+direction*d/2);LineTo(dc,x+d,y-direction*d/2);SelectObject(dc,old);DeleteObject(p);}
             text.left+=chrome::px(h,9);text.right-=chrome::px(h,25);
         }else{
+            chrome::fill(dc,r,palette::canvas);
             GetWindowTextW(h,label,1024);
             const int d=chrome::px(h,14),y=(r.top+r.bottom-d)/2;
             RECT box{r.left+2,y,r.left+2+d,y+d};
@@ -676,7 +684,7 @@ inline void apply(HWND dlg) noexcept {
 }
 }
 inline void chrome::fit_shown_dialog(HWND h) noexcept {dialog_fit::apply(h);}
-inline bool install_studio_chrome(HWND h) noexcept {
+inline bool install_studio_chrome(HWND h,HWND header_control=nullptr) noexcept {
     HIGHCONTRASTW hc{};hc.cbSize=sizeof(hc);
     if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))return false;
     EnumChildWindows(h,install_hover,0);
@@ -684,6 +692,7 @@ inline bool install_studio_chrome(HWND h) noexcept {
     EnumChildWindows(h,install_studio_edge,GetClassNameW(h,cls,32)&&!lstrcmpW(cls,L"#32770"));
     auto* state=new(std::nothrow) chrome::State;
     if(!state)return false;
+    state->header_control=header_control;
     if(!SetWindowSubclass(h,chrome::proc,1,reinterpret_cast<DWORD_PTR>(state))){delete state;return false;}
     const DWMNCRENDERINGPOLICY policy=DWMNCRP_DISABLED;
     if(FAILED(DwmSetWindowAttribute(h,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy)))){

@@ -249,10 +249,11 @@ struct Scene {
             }
             return;
         }
-        const auto logo=L.logo();
-        g.icon(studio_ui::brand::monogram,logo.x,logo.y,logo.w/28.,t.acc,0,true);
-        g.text(L"LJ-EQ",{54,14.5,90,18},bold(15,2.1f),t.text);
-        g.text(L"STUDIO",{54,32,90,13},sans(11,3.3f),t.mut);
+        const auto logo=L.logo(),brand=L.brand();
+        studio_ui::brand::mark(g,logo.x,logo.y,logo.w,t);
+        g.text(L"LJ-EQ",{brand.x,brand.y-1,brand.w,18},bold(16,1.6f),t.text);
+        g.text(L"STUDIO",{brand.x,brand.y+17,brand.w,13},semi(10,3.7f),t.mut);
+        g.vline(brand.right()+6,brand.y+2,brand.bottom()-2,ink(.12f));
         static constexpr const wchar_t* names[]={L"Archivo",L"Edici\u00F3n",L"Ver",L"Audio",L"Herramientas",L"Ayuda"};
         for(unsigned i=0;i<dsn::Layout::menu_count;++i){
             const auto r=L.menu(i);
@@ -261,18 +262,16 @@ struct Scene {
             g.text(names[i],r,sans(12),a.menu_open==int(i)?t.text:t.menu_mut,gfx::Align::center);
         }
         const auto mode=L.listening_picker();
-        g.fill_round(mode,18,t.acc.alpha(.09f));
-        g.border(mode,18,t.acc.alpha(.45f));
-        states(mode,18,a.listening_picker);
+        g.fill_round(mode,10,t.acc.alpha(.09f));
+        g.border(mode,10,t.acc.alpha(.40f));
+        states(mode,10,a.listening_picker);
         g.text(ljeq::listening_modes[a.listening_mode].name,{mode.x+4,mode.y,mode.w-21,mode.h},
                semi(13),t.acc,gfx::Align::center);
         chevron_down(mode.right()-15,mode.cy()+.5,t.acc);
         preset();
         compare();
-        const bool level=a.compare_slot.has_value();
-        pill(L.matched(),18,Rgba{0,0,0,0},a.level_matched?t.good.alpha(.55f):ink(.1f),a.level_text.c_str(),mono(11),t.text,a.level_button);
-        (void)level;
-        pill(L.delta(),18,a.delta?accent_soft():Rgba{0,0,0,0},a.delta?t.acc:ink(.1f),L"\u0394 Delta",sans(12),t.text,a.delta_button);
+        pill(L.matched(),10,Rgba{0,0,0,0},a.level_matched?t.good.alpha(.55f):ink(.12f),a.level_text.c_str(),semi(12),t.text,a.level_button);
+        pill(L.delta(),10,a.delta?accent_soft():Rgba{0,0,0,0},a.delta?t.acc:ink(.12f),L"\u0394 Delta",semi(12),t.text,a.delta_button);
         test_button();
         power();
     }
@@ -291,7 +290,7 @@ struct Scene {
             if(!need(r))continue;
             const HWND h=a.history_buttons[i];
             const bool on=enabled_of(h);
-            states(r,17,h);
+            states(r,9,h);
             arrow_icon(r.cx(),r.cy(),i==0,t.text.fade(on?.85f:.3f));
         }
     }
@@ -299,7 +298,7 @@ struct Scene {
         if(!need(L.preset_pill()))return;
         history();
         const auto r=L.preset_name();
-        states(r,17,a.preset);
+        states(r,9,a.preset);
         const std::wstring name=preset_caption(a);
         const double w=std::min(g.measure(name.c_str(),semi(13)),r.w-30);
         const double x=r.cx()-(w+8+9)/2;
@@ -322,12 +321,12 @@ struct Scene {
         for(unsigned i=0;i<2;++i){
             const auto r=L.ab(i);
             const bool current=(i==0)==on_a;
-            if(current)g.fill_round(r,14,t.acc);
-            states(r,14,a.ab_buttons[i],current);
+            if(current)g.fill_round(r,7,t.acc);
+            states(r,7,a.ab_buttons[i],current);
             g.text(i?L"B":L"A",r,bold(14),current?t.on_acc:t.text,gfx::Align::center);
         }
         const auto r=L.ab(2);
-        states(r,14,a.ab_buttons[2]);
+        states(r,7,a.ab_buttons[2]);
         g.text(on_a?L"A \u2192 B":L"B \u2192 A",r,sans(12),t.mut,gfx::Align::center);
     }
     void test_button()const{
@@ -335,9 +334,9 @@ struct Scene {
         if(!need(r.inset(-4)))return;
         const bool playing=a.session.running();
         const float k=enabled_of(a.test)?1.f:.3f;
-        if(playing)g.fill_round(r,18,t.good.alpha(.16f));
-        g.border(r,18,playing?t.good:ink(.1f));
-        states(r,18,a.test);
+        if(playing)g.fill_round(r,10,t.good.alpha(.16f));
+        g.border(r,10,playing?t.good:ink(.12f));
+        states(r,10,a.test);
         const wchar_t* label=playing?L"Detener":L"Se\u00F1al de prueba";
         const double w=g.measure(label,sans(12)),x=r.cx()-(w+17)/2;
         g.icon(playing?"M1 1h7v7H1z":"M1 0l9 5-9 5z",x,r.cy()-(playing?4.5:5),1,t.text.fade(k),0,true);
@@ -350,9 +349,9 @@ struct Scene {
         // Filled only while the curve really reaches Windows.
         const bool measuring=!off&&!curve_reaches_audio(a);
         const float k=enabled_of(a.bypass)?1.f:.3f;
-        if(!off&&!measuring)g.fill_round(r,18,t.acc.fade(k));
-        else g.border(r,18,(off?t.warm:t.warn).fade(k));
-        states(r,18,a.bypass,!off&&!measuring);
+        if(!off&&!measuring)g.fill_round(r,10,t.acc.fade(k));
+        else g.border(r,10,(off?t.warm:t.warn).fade(k));
+        states(r,10,a.bypass,!off&&!measuring);
         const auto c=(off||measuring?t.text:t.on_acc).fade(k);
         const wchar_t* label=off?L"Bypass":measuring?L"Solo mide":L"EQ activo";
         const double w=g.measure(label,bold(12)),x=r.cx()-(w+21)/2;
@@ -372,9 +371,9 @@ struct Scene {
             const HWND h=a.console_nav[slot[i]];
             const bool current=i==0;
             const bool open=console_commands[slot[i]]==mixer_cmd&&studio_ui::app_mixer_window();
-            if(current)g.fill_round(r,21,t.acc);
-            else if(open)g.fill_round(r,21,accent_soft());
-            states(r,21,h,current);
+            if(current)g.fill_round(r,12,t.acc);
+            else if(open)g.fill_round(r,12,accent_soft());
+            states(r,12,h,current);
             const float k=enabled_of(h)||current?1.f:.3f;
             g.icon(icons[i],r.x+11,r.y+11,1,(current?t.on_acc:open?t.acc:t.mut).fade(k),1.7);
         }
@@ -386,8 +385,8 @@ struct Scene {
         for(unsigned i=0;i<2;++i){
             const auto r=L.view(i);
             const bool current=(i==1)==L.graphic;
-            if(current)g.fill_round(r,13,t.text);
-            states(r,13,a.view_buttons[i]);
+            if(current)g.fill_round(r,7,t.text);
+            states(r,7,a.view_buttons[i]);
             g.text(i?L"Faders":L"Curva",r,semi(12),current?t.on_text:t.mut,gfx::Align::center);
         }
         if(L.compact)return;
@@ -416,8 +415,8 @@ struct Scene {
             static constexpr const wchar_t* labels[]={L"Auto",L"\u00B16",L"\u00B112",L"\u00B136"};
             const auto r=L.range(i);
             const bool current=a.graph_range==i;
-            if(current)g.fill_round(r,13,ink(.14f));
-            states(r,13,a.range_buttons[i]);
+            if(current)g.fill_round(r,7,ink(.14f));
+            states(r,7,a.range_buttons[i]);
             g.text(labels[i],r,sans(11),current?t.text:t.mut,gfx::Align::center);
         }
         const auto pill_rect=L.observations();
@@ -542,8 +541,7 @@ struct Scene {
             }
         }
         const float strength=s.bypass?.45f:1.f;
-        g.stroke(curve_line.Get(),sweep.Get(),12.,.10f*strength);
-        g.stroke(curve_line.Get(),sweep.Get(),6.,.25f*strength);
+        g.stroke(curve_line.Get(),sweep.Get(),7.,.13f*strength);
         g.stroke(curve_line.Get(),sweep.Get(),2.25,strength);
         if(!bare&&a.cursor_in_graph&&!a.dragging){
             const auto cross=g.polyline({D2D1::Point2F(float(a.cursor_x),float(r.y)),D2D1::Point2F(float(a.cursor_x),float(r.bottom()))},false);
@@ -572,7 +570,21 @@ struct Scene {
             if(percent<=3||percent>=95||!a.workspace_view.gain_labels)continue;
             if(a.workspace_view.frequencies&&r.bottom()-y<27)continue;
             const std::wstring label=d>0?L"+"+std::to_wstring(int(d)):d<0?L"\u2212"+std::to_wstring(int(-d)):L"0";
-            axis(label.c_str(),r.x+4,y-8,t.mut);
+            // Prefer the top of the grid line. When the actual response
+            // crosses that label (e.g. after preamp), use the other side.
+            const auto crosses=[&](double top){
+                const double end=r.x+6+7.*label.size();
+                for(size_t i=1;i<response.size()&&response[i-1].x<end;++i){
+                    const auto aY=response[i-1].y,bY=response[i].y;
+                    if(std::min(aY,bY)<top+16&&std::max(aY,bY)>top)return true;
+                }
+                return false;
+            };
+            double top=std::max(r.y,y-18.);
+            const double spacing=r.h*step/range;
+            if(spacing>=36&&y+18<r.bottom()-(a.workspace_view.frequencies?19:0)&&crosses(top)&&!crosses(y+2))
+                top=y+2;
+            axis(label.c_str(),r.x+4,top,d==0?t.text:t.mut);
         }
         if(a.show_phase){
             for(int v:{180,90,0,-90,-180}){
@@ -615,8 +627,8 @@ struct Scene {
             const Rgba color=band_color(i);
             const Rgba edge=!b.enabled?t.off:selected?(t.solid_curve?t.acc_hi:t.text):t.solid_curve&&a.uniform_bands?t.acc.alpha(.75f):color;
             if(selected){
-                g.glow(x,y,radius,26,color.alpha(t.solid_curve?.55f:.8f));
-                g.circle(x,y,radius+6,color.alpha(.22f));
+                g.glow(x,y,radius,15,color.alpha(.4f));
+                g.circle(x,y,radius+4,color.alpha(.20f));
                 g.circle(x,y,radius,b.enabled?color:t.off);
             }else{
                 g.glow(x,y+3,radius,8,t.shadow.alpha(t.shadow_alpha));
@@ -661,22 +673,41 @@ struct Scene {
             const auto col=L.fader_column(i,s.count);
             if(!need(col))continue;
             const bool selected=i==a.selected;
-            g.fill_round(col,14,selected?accent_soft():ink(.025f));
+            g.fill_round(col,12,selected?t.acc.alpha(.10f):ink(.025f));
+            if(selected)g.border(col,12,t.acc.alpha(.28f));
             const auto& b=s.bands[i];
             const auto f=L.fader(i,s.count);
+            const float k=b.enabled&&!s.bypass&&!ljeq::fixed_gain(b.kind)?1.f:.45f;
+            const auto accent=band_color(i).fade(k);
             if(f.y-col.y>=24)
-                g.text(ljeq::fixed_gain(b.kind)?cut_caption(b.kind):signed_text(b.gain_db).c_str(),{col.x,col.y+(split?5:10),col.w,15},mono(col.w<36?9.f:11.f),t.text,gfx::Align::center);
+                g.text(ljeq::fixed_gain(b.kind)?cut_caption(b.kind):signed_text(b.gain_db).c_str(),{col.x,col.y+(split?5:10),col.w,15},mono(col.w<36?9.f:11.f),selected?t.acc_hi:t.text,gfx::Align::center);
             if(!split)
                 g.text(short_hz(b.hz).c_str(),{col.x,col.bottom()-25,col.w,15},mono(col.w<36?9.f:11.f),t.mut,gfx::Align::center);
+            const double travel=std::max(0.,f.h-14);
+            const double y=f.cy()-travel*std::clamp(ljeq::node_db(b)/48.,-.5,.5);
+            // The scale shares the thumb's actual travel, including both end stops.
+            // Narrow split banks only need the zero line.
+            const double span=std::min(19.,col.w*.36);
+            if(travel>=20)g.hline(f.cx()-span,f.cx()+span,f.cy(),ink(selected?.40f:.24f));
+            if(col.w>=35&&travel>=128){
+                for(int tick=-4;tick<=4;++tick){
+                    if(tick==0)continue;
+                    const double row=f.cy()+travel*tick/8.;
+                    const double length=tick%2?3.:6.;
+                    g.hline(f.cx()-7-length,f.cx()-7,row,ink(.15f));
+                    g.hline(f.cx()+7,f.cx()+7+length,row,ink(.15f));
+                }
+            }
             g.fill_round({f.cx()-2,f.y,4,f.h},2,ink(.12f));
-            const double y=f.y+7+(f.h-14)*std::clamp((24.-ljeq::node_db(b))/48.,0.,1.);
+            if(std::abs(y-f.cy())>1)
+                g.fill_round({f.cx()-2,std::min(y,f.cy()),4,std::abs(y-f.cy())},2,accent.fade(.85f));
             const double width=std::min(26.,std::max(10.,col.w-6));
             const DRect thumb{f.cx()-width/2,y-7,width,14};
-            const float k=b.enabled&&!s.bypass&&!ljeq::fixed_gain(b.kind)?1.f:.45f;
             g.glow(thumb.cx(),thumb.cy()+4,6,10,hex(0x000000,.4f));
-            g.vertical(thumb,4,{{0.f,hex(0x8b93a1).fade(k)},{.45f,hex(0x3c434f).fade(k)},{.46f,t.acc.fade(k)},
-                {.54f,t.acc.fade(k)},{.55f,hex(0x3c434f).fade(k)},{1.f,hex(0x20252e).fade(k)}});
-            g.border(thumb,4,hex(0x05070a));
+            g.vertical(thumb,4,{{0.f,hex(0x929baa).fade(k)},{.43f,hex(0x485263).fade(k)},
+                {.53f,hex(0x252c37).fade(k)},{1.f,hex(0x343c49).fade(k)}});
+            g.fill_round({thumb.x+2,thumb.cy()-1,thumb.w-4,2},1,t.light?t.on_acc.fade(k):accent);
+            g.border(thumb,4,selected?t.acc:hex(0x05070a));
             if(ringed(a.band_faders[i]))g.border(col.inset(-1),15,t.acc,2.);
         }
     }
@@ -758,8 +789,8 @@ struct Scene {
         if(a.solo)title+=L" \u00B7 Solo";
         g.text(title.c_str(),L.band_zone(),bold(13),t.text,gfx::Align::center);
         g.text(note_text(b.hz).c_str(),L.band_note(),mono(11),t.mut,gfx::Align::center);
-        pill(L.band_enable(),15,Rgba{0,0,0,0},b.enabled?t.acc:ink(.1f),b.enabled?L"Activa":L"Apagada",sans(12),t.text,a.enabled);
-        pill(L.band_solo(),15,a.solo?accent_soft():Rgba{0,0,0,0},a.solo?t.acc:ink(.1f),L"Solo",sans(12),t.text,a.solo_button);
+        pill(L.band_enable(),9,b.enabled?t.acc.alpha(.08f):Rgba{0,0,0,0},b.enabled?t.acc:ink(.1f),b.enabled?L"Activa":L"Apagada",semi(12),t.text,a.enabled);
+        pill(L.band_solo(),9,a.solo?accent_soft():Rgba{0,0,0,0},a.solo?t.acc:ink(.1f),L"Solo",semi(12),t.text,a.solo_button);
         for(unsigned i=0;i<3;++i)g.fill(L.divider(i),ink(.08f));
         g.text(L"FILTRO",L.filter_title(),sans(11,1.98f),t.mut);
         static constexpr const char* shapes[]={"M1 11C9 11 10 3 14 3s5 8 13 8","M1 4h7c5 0 5 6 10 6h9","M1 10h9c5 0 5-6 10-6h7","M2 13C6 4 9 3 14 3h13","M1 3h13c5 0 8 1 12 10","M1 4h7c3 0 4 9 6 9s3-9 6-9h7"};
@@ -791,11 +822,11 @@ struct Scene {
         }
         bool dynamic=false;
         for(const auto& d:a.dynamic)dynamic|=d.struct_size&&d.enabled;
-        pill(L.dynamic_button(),16,dynamic?accent_soft():Rgba{0,0,0,0},dynamic?t.acc:ink(.1f),
+        pill(L.dynamic_button(),9,dynamic?accent_soft():Rgba{0,0,0,0},dynamic?t.acc:ink(.1f),
              dynamic?L"EQ din\u00E1mico: activado":L"EQ din\u00E1mico: desactivado",sans(12),t.text,a.dynamic_button);
         const auto latency=a.linear_active?L"Lineal · "+std::to_wstring(ljeq::linear_phase_delay(a.live_rate))+L" smp":
             a.linear_requested?std::wstring(L"Preparando FIR…"):std::wstring(L"Fase mínima · 0 smp");
-        pill(L.latency(),16,Rgba{0,0,0,0},ink(.1f),latency.c_str(),sans(12),t.text,a.latency_button);
+        pill(L.latency(),9,Rgba{0,0,0,0},ink(.1f),latency.c_str(),sans(12),t.text,a.latency_button);
     }
     void knobs(const ljeq_band_v1& b)const{
         const bool quality=ljeq::uses_q(b.kind),gainless=ljeq::fixed_gain(b.kind);
@@ -904,8 +935,8 @@ struct Scene {
         // Consola writes this warning in a lighter red than its other alerts.
         const auto alert=t.solid_curve?hex(0xff8f8f):t.bad;
         g.text(s.bypass?L"En bypass":boost?L"Sin margen":L"Margen",margin,bold(12),s.bypass?t.mut:boost?alert:t.good);
-        if(valid)g.text((signed_text(-a.curve_readout.peak_db)+L" dB").c_str(),{o.x+108.6,margin.y,60,margin.h},
-                        {gfx::Face::mono_bold,12.f,0.f},boost?alert:t.good);
+        if(valid)g.text((signed_text(-a.curve_readout.peak_db)+L" dB").c_str(),margin,
+                        {gfx::Face::mono_bold,12.f,0.f},boost?alert:t.good,gfx::Align::right);
         const auto device=L.device();
         g.text(a.device_name.c_str(),{device.x,device.y,device.w,17.6},mono(11),t.mut);
         g.text(a.device_info.c_str(),{device.x,device.y+17.6,device.w,17.6},mono(11),t.mut);
@@ -979,7 +1010,7 @@ struct Scene {
             const double y=area.y+11+19.*i;
             g.text(names[i],{area.x,y,80,16},mono(12),t.mut);
             const bool over=a.pro_meter&&!i&&a.reading.valid_peak()&&a.reading.true_peak>=1;
-            g.text(values[i].c_str(),{area.x+95.6,y,60,16},mono(12),over?t.bad:t.text);
+            g.text(values[i].c_str(),{area.x+72,y,area.w-72,16},mono(12),over?t.bad:t.text,gfx::Align::right);
         }
         g.fill({area.x,area.y+93.2,area.w,1},ink(.08f));
     }
@@ -1071,12 +1102,15 @@ void paint_backdrop_rows(gfx::Dib& target,const dsn::Layout& L,double scale,int 
         r.round_rect({box.x+14,box.y+1,box.w-28,1},0,ink(.07f));
     };
     if(!L.curve_only){
-        if(!L.compact)r.round_rect({0,60,L.W,1},0,ink(.06f));
-        group(L.preset_pill(),18,.04f,.08f);
-        group(L.ab_group(),18,.04f,.08f);
-        group(L.dock(),27,.035f,.07f);
-        group(L.view_group(),15,.05f,0);
-        group(L.range_group(),15,.05f,0);
+        if(!L.compact){
+            r.round_rect(L.header(),0,t.bg1);
+            r.round_rect({0,60,L.W,1},0,ink(.09f));
+        }
+        group(L.preset_pill(),10,.045f,.10f);
+        group(L.ab_group(),10,.045f,.10f);
+        group(L.dock(),18,.035f,.08f);
+        group(L.view_group(),9,.06f,0);
+        group(L.range_group(),9,.06f,0);
     }
     panel(L.editor(),t.panel_top,t.panel_bottom);
     panel(L.output(),t.aside_top,t.aside_bottom);

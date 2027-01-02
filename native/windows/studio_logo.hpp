@@ -3,13 +3,21 @@
 #include "studio_resources.h"
 
 namespace studio_ui::brand {
-// 28 x 28 view box. The outer L and J frame the three floating EQ bars.
-inline constexpr char monogram[]=
-    "M0 9C0 7.895 0.895 7 2 7C3.105 7 4 7.895 4 9V24H10C11.105 24 12 24.895 12 26C12 27.105 11.105 28 10 28H2.5C1 28 0 27 0 25.5Z"
-    "M6 13C6 11.895 6.895 11 8 11C9.105 11 10 11.895 10 13V20C10 21.105 9.105 22 8 22C6.895 22 6 21.105 6 20Z"
-    "M12 2C12 0.895 12.895 0 14 0C15.105 0 16 0.895 16 2V20C16 21.105 15.105 22 14 22C12.895 22 12 21.105 12 20Z"
-    "M18 11C18 9.895 18.895 9 20 9C21.105 9 22 9.895 22 11V20C22 21.105 21.105 22 20 22C18.895 22 18 21.105 18 20Z"
-    "M24 9C24 7.895 24.895 7 26 7C27.105 7 28 7.895 28 9V21C28 25.2 25.2 28 21 28H18C16.895 28 16 27.105 16 26C16 24.895 16.895 24 18 24H21C22.9 24 24 22.9 24 21Z";
+// The negative space of the Q traces the response. Same 28-unit outline
+// as the shell icon, with both halves tinted by the active Studio theme.
+inline constexpr char crest[]=
+    "M0 12.8C0.42 5.65 6.35 0 13.6 0C20.75 0 26.67 5.52 27.18 12.56"
+    "C16.1 21.55 12.1 2.3 0 12.8Z";
+inline constexpr char trough[]=
+    "M0.12 15.7C11.35 6.25 15.68 25.35 27.08 15.4"
+    "C26.75 18.03 25.69 20.42 24.08 22.35L27.83 27.1Q28.45 28 27.32 28"
+    "H22.86L20.49 25.33C18.47 26.53 16.11 27.2 13.6 27.2C6.8 27.2 1.11 22.21 0.12 15.7Z";
+
+inline void mark(gfx::Gfx& g,double x,double y,double size,const DesignTheme& theme){
+    g.icon(crest,x,y,size/28.,theme.acc,0,true);
+    const auto lower=theme.solid_curve?theme.acc_hi:theme.light?theme.c3:theme.c2;
+    g.icon(trough,x,y,size/28.,lower,0,true);
+}
 
 inline void app_icon(HDC dc,int x,int y,int size){
     const auto icon=reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
@@ -23,7 +31,7 @@ inline void heading_mark(HDC dc,int y,int size){
     const RECT rect{0,y,size,y+size};
     if(painter.begin(dc,rect,1.)){
         painter.fill({0.,double(y),double(size),double(size)},design.bg1);
-        painter.icon(monogram,0,y,size/28.,design.acc,0,true);
+        mark(painter,0,y,size,design);
         if(painter.end())return;
     }
     app_icon(dc,0,y,size);
